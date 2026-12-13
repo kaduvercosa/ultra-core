@@ -198,3 +198,62 @@ def test_historico_busca():
     assert historico.anterior() == "daft punk"
     assert historico.proxima() == "bjork"
     assert historico.proxima() == "rascunho"
+
+
+def _trechos_coloridos(texto: str) -> list[str]:
+    """Trechos entre um código ANSI de cor e o reset seguinte."""
+    import re
+
+    return re.findall(r"\033\[(?!0m)[0-9;]*m([^\033]*)", texto)
+
+
+def test_home_so_comandos_coloridos():
+    ui = TerminalUI(accent="255;100;100", cor=True, unicode=True, largura=80)
+    texto = render_home(
+        "meu-dl", COMANDOS, versao="1.0", logo="LOGO",
+        flags=[("--quiet", "só avisos e erros")],
+        inicio_rapido=[("1", "meu-dl -r", "configura (só na primeira vez)")],
+        dicas=[("meu-dl doctor", "se algo der errado")],
+        largura=80, terminal=ui,
+    )
+    coloridos = _trechos_coloridos(texto)
+    # Comandos, flags, uso/exemplo, início rápido, dicas e logo: accent.
+    for esperado in ("LOGO", "meu-dl", "meu-dl -r", "dl", "(check)",
+                     "meu-dl dl [opções] <URL>", "--quiet", "meu-dl doctor"):
+        assert any(esperado in trecho for trecho in coloridos), esperado
+    # Bordas, títulos e explicações: cor padrão (nenhum trecho colorido).
+    for proibido in ("╭", "│", "Início rápido", "Comandos", "Flags globais",
+                     "Dicas", "configura", "baixa um álbum", "só avisos",
+                     "se algo der errado", "Uso:", "1.0"):
+        assert all(proibido not in trecho for trecho in coloridos), proibido
+
+
+def test_home_larga_so_comandos_coloridos():
+    ui = TerminalUI(accent="255;100;100", cor=True, unicode=True, largura=140)
+    texto = render_home("meu-dl", COMANDOS, largura=140, terminal=ui)
+    coloridos = _trechos_coloridos(texto)
+    assert any("meu-dl dl [opções] <URL>" in trecho for trecho in coloridos)
+    for proibido in ("COMANDO", "O QUE FAZ", "COMO USAR", "baixa um álbum", "╭"):
+        assert all(proibido not in trecho for trecho in coloridos), proibido
+
+
+def test_ajuda_so_comandos_coloridos_e_doctor_intacto():
+    ui = TerminalUI(accent="255;100;100", cor=True, unicode=True, largura=80)
+    ajuda = render_ajuda_comando(
+        "meu-dl", "meu-dl dl [opções] <URL>", "Baixa um álbum.",
+        [("Qualidade", [("-q, --quality", "qualidade do áudio")])],
+        exemplo='dl "https://exemplo.invalid/album/1" -q 27',
+        largura=80, terminal=ui,
+    )
+    coloridos = _trechos_coloridos(ajuda)
+    assert any("-q, --quality" in trecho for trecho in coloridos)
+    assert any("meu-dl dl" in trecho for trecho in coloridos)
+    for proibido in ("╭", "Uso", "Qualidade", "Baixa um álbum",
+                     "qualidade do áudio"):
+        assert all(proibido not in trecho for trecho in coloridos), proibido
+    # Doctor continua como era: título accent e detalhe mudo.
+    doctor = render_doctor(
+        "Doctor", [("PASS", "Python", "3.12")], largura=80, terminal=ui
+    )
+    assert "\033[38;2;255;100;100m" in doctor
+    assert any("Doctor" in trecho for trecho in _trechos_coloridos(doctor))

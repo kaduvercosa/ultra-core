@@ -2,6 +2,13 @@
 
 ## Não lançado
 
+- **Home/ajuda: só os comandos coloridos (0.4.1).** Nos painéis da tela
+  inicial e da ajuda de comando, bordas, títulos, rótulos e explicações
+  ficam na cor padrão do terminal; o `accent_color` fica só nos comandos
+  (nome/aliases, linhas de uso/exemplo, flags, início rápido, dicas) e
+  no logo (a marca). `TerminalUI.caixa(..., neutro=True)` é o mecanismo.
+  A UI de download (árvore/caixas do álbum/resumo) e o doctor não mudam.
+
 ## 0.4.0 - 2026-12-13
 
 - Novo subpacote `ultra_core.ui` (Fase 4 do plano do núcleo: o terminal

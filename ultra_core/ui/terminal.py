@@ -935,6 +935,7 @@ class TerminalUI:
         cols: int | None = None,
         cor_borda: str | None = None,
         largura_exata: int | None = None,
+        neutro: bool = False,
     ) -> list[str]:
         """Monta a caixa fechada e devolve as linhas prontas.
 
@@ -942,7 +943,9 @@ class TerminalUI:
         accent, ``BOX_RULE`` vira divisória, preenchimento por células.
         ``largura_exata`` fixa a largura total (painéis de home/doctor, até
         110); sem ele vale o teto compacto. ``cor_borda`` troca a cor das
-        bordas (home usa cinza com título accent).
+        bordas (doctor usa cinza com título accent). ``neutro=True``
+        (home/ajuda) deixa bordas e título na cor padrão do terminal --
+        lá só os comandos levam accent.
         """
         tl, tr, bl, br, h, v, ml, mr = ESTILOS_CAIXA[self.nome_estilo_caixa()]
         total = (
@@ -951,21 +954,26 @@ class TerminalUI:
             else self.largura_caixa(cols)
         )
         interno = total - 4
-        borda = self.c(cor_borda) if cor_borda is not None else self.accent.escape
+        if neutro:
+            borda = ""
+        else:
+            borda = self.c(cor_borda) if cor_borda is not None else self.accent.escape
         reset = self.c(RESET)
+        reset_borda = reset if borda else ""  # neutro: sem ANSI à toa nas bordas
         if titulo:
             titulo_txt = f" {truncar(titulo, max(1, total - 6))} "
             falta = max(0, total - 3 - largura_celulas(titulo_txt))
+            estilo_titulo = "" if neutro else f"{self.accent.escape}{self.c(NEGRITO)}"
             topo = (
-                f"{borda}{tl}{h}{reset}{self.accent.escape}{self.c(NEGRITO)}"
-                f"{titulo_txt}{reset}{borda}{h * falta}{tr}{reset}"
+                f"{borda}{tl}{h}{reset_borda}{estilo_titulo}"
+                f"{titulo_txt}{reset_borda}{borda}{h * falta}{tr}{reset_borda}"
             )
         else:
-            topo = f"{borda}{tl}{h * (total - 2)}{tr}{reset}"
+            topo = f"{borda}{tl}{h * (total - 2)}{tr}{reset_borda}"
         saida = [topo]
         for linha in linhas:
             if linha is BOX_RULE:
-                saida.append(f"{borda}{ml}{h * (total - 2)}{mr}{reset}")
+                saida.append(f"{borda}{ml}{h * (total - 2)}{mr}{reset_borda}")
                 continue
             texto = str(linha)
             partes = (
@@ -975,8 +983,8 @@ class TerminalUI:
             )
             for parte in partes:
                 pad = " " * max(0, interno - largura_celulas(parte))
-                saida.append(f"{borda}{v}{reset} {parte}{reset}{pad} {borda}{v}{reset}")
-        saida.append(f"{borda}{bl}{h * (total - 2)}{br}{reset}")
+                saida.append(f"{borda}{v}{reset_borda} {parte}{reset}{pad} {borda}{v}{reset_borda}")
+        saida.append(f"{borda}{bl}{h * (total - 2)}{br}{reset_borda}")
         return saida
 
     def box(
