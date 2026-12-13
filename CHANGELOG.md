@@ -2,6 +2,57 @@
 
 ## Não lançado
 
+## 0.4.0 - 2026-12-13
+
+- Novo subpacote `ultra_core.ui` (Fase 4 do plano do núcleo: o terminal
+  dos dois programas vira um desenho só, extraído do qobuz-dl-ultra).
+  Quem chama injeta o específico do serviço (nome do programa, comandos,
+  qualidade, métricas, estilo/teto de caixa vindos da própria env); o
+  núcleo não conhece Qobuz nem Tidal e não lê env de programa nenhum.
+- `cor`: `accent_color` no formato `R;G;B`, os 8 presets do assistente +
+  RGB personalizado, derivados (escuro ×0,55, tons p/ tipos/qualidade),
+  preview em fundo escuro/claro e seletor reutilizável com
+  entrada/saída injetáveis (`escolher_accent`) -- o tidal ganha o seletor
+  que só o qobuz tinha. Sem colorama: ANSI escrito à mão.
+- `terminal`: `TerminalUI` com mensagens `[+]/[!]/[*]/[-]` (aviso/erro
+  ignoram `--quiet`), o desenhista único de caixas/painéis
+  (`box`/`emit_box`/`header`/`Painel`/`summary`/`summary_downloads`,
+  título na borda, bordas no accent, estilos
+  round/square/double/heavy/ascii por parâmetro, fallback ASCII,
+  medição por células Unicode ANSI-aware) e a árvore de downloads:
+  sequencial com ramos `├─` ao vivo e um único `└─`, paralelo com bloco
+  atômico (Arquivo/Origem/Letras + ramos anotáveis) numa escrita só,
+  estado por tarefa via `contextvars`, índice `01/15`/`02.05`/`05`,
+  já-existe sem fechar árvore, erro de letra visível no `--quiet`,
+  tela estreita sem rótulos. A fachada de módulo
+  (`from ultra_core.ui import terminal as ui` + `ui.configure(...)`)
+  mantém as chamadas históricas do `ui.py` do qobuz.
+- `paineis`: renderizadores puros de tela inicial/ajuda/doctor
+  (`render_home`/`render_ajuda_comando`/`render_doctor`, painéis até 110
+  colunas, tabela ou cartões conforme a largura, `ok`/`aviso`/`FALHA` +
+  próximos passos) com logo/versão/comandos/flags/dicas parametrizados.
+- `seletor`: base testável do seletor interativo e do prompt de busca
+  (ordenação, layout tabela/cartão/compacto, linha compacta de 1 linha,
+  painel de detalhes, degrau/tons de qualidade, tema como dict p/
+  prompt_toolkit, histórico ↑↓, caixa de busca como texto). A tela em si
+  (key bindings/navegação com prompt_toolkit) continua nos programas
+  nesta fatia: o núcleo não ganha a dependência.
+- Novo módulo `ultra_core.configuracao`: base unificada de `config.ini`
+  -- tabela única das chaves comuns (nome, polaridade positiva e default
+  um só), leitura tipada com migração das chaves antigas dos dois
+  programas (`default_quality`→`quality`, `no_fallback`→
+  `allow_quality_fallback` invertendo, `fetch_lyrics`+`embed_lyrics`→
+  `lyrics`, `no_lrc_files`→`save_lrc`, `cover_size`→
+  `embedded_art_size`/`saved_art_size`, `default_folder`→`directory`),
+  `obter`/`definir`/`completar` genéricos com seção parametrizada,
+  edição preservando comentários, gravação atômica 0600, credenciais
+  fora do `set` e valor inválido como erro claro (não fallback
+  silencioso). Formato atual intacto: nenhum `config.ini` precisa mudar.
+- Nenhuma dependência nova (só stdlib + o `tqdm` já usado, com fallback
+  para `print`): instala no a-Shell sem compilar nada.
+- Ainda não publicado no PyPI e ainda sem consumidores na UI/config: a
+  adoção pelos programas é a fatia seguinte do plano.
+
 ## 0.3.0 - 2026-12-13
 
 - Novo subpacote `ultra_core.biblioteca` (Fase 3 do plano do núcleo: a

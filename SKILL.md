@@ -6,13 +6,16 @@
 
 ## 1. O que é
 
-Pacote `ultra-core` (versão `0.3.0` no código, ainda não publicada),
+Pacote `ultra-core` (versão `0.4.0` no código, ainda não publicada),
 núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra. Nasceu na
 Fase 1 do plano do núcleo compartilhado (2026-12-13), com a pilha de
 letras extraída do qobuz-dl-ultra; a Fase 2a (2026-12-13) acrescentou o
 subpacote `ultra_core.tags` (tags/metadados genéricos FLAC/MP3/M4A) e a
 Fase 3 (2026-12-13) o subpacote `ultra_core.biblioteca` (catálogo
-`library.db`, banco de dedup, sentinela, nomes e scan únicos).
+`library.db`, banco de dedup, sentinela, nomes e scan únicos) e a
+Fase 4 (2026-12-13) o subpacote `ultra_core.ui` (accent, caixas, árvore
+de downloads, painéis home/help/doctor, base do seletor) mais
+`ultra_core.configuracao` (tabela única de chaves + migração).
 Publicação no PyPI e adoção pelos programas aguardam o Eduardo/fatias
 seguintes.
 
@@ -20,8 +23,8 @@ seguintes.
 
 - Só dependências Python puras que os dois programas já usam: `httpx`,
   `mutagen`, `tqdm`. Nada que quebre o a-Shell.
-- O núcleo não conhece Qobuz nem Tidal, não lê `config.ini` nem
-  credenciais. Opções entram como `OpcoesLetra` (duck-typed); user-agent,
+- O núcleo não conhece Qobuz nem Tidal e não lê `config.ini`/credenciais
+  por conta própria (caminho/seção entram como parâmetro; ver Fase 4). Opções entram como `OpcoesLetra` (duck-typed); user-agent,
   terminal e sessão HTTP são injetáveis, com padrões neutros. Nas tags,
   opções entram como `OpcoesTags` e o específico de cada serviço (nome da
   fonte, chaves de ID, links do COMMENT) como `VocabularioServico`.
@@ -45,6 +48,16 @@ seguintes.
   (`LibraryDB`, `build_payload`, `run_scan`, `is_downloaded`...) foram
   mantidos para a adoção ser trocar o import. Só `sqlite3` da stdlib
   (sem aiosqlite) e rapidfuzz opcional no scan (fallback difflib).
+- UI/config (Fase 4): o núcleo não lê env de programa (`QOBUZ_DL_BOX`
+  etc. viram parâmetro `estilo_caixa`/`teto_caixa` de `TerminalUI`), não
+  lê `config.ini` por conta própria (caminho/seção entram como
+  parâmetro) e não ganha colorama/prompt_toolkit -- ANSI à mão, medição
+  por células com `unicodedata`, tema do seletor como dict. A tela do
+  seletor (key bindings/navegação) continua nos programas nesta fatia.
+  Config: nome/polaridade/default únicos na tabela `CHAVES_COMUNS`,
+  leitura migra as chaves antigas dos dois (nova manda), valor inválido
+  é `ErroConfig` claro, credencial fora da tabela e do `set` genérico,
+  formato do INI intacto (edição preservando comentários, 0600).
 - Código, comentários, mensagens, testes e commits em pt-BR.
 - Testes nunca tocam a rede real.
 - Variáveis de ambiente: `ULTRA_CORE_MXM_TRADUCAO`/`ULTRA_CORE_MXM_ISRC`,
@@ -97,6 +110,23 @@ seguintes.
   `mark_album_downloaded`/`unmark_album_downloaded`/
   `apply_review_choice`/`reconcile_sentinels` (completo, não mínimo).
 
+- `ultra_core/ui/cor.py`: `Accent`/`PRESETS_ACCENT`/`preview_accent`/
+  `escolher_accent` (injetável), `detectar_cor`/`detectar_unicode`.
+- `ultra_core/ui/texto.py`: células Unicode ANSI-aware
+  (`largura_celulas`/`quebrar_linhas`/`truncar`/`preencher`).
+- `ultra_core/ui/terminal.py`: `TerminalUI` (mensagens, caixas
+  `box`/`header`/`Painel`/`summary`, árvore sequencial/paralela atômica
+  via contextvars, logging) + fachada de módulo (`terminal as ui`,
+  `configure`, `estado_temporario`) com os nomes históricos do qobuz.
+- `ultra_core/ui/paineis.py`: `render_home`/`render_ajuda_comando`/
+  `render_doctor` puros e parametrizados (`ComandoInfo`).
+- `ultra_core/ui/seletor.py`: ordenação, layout tabela/cartão/compacto,
+  linha compacta/detalhes, tons/tema (dict), `HistoricoBusca`,
+  `render_caixa_busca`. Sem prompt_toolkit.
+- `ultra_core/configuracao.py`: `CHAVES_COMUNS`/`ChaveConfig`,
+  `ler_valores` (migração), `obter`/`definir`/`completar`,
+  `validar_valor`, `ErroConfig`.
+
 Ficou de fora da Fase 2a (fatia seguinte, de propósito): a montagem dos
 dicionários a partir das APIs (`_get_tags_to_add`/`retro_tags` do qobuz,
 `build_tags` do tidal -- acoplados a API/settings de cada programa), o
@@ -121,3 +151,4 @@ environment `pypi`).
 | 2026-12-13 | **Correção de empacotamento:** removido classifier de licença incompatível com a expressão PEP 639, que fazia o setuptools recusar a instalação e derrubou o CI/publicação da 0.1.0; workflows de CI registrados | `pyproject.toml`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Subpacote de tags 0.2.0 (Fase 2a):** `ultra_core.tags` genérico (modelo/opções/vocabulário, escrita/leitura FLAC/MP3/M4A com preservação de desconhecidas e de vocabulário alheio, capa embutida, USLT com idioma, link tags do COMMENT, multi-value protegido, dimensões de imagem), `py.typed`, testes novos com arquivos reais mínimos; sem publicar e sem consumidores ainda | `ultra_core/tags/`, `ultra_core/py.typed`, `tests/test_tags_*.py`, `pyproject.toml`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Subpacote de biblioteca 0.3.0 (Fase 3):** `ultra_core.biblioteca` com catálogo `library.db` de schema único v6 (base v5 do qobuz; migração aditiva sem perda do tidal v1 e do qobuz v5, ida e volta com os programas antigos), banco de dedup único PK `(id, media_type, quality)` com migração sem perda dos dois formatos e nome de arquivo por programa, sentinela `.streamrip.json` com payload único (`success` real + `path`, `quality` unificada) e leitura dos payloads antigos, nomes únicos (templates do qobuz, fullwidth + reservados Windows, truncamento no meio, explícito, título base, `Playlist/` singular sem índice, release type único, sufixo sem `[ATMOS ]`) e scan completo parametrizado por `VocabularioBiblioteca` (incl. leitura de ID em M4A); 32 testes novos; sem publicar e sem consumidores ainda | `ultra_core/biblioteca/`, `tests/test_biblioteca_*.py`, `pyproject.toml`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
+| 2026-12-13 | **Subpacote de UI/terminal + config 0.4.0 (Fase 4, parte 1/3):** `ultra_core.ui` extraído do qobuz (accent `R;G;B` com presets/preview/seletor injetável, desenhista único de caixas/painéis com estilos por parâmetro e fallback ASCII, árvore de downloads sequencial ao vivo e paralela com bloco atômico Arquivo/Origem/Letras via contextvars, home/help/doctor parametrizados, base testável do seletor/busca sem prompt_toolkit) e `ultra_core.configuracao` (tabela única de chaves comuns com polaridade/default únicos, migração das chaves antigas dos dois programas, get/set/completar preservando comentários e 0600, erro claro em valor inválido); nenhuma dependência nova (sem colorama/prompt_toolkit); 49 testes novos; sem publicar e sem consumidores ainda -- adoção é as partes 2/3 | `ultra_core/ui/`, `ultra_core/configuracao.py`, `tests/test_ui_*.py`, `tests/test_configuracao.py`, `pyproject.toml`, `README.md`, `CHANGELOG.md`, `SKILL.md` |

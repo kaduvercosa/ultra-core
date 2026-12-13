@@ -1,0 +1,158 @@
+"""Config unificado: tabela comum, migração dos dois programas, get/set/completar."""
+
+from __future__ import annotations
+
+import os
+import stat
+
+import pytest
+
+from ultra_core.configuracao import (
+    CHAVES_COMUNS,
+    ChaveConfig,
+    ErroConfig,
+    completar,
+    definir,
+    ler_config,
+    ler_valores,
+    obter,
+    validar_valor,
+)
+
+pytestmark = pytest.mark.unit
+
+
+def escrever(tmp_path, texto: str) -> str:
+    caminho = tmp_path / "config.ini"
+    caminho.write_text(texto, encoding="utf-8")
+    return str(caminho)
+
+
+def test_tabela_sem_nomes_duplicados_e_defaults_validos():
+    nomes = [chave.nome for chave in CHAVES_COMUNS]
+    assert len(nomes) == len(set(nomes))
+    for chave in CHAVES_COMUNS:
+        if chave.padrao is not None:
+            validar_valor(chave, chave.padrao)  # default tem de validar
+
+
+def test_leitura_defaults_unificados(tmp_path):
+    caminho = escrever(tmp_path, "[tidal]\ndirectory = ~/Musica\n")
+    valores = ler_valores(ler_config(caminho), "tidal")
+    assert valores["directory"] == "~/Musica"
+    assert valores["accent_color"] == "95;168;211"
+    assert valores["max_workers"] == 3
+    assert valores["allow_quality_fallback"] is True
+    assert valores["lyrics"] is True
+    assert valores["save_lrc"] is True
+    assert valores["lyrics_translation_lang"] == "pt"
+    assert valores["embedded_art_size"] == "org"
+    assert "quality" not in valores  # default é do serviço
+
+
+def test_migracao_chaves_do_qobuz(tmp_path):
+    caminho = escrever(
+        tmp_path,
+        "[qobuz]\n"
+        "default_quality = 27\n"
+        "no_fallback = true\n"
+        "fetch_lyrics = true\n"
+        "embed_lyrics = false\n"
+        "no_lrc_files = true\n"
+        "default_folder = ~/QobuzDownloads\n",
+    )
+    valores = ler_valores(ler_config(caminho), "qobuz")
+    assert valores["quality"] == 27
+    assert valores["allow_quality_fallback"] is False  # polaridade invertida
+    assert valores["lyrics"] is False  # buscava mas não embutia
+    assert valores["save_lrc"] is False
+    assert valores["directory"] == "~/QobuzDownloads"
+
+
+def test_migracao_chaves_do_tidal(tmp_path):
+    caminho = escrever(
+        tmp_path,
+        "[tidal]\nquality = 4\ncover_size = 1280\nallow_quality_fallback = false\n",
+    )
+    valores = ler_valores(ler_config(caminho), "tidal")
+    assert valores["quality"] == 4
+    assert valores["embedded_art_size"] == "1280"
+    assert valores["saved_art_size"] == "1280"
+    assert valores["allow_quality_fallback"] is False
+
+
+def test_chave_nova_manda_sobre_antiga(tmp_path):
+    caminho = escrever(
+        tmp_path, "[qobuz]\nquality = 6\ndefault_quality = 27\nno_fallback = true\n"
+        "allow_quality_fallback = true\n"
+    )
+    valores = ler_valores(ler_config(caminho), "qobuz")
+    assert valores["quality"] == 6
+    assert valores["allow_quality_fallback"] is True
+
+
+def test_valor_invalido_erro_claro(tmp_path):
+    caminho = escrever(tmp_path, "[tidal]\nmax_workers = muitos\n")
+    with pytest.raises(ErroConfig, match="max_workers"):
+        ler_valores(ler_config(caminho), "tidal")
+    caminho = escrever(tmp_path, "[tidal]\naccent_color = azul\n")
+    with pytest.raises(ErroConfig, match="accent_color"):
+        ler_valores(ler_config(caminho), "tidal")
+    caminho = escrever(tmp_path, "[tidal]\nmax_workers = 99\n")
+    with pytest.raises(ErroConfig, match="máximo"):
+        ler_valores(ler_config(caminho), "tidal")
+
+
+def test_get_set_preserva_comentarios_e_0600(tmp_path):
+    caminho = escrever(
+        tmp_path,
+        "# meu config\n[qobuz]\n# qualidade\ndefault_quality = 27\nmax_workers = 3\n",
+    )
+    assert obter(caminho, "qobuz", "quality") == "27"  # migrado no get
+    assert obter(caminho, "qobuz", "accent_color") == "95;168;211"  # default
+    antigo = definir(caminho, "qobuz", "max_workers", "4")
+    assert antigo == "3"
+    definir(caminho, "qobuz", "accent_color", "255;100;100")  # cria sozinha
+    texto = open(caminho, encoding="utf-8").read()
+    assert "# meu config" in texto and "# qualidade" in texto
+    assert "max_workers = 4" in texto
+    assert "accent_color = 255;100;100" in texto
+    if os.name == "posix":
+        assert stat.S_IMODE(os.stat(caminho).st_mode) == 0o600
+
+
+def test_set_valida_e_recusa_sensivel_e_desconhecida(tmp_path):
+    caminho = escrever(tmp_path, "[tidal]\nmax_workers = 1\npassword = segredo\n")
+    with pytest.raises(ErroConfig, match="max_workers|inteiro"):
+        definir(caminho, "tidal", "max_workers", "dois")
+    with pytest.raises(ErroConfig, match="credencial"):
+        definir(caminho, "tidal", "password", "outro")
+    with pytest.raises(ErroConfig, match="desconhecida"):
+        definir(caminho, "tidal", "chave_inventada", "x")
+    definir(caminho, "tidal", "chave_inventada", "x", criar=True)
+    assert obter(caminho, "tidal", "password") == "<redacted>"
+    with pytest.raises(ErroConfig, match="interactive_layout"):
+        definir(caminho, "tidal", "interactive_layout", "banana")
+
+
+def test_completar_acrescenta_sem_mudar_comportamento(tmp_path):
+    caminho = escrever(
+        tmp_path, "[qobuz]\nno_fallback = true\ndirectory = ~/Musica\n"
+    )
+    antes = ler_valores(ler_config(caminho), "qobuz")
+    acrescentadas = completar(caminho, "qobuz")
+    depois = ler_valores(ler_config(caminho), "qobuz")
+    assert "accent_color" in acrescentadas
+    assert "allow_quality_fallback" not in acrescentadas  # antiga presente
+    assert "directory" not in acrescentadas  # sem default na tabela
+    assert antes == depois
+    assert completar(caminho, "qobuz") == []  # idempotente
+
+
+def test_extras_do_programa(tmp_path):
+    extras = [ChaveConfig("video_quality", "escolha", "HIGH", opcoes=("low", "high"))]
+    caminho = escrever(tmp_path, "[tidal]\nvideo_quality = low\n")
+    valores = ler_valores(ler_config(caminho), "tidal", extras=extras)
+    assert valores["video_quality"] == "low"
+    with pytest.raises(ErroConfig, match="video_quality"):
+        validar_valor("video_quality", "ultra", extras=extras)

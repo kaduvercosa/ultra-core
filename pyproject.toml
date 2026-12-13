@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ultra-core"
 dynamic = ["version"]
-description = "Núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra: letras sincronizadas, tags/metadados e biblioteca (catálogo, dedup, sentinela, nomes e scan)."
+description = "Núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra: letras sincronizadas, tags/metadados, biblioteca (catálogo, dedup, sentinela, nomes e scan), UI/terminal (accent, caixas, árvore de downloads, painéis) e base de configuração unificada."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "GPL-3.0-or-later"
@@ -27,7 +27,11 @@ classifiers = [
 # dois programas já usam (instalam no a-Shell sem compilar nada).
 # - mutagen: gravar a letra e as tags/metadados (FLAC/MP3/M4A);
 # - httpx: cliente HTTP padrão da busca de letras (injetável);
-# - tqdm: escrita das linhas de progresso sem quebrar barras.
+# - tqdm: escrita das linhas de progresso sem quebrar barras (a UI do
+#   núcleo usa o tqdm.write; sem ele, cai para print).
+# A UI (ultra_core.ui) e a configuração (ultra_core.configuracao) são só
+# biblioteca padrão: nada de colorama/prompt_toolkit no núcleo -- o tema
+# do seletor sai como dict e quem chama monta o Style do prompt_toolkit.
 dependencies = [
     "httpx",
     "mutagen",
