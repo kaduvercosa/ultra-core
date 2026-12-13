@@ -4,7 +4,7 @@ Núcleo compartilhado do **qobuz-dl-ultra** e do **tidal-dl-ultra**: o código
 que os dois programas têm em comum, num pacote só, para parar de portar
 melhorias à mão de um para o outro.
 
-## O que tem aqui (0.2.0)
+## O que tem aqui (0.3.0)
 
 As **tags/metadados genéricos** (`ultra_core.tags`, desde a 0.2.0):
 
@@ -35,6 +35,47 @@ gravar_tags(
     vocabulario=vocabulario,
 )
 ```
+
+E a **biblioteca compartilhada** (`ultra_core.biblioteca`, desde a
+0.3.0): a organização em disco e os arquivos de estado dos dois
+programas num desenho só. Quem chama descreve o próprio vocabulário
+(`VocabularioBiblioteca`: `source`, chaves de ID de tag, nome do arquivo
+de dedup) e o resto é igual:
+
+- `catalogo.LibraryDB`: `library.db` com schema único v6 (base no v5 do
+  qobuz: `albums` 21 colunas, `sync_runs`, `followed_artists`/
+  `artist_releases`, WAL, índices). Banco tidal v1 e qobuz v5 migram
+  sem perda (aditivo, ida e volta).
+- `dedup`: banco de dedup único (PK `(id, media_type, quality)`),
+  migração sem perda dos dois formatos atuais, nome do arquivo por
+  programa (`qobuz_dl.db`/`tidal_dl.db`), só `sqlite3` da stdlib.
+- `sentinela`: `.streamrip.json` com payload único (`success` real +
+  `path`; `quality` com `format`/`bit_depth`/`sampling_rate`/`tier`
+  opcionais), leitura compatível com os payloads antigos dos dois.
+- `nomes`: templates padrão, sanitização fullwidth + reservados do
+  Windows, truncamento no meio, explícito, título base, playlist
+  singular sem índice, release type e sufixo de qualidade únicos.
+- `scan`: varredura completa disco ⇄ catálogo (ID de tag, UPC, nome,
+  fuzzy para revisão, multi-disco, adoção, reconciliação de
+  sentinelas), parametrizada pelo vocabulário.
+
+```python
+from ultra_core.biblioteca import LibraryDB, VocabularioBiblioteca, run_scan
+
+vocabulario = VocabularioBiblioteca(
+    source="meuservico",
+    chaves_id_album=("MEUSERVICOALBUMID",),
+    nome_arquivo_dedup="meuservico_dl.db",
+)
+lib = LibraryDB("library.db", vocabulario)
+relatorio = await run_scan(lib, "~/Musica", vocabulario=vocabulario)
+```
+
+Os nomes históricos que os programas já usam (`LibraryDB`,
+`build_payload`, `run_scan`, `is_downloaded`, `handle_download_id`...)
+foram mantidos de propósito: adotar é trocar o import. A API pública
+completa está em `ultra_core/biblioteca/__init__.py` (`__all__`) e nos
+docstrings de cada módulo.
 
 E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
 

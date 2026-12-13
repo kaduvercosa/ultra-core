@@ -1,0 +1,535 @@
+"""Nomes de pasta/arquivo únicos: templates, sanitização e release type.
+
+É a regra da auditoria de unificação (seções 1.1/1.2): mesma organização
+em disco nos dois programas; só muda o que a fonte impõe. A referência é
+o qobuz-dl-ultra (templates, fullwidth, truncamento no meio, marcador de
+explícito, título sem versão, ``Playlist/`` singular sem índice,
+heurística de release type), somada ao que o tidal-dl-ultra fazia melhor
+(nomes reservados do Windows, validação de placeholders, remoção de
+caracteres de controle). O sufixo de qualidade é um só e nunca sai
+``[ATMOS ]`` com espaço sobrando.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import string
+import unicodedata
+from typing import Any, Iterable, Optional
+
+# ---------------------------------------------------------------------------
+# Templates padrão (referência: qobuz-dl-ultra)
+# ---------------------------------------------------------------------------
+
+TEMPLATE_PASTA_ALBUM = "{release_type}/{album_artist} - {album_title} ({year}) [{quality_tag}]"
+# Faixa pelo título BASE (sem "(versão)"): a versão continua nas tags.
+TEMPLATE_FAIXA = "{track_number}. {track_title_base} {explicit}"
+# Multi-disco: quem diz o disco é a subpasta "CD 01"; o nome é o normal
+# (não duplica o disco como o tidal fazia: "CD 01/1.01 - Faixa").
+TEMPLATE_FAIXA_MULTIDISCO = TEMPLATE_FAIXA
+# Playlist: pasta singular fixa e faixa "artista - título", sem índice.
+TEMPLATE_PASTA_PLAYLIST = "Playlist/{playlist_title}"
+TEMPLATE_FAIXA_PLAYLIST = "{artist} - {track_title}"
+
+# Aliases com os nomes que os programas já usam nos seus constants.py.
+DEFAULT_FOLDER = TEMPLATE_PASTA_ALBUM
+DEFAULT_TRACK = TEMPLATE_FAIXA
+DEFAULT_MULTIPLE_DISC_TRACK = TEMPLATE_FAIXA_MULTIDISCO
+PLAYLIST_FOLDER = "Playlist"
+
+# Marcadores de estado no nome da pasta (o scan entende os dois).
+MARK_IN_PROGRESS = "[IN PROGRESS] "
+MARK_INCOMPLETE = "[INCOMPLETE] "
+
+# Limites do qobuz: componente de pasta e nome de faixa (sem extensão).
+LIMITE_COMPONENTE_PASTA = 120
+LIMITE_NOME_FAIXA = 180
+OK_MAX_CHARACTER_LENGTH = LIMITE_NOME_FAIXA
+
+MARCADOR_EXPLICITO = "\U0001f174"
+
+# Placeholders aceitos: conjunto rico do qobuz + os do tidal, validados
+# (placeholder desconhecido é erro de configuração, não nome quebrado).
+PLACEHOLDERS_PASTA = frozenset(
+    {
+        "release_type", "album_artist", "album_title", "album_title_base",
+        "year", "format", "bit_depth", "sampling_rate", "quality_tag",
+        "quality", "album_id", "album_url", "artist", "album",
+        "album_genre", "album_composer", "label", "copyright", "upc",
+        "barcode", "release_date", "media_type", "album_version",
+        "version_tag", "disc_count", "track_count", "explicit",
+        "ExplicitFlag",
+    }
+)
+PLACEHOLDERS_FAIXA = frozenset(
+    {
+        "track_number", "disc_number", "track_title", "track_title_base",
+        "track_artist", "artist", "album_artist", "albumartist",
+        "album_title", "album_title_base", "track_id", "track_composer",
+        "isrc", "bit_depth", "sampling_rate", "version", "year",
+        "release_date", "explicit", "ExplicitFlag",
+    }
+)
+PLACEHOLDERS_PASTA_PLAYLIST = frozenset({"playlist_title", "playlist_id", "creator"})
+PLACEHOLDERS_FAIXA_PLAYLIST = frozenset(
+    {
+        "artist", "track_title", "track_title_base", "track_artist",
+        "explicit", "track_id", "album_title", "album_artist",
+    }
+)
+# Aliases no vocabulário do tidal (settings.py valida com estes nomes).
+FOLDER_PLACEHOLDERS = PLACEHOLDERS_PASTA
+TRACK_PLACEHOLDERS = PLACEHOLDERS_FAIXA
+
+
+def validar_template(template: str, permitidos: Iterable[str]) -> list[str]:
+    """Placeholders desconhecidos de ``template`` (lista vazia = ok)."""
+    permitidos = set(permitidos)
+    desconhecidos: list[str] = []
+    try:
+        for _, campo, _, _ in string.Formatter().parse(template):
+            if campo and campo.split(".")[0].split("[")[0] not in permitidos:
+                desconhecidos.append(campo)
+    except ValueError as exc:
+        return [f"template inválido: {exc}"]
+    return desconhecidos
+
+
+# Alias com o nome que o tidal já usa.
+validate_template = validar_template
+
+
+# ---------------------------------------------------------------------------
+# Classificação de release type (heurística do qobuz, type da API como dado)
+# ---------------------------------------------------------------------------
+
+
+def classificar_release_type(
+    title: Any = None,
+    version: Any = None,
+    track_count: int | None = 0,
+    duration_seconds: int | None = 0,
+    api_release_type: Any = None,
+    item_type: str = "unknown",
+) -> str:
+    """Classifica o tipo de release (minúsculo: ``album``/``ep``/...).
+
+    Prioridade (a mesma do qobuz, parametrizada com o ``type`` de
+    qualquer API -- ``"ALBUM"``/``"EP"``/``"SINGLE"`` do tidal entram
+    como ``api_release_type``):
+
+      1) Palavras-chave explícitas no título/versão (live, best of,
+         greatest hits, "... EP") -- intenção humana rotulada.
+      2) Contagem real de faixas: <=3 Single, 4-7 EP, >7 Album -- vale
+         mesmo que a API tenha marcado outra coisa no trio, porque a
+         tag da API vem errada com frequência.
+      3) Sem contagem: duração longa vira Album; senão o type da API;
+         senão ``item_type``.
+    """
+    base_title = str(title or "").lower()
+    version_tag = str(version or "").lower()
+    r_type = str(api_release_type or "unknown").strip().lower() or "unknown"
+    track_count = int(track_count or 0)
+    duration_seconds = int(duration_seconds or 0)
+
+    if "live" in version_tag or "(live" in base_title or "- live" in base_title:
+        return "live"
+    if any(
+        kw in base_title or kw in version_tag
+        for kw in ["best of", "greatest hits", "anthology", "collection", "compilation"]
+    ):
+        return "compilation"
+    if " ep" in base_title or version_tag == "ep":
+        return "ep"
+    if track_count > 0:
+        if track_count <= 3:
+            return "single"
+        if track_count <= 7:
+            return "ep"
+        return "album"
+    if duration_seconds >= 1740:
+        return "album"
+    if r_type != "unknown":
+        return r_type
+    return item_type
+
+
+# Alias com o nome que o qobuz já usa.
+classify_release_type = classificar_release_type
+
+
+def rotulo_release_type(
+    api_release_type: Any = None,
+    track_count: Any = 0,
+    title: Any = None,
+    version: Any = None,
+    duration_seconds: Any = 0,
+) -> str:
+    """Texto final de ``{release_type}`` na pasta: Album/EP/Single/..."""
+    tipo = classificar_release_type(
+        title=title,
+        version=version,
+        track_count=int(track_count or 0),
+        duration_seconds=int(duration_seconds or 0),
+        api_release_type=api_release_type,
+    )
+    if not tipo or tipo == "unknown":
+        return "Desconhecido"
+    if tipo == "ep":
+        return "EP"
+    return tipo.title()
+
+
+# Alias com o nome que o qobuz já usa (download_utils.format_release_type).
+format_release_type = rotulo_release_type
+
+
+# ---------------------------------------------------------------------------
+# Sufixo de qualidade e marcador de explícito
+# ---------------------------------------------------------------------------
+
+_FORMATOS_SEM_PROFUNDIDADE = {"MP3", "AAC"}
+_CODECS_ATMOS = {"ATMOS", "DOLBY_ATMOS", "EAC3", "EC-3", "EC+3", "AC-4", "AC4"}
+
+
+def sufixo_qualidade(
+    formato: Any = None,
+    bit_depth: Any = None,
+    *,
+    atmos: bool = False,
+) -> str:
+    """``quality_tag`` único: ``FLAC 24``, ``MP3``, ``AAC``, ``ATMOS``.
+
+    Formato com perda não ganha profundidade ("[MP3 16]" enganaria: os
+    16 bits são do PCM de origem, não do arquivo). Atmos não tem
+    profundidade PCM -- sai só ``ATMOS``, nunca ``ATMOS `` com espaço.
+    """
+    fmt = str(formato or "").strip().upper()
+    if atmos or fmt in _CODECS_ATMOS:
+        return "ATMOS"
+    if not fmt:
+        return ""
+    if fmt in _FORMATOS_SEM_PROFUNDIDADE:
+        return fmt
+    if bit_depth:
+        return f"{fmt} {bit_depth}"
+    return fmt
+
+
+def marcador_explicito(explicito: Any) -> str:
+    """Marcador de explícito do qobuz, ou vazio (o tidal usava "(Explicit)")."""
+    if isinstance(explicito, str):
+        return MARCADOR_EXPLICITO if explicito.strip() else ""
+    return MARCADOR_EXPLICITO if explicito else ""
+
+
+def titulo_sem_versao(titulo: Any, versao: Any = None) -> str:
+    """Título base: tira o sufixo ``(versão)``/``- versão`` se presente."""
+    texto = str(titulo or "").strip()
+    versao = str(versao or "").strip()
+    if versao:
+        for sufixo in (f"({versao})", f"[{versao}]", f"- {versao}"):
+            if texto.lower().endswith(sufixo.lower()):
+                return texto[: -len(sufixo)].strip(" -")
+    return texto
+
+
+# ---------------------------------------------------------------------------
+# Sanitização (fullwidth do qobuz + reservados/controle do tidal)
+# ---------------------------------------------------------------------------
+
+_FULLWIDTH = {
+    "/": "／",
+    "\\": "＼",
+    ":": "：",
+    "*": "＊",
+    "?": "？",
+    '"': "＂",
+    "<": "＜",
+    ">": "＞",
+    "|": "｜",
+}
+_CONTROLE_RE = re.compile(r"[\x00-\x1f\x7f]")
+_RESERVADOS_WINDOWS = {
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
+
+
+def caracteres_invalidos_para_fullwidth(nome: str) -> str:
+    """Ilegais do Windows viram fullwidth (``AC/DC`` vira ``AC／DC``)."""
+    for invalido, fullwidth in _FULLWIDTH.items():
+        nome = nome.replace(invalido, fullwidth)
+    return nome
+
+
+# Alias com o nome que o qobuz já usa.
+invalid_chars_to_fullwidth = caracteres_invalidos_para_fullwidth
+
+
+def aplicar_charmap_legado(nome: str) -> str:
+    """Charmap ASCII legado (``legacy_charmap`` do qobuz), p/ quem prefere."""
+    nome = nome.replace(":", "-").replace("?", "")
+    nome = nome.replace("/", "-").replace("\\", "-").replace("*", "-")
+    nome = nome.replace('"', "'").replace("<", "[").replace(">", "]")
+    nome = nome.replace("|", "-")
+    return re.sub(r"\s*-\s*-+", " -", nome)
+
+
+# Alias com o nome que o qobuz já usa.
+apply_legacy_charmap = aplicar_charmap_legado
+
+
+def limpar_nome(nome: Any, legacy_charmap: bool = False) -> str:
+    """Limpeza do qobuz: NFC, funde separadores, apaga ``() [] {}`` vazios.
+
+    Não garante componente não-vazio (quem monta caminho trata); para um
+    componente pronto use :func:`sanitizar_componente`. Caracteres de
+    controle somem (o tidal já removia; o qobuz dependia do pathvalidate).
+    """
+    texto = unicodedata.normalize("NFC", str(nome if nome is not None else ""))
+    texto = _CONTROLE_RE.sub("", texto)
+    # Funde separadores consecutivos (não inclui "-") num só.
+    texto = re.sub(r"(?:\s*([,.:;|/\\_])\s*){2,}", r"\1 ", texto)
+    for padrao in (
+        r"\(\s*\W*\s*\)", r"\[\s*\W*\s*\]", r"\{\s*\W*\s*\}", r"<\s*\W*\s*>",
+        r"《\s*\W*\s*》", r"〈\s*\W*\s*〉", r"「\s*\W*\s*」", r"『\s*\W*\s*』",
+        r"（\s*\W*\s*）", r"［\s*\W*\s*］", r"【\s*\W*\s*】",
+        r"(?<=[\(\[\{<《〈「『（［【])(\s*[,.:;|/\\_]\s*)\b",
+        r"\b(\s*[,.:;|/\\_]\s*)(?=[】］）』」〉》>\}\]\)])",
+    ):
+        texto = re.sub(padrao, "", texto)
+    texto = re.sub(r"\s+", " ", texto).strip().strip(".").strip()
+    texto = (
+        aplicar_charmap_legado(texto)
+        if legacy_charmap
+        else caracteres_invalidos_para_fullwidth(texto)
+    )
+    # Reservados do Windows (CON, PRN, AUX, NUL, COM1-9, LPT1-9): o
+    # tidal já tratava; o qobuz passou a tratar igual.
+    if texto.split(".")[0].upper() in _RESERVADOS_WINDOWS:
+        texto = "_" + texto
+    return texto
+
+
+# Alias com o nome que o qobuz já usa.
+clean_filename = limpar_nome
+
+
+def sanitizar_componente(
+    valor: Any, *, legacy_charmap: bool = False, max_len: Optional[int] = None
+) -> str:
+    """Um componente de caminho seguro e nunca vazio (``"_"`` se sobrar nada)."""
+    texto = limpar_nome(valor, legacy_charmap=legacy_charmap)
+    texto = texto.rstrip(". ")
+    if max_len is not None and len(texto) > max_len:
+        texto = texto[:max_len].rstrip(". ")
+    return texto or "_"
+
+
+# Alias com o nome que o tidal já usa.
+sanitize_component = sanitizar_componente
+
+
+# ---------------------------------------------------------------------------
+# Truncamento no meio (qobuz): preserva começo e fim, "..." no meio
+# ---------------------------------------------------------------------------
+
+
+def truncar_meio(nome: str, limite: int, inicio: int, fim: int) -> str:
+    """Corta ``nome`` p/ ``limite`` mantendo ``inicio``+``...``+``fim``."""
+    if len(nome) <= limite:
+        return nome
+    comeco = nome[:inicio].rstrip(" .\"-_'")
+    final = nome[-fim:].lstrip(" .\"-_'") if fim else ""
+    return f"{comeco}...{final}"
+
+
+def truncar_componente_pasta(nome: str, limite: int = LIMITE_COMPONENTE_PASTA) -> str:
+    """Componente de pasta >120 vira ``60...50`` (regra do qobuz)."""
+    return truncar_meio(nome, limite, 60, 50)
+
+
+def truncar_nome_faixa(
+    nome: str, limite: int = LIMITE_NOME_FAIXA, extensao: str = ""
+) -> str:
+    """Nome de faixa >180 vira ``110...60`` (regra do qobuz).
+
+    ``extensao`` (com ou sem ponto) conta no limite quando informada.
+    """
+    ext = extensao if extensao.startswith(".") or not extensao else f".{extensao}"
+    return truncar_meio(nome, max(8, limite - len(ext)), 110, 60)
+
+
+# ---------------------------------------------------------------------------
+# Renderização de templates
+# ---------------------------------------------------------------------------
+
+
+class _DictSeguro(dict):
+    def __missing__(self, chave: str) -> str:
+        raise KeyError(chave)
+
+
+def renderizar_template(
+    template: str, valores: dict, fallback: Optional[str] = None
+) -> str:
+    """Formata ``template``; chave faltante usa ``fallback`` (ou levanta)."""
+    try:
+        return template.format_map(_DictSeguro(valores))
+    except (KeyError, IndexError, ValueError):
+        if fallback is None:
+            raise
+        return (
+            fallback.format_map(_DictSeguro(valores)) if "{" in fallback else fallback
+        )
+
+
+# Alias com o nome que o tidal já usa.
+render_template = renderizar_template
+
+
+def renderizar_caminho(
+    template: str,
+    valores: dict,
+    fallback: Optional[str] = None,
+    *,
+    legacy_charmap: bool = False,
+) -> str:
+    """Template de pasta -> caminho relativo sanitizado e truncado.
+
+    Os VALORES são sanitizados antes (``/`` dentro de um valor vira
+    fullwidth, não subpasta) e cada componente do resultado passa pela
+    limpeza + truncamento de pasta do qobuz. Componente que esvazia
+    (ex.: ``{year}`` vazio dentro de ``()``) some sem quebrar o resto.
+    """
+    limpos = {
+        chave: (
+            limpar_nome(valor, legacy_charmap=legacy_charmap)
+            if isinstance(valor, str)
+            else valor
+        )
+        for chave, valor in valores.items()
+    }
+    bruto = renderizar_template(template, limpos, fallback)
+    partes = []
+    for parte in bruto.replace("\\", "/").split("/"):
+        componente = limpar_nome(parte, legacy_charmap=legacy_charmap).rstrip(". ")
+        if componente:
+            partes.append(truncar_componente_pasta(componente))
+    return os.path.join(*partes) if partes else "_"
+
+
+# Alias com o nome que o tidal já usa.
+render_path = renderizar_caminho
+
+
+def _preparar_valores(valores: dict) -> dict:
+    """Normaliza valores comuns: explícito, números, quality_tag, release."""
+    preparados = dict(valores)
+    if "explicit" in preparados:
+        preparados["explicit"] = marcador_explicito(preparados["explicit"])
+    if "ExplicitFlag" in preparados:
+        preparados["ExplicitFlag"] = marcador_explicito(preparados["ExplicitFlag"])
+    elif "explicit" in preparados:
+        preparados["ExplicitFlag"] = preparados["explicit"]
+    for chave in ("track_number", "disc_number"):
+        valor = preparados.get(chave)
+        if isinstance(valor, int):
+            preparados[chave] = f"{valor:02d}"
+    if not preparados.get("quality_tag"):
+        preparados["quality_tag"] = sufixo_qualidade(
+            preparados.get("format"),
+            preparados.get("bit_depth"),
+            atmos=bool(preparados.get("atmos")),
+        )
+    tipo = preparados.get("release_type")
+    if isinstance(tipo, str) and tipo and tipo == tipo.lower():
+        preparados["release_type"] = "EP" if tipo == "ep" else tipo.title()
+    if not preparados.get("track_title_base") and preparados.get("track_title"):
+        preparados["track_title_base"] = titulo_sem_versao(
+            preparados["track_title"], preparados.get("version")
+        )
+    return preparados
+
+
+def nome_pasta_album(
+    valores: dict,
+    template: str = TEMPLATE_PASTA_ALBUM,
+    *,
+    legacy_charmap: bool = False,
+) -> str:
+    """Caminho relativo da pasta do álbum.
+
+    Ex.: ``Album/Artista - Álbum (1979) [FLAC 24]``.
+    """
+    preparados = _preparar_valores(valores)
+    fallback = "{album_artist} - {album_title}"
+    return renderizar_caminho(
+        template, preparados, fallback, legacy_charmap=legacy_charmap
+    )
+
+
+def nome_faixa(
+    valores: dict,
+    template: str = TEMPLATE_FAIXA,
+    *,
+    extensao: str = "",
+    legacy_charmap: bool = False,
+) -> str:
+    """Nome do arquivo da faixa (sem extensão), truncado a 180.
+
+    Título base (sem versão) e marcador de explícito pelo template
+    padrão; multi-disco usa o mesmo nome dentro da subpasta de
+    :func:`pasta_disco`.
+    """
+    preparados = _preparar_valores(valores)
+    fallback = "{track_number}. {track_title_base}"
+    bruto = renderizar_template(template, preparados, fallback)
+    nome = sanitizar_componente(bruto, legacy_charmap=legacy_charmap)
+    return truncar_nome_faixa(nome, extensao=extensao)
+
+
+def pasta_disco(numero: Any, prefixo: str = "CD") -> str:
+    """Subpasta de multi-disco: ``CD 01``."""
+    try:
+        return f"{prefixo} {int(numero):02d}"
+    except (TypeError, ValueError):
+        return f"{prefixo} 01"
+
+
+def caminho_playlist(
+    playlist_title: Any,
+    template: str = TEMPLATE_PASTA_PLAYLIST,
+    *,
+    playlist_id: Any = "",
+    creator: Any = "",
+    legacy_charmap: bool = False,
+) -> str:
+    """Caminho relativo da playlist: ``Playlist/<nome>`` (singular)."""
+    valores = {
+        "playlist_title": playlist_title,
+        "playlist_id": playlist_id,
+        "creator": creator,
+    }
+    return renderizar_caminho(
+        template, valores, "{playlist_title}", legacy_charmap=legacy_charmap
+    )
+
+
+def nome_faixa_playlist(
+    valores: dict,
+    template: str = TEMPLATE_FAIXA_PLAYLIST,
+    *,
+    extensao: str = "",
+    legacy_charmap: bool = False,
+) -> str:
+    """Nome da faixa na playlist: ``artista - título``, SEM índice."""
+    preparados = _preparar_valores(valores)
+    if not preparados.get("artist"):
+        preparados["artist"] = preparados.get("track_artist", "")
+    bruto = renderizar_template(template, preparados, "{artist} - {track_title}")
+    nome = sanitizar_componente(bruto, legacy_charmap=legacy_charmap)
+    return truncar_nome_faixa(nome, extensao=extensao)
