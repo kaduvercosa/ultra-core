@@ -6,11 +6,11 @@
 
 ## 1. O que é
 
-Pacote `ultra-core` (versão `0.1.0`), núcleo compartilhado do
+Pacote `ultra-core` (versão `0.1.1`), núcleo compartilhado do
 qobuz-dl-ultra e do tidal-dl-ultra. Nasceu na Fase 1 do plano do núcleo
 compartilhado (2026-12-13), com a pilha de letras extraída do
 qobuz-dl-ultra. Os programas ainda **não** dependem dele: isso é o passo
-seguinte (publicar 0.1.0 no PyPI, qobuz depender com shims, tidal trocar o
+seguinte (publicar 0.1.1 no PyPI (a 0.1.0 não chegou ao PyPI), qobuz depender com shims, tidal trocar o
 `lyrics.py` próprio pela cascata).
 
 ## 2. Regras que não se quebram
@@ -45,12 +45,14 @@ seguinte (publicar 0.1.0 no PyPI, qobuz depender com shims, tidal trocar o
 
 pytest, Ruff `E9,F`, mypy com baseline (`engine`, `provedores_extra`,
 `http_resiliente` fora até serem tipados) e Vulture `--min-confidence 80`,
-configurados no `pyproject.toml`. Sem workflows de CI ainda (o app do
-GitHub usado para abrir PRs não tem permissão de Workflows; adicionar
-manualmente quando o repositório for criado).
+configurados no `pyproject.toml`. Workflows criados manualmente pelo
+Eduardo em 2026-12-13: `.github/workflows/tests.yml`, `qualidade.yml` e
+`pypi.yml` (publica no PyPI ao sair uma release, via trusted publishing,
+environment `pypi`).
 
 ## 5. Registro de alterações
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
 | 2026-12-13 | **Criação do pacote 0.1.0 (Fase 1):** pilha de letras extraída do qobuz-dl-ultra após o desacoplamento (user-agent/terminal/opções injetáveis), imports adaptados para `ultra_core`, terminal neutro e cliente HTTP mínimo próprios, variáveis de ambiente renomeadas com compatibilidade, testes de letras copiados e adaptados | `ultra_core/`, `tests/`, `pyproject.toml`, `README.md`, `CHANGELOG.md` |
+| 2026-12-13 | **Correção de empacotamento:** removido classifier de licença incompatível com a expressão PEP 639, que fazia o setuptools recusar a instalação e derrubou o CI/publicação da 0.1.0; workflows de CI registrados | `pyproject.toml`, `CHANGELOG.md`, `SKILL.md` |
