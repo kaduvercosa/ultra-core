@@ -1,0 +1,553 @@
+"""Base unificada de configuração (``config.ini``) dos dois programas.
+
+Auditoria de unificação, seção 5: 112 chaves no qobuz × 28 no tidal, 13
+coincidentes e o resto divergindo sem motivo (nome, polaridade, default).
+Aqui mora a tabela ÚNICA das chaves comuns -- nome, polaridade e default
+um só -- mais a leitura com migração das chaves antigas dos dois
+programas e o ``get``/``set``/``completar`` genéricos sobre o INI.
+
+Regras que não se quebram:
+
+- **Formato atual intacto**: mesmo ``config.ini``, seção parametrizada
+  (``[qobuz]``/``[tidal]``), edição linha a linha preservando comentários
+  e ordem, gravação atômica 0600. Nenhum arquivo existente precisa mudar:
+  a chave nova manda quando existe; a antiga continua sendo lida (e
+  convertida) quando é a única presente.
+- **Polaridade positiva** nas chaves unificadas (``allow_quality_fallback``,
+  ``save_lrc``, ``lyrics``...): a migração inverte as antigas negativas
+  (``no_fallback``, ``no_lrc_files``). As que já eram iguais nos dois
+  (``no_database``) mantêm o nome histórico.
+- **Valor inválido é erro claro** (``ErroConfig`` com chave e valor), o
+  comportamento do tidal -- não o fallback silencioso do qobuz.
+- Credenciais não entram na tabela nem são aceitas no ``set`` genérico;
+  cada programa injeta as suas chaves específicas (tags/hooks do qobuz,
+  vídeo do tidal) como tabela extra, sem o núcleo conhecê-las.
+"""
+
+from __future__ import annotations
+
+import configparser
+import os
+import re
+import tempfile
+from collections.abc import Container, Iterable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from ultra_core.biblioteca.nomes import (
+    DEFAULT_FOLDER,
+    DEFAULT_MULTIPLE_DISC_TRACK,
+    DEFAULT_TRACK,
+    TEMPLATE_PASTA_PLAYLIST,
+)
+from ultra_core.ui.cor import ACCENT_PADRAO, analisar_rgb
+from ultra_core.ui.terminal import LAYOUTS_INTERATIVOS
+
+TIPOS = ("bool", "int", "float", "texto", "escolha")
+
+
+class ErroConfig(Exception):
+    """Configuração inválida ou pedido inválido (chave/valor/seção)."""
+
+
+# Apelido no nome que o qobuz já usa no config_cmd.
+ConfigErro = ErroConfig
+
+
+@dataclass(frozen=True)
+class ChaveConfig:
+    """Uma chave da tabela: nome único, tipo, default e migração.
+
+    ``padrao`` é o valor em texto (como vai no INI); ``None`` = o default
+    é do programa (ex.: ``directory``, ``quality`` -- pastas e escalas de
+    qualidade são do serviço) e a chave nunca é completada sozinha.
+    ``antigas`` são ``(nome_antigo, inverter)``: leitura cai nelas quando
+    a nova não existe. ``opcoes`` fecha a lista (tipo ``escolha``);
+    ``minimo``/``maximo`` limitam números.
+    """
+
+    nome: str
+    tipo: str = "texto"
+    padrao: str | None = ""
+    antigas: tuple[tuple[str, bool], ...] = ()
+    opcoes: tuple[str, ...] = ()
+    minimo: float | None = None
+    maximo: float | None = None
+    completavel: bool = True
+    descricao: str = ""
+
+    @property
+    def entra_no_completar(self) -> bool:
+        return self.completavel and self.padrao is not None
+
+
+# Tabela das chaves comuns (auditoria §5). Defaults únicos escolhidos:
+# max_workers=3 (tabela do qobuz; o tidal usava 1 e o próprio qobuz tinha
+# fallback 1 -- inconsistência interna apontada na auditoria),
+# lyrics_translation_lang="pt" (tidal; qobuz traduzia por padrão com o
+# idioma da conta), capas separadas embedded/saved="org" (qobuz, mais
+# rico; cover_size do tidal migra para as duas).
+CHAVES_COMUNS: tuple[ChaveConfig, ...] = (
+    # Identidade/visual
+    ChaveConfig("accent_color", "texto", ACCENT_PADRAO, descricao="cor de destaque R;G;B"),
+    ChaveConfig(
+        "interactive_layout", "escolha", "auto", opcoes=LAYOUTS_INTERATIVOS,
+        descricao="layout da lista interativa",
+    ),
+    ChaveConfig("interactive_sort_date", "bool", "false"),
+    ChaveConfig("progress_bar", "bool", "true", descricao="barra de progresso sequencial"),
+    ChaveConfig("progress_json", "bool", "false", descricao="progresso em JSON"),
+    # Pasta e qualidade (default do programa/serviço)
+    ChaveConfig(
+        "directory", "texto", None,
+        antigas=(("default_folder", False),),
+        descricao="pasta de downloads",
+    ),
+    ChaveConfig(
+        "quality", "int", None, minimo=0,
+        antigas=(("default_quality", False),),
+        descricao="qualidade padrão (escala do serviço)",
+    ),
+    ChaveConfig(
+        "allow_quality_fallback", "bool", "true",
+        antigas=(("no_fallback", True),),
+        descricao="aceitar qualidade menor quando a pedida não existe",
+    ),
+    ChaveConfig("default_limit", "int", "500", minimo=1),
+    # Desempenho e rede
+    ChaveConfig("max_workers", "int", "3", minimo=1, maximo=16),
+    ChaveConfig("delay", "float", "0", minimo=0, descricao="pausa (s) entre faixas"),
+    ChaveConfig("retries", "int", "5", minimo=1, maximo=10),
+    ChaveConfig("requests_per_minute", "int", "240", minimo=1),
+    # Nomes de pasta e arquivo (templates únicos da biblioteca)
+    ChaveConfig("folder_format", "texto", DEFAULT_FOLDER),
+    ChaveConfig("track_format", "texto", DEFAULT_TRACK),
+    ChaveConfig("multiple_disc_track_format", "texto", DEFAULT_MULTIPLE_DISC_TRACK),
+    ChaveConfig("playlist_folder", "texto", TEMPLATE_PASTA_PLAYLIST),
+    # Capas
+    ChaveConfig(
+        "embed_art", "bool", "true", antigas=(("no_cover", True),),
+        descricao="embutir a capa no arquivo",
+    ),
+    ChaveConfig("save_cover_file", "bool", "true", descricao="gravar cover.jpg solto"),
+    ChaveConfig("embedded_art_size", "texto", "org", antigas=(("cover_size", False),)),
+    ChaveConfig("saved_art_size", "texto", "org", antigas=(("cover_size", False),)),
+    # Letras
+    ChaveConfig(
+        "lyrics", "bool", "true",
+        antigas=(("fetch_lyrics", False), ("embed_lyrics", False)),
+        descricao="buscar e embutir letra sincronizada",
+    ),
+    ChaveConfig(
+        "save_lrc", "bool", "true", antigas=(("no_lrc_files", True),),
+        descricao="gravar arquivo .lrc",
+    ),
+    ChaveConfig("lyrics_providers", "texto", ""),
+    ChaveConfig("lyrics_word_sync", "bool", "false"),
+    ChaveConfig("lyrics_translation_lang", "texto", "pt"),
+    # Estado/biblioteca
+    ChaveConfig("no_database", "bool", "false"),
+    ChaveConfig("write_sentinel", "bool", "true"),
+    ChaveConfig("disable_keyring", "bool", "false"),
+)
+
+# Chaves que nunca são impressas nem aceitas no `set` genérico.
+CHAVES_SENSIVEIS: frozenset[str] = frozenset(
+    {
+        "email",
+        "password",
+        "user_token",
+        "user_auth_token",
+        "auth_token",
+        "genius_token",
+        "app_id",
+        "secrets",
+        "webhook_url",
+        "webhook_secret",
+        "ntfy",
+        "ntfy_token",
+        "subsonic_password",
+        "plex_token",
+        "jellyfin_api_key",
+    }
+)
+
+_BOOLEANOS = {
+    "true": True, "1": True, "yes": True, "on": True,
+    "false": False, "0": False, "no": False, "off": False,
+}
+
+
+def tabela_completa(
+    extras: Iterable[ChaveConfig] = (),
+) -> dict[str, ChaveConfig]:
+    """``{nome: ChaveConfig}`` das comuns + extras do programa.
+
+    Extra com o mesmo nome de uma comum substitui a comum (o programa
+    pode fixar outro default, ex.: ``disable_keyring`` no iOS) -- mas o
+    nome/polaridade continuam os da tabela.
+    """
+    tabela = {chave.nome: chave for chave in CHAVES_COMUNS}
+    for chave in extras:
+        tabela[chave.nome] = chave
+    return tabela
+
+
+def _converter(chave: ChaveConfig, bruto: str) -> Any:
+    """Texto do INI -> valor tipado, ou ``ErroConfig`` claro."""
+    texto = str(bruto).strip()
+    if chave.nome == "accent_color" and texto and analisar_rgb(texto) is None:
+        raise ErroConfig(
+            f"accent_color inválido: {bruto!r} (use R;G;B, ex.: {ACCENT_PADRAO})"
+        )
+    if chave.tipo == "bool":
+        valor_bool = _BOOLEANOS.get(texto.lower())
+        if valor_bool is None:
+            raise ErroConfig(
+                f"valor inválido em {chave.nome}={bruto!r}: use true ou false"
+            )
+        return valor_bool
+    if chave.tipo in ("int", "float"):
+        try:
+            numero: float = int(texto) if chave.tipo == "int" else float(texto)
+        except ValueError:
+            rotulo = "número inteiro" if chave.tipo == "int" else "número"
+            raise ErroConfig(
+                f"valor inválido em {chave.nome}={bruto!r}: esperado {rotulo}"
+            ) from None
+        if chave.minimo is not None and numero < chave.minimo:
+            raise ErroConfig(f"{chave.nome}={bruto!r} abaixo do mínimo {chave.minimo:g}")
+        if chave.maximo is not None and numero > chave.maximo:
+            raise ErroConfig(f"{chave.nome}={bruto!r} acima do máximo {chave.maximo:g}")
+        return numero
+    if chave.tipo == "escolha":
+        if texto.lower() not in chave.opcoes:
+            raise ErroConfig(
+                f"valores aceitos para {chave.nome}: {', '.join(chave.opcoes)}"
+                f" (veio {bruto!r})"
+            )
+        return texto.lower()
+    return texto
+
+
+def _para_texto(chave: ChaveConfig, valor: Any) -> str:
+    if isinstance(valor, bool):
+        return "true" if valor else "false"
+    return str(valor)
+
+
+def validar_valor(
+    chave: ChaveConfig | str,
+    valor: Any,
+    *,
+    extras: Iterable[ChaveConfig] = (),
+) -> Any:
+    """Valida ``valor`` para a chave e devolve o valor tipado.
+
+    Aceita o nome (procura na tabela) ou a própria ``ChaveConfig``.
+    """
+    if isinstance(chave, str):
+        tabela = tabela_completa(extras)
+        encontrada = tabela.get(chave.lower())
+        if encontrada is None:
+            raise ErroConfig(f"opção desconhecida: '{chave}'")
+        chave = encontrada
+    if isinstance(valor, bool) and chave.tipo == "bool":
+        return valor
+    return _converter(chave, _para_texto(chave, valor))
+
+
+def ler_config(caminho: str) -> configparser.ConfigParser:
+    """Lê o INI sem interpolação (templates usam chaves e ``%``)."""
+    cfg = configparser.ConfigParser(interpolation=None)
+    try:
+        cfg.read(caminho, encoding="utf-8")
+    except configparser.Error as exc:
+        raise ErroConfig(f"config.ini ilegível: {exc}") from exc
+    return cfg
+
+
+def secao_padrao(cfg: configparser.ConfigParser, preferida: str) -> str:
+    """``[preferida]`` quando existe, senão ``[DEFAULT]`` (formato antigo)."""
+    return preferida if cfg.has_section(preferida) else "DEFAULT"
+
+
+def valor_bruto(
+    cfg: configparser.ConfigParser, secao: str, chave: ChaveConfig
+) -> tuple[str, str] | None:
+    """``(texto, origem)`` da chave: nova manda; antiga migra; senão None.
+
+    ``origem`` é o nome da chave de onde o valor veio (para diagnóstico).
+    Nas antigas com inversão, o booleano já volta invertido em texto.
+    """
+    if cfg.has_option(secao, chave.nome):
+        return cfg.get(secao, chave.nome), chave.nome
+    if chave.nome == "lyrics" and all(
+        cfg.has_option(secao, antiga) for antiga, _ in chave.antigas
+    ):
+        # fetch_lyrics + embed_lyrics (qobuz) viram uma chave só: só é
+        # "lyrics" se buscava E embutia; buscar só p/ .lrc vira save_lrc.
+        valores = [
+            _BOOLEANOS.get(cfg.get(secao, antiga).strip().lower())
+            for antiga, _ in chave.antigas
+        ]
+        if any(v is None for v in valores):
+            raise ErroConfig("valor inválido em fetch_lyrics/embed_lyrics: use true ou false")
+        return ("true" if all(valores) else "false"), "fetch_lyrics+embed_lyrics"
+    for antiga, inverter in chave.antigas:
+        if cfg.has_option(secao, antiga):
+            bruto = cfg.get(secao, antiga)
+            if inverter:
+                booleano = _BOOLEANOS.get(bruto.strip().lower())
+                if booleano is None:
+                    raise ErroConfig(
+                        f"valor inválido em {antiga}={bruto!r}: use true ou false"
+                    )
+                bruto = "false" if booleano else "true"
+            return bruto, antiga
+    return None
+
+
+def ler_valores(
+    cfg: configparser.ConfigParser,
+    secao: str,
+    *,
+    extras: Iterable[ChaveConfig] = (),
+    padroes_programa: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Todos os valores tipados da tabela, com migração e defaults.
+
+    Chave sem default na tabela (``directory``/``quality``) usa
+    ``padroes_programa`` quando dado; sem nenhum dos dois, fica fora do
+    dict (quem chama sabe o próprio default). Valor inválido levanta
+    ``ErroConfig`` nomeando a chave -- nada de fallback silencioso.
+    """
+    padroes = dict(padroes_programa or {})
+    valores: dict[str, Any] = {}
+    for chave in tabela_completa(extras).values():
+        achado = valor_bruto(cfg, secao, chave)
+        if achado is not None:
+            valores[chave.nome] = _converter(chave, achado[0])
+        elif chave.nome in padroes:
+            valores[chave.nome] = padroes[chave.nome]
+        elif chave.padrao is not None:
+            valores[chave.nome] = _converter(chave, chave.padrao)
+    return valores
+
+
+def obter(
+    caminho: str,
+    secao: str,
+    nome: str,
+    *,
+    extras: Iterable[ChaveConfig] = (),
+    sensiveis: Container[str] = CHAVES_SENSIVEIS,
+) -> str:
+    """``config get``: o valor em texto (migrado, se vier de chave antiga).
+
+    Sensível volta ``<redacted>``; chave conhecida mas ausente devolve o
+    default da tabela; desconhecida e ausente é erro.
+    """
+    nome = nome.lower()
+    cfg = ler_config(caminho)
+    secao_real = secao_padrao(cfg, secao)
+    chave = tabela_completa(extras).get(nome)
+    if chave is not None:
+        achado = valor_bruto(cfg, secao_real, chave)
+        if achado is not None:
+            bruto = achado[0]
+            return "<redacted>" if nome in sensiveis and bruto else bruto
+        if chave.padrao is not None:
+            return chave.padrao
+        raise ErroConfig(f"a opção '{nome}' não está no config.ini")
+    if cfg.has_option(secao_real, nome):
+        bruto = cfg.get(secao_real, nome)
+        return "<redacted>" if nome in sensiveis and bruto else bruto
+    raise ErroConfig(f"opção desconhecida: '{nome}'")
+
+
+_SECAO = re.compile(r"^\s*\[(?P<nome>[^\]]+)\]\s*$")
+_LINHA_CHAVE = re.compile(
+    r"^(?P<recuo>[ \t]*)(?P<chave>[^\s=:#;][^=:]*?)(?P<sep>\s*[=:]\s*)(?P<valor>.*)$"
+)
+
+
+def definir_no_texto(
+    texto: str, secao: str, chave: str, valor: str, *, criar: bool = False
+) -> tuple[str, str | None]:
+    """Troca (ou cria) ``chave`` na ``secao`` preservando o resto do arquivo.
+
+    Comentários, linhas em branco e ordem ficam; continuação recuada do
+    valor antigo some junto. Devolve ``(novo_texto, valor_antigo)``.
+    """
+    linhas = texto.splitlines()
+    alvo = secao.lower()
+    dentro = False
+    achou_secao = False
+    ultima_da_secao: int | None = None
+    for i, linha in enumerate(linhas):
+        casamento = _SECAO.match(linha)
+        if casamento:
+            dentro = casamento.group("nome").strip().lower() == alvo
+            achou_secao = achou_secao or dentro
+            if dentro:
+                ultima_da_secao = i
+            continue
+        if not dentro:
+            continue
+        if linha.strip():
+            ultima_da_secao = i
+        casamento_chave = _LINHA_CHAVE.match(linha)
+        if casamento_chave and casamento_chave.group("chave").strip().lower() == chave.lower():
+            antigo = casamento_chave.group("valor").rstrip()
+            fim = i + 1
+            while (
+                fim < len(linhas)
+                and linhas[fim][:1] in (" ", "\t")
+                and linhas[fim].strip()
+            ):
+                fim += 1
+            linhas[i:fim] = [
+                f"{casamento_chave.group('recuo')}{casamento_chave.group('chave')}"
+                f"{casamento_chave.group('sep')}{valor}"
+            ]
+            return _juntar(linhas, texto), antigo
+    if not achou_secao:
+        raise ErroConfig(f"a seção [{secao}] não existe no config.ini.")
+    if not criar:
+        raise ErroConfig(
+            f"a opção '{chave}' não existe na seção [{secao}]. Use --nova para criá-la."
+        )
+    if ultima_da_secao is None:
+        raise ErroConfig(f"não foi possível localizar a seção [{secao}] no config.ini.")
+    linhas.insert(ultima_da_secao + 1, f"{chave} = {valor}")
+    return _juntar(linhas, texto), None
+
+
+def _juntar(linhas: list[str], original: str) -> str:
+    fim = "\n" if original.endswith("\n") else ""
+    return "\n".join(linhas) + fim
+
+
+def gravar_texto(caminho: str, texto: str) -> None:
+    """Gravação atômica 0600 (o config pode guardar credencial)."""
+    pasta = os.path.dirname(os.path.abspath(caminho))
+    os.makedirs(pasta, exist_ok=True)
+    fd, temporario = tempfile.mkstemp(prefix=".config.", dir=pasta, text=True)
+    try:
+        if os.name == "posix":
+            os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as saida:
+            saida.write(texto)
+            saida.flush()
+            os.fsync(saida.fileno())
+        os.replace(temporario, caminho)
+        if os.name == "posix":
+            os.chmod(caminho, 0o600)
+    except BaseException:
+        try:
+            os.unlink(temporario)
+        except FileNotFoundError:
+            pass
+        raise
+
+
+def definir(
+    caminho: str,
+    secao: str,
+    nome: str,
+    valor: Any,
+    *,
+    criar: bool = False,
+    extras: Iterable[ChaveConfig] = (),
+    sensiveis: Container[str] = CHAVES_SENSIVEIS,
+) -> str | None:
+    """``config set``: valida pela tabela e grava preservando comentários.
+
+    Chave da tabela é criada sozinha quando falta (arquivo antigo); chave
+    fora da tabela só com ``criar=True``. Sensível é recusada. Devolve o
+    valor antigo (``None`` se a chave não existia).
+    """
+    nome = nome.lower()
+    if nome in sensiveis:
+        raise ErroConfig(f"'{nome}' é credencial e não é editável por aqui")
+    chave = tabela_completa(extras).get(nome)
+    if chave is not None:
+        tipado = validar_valor(chave, valor)
+        texto_valor = _para_texto(chave, tipado)
+        criar = True
+    elif not criar:
+        raise ErroConfig(f"opção desconhecida: '{nome}' (use --nova para criá-la)")
+    else:
+        texto_valor = str(valor)
+    try:
+        with open(caminho, encoding="utf-8") as arquivo:
+            texto = arquivo.read()
+    except FileNotFoundError:
+        raise ErroConfig(f"o config.ini não existe em {caminho}") from None
+    cfg = ler_config(caminho)
+    secao_real = secao_padrao(cfg, secao)
+    novo_texto, antigo = definir_no_texto(
+        texto, secao_real, nome, texto_valor, criar=criar
+    )
+    gravar_texto(caminho, novo_texto)
+    return antigo
+
+
+def faltando(
+    cfg: configparser.ConfigParser,
+    secao: str,
+    *,
+    extras: Iterable[ChaveConfig] = (),
+) -> dict[str, str]:
+    """Chaves completáveis ausentes (nem nova nem antiga presente)."""
+    resultado: dict[str, str] = {}
+    for chave in tabela_completa(extras).values():
+        if not chave.entra_no_completar:
+            continue
+        if valor_bruto(cfg, secao, chave) is None:
+            assert chave.padrao is not None
+            resultado[chave.nome] = chave.padrao
+    return resultado
+
+
+def completar(
+    caminho: str,
+    secao: str,
+    *,
+    extras: Iterable[ChaveConfig] = (),
+) -> list[str]:
+    """``config completar``: acrescenta as que faltam, sem tocar nas existentes.
+
+    Nunca muda comportamento: o valor acrescentado é o default que a
+    leitura já usaria, e chave antiga presente conta como presente (não
+    cria a nova por cima dela). Devolve as chaves acrescentadas.
+    """
+    cfg = ler_config(caminho)
+    secao_real = secao_padrao(cfg, secao)
+    ausentes = faltando(cfg, secao_real, extras=extras)
+    if not ausentes:
+        return []
+    with open(caminho, encoding="utf-8") as arquivo:
+        texto = arquivo.read()
+    acrescentadas: list[str] = []
+    for nome, valor in ausentes.items():
+        texto, _antigo = definir_no_texto(texto, secao_real, nome, valor, criar=True)
+        acrescentadas.append(nome)
+    gravar_texto(caminho, texto)
+    return acrescentadas
+
+
+def dados_visiveis(
+    cfg: configparser.ConfigParser,
+    sensiveis: Container[str] = CHAVES_SENSIVEIS,
+) -> dict[str, dict[str, str]]:
+    """``{seção: {chave: valor}}`` com credenciais como ``<redacted>``."""
+    saida: dict[str, dict[str, str]] = {}
+    for secao in cfg.sections() or ["DEFAULT"]:
+        itens = dict(cfg[secao]) if secao != "DEFAULT" else dict(cfg.defaults())
+        saida[secao] = {
+            chave: ("<redacted>" if chave.lower() in sensiveis and valor else valor)
+            for chave, valor in itens.items()
+        }
+    return saida

@@ -4,7 +4,35 @@ Núcleo compartilhado do **qobuz-dl-ultra** e do **tidal-dl-ultra**: o código
 que os dois programas têm em comum, num pacote só, para parar de portar
 melhorias à mão de um para o outro.
 
-## O que tem aqui (0.3.0)
+## O que tem aqui (0.4.0)
+
+A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a
+**base de configuração unificada** (`ultra_core.configuracao`): o mesmo
+terminal nos dois programas -- caixas coloridas com `accent_color`,
+árvore de downloads paralelos com bloco atômico, home/help/doctor em
+painéis -- e uma tabela única de chaves de `config.ini` com migração das
+chaves antigas dos dois. O específico de cada serviço (nome do programa,
+comandos, qualidade, métricas, env de caixa) entra como parâmetro; o
+núcleo não lê env de programa nem ganha dependência nova (sem
+colorama/prompt_toolkit: ANSI à mão, tema do seletor como dict).
+
+```python
+from ultra_core.configuracao import ler_config, ler_valores
+from ultra_core.ui import TerminalUI, escolher_accent
+
+valores = ler_valores(ler_config("config.ini"), "meuservico")
+ui = TerminalUI(accent=valores["accent_color"], estilo_caixa="round")
+ui.header("ÁLBUM", [("Título", titulo), ("Qualidade", qualidade)])
+token = ui.begin_track_view(parallel=True)
+indice = ui.set_track_index(ui.format_index(1, 15))
+ui.progress(ui.tail("Baixando: Faixa", "57.4 MB"))
+ui.done(ui.tail("Concluído: Faixa", ui.stats_text(57_400_000, 3.7, 57_400_000)))
+ui.finish_track_view("Faixa", success=True)  # bloco Arquivo/Origem/Letras
+ui.reset_track_index(indice)
+ui.end_track_view(token)
+# no assistente de configuração (os dois programas):
+accent_color = escolher_accent()  # presets + RGB, preview escuro/claro
+```
 
 As **tags/metadados genéricos** (`ultra_core.tags`, desde a 0.2.0):
 
@@ -110,7 +138,9 @@ faixas, resolve a própria configuração e entrega `OpcoesLetra` prontas
 
 - Só dependências Python puras (`httpx`, `mutagen`, `tqdm` — as que os dois
   programas já usam): instala no a-Shell (iOS/iPadOS) sem compilar nada.
-- O núcleo não lê `config.ini` nem credenciais. Variáveis de ambiente
+- O núcleo não lê `config.ini` nem credenciais por conta própria: a
+  base de configuração recebe caminho/seção de quem chama, e
+  credenciais ficam fora da tabela e do `set` genérico. Variáveis de ambiente
   aceitas: `ULTRA_CORE_MXM_TRADUCAO=off` e `ULTRA_CORE_MXM_ISRC=off`
   (os nomes antigos `QOBUZ_DL_MXM_*` continuam aceitos).
 - Testes nunca tocam a rede real.

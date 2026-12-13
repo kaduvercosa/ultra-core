@@ -1,0 +1,173 @@
+"""UI/terminal compartilhada: accent, caixas, árvore, painéis e seletor.
+
+É a Fase 4 do plano do núcleo: o terminal do qobuz-dl-ultra (árvore de
+downloads com bloco atômico no paralelo, desenhista único de caixas
+coloridas com ``accent_color``, home/help/doctor em painéis) vira um
+desenho só para os dois programas. O núcleo não conhece serviço nenhum:
+nome do programa, comandos, qualidade e métricas entram como parâmetros,
+e nenhuma env de programa é lida aqui (estilo/teto de caixa são
+parâmetros de :class:`TerminalUI`).
+
+Sem dependência nova: só stdlib + o ``tqdm`` que o núcleo já usa para
+escrever sem cortar barras. Nada de colorama/prompt_toolkit -- o tema do
+seletor sai como dict e quem chama monta o ``Style``.
+
+Uso::
+
+    from ultra_core.ui import TerminalUI
+
+    ui = TerminalUI(accent=settings.accent_color, estilo_caixa=env_do_programa)
+    ui.header("ÁLBUM", [("Título", titulo), ("Qualidade", qualidade)])
+    token = ui.begin_track_view(parallel=True)
+    indice = ui.set_track_index(ui.format_index(1, 15))
+    ui.progress(ui.tail("Baixando: Faixa", "57.4 MB"))
+    ui.done(ui.tail("Concluído: Faixa", ui.stats_text(57_400_000, 3.7, 57_400_000)))
+    ui.finish_track_view("Faixa", success=True)
+    ui.reset_track_index(indice)
+    ui.end_track_view(token)
+
+A fachada de módulo (``from ultra_core.ui import terminal as ui`` +
+``ui.configure(...)``) mantém as chamadas históricas do ``ui.py`` do
+qobuz para a adoção ser trocar o import.
+"""
+
+from ultra_core.ui.cor import (
+    ACCENT_PADRAO,
+    ACCENT_PRESETS,
+    PRESETS_ACCENT,
+    Accent,
+    PresetAccent,
+    accent_preview,
+    analisar_rgb,
+    detectar_cor,
+    detectar_unicode,
+    escurecer,
+    escolher_accent,
+    escape_rgb,
+    formatar_rgb,
+    preview_accent,
+    rgb_para_hex,
+    tom,
+)
+from ultra_core.ui.paineis import (
+    ComandoInfo,
+    render_ajuda_comando,
+    render_aviso_update,
+    render_checks,
+    render_doctor,
+    render_home,
+)
+from ultra_core.ui.seletor import (
+    HistoricoBusca,
+    degrau_qualidade,
+    duracao_curta,
+    fragmentos_compactos,
+    layout_tabela,
+    linhas_detalhe_compacto,
+    ordenar_itens,
+    qualidade_curta,
+    render_caixa_busca,
+    resolver_layout,
+    tema_prompt,
+    tema_seletor,
+    textos_linha_compacta,
+)
+from ultra_core.ui.terminal import (
+    ALBUM_BOX_COLS,
+    BOX_MAX,
+    BOX_MIN,
+    BOX_RULE,
+    COMPACT_WIDTH,
+    ESTILOS_CAIXA,
+    LAYOUTS_INTERATIVOS,
+    MAX_WIDTH,
+    MEDIUM,
+    MIN_WIDTH,
+    NARROW,
+    PAINEL_COLS,
+    Painel,
+    TerminalUI,
+    TqdmLoggingHandler,
+    configure,
+    estado_temporario,
+    padrao,
+)
+from ultra_core.ui.texto import (
+    alinhar,
+    centralizar,
+    largura_celulas,
+    preencher,
+    quebrar_linha_ansi,
+    quebrar_linhas,
+    sem_ansi,
+    truncar,
+)
+
+__all__ = [
+    # cor/accent
+    "ACCENT_PADRAO",
+    "ACCENT_PRESETS",
+    "PRESETS_ACCENT",
+    "Accent",
+    "PresetAccent",
+    "accent_preview",
+    "analisar_rgb",
+    "detectar_cor",
+    "detectar_unicode",
+    "escurecer",
+    "escolher_accent",
+    "escape_rgb",
+    "formatar_rgb",
+    "preview_accent",
+    "rgb_para_hex",
+    "tom",
+    # terminal/caixas/árvore
+    "ALBUM_BOX_COLS",
+    "BOX_MAX",
+    "BOX_MIN",
+    "BOX_RULE",
+    "COMPACT_WIDTH",
+    "ESTILOS_CAIXA",
+    "LAYOUTS_INTERATIVOS",
+    "MAX_WIDTH",
+    "MEDIUM",
+    "MIN_WIDTH",
+    "NARROW",
+    "PAINEL_COLS",
+    "Painel",
+    "TerminalUI",
+    "TqdmLoggingHandler",
+    "configure",
+    "estado_temporario",
+    "padrao",
+    # painéis home/help/doctor
+    "ComandoInfo",
+    "render_ajuda_comando",
+    "render_aviso_update",
+    "render_checks",
+    "render_doctor",
+    "render_home",
+    # seletor/busca
+    "HistoricoBusca",
+    "degrau_qualidade",
+    "duracao_curta",
+    "fragmentos_compactos",
+    "layout_tabela",
+    "linhas_detalhe_compacto",
+    "ordenar_itens",
+    "qualidade_curta",
+    "render_caixa_busca",
+    "resolver_layout",
+    "tema_prompt",
+    "tema_seletor",
+    "textos_linha_compacta",
+    # texto/células
+    "alinhar",
+    "centralizar",
+    "largura_celulas",
+    "preencher",
+    "quebrar_linha_ansi",
+    "quebrar_linhas",
+    "sem_ansi",
+    "truncar",
+]
