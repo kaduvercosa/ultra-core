@@ -6,12 +6,13 @@
 
 ## 1. O que é
 
-Pacote `ultra-core` (versão `0.1.1`), núcleo compartilhado do
-qobuz-dl-ultra e do tidal-dl-ultra. Nasceu na Fase 1 do plano do núcleo
-compartilhado (2026-12-13), com a pilha de letras extraída do
-qobuz-dl-ultra. Os programas ainda **não** dependem dele: isso é o passo
-seguinte (publicar 0.1.1 no PyPI (a 0.1.0 não chegou ao PyPI), qobuz depender com shims, tidal trocar o
-`lyrics.py` próprio pela cascata).
+Pacote `ultra-core` (versão `0.2.0` no código, ainda não publicada),
+núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra. Nasceu na
+Fase 1 do plano do núcleo compartilhado (2026-12-13), com a pilha de
+letras extraída do qobuz-dl-ultra; a Fase 2a (2026-12-13) acrescentou o
+subpacote `ultra_core.tags` (tags/metadados genéricos FLAC/MP3/M4A).
+Publicação no PyPI e migração dos programas aguardam o Eduardo/fatias
+seguintes.
 
 ## 2. Regras que não se quebram
 
@@ -19,7 +20,13 @@ seguinte (publicar 0.1.1 no PyPI (a 0.1.0 não chegou ao PyPI), qobuz depender c
   `mutagen`, `tqdm`. Nada que quebre o a-Shell.
 - O núcleo não conhece Qobuz nem Tidal, não lê `config.ini` nem
   credenciais. Opções entram como `OpcoesLetra` (duck-typed); user-agent,
-  terminal e sessão HTTP são injetáveis, com padrões neutros.
+  terminal e sessão HTTP são injetáveis, com padrões neutros. Nas tags,
+  opções entram como `OpcoesTags` e o específico de cada serviço (nome da
+  fonte, chaves de ID, links do COMMENT) como `VocabularioServico`.
+- `gravar_tags` preserva por padrão tags existentes fora do dicionário de
+  entrada (desconhecidas e de outro vocabulário) e a capa existente;
+  limpeza total só com `preservar_desconhecidas=False`. Não regredir
+  isso: é o critério da Fase 2.
 - Só letra sincronizada é gravada; letra plana é sempre descartada.
 - Código, comentários, mensagens, testes e commits em pt-BR.
 - Testes nunca tocam a rede real.
@@ -40,6 +47,21 @@ seguinte (publicar 0.1.1 no PyPI (a 0.1.0 não chegou ao PyPI), qobuz depender c
   (terminal neutro padrão).
 - `ultra_core/http_resiliente.py`: retries/cooldown/orçamento.
 - `ultra_core/http_cliente.py`: fábrica mínima de cliente síncrono.
+- `ultra_core/tags/modelo.py`: `OpcoesTags`, `VocabularioServico`.
+- `ultra_core/tags/escrita.py`: `gravar_tags`/`ler_tags`/`ler_capa`
+  (FLAC/MP3/M4A, mapeamentos ID3/átomos, preservação, link tags).
+- `ultra_core/tags/capa.py`: `image_mime`, dimensões do cabeçalho
+  JPEG/PNG/GIF/WebP, `imagem_quadrada` (sem Pillow).
+- `ultra_core/tags/valores.py`: quebra multivalorada protegida,
+  número/total. `ultra_core/tags/links.py`: URLs do COMMENT por
+  vocabulário.
+
+Ficou de fora da Fase 2a (fatia seguinte, de propósito): a montagem dos
+dicionários a partir das APIs (`_get_tags_to_add`/`retro_tags` do qobuz,
+`build_tags` do tidal -- acoplados a API/settings de cada programa), o
+COMMENT técnico (qualidade/duração/links montados), tradução de gêneros,
+busca de capa Apple e encolhimento de capa com ffmpeg/Pillow. O núcleo
+recebe o dicionário e os bytes da capa prontos.
 
 ## 4. Qualidade
 
@@ -56,3 +78,4 @@ environment `pypi`).
 | :--- |:--- |:--- |
 | 2026-12-13 | **Criação do pacote 0.1.0 (Fase 1):** pilha de letras extraída do qobuz-dl-ultra após o desacoplamento (user-agent/terminal/opções injetáveis), imports adaptados para `ultra_core`, terminal neutro e cliente HTTP mínimo próprios, variáveis de ambiente renomeadas com compatibilidade, testes de letras copiados e adaptados | `ultra_core/`, `tests/`, `pyproject.toml`, `README.md`, `CHANGELOG.md` |
 | 2026-12-13 | **Correção de empacotamento:** removido classifier de licença incompatível com a expressão PEP 639, que fazia o setuptools recusar a instalação e derrubou o CI/publicação da 0.1.0; workflows de CI registrados | `pyproject.toml`, `CHANGELOG.md`, `SKILL.md` |
+| 2026-12-13 | **Subpacote de tags 0.2.0 (Fase 2a):** `ultra_core.tags` genérico (modelo/opções/vocabulário, escrita/leitura FLAC/MP3/M4A com preservação de desconhecidas e de vocabulário alheio, capa embutida, USLT com idioma, link tags do COMMENT, multi-value protegido, dimensões de imagem), `py.typed`, testes novos com arquivos reais mínimos; sem publicar e sem consumidores ainda | `ultra_core/tags/`, `ultra_core/py.typed`, `tests/test_tags_*.py`, `pyproject.toml`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
