@@ -2,6 +2,49 @@
 
 ## Não lançado
 
+## 0.3.0 - 2026-12-13
+
+- Novo subpacote `ultra_core.biblioteca` (Fase 3 do plano do núcleo: a
+  organização em disco e os arquivos de estado dos dois programas viram
+  um desenho só). Quem chama descreve o próprio vocabulário
+  (`VocabularioBiblioteca`: `source`, chaves de ID de tag, nome do
+  arquivo de dedup); os nomes históricos que os programas já usam
+  (`LibraryDB`, `build_payload`, `run_scan`, `is_downloaded`...) foram
+  mantidos para a adoção ser trocar o import.
+- `catalogo`: `library.db` com schema único v6 -- base no schema v5 do
+  qobuz (`albums` com 21 colunas, `sync_runs`, `followed_artists`/
+  `artist_releases`, WAL e índices). Banco tidal v1 e qobuz v5 abrem e
+  migram de forma aditiva, sem perda, e o programa antigo continua
+  abrindo o banco migrado (ida e volta testada). O tidal ganha a API de
+  artistas seguidos/revisão que só o qobuz tinha.
+- `dedup`: banco de dedup com schema único (união dos dois esquemas, PK
+  `(id, media_type, quality)`), migração sem perda dos bancos
+  `qobuz_dl.db`/`tidal_dl.db` atuais (com backup `.bak`), nome do
+  arquivo parametrizável por programa, só `sqlite3` da biblioteca
+  padrão (sem aiosqlite) e `get_stats` com a união das chaves dos dois
+  comandos `stats`.
+- `sentinela`: `.streamrip.json` com payload único -- `tracks[]` com
+  `success` real e `path`, `quality` com os campos unificados e
+  opcionais `format`/`bit_depth`/`sampling_rate`/`tier`. A leitura
+  continua aceitando os payloads antigos dos dois programas (e os sem
+  `source`, do libsync), normalizando sem perder chaves desconhecidas.
+- `nomes`: templates padrão únicos (pasta/faixa/playlist do qobuz),
+  placeholders ricos validados, sanitização fullwidth do qobuz +
+  reservados do Windows e caracteres de controle do tidal, truncamento
+  no meio do qobuz (pasta 120, faixa 180), marcador de explícito único,
+  faixa pelo título base (sem versão), playlist singular `Playlist/`
+  sem índice, classificação de release type única (heurística do qobuz
+  parametrizada com o `type` da API) e sufixo de qualidade único (sem
+  `[ATMOS ]` com espaço).
+- `scan`: varredura completa que casa pastas do disco com o catálogo
+  (match por ID de tag, UPC, nome exato e fuzzy só para revisão;
+  multi-disco como um álbum; adoção de desconhecidos; reconciliação de
+  sentinelas), parametrizada pelo vocabulário -- a mesma árvore produz
+  o mesmo catálogo nos dois programas. Inclui a leitura de ID em M4A
+  que só o tidal tinha.
+- Ainda não publicado no PyPI e ainda sem consumidores na biblioteca: a
+  adoção pelos programas é a fatia seguinte do plano.
+
 ## 0.2.0 - 2026-12-13
 
 - Novo subpacote `ultra_core.tags`: gravação e leitura genéricas de

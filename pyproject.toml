@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ultra-core"
 dynamic = ["version"]
-description = "Núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra: letras sincronizadas, provedores, tradução e tags/metadados."
+description = "Núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra: letras sincronizadas, tags/metadados e biblioteca (catálogo, dedup, sentinela, nomes e scan)."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "GPL-3.0-or-later"
@@ -13,7 +13,7 @@ license-files = ["LICENSE"]
 authors = [
     { name = "Eduardo (kaduvercosa)", email = "kaduvercosa@users.noreply.github.com" }
 ]
-keywords = ["lyrics", "lrc", "music", "metadata", "tags", "qobuz", "tidal"]
+keywords = ["lyrics", "lrc", "music", "metadata", "tags", "library", "qobuz", "tidal"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
