@@ -198,3 +198,104 @@ def test_historico_busca():
     assert historico.anterior() == "daft punk"
     assert historico.proxima() == "bjork"
     assert historico.proxima() == "rascunho"
+
+
+def _trechos_coloridos(texto: str) -> list[str]:
+    """Trechos entre um código ANSI de cor e o reset seguinte."""
+    import re
+
+    return re.findall(r"\033\[(?!0m)[0-9;]*m([^\033]*)", texto)
+
+
+def test_home_so_comandos_coloridos():
+    ui = TerminalUI(accent="255;100;100", cor=True, unicode=True, largura=80)
+    texto = render_home(
+        "meu-dl", COMANDOS, versao="1.0", logo="LOGO",
+        flags=[("--quiet", "só avisos e erros")],
+        inicio_rapido=[("1", "meu-dl -r", "configura (só na primeira vez)")],
+        dicas=[("meu-dl doctor", "se algo der errado")],
+        largura=80, terminal=ui,
+    )
+    coloridos = _trechos_coloridos(texto)
+    # Comandos, flags, uso/exemplo, início rápido, dicas e logo: accent.
+    for esperado in ("LOGO", "Uso:", "meu-dl", "meu-dl -r", "dl", "(check)",
+                     "meu-dl dl [opções] <URL>", "--quiet", "meu-dl doctor"):
+        assert any(esperado in trecho for trecho in coloridos), esperado
+    # Bordas, títulos e explicações: cor padrão (nenhum trecho colorido).
+    for proibido in ("╭", "│", "Início rápido", "Comandos", "Flags globais",
+                     "Dicas", "configura", "baixa um álbum", "só avisos",
+                     "se algo der errado", "1.0"):
+        assert all(proibido not in trecho for trecho in coloridos), proibido
+
+
+def test_home_larga_so_comandos_coloridos():
+    ui = TerminalUI(accent="255;100;100", cor=True, unicode=True, largura=140)
+    texto = render_home("meu-dl", COMANDOS, largura=140, terminal=ui)
+    coloridos = _trechos_coloridos(texto)
+    assert any("meu-dl dl [opções] <URL>" in trecho for trecho in coloridos)
+    for proibido in ("COMANDO", "O QUE FAZ", "COMO USAR", "baixa um álbum", "╭"):
+        assert all(proibido not in trecho for trecho in coloridos), proibido
+
+
+def test_ajuda_so_comandos_coloridos_e_doctor_intacto():
+    ui = TerminalUI(accent="255;100;100", cor=True, unicode=True, largura=80)
+    ajuda = render_ajuda_comando(
+        "meu-dl", "meu-dl dl [opções] <URL>", "Baixa um álbum.",
+        [("Qualidade", [("-q, --quality", "qualidade do áudio")])],
+        exemplo='dl "https://exemplo.invalid/album/1" -q 27',
+        largura=80, terminal=ui,
+    )
+    coloridos = _trechos_coloridos(ajuda)
+    assert any("-q, --quality" in trecho for trecho in coloridos)
+    assert any("meu-dl dl" in trecho for trecho in coloridos)
+    for proibido in ("╭", "Uso", "Qualidade", "Baixa um álbum",
+                     "qualidade do áudio"):
+        assert all(proibido not in trecho for trecho in coloridos), proibido
+    # Doctor continua como era: título accent e detalhe mudo.
+    doctor = render_doctor(
+        "Doctor", [("PASS", "Python", "3.12")], largura=80, terminal=ui
+    )
+    assert "\033[38;2;255;100;100m" in doctor
+    assert any("Doctor" in trecho for trecho in _trechos_coloridos(doctor))
+
+
+def test_rotulo_antes_dos_dois_pontos_colorido():
+    ui = TerminalUI(accent="255;100;100", cor=True, unicode=True, largura=80)
+    cmds = [
+        ComandoInfo("search", "Busca interativa: procura e escolhe.", "",
+                    "search", "search termo"),
+        ComandoInfo("dl", "Mostra tudo de uma faixa local bem detalhado: dados.", "",
+                    "dl <URL>", ""),
+    ]
+    texto = render_home(
+        "meu-dl", cmds,
+        flags=[("--ui", "modo visual: auto ou compacto"),
+               ("--proxy", "usa proxy (http://exemplo.invalid)")],
+        inicio_rapido=[("1", "meu-dl login", "entra na conta (PKCE: Hi-Res)")],
+        largura=80, terminal=ui,
+    )
+    coloridos = _trechos_coloridos(texto)
+    # Rótulo curto antes do ":" (com os dois-pontos) em accent...
+    for esperado in ("Uso:", "Busca interativa:", "modo visual:"):
+        assert any(esperado in trecho for trecho in coloridos), esperado
+    # ...e o texto depois, frase longa antes do ":" e "(PKCE:" na cor padrão.
+    for proibido in ("procura e escolhe", "auto ou compacto",
+                     "Mostra tudo de uma faixa", "PKCE", "Hi-Res",
+                     "entra na conta"):
+        assert all(proibido not in trecho for trecho in coloridos), proibido
+
+
+def test_doctor_rotulo_colorido_sem_mudar_resto():
+    ui = TerminalUI(accent="255;100;100", cor=True, unicode=True, largura=80)
+    texto = render_doctor(
+        "Doctor",
+        [("WARN", "Opcional: rapidfuzz", "ausente")],
+        acoes=[("config.ini", "rode: meu-dl -r")],
+        largura=80, terminal=ui,
+    )
+    coloridos = _trechos_coloridos(texto)
+    assert any("Opcional:" in trecho for trecho in coloridos)
+    assert any("rode:" in trecho for trecho in coloridos)
+    # "rapidfuzz" segue só negrito (como era), sem accent.
+    assert "\033[38;2;255;100;100mOpcional:" in texto
+    assert "\033[38;2;255;100;100mrapidfuzz" not in texto

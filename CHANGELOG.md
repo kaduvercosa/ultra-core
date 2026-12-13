@@ -2,6 +2,17 @@
 
 ## Não lançado
 
+- **Home/ajuda: só os comandos e os rótulos coloridos (0.4.1).** Nos
+  painéis da tela inicial e da ajuda de comando, bordas, títulos e
+  explicações ficam na cor padrão do terminal; o `accent_color` fica só
+  nos comandos (nome/aliases, linhas de uso/exemplo, flags, início
+  rápido, dicas), no logo (a marca) e em todo rótulo curto antes de
+  `:` (com os dois-pontos: `Uso:`, `Escolha:`...), com o texto depois
+  na cor padrão -- frase longa antes do `:` é explicação, não rótulo.
+  `TerminalUI.caixa(..., neutro=True)` é o mecanismo. No doctor, os
+  rótulos com `:` (`Opcional:`, `rode:`) também levam accent, sem mudar
+  o resto; a UI de download (árvore/caixas do álbum/resumo) não muda.
+
 ## 0.4.0 - 2026-12-13
 
 - Novo subpacote `ultra_core.ui` (Fase 4 do plano do núcleo: o terminal

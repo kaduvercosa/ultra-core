@@ -6,7 +6,7 @@
 
 ## 1. O que é
 
-Pacote `ultra-core` (versão `0.4.0` no código, ainda não publicada),
+Pacote `ultra-core` (versão `0.4.1` no código, ainda não publicada; 0.4.0 no PyPI),
 núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra. Nasceu na
 Fase 1 do plano do núcleo compartilhado (2026-12-13), com a pilha de
 letras extraída do qobuz-dl-ultra; a Fase 2a (2026-12-13) acrescentou o
@@ -119,7 +119,12 @@ seguintes.
   via contextvars, logging) + fachada de módulo (`terminal as ui`,
   `configure`, `estado_temporario`) com os nomes históricos do qobuz.
 - `ultra_core/ui/paineis.py`: `render_home`/`render_ajuda_comando`/
-  `render_doctor` puros e parametrizados (`ComandoInfo`).
+  `render_doctor` puros e parametrizados (`ComandoInfo`). Na home/ajuda
+  só os comandos, o logo e os rótulos curtos antes de `:` (com os
+  dois-pontos) levam accent; bordas/títulos e o texto depois do `:`
+  na cor padrão do terminal (`caixa(neutro=True)`; frase longa antes
+  do `:` não é rótulo). Doctor idem nos rótulos com `:`, resto como
+  era; download segue com as caixas accent de sempre.
 - `ultra_core/ui/seletor.py`: ordenação, layout tabela/cartão/compacto,
   linha compacta/detalhes, tons/tema (dict), `HistoricoBusca`,
   `render_caixa_busca`. Sem prompt_toolkit.
@@ -152,3 +157,4 @@ environment `pypi`).
 | 2026-12-13 | **Subpacote de tags 0.2.0 (Fase 2a):** `ultra_core.tags` genérico (modelo/opções/vocabulário, escrita/leitura FLAC/MP3/M4A com preservação de desconhecidas e de vocabulário alheio, capa embutida, USLT com idioma, link tags do COMMENT, multi-value protegido, dimensões de imagem), `py.typed`, testes novos com arquivos reais mínimos; sem publicar e sem consumidores ainda | `ultra_core/tags/`, `ultra_core/py.typed`, `tests/test_tags_*.py`, `pyproject.toml`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Subpacote de biblioteca 0.3.0 (Fase 3):** `ultra_core.biblioteca` com catálogo `library.db` de schema único v6 (base v5 do qobuz; migração aditiva sem perda do tidal v1 e do qobuz v5, ida e volta com os programas antigos), banco de dedup único PK `(id, media_type, quality)` com migração sem perda dos dois formatos e nome de arquivo por programa, sentinela `.streamrip.json` com payload único (`success` real + `path`, `quality` unificada) e leitura dos payloads antigos, nomes únicos (templates do qobuz, fullwidth + reservados Windows, truncamento no meio, explícito, título base, `Playlist/` singular sem índice, release type único, sufixo sem `[ATMOS ]`) e scan completo parametrizado por `VocabularioBiblioteca` (incl. leitura de ID em M4A); 32 testes novos; sem publicar e sem consumidores ainda | `ultra_core/biblioteca/`, `tests/test_biblioteca_*.py`, `pyproject.toml`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Subpacote de UI/terminal + config 0.4.0 (Fase 4, parte 1/3):** `ultra_core.ui` extraído do qobuz (accent `R;G;B` com presets/preview/seletor injetável, desenhista único de caixas/painéis com estilos por parâmetro e fallback ASCII, árvore de downloads sequencial ao vivo e paralela com bloco atômico Arquivo/Origem/Letras via contextvars, home/help/doctor parametrizados, base testável do seletor/busca sem prompt_toolkit) e `ultra_core.configuracao` (tabela única de chaves comuns com polaridade/default únicos, migração das chaves antigas dos dois programas, get/set/completar preservando comentários e 0600, erro claro em valor inválido); nenhuma dependência nova (sem colorama/prompt_toolkit); 49 testes novos; sem publicar e sem consumidores ainda -- adoção é as partes 2/3 | `ultra_core/ui/`, `ultra_core/configuracao.py`, `tests/test_ui_*.py`, `tests/test_configuracao.py`, `pyproject.toml`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
+| 2026-12-13 | **Cor da home/ajuda 0.4.1:** só comandos (nome/aliases, uso/exemplo, flags, início rápido, dicas), logo e rótulos curtos antes de `:` em accent; bordas/títulos e texto depois do `:` na cor padrão do terminal via `caixa(neutro=True)`; doctor idem nos rótulos com `:`; UI de download intacta | `ultra_core/ui/paineis.py`, `ultra_core/ui/terminal.py`, `tests/test_ui_cor_paineis_seletor.py`, `CHANGELOG.md`, `SKILL.md` |
