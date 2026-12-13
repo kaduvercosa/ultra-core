@@ -1,0 +1,80 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ultra-core"
+dynamic = ["version"]
+description = "Núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra: letras sincronizadas, provedores e tradução."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Eduardo (kaduvercosa)", email = "kaduvercosa@users.noreply.github.com" }
+]
+keywords = ["lyrics", "lrc", "music", "qobuz", "tidal"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "License :: OSI Approved :: GNU General Public License (GPL)",
+    "Operating System :: OS Independent",
+]
+
+# Decisão documentada: o núcleo só depende de pacotes Python puros que os
+# dois programas já usam (instalam no a-Shell sem compilar nada).
+# - mutagen: gravar a letra nas tags (FLAC/MP3/M4A);
+# - httpx: cliente HTTP padrão da busca de letras (injetável);
+# - tqdm: escrita das linhas de progresso sem quebrar barras.
+dependencies = [
+    "httpx",
+    "mutagen",
+    "tqdm",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6", "mypy", "vulture>=2.11"]
+
+[project.urls]
+Homepage = "https://github.com/kaduvercosa/ultra-core"
+
+[tool.setuptools.dynamic]
+version = { attr = "ultra_core.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["ultra_core*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers --tb=short"
+markers = [
+    "unit: lógica pura, sem rede real",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E9", "F"]
+
+[tool.mypy]
+python_version = "3.10"
+warn_unused_ignores = true
+
+# Baseline (2026-12-13): o engine veio do qobuz-dl-ultra sem tipagem
+# estrita; corrigir aos poucos e tirar da lista.
+[[tool.mypy.overrides]]
+module = [
+    "ultra_core.letras.engine",
+    "ultra_core.letras.provedores_extra",
+    "ultra_core.http_resiliente",
+]
+ignore_errors = true
+
+[tool.vulture]
+paths = ["ultra_core"]
+min_confidence = 80
