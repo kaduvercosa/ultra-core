@@ -93,6 +93,37 @@ class _Estilo:
     def neg(self, texto: str) -> str:
         return self._envolver(self.term.c(NEGRITO), texto)
 
+    def rotulo(self, texto: str, resto: Any = None) -> str:
+        """Rótulo curto antes do primeiro ``:`` em accent, resto como dado.
+
+        Regra do Eduardo: tudo que fica antes de ``:`` é colorido (com os
+        dois-pontos) e o texto depois fica na cor padrão. Só vale para
+        rótulo curto (até 4 palavras / 32 células): frase longa antes do
+        ``:`` é explicação, não rótulo, e fica na cor padrão. ``(PKCE:``
+        (parêntese aberto) e URL também não são rótulo. ``resto`` estiliza
+        o trecho depois do ``:`` (ex.: mudo no doctor); sem ele, o resto
+        sai cru (cor padrão do terminal).
+        """
+        cabeca, sep, cauda = texto.partition(":")
+        rot = cabeca.strip()
+        if (
+            not sep
+            or not rot
+            or len(rot.split()) > 4
+            or largura_celulas(rot) > 32
+            or cabeca.count("(") > cabeca.count(")")
+            or "://" in cabeca
+            or rot.endswith("/")
+            or (cauda and not cauda[0].isspace())
+        ):
+            return resto(texto) if resto else texto
+        recuo = cabeca[: len(cabeca) - len(cabeca.lstrip())]
+        cauda_txt = resto(cauda) if resto else cauda
+        return recuo + self.dest(rot + ":") + cauda_txt
+
+    def rotulos(self, linhas: list[str], resto: Any = None) -> list[str]:
+        return [self.rotulo(linha, resto) for linha in linhas]
+
 
 def _com_separadores(blocos: list[list[Any]]) -> list[Any]:
     saida: list[Any] = []
@@ -150,7 +181,7 @@ def _painel_comandos_largo(
         direita = [st.dest(x) for x in quebrar_linhas(f"{programa} {uso}", w_dir)]
         if cmd.exemplo:
             for i, x in enumerate(quebrar_linhas(f"{programa} {cmd.exemplo}", w_dir - 4)):
-                direita.append(("ex: " if i == 0 else "    ") + st.dest(x))
+                direita.append((st.dest("ex:") + " " if i == 0 else "    ") + st.dest(x))
         bloco: list[Any] = []
         for i in range(max(len(esq), len(direita))):
             col1 = st.dest(preencher(cmd.nome, w_cmd)) if i == 0 else " " * w_cmd
@@ -158,6 +189,8 @@ def _painel_comandos_largo(
             pad = " " * max(0, w_desc - largura_celulas(texto_esq))
             if i >= n_desc and texto_esq:
                 texto_esq = st.dest(texto_esq)  # alias também é comando
+            elif texto_esq:
+                texto_esq = st.rotulo(texto_esq)
             col3 = direita[i] if i < len(direita) else ""
             bloco.append(f"{col1}  {texto_esq}{pad}  {col3}")
         blocos.append(bloco)
@@ -181,7 +214,7 @@ def _painel_comandos_estreito(
                 bloco += [st.dest(linha) for linha in quebrar_linhas(alias, interno)]
         if cmd.descricao:
             bloco += [
-                " " * recuo + linha
+                " " * recuo + st.rotulo(linha)
                 for linha in quebrar_linhas(cmd.descricao, interno - recuo)
             ]
         uso = cmd.uso or cmd.nome
@@ -215,7 +248,7 @@ def _painel_passos(
         for i, linha in enumerate(quebrar_linhas(comando, interno - 3)):
             bloco.append((numero + "  " if i == 0 else "   ") + st.dest(linha))
         if nota:
-            bloco += ["   " + linha for linha in quebrar_linhas(nota, interno - 3)]
+            bloco += ["   " + st.rotulo(linha) for linha in quebrar_linhas(nota, interno - 3)]
         blocos.append(bloco)
     return _painel(term, titulo, _com_separadores(blocos), largura, neutro=True)
 
@@ -236,7 +269,7 @@ def _painel_flags(
             bloco: list[Any] = []
             for i, parte in enumerate(quebrar_linhas(desc, interno - w_op)):
                 esq = st.dest(preencher(flag, w_op)) if i == 0 else " " * w_op
-                bloco.append(esq + parte)
+                bloco.append(esq + st.rotulo(parte))
             blocos.append(bloco)
         linhas = (
             _com_separadores(blocos)
@@ -247,7 +280,7 @@ def _painel_flags(
     blocos = []
     for flag, desc in flags:
         bloco = [st.dest(linha) for linha in quebrar_linhas(flag, interno)]
-        bloco += ["  " + linha for linha in quebrar_linhas(desc, interno - 2)]
+        bloco += ["  " + st.rotulo(linha) for linha in quebrar_linhas(desc, interno - 2)]
         blocos.append(bloco)
     return _painel(term, titulo, _com_separadores(blocos), largura, neutro=True)
 
@@ -260,7 +293,7 @@ def _painel_dicas(
     for comando, nota in dicas:
         bloco: list[Any] = [st.dest(linha) for linha in quebrar_linhas(comando, interno)]
         if nota:
-            bloco += ["  " + linha for linha in quebrar_linhas(nota, interno - 2)]
+            bloco += ["  " + st.rotulo(linha) for linha in quebrar_linhas(nota, interno - 2)]
         blocos.append(bloco)
     return _painel(term, "Dicas", _com_separadores(blocos), largura, neutro=True)
 
@@ -312,9 +345,10 @@ def render_home(
     triplas ``(número, comando, nota)``. A flag ``-h, --help`` é
     acrescentada ao painel de flags, como no qobuz.
 
-    Cor: só os comandos (nome/aliases, uso/exemplo, flags, dicas) e o
-    logo levam accent; bordas, títulos e explicações ficam na cor padrão
-    do terminal.
+    Cor: só os comandos (nome/aliases, uso/exemplo, flags, dicas), o
+    logo e os rótulos curtos antes de ``:`` (``Uso:``, ``Escolha:``...)
+    levam accent; bordas, títulos e o texto depois do ``:`` ficam na
+    cor padrão do terminal.
     """
     term, _total, caixa, margem = _terminal(terminal, largura)
     st = _Estilo(term)
@@ -325,9 +359,9 @@ def render_home(
         cabecalho += [st.dest(linha) for linha in logo.splitlines()]
     if versao:
         cabecalho.append(f"{programa} {versao}")
-    uso = f"Uso: {st.dest(programa)} [FLAGS] COMANDO [ARGUMENTOS]..."
+    uso = f"{st.dest('Uso:')} {st.dest(programa)} [FLAGS] COMANDO [ARGUMENTOS]..."
     if largura_celulas(uso) > caixa - 1:
-        uso = f"Uso: {st.dest(programa)} <comando>"
+        uso = f"{st.dest('Uso:')} {st.dest(programa)} <comando>"
     cabecalho.append(" " + uso)
 
     paineis: list[list[str]] = [cabecalho]
@@ -396,13 +430,17 @@ def render_doctor(
         )
         nome, detalhe = str(nome), str(detalhe or "")
         if detalhe and largura_celulas(nome) + 2 + largura_celulas(detalhe) <= interno - pre:
-            linhas_itens.append(marca + st.neg(nome) + "  " + st.mudo(detalhe))
+            linhas_itens.append(
+                marca + st.rotulo(nome, st.neg) + "  " + st.rotulo(detalhe, st.mudo)
+            )
             continue
         for i, linha in enumerate(quebrar_linhas(nome, interno - pre)):
-            linhas_itens.append((marca if i == 0 else " " * pre) + st.neg(linha))
+            linhas_itens.append(
+                (marca if i == 0 else " " * pre) + st.rotulo(linha, st.neg)
+            )
         if detalhe:
             linhas_itens += [
-                " " * pre + st.mudo(linha)
+                " " * pre + st.rotulo(linha, st.mudo)
                 for linha in quebrar_linhas(detalhe, interno - pre)
             ]
     paineis = [_painel(term, titulo, linhas_itens, caixa)]
@@ -412,13 +450,13 @@ def render_doctor(
         blocos: list[list[Any]] = []
         for nome, fazer in lista_acoes:
             bloco: list[Any] = [st.dest(linha) for linha in quebrar_linhas(nome, interno)]
-            bloco += ["  " + linha for linha in quebrar_linhas(fazer, interno - 2)]
+            bloco += ["  " + st.rotulo(linha) for linha in quebrar_linhas(fazer, interno - 2)]
             blocos.append(bloco)
         paineis.append(
             _painel(term, "Próximos passos", _com_separadores(blocos), caixa)
         )
     if resumo:
-        paineis.append(_painel(term, "Resumo", quebrar_linhas(resumo, interno), caixa))
+        paineis.append(_painel(term, "Resumo", st.rotulos(quebrar_linhas(resumo, interno)), caixa))
     return _juntar(paineis, margem)
 
 
@@ -448,7 +486,7 @@ def render_ajuda_comando(
     st = _Estilo(term)
     interno = caixa - 4
 
-    corpo = quebrar_linhas(descricao, interno) if descricao else []
+    corpo = st.rotulos(quebrar_linhas(descricao, interno)) if descricao else []
     corpo_uso: list[Any] = [
         (preencher("uso", 4) if i == 0 else " " * 4) + st.dest(linha)
         for i, linha in enumerate(quebrar_linhas(uso, interno - 4))
