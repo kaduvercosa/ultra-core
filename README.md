@@ -4,9 +4,39 @@ Núcleo compartilhado do **qobuz-dl-ultra** e do **tidal-dl-ultra**: o código
 que os dois programas têm em comum, num pacote só, para parar de portar
 melhorias à mão de um para o outro.
 
-## O que tem aqui (0.1.0)
+## O que tem aqui (0.2.0)
 
-A **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
+As **tags/metadados genéricos** (`ultra_core.tags`, desde a 0.2.0):
+
+- `gravar_tags`/`ler_tags`/`ler_capa` para FLAC, MP3 e M4A a partir de um
+  dicionário estilo Vorbis, com capa embutida nos três formatos, USLT com
+  idioma, campos multivalorados (quebra protegida de nomes com vírgula) e
+  tags de link derivadas do COMMENT.
+- **Preservação por padrão:** gravar não apaga tags existentes fora do
+  dicionário -- nem chaves desconhecidas, nem IDs/links de outro serviço,
+  nem a capa. Limpeza total só com
+  `OpcoesTags(preservar_desconhecidas=False)`.
+- O que é de cada serviço (nome da fonte, chaves de ID, links) entra como
+  `VocabularioServico`; o núcleo não conhece nenhum serviço.
+
+```python
+from ultra_core.tags import OpcoesTags, VocabularioServico, gravar_tags
+
+vocabulario = VocabularioServico(
+    nome_fonte="MeuServico",
+    chave_id_faixa="MEUSERVICOTRACKID",
+    links=(("Faixa MeuServico:", "MEUSERVICO_TRACK_URL", "MeuServico (faixa)"),),
+)
+gravar_tags(
+    "faixa.flac",
+    {"TITLE": "Faixa", "ARTIST": "A, B", "MEUSERVICOTRACKID": "123"},
+    capa=bytes_da_capa,
+    opcoes=OpcoesTags(idioma_uslt="pt"),
+    vocabulario=vocabulario,
+)
+```
+
+E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
 
 - Cascata de 11 fontes: Qobuz, LrcRed, BetterLyrics, BiniLyrics, Musixmatch,
   Unison, LyricsPlus, SimpMusic, LRCLIB, KuGou e Megalobiz. Só letra
