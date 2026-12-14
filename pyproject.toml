@@ -32,13 +32,36 @@ classifiers = [
 # A UI (ultra_core.ui) e a configuração (ultra_core.configuracao) são só
 # biblioteca padrão: nada de colorama/prompt_toolkit no núcleo -- o tema
 # do seletor sai como dict e quem chama monta o Style do prompt_toolkit.
+# Pisos conservadores, todos abaixo das versões observadas no
+# a-Shell/iPad (httpx 0.28.1, mutagen 1.48.1, tqdm 4.67.1 no
+# constraints-ashell.txt do qobuz-dl-ultra): documentam o mínimo que o
+# código usa sem forçar upgrade no aparelho.
 dependencies = [
-    "httpx",
-    "mutagen",
-    "tqdm",
+    "httpx>=0.24",
+    "mutagen>=1.45",
+    "tqdm>=4.62",
 ]
 
 [project.optional-dependencies]
+# Recursos compilados, sempre opcionais com degradação elegante -- os
+# mesmos nomes de extra dos programas. Sem piso de versão DE PROPÓSITO:
+# no a-Shell o Pillow já vem instalado e deve ser usado como está, sem
+# upgrade forçado (o código aceita até o getdata antigo); o rapidfuzz
+# pode nem existir no aparelho, e sem ele o scan cai para difflib.
+# - covers: Pillow prova a identidade da capa Apple (hash perceptual +
+#   cor em ultra_core.apple.certeza); sem ele a imagem fica
+#   "não verificada", sem quebrar a busca.
+# - speed: rapidfuzz acelera o fuzzy do scan da biblioteca
+#   (ultra_core.biblioteca.scan); sem ele, difflib da stdlib.
+covers = [
+    "Pillow",
+]
+speed = [
+    "rapidfuzz",
+]
+all = [
+    "ultra-core[covers,speed]",
+]
 dev = ["pytest>=8", "ruff>=0.6", "mypy", "vulture>=2.11"]
 
 [project.urls]
