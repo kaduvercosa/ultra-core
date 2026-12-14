@@ -132,6 +132,25 @@ CHAVES_COMUNS: tuple[ChaveConfig, ...] = (
     ChaveConfig("save_cover_file", "bool", "true", descricao="gravar cover.jpg solto"),
     ChaveConfig("embedded_art_size", "texto", "org", antigas=(("cover_size", False),)),
     ChaveConfig("saved_art_size", "texto", "org", antigas=(("cover_size", False),)),
+    # Capa Apple HQ + links Apple Music (ultra_core.apple): og_cover liga a
+    # busca da capa original na Apple (mesma chave/default históricos do
+    # qobuz); desligada, vale só a capa do serviço, sem links Apple novos.
+    ChaveConfig(
+        "og_cover", "bool", "true",
+        descricao="buscar a capa em alta resolução na Apple (com prova de identidade)",
+    ),
+    # Arquivos auxiliares (ultra_core.auxiliares): no_credits desliga o
+    # "<Álbum> - Tracklist.txt" (mesma chave/default do qobuz; o
+    # .report.json/report.html/collection_index.jsonl são sempre gerados).
+    ChaveConfig(
+        "no_credits", "bool", "false",
+        descricao="não gerar o arquivo Tracklist.txt (créditos e notas do álbum)",
+    ),
+    # IDs do MusicBrainz (ultra_core.musicbrainz), opt-in nos dois.
+    ChaveConfig(
+        "musicbrainz", "bool", "false",
+        descricao="gravar IDs do MusicBrainz quando título/versão/álbum/artista conferem",
+    ),
     # Letras
     ChaveConfig(
         "lyrics", "bool", "true",

@@ -6,7 +6,7 @@
 
 ## 1. O que é
 
-Pacote `ultra-core` (versão `0.4.1` no código, ainda não publicada; 0.4.0 no PyPI),
+Pacote `ultra-core` (versão `0.5.0` no código, ainda não publicada; 0.4.1 no PyPI),
 núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra. Nasceu na
 Fase 1 do plano do núcleo compartilhado (2026-12-13), com a pilha de
 letras extraída do qobuz-dl-ultra; a Fase 2a (2026-12-13) acrescentou o
@@ -16,8 +16,13 @@ Fase 3 (2026-12-13) o subpacote `ultra_core.biblioteca` (catálogo
 Fase 4 (2026-12-13) o subpacote `ultra_core.ui` (accent, caixas, árvore
 de downloads, painéis home/help/doctor, base do seletor) mais
 `ultra_core.configuracao` (tabela única de chaves + migração).
-Publicação no PyPI e adoção pelos programas aguardam o Eduardo/fatias
-seguintes.
+Os lotes 4/5 da paridade (2026-12-13) acrescentaram
+`ultra_core.apple` (capa Apple HQ + links, prova de identidade por
+UPC/ISRC), `ultra_core.auxiliares` (Tracklist.txt, .report.json/
+report.html, collection_index.jsonl) e `ultra_core.musicbrainz` (IDs
+opt-in), extraídos do qobuz-dl-ultra com vocabulário parametrizado, +
+as chaves comuns `og_cover`/`no_credits`/`musicbrainz`. Publicação no
+PyPI e adoção pelos programas aguardam o Eduardo/fatias seguintes.
 
 ## 2. Regras que não se quebram
 
@@ -158,3 +163,4 @@ environment `pypi`).
 | 2026-12-13 | **Subpacote de biblioteca 0.3.0 (Fase 3):** `ultra_core.biblioteca` com catálogo `library.db` de schema único v6 (base v5 do qobuz; migração aditiva sem perda do tidal v1 e do qobuz v5, ida e volta com os programas antigos), banco de dedup único PK `(id, media_type, quality)` com migração sem perda dos dois formatos e nome de arquivo por programa, sentinela `.streamrip.json` com payload único (`success` real + `path`, `quality` unificada) e leitura dos payloads antigos, nomes únicos (templates do qobuz, fullwidth + reservados Windows, truncamento no meio, explícito, título base, `Playlist/` singular sem índice, release type único, sufixo sem `[ATMOS ]`) e scan completo parametrizado por `VocabularioBiblioteca` (incl. leitura de ID em M4A); 32 testes novos; sem publicar e sem consumidores ainda | `ultra_core/biblioteca/`, `tests/test_biblioteca_*.py`, `pyproject.toml`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Subpacote de UI/terminal + config 0.4.0 (Fase 4, parte 1/3):** `ultra_core.ui` extraído do qobuz (accent `R;G;B` com presets/preview/seletor injetável, desenhista único de caixas/painéis com estilos por parâmetro e fallback ASCII, árvore de downloads sequencial ao vivo e paralela com bloco atômico Arquivo/Origem/Letras via contextvars, home/help/doctor parametrizados, base testável do seletor/busca sem prompt_toolkit) e `ultra_core.configuracao` (tabela única de chaves comuns com polaridade/default únicos, migração das chaves antigas dos dois programas, get/set/completar preservando comentários e 0600, erro claro em valor inválido); nenhuma dependência nova (sem colorama/prompt_toolkit); 49 testes novos; sem publicar e sem consumidores ainda -- adoção é as partes 2/3 | `ultra_core/ui/`, `ultra_core/configuracao.py`, `tests/test_ui_*.py`, `tests/test_configuracao.py`, `pyproject.toml`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Cor da home/ajuda 0.4.1:** só comandos (nome/aliases, uso/exemplo, flags, início rápido, dicas), logo e rótulos curtos antes de `:` em accent; bordas/títulos e texto depois do `:` na cor padrão do terminal via `caixa(neutro=True)`; doctor idem nos rótulos com `:`; UI de download intacta | `ultra_core/ui/paineis.py`, `ultra_core/ui/terminal.py`, `tests/test_ui_cor_paineis_seletor.py`, `CHANGELOG.md`, `SKILL.md` |
+| 2026-12-13 | **Apple + auxiliares + MusicBrainz 0.5.0 (lotes 4/5 da paridade):** `ultra_core.apple` (capa HQ com prova de identidade por UPC/ISRC, diário de erros, links Apple Music; `VocabularioApple` parametriza nome/env/pasta do diário), `ultra_core.auxiliares` (Tracklist.txt, .report.json/report.html, collection_index.jsonl, escrita atômica; eventos injetáveis), `ultra_core.musicbrainz` (IDs opt-in, correspondência estrita, UA/fábrica injetáveis), chaves comuns `og_cover`/`no_credits`/`musicbrainz`; Pillow opcional, nenhuma dependência nova; 12 testes novos offline; sem publicar -- programas declaram `>=0.5.0,<0.6` e o CI deles pode falhar até a publicação | `ultra_core/apple/`, `ultra_core/auxiliares/`, `ultra_core/musicbrainz.py`, `ultra_core/configuracao.py`, `tests/test_apple_auxiliares_musicbrainz.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |

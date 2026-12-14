@@ -4,7 +4,7 @@ Núcleo compartilhado do **qobuz-dl-ultra** e do **tidal-dl-ultra**: o código
 que os dois programas têm em comum, num pacote só, para parar de portar
 melhorias à mão de um para o outro.
 
-## O que tem aqui (0.4.0)
+## O que tem aqui (0.5.0)
 
 A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a
 **base de configuração unificada** (`ultra_core.configuracao`): o mesmo
@@ -33,6 +33,18 @@ ui.end_track_view(token)
 # no assistente de configuração (os dois programas):
 accent_color = escolher_accent()  # presets + RGB, preview escuro/claro
 ```
+
+A **capa Apple HQ + links Apple Music** (`ultra_core.apple`, desde a
+0.5.0), os **arquivos auxiliares** (`ultra_core.auxiliares`:
+`<Álbum> - Tracklist.txt`, `.report.json` + `report.html`,
+`collection_index.jsonl`) e os **IDs do MusicBrainz**
+(`ultra_core.musicbrainz`, opt-in): extraídos do qobuz-dl-ultra com o
+específico de cada serviço parametrizado (`VocabularioApple`: nome nas
+mensagens, variáveis de ambiente, pasta do diário de erros), para Qobuz
+e Tidal buscarem a capa com a mesma prova de identidade por UPC/ISRC e
+gerarem os mesmos arquivos. Chaves comuns: `og_cover`, `no_credits`,
+`musicbrainz`. Pillow é opcional (sem ele a imagem não é verificada,
+mas duração/posição/contagem continuam vetando).
 
 As **tags/metadados genéricos** (`ultra_core.tags`, desde a 0.2.0):
 

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ultra-core"
 dynamic = ["version"]
-description = "Núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra: letras sincronizadas, tags/metadados, biblioteca (catálogo, dedup, sentinela, nomes e scan), UI/terminal (accent, caixas, árvore de downloads, painéis) e base de configuração unificada."
+description = "Núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra: letras sincronizadas, tags/metadados, biblioteca (catálogo, dedup, sentinela, nomes e scan), UI/terminal (accent, caixas, árvore de downloads, painéis), capa Apple HQ + links Apple Music, arquivos auxiliares (Tracklist.txt, .report.json/report.html, collection_index.jsonl), IDs do MusicBrainz e base de configuração unificada."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "GPL-3.0-or-later"
