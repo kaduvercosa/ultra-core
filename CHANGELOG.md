@@ -2,6 +2,21 @@
 
 ## Não lançado
 
+- **Pisos de dependência, extras declarados e Dependabot.** Pisos
+  conservadores para as dependências do núcleo (`httpx>=0.24`,
+  `mutagen>=1.45`, `tqdm>=4.62`), todos abaixo das versões observadas
+  no a-Shell/iPad, para não forçar upgrade no aparelho. Os opcionais
+  compilados que o código já usa com degradação elegante ganham extras
+  declarados, nos mesmos nomes dos programas: `covers` (Pillow, prova
+  de identidade da capa Apple; sem ele a imagem fica "não verificada")
+  e `speed` (rapidfuzz, fuzzy do scan; sem ele cai para `difflib`),
+  mais o `all` juntando os dois -- sem piso de versão de propósito,
+  para usar o que o a-Shell já tiver instalado. Novo
+  `.github/dependabot.yml` (pip + github-actions, semanal, agrupado),
+  espelhando o dos programas.
+
+## 0.5.0 - 2026-12-13
+
 - **Capa Apple HQ + links, arquivos auxiliares e MusicBrainz (0.5.0).**
   Novos subpacotes extraídos do qobuz-dl-ultra, com o específico de cada
   serviço parametrizado (vocabulário), para os dois programas gerarem o
@@ -19,6 +34,8 @@
   (Tracklist.txt) e `musicbrainz=false` -- mesmos nomes/defaults
   históricos do qobuz. Pillow continua opcional (sem ele a imagem fica
   "não verificada"); nenhuma dependência nova.
+
+## 0.4.1 - 2026-12-13
 
 - **Home/ajuda: só os comandos e os rótulos coloridos (0.4.1).** Nos
   painéis da tela inicial e da ajuda de comando, bordas, títulos e

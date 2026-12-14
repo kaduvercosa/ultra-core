@@ -6,7 +6,7 @@
 
 ## 1. O que é
 
-Pacote `ultra-core` (versão `0.5.0` no código, ainda não publicada; 0.4.1 no PyPI),
+Pacote `ultra-core` (versão `0.5.0` no código, publicada no PyPI em 2026-12-13),
 núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra. Nasceu na
 Fase 1 do plano do núcleo compartilhado (2026-12-13), com a pilha de
 letras extraída do qobuz-dl-ultra; a Fase 2a (2026-12-13) acrescentou o
@@ -21,13 +21,19 @@ Os lotes 4/5 da paridade (2026-12-13) acrescentaram
 UPC/ISRC), `ultra_core.auxiliares` (Tracklist.txt, .report.json/
 report.html, collection_index.jsonl) e `ultra_core.musicbrainz` (IDs
 opt-in), extraídos do qobuz-dl-ultra com vocabulário parametrizado, +
-as chaves comuns `og_cover`/`no_credits`/`musicbrainz`. Publicação no
-PyPI e adoção pelos programas aguardam o Eduardo/fatias seguintes.
+as chaves comuns `og_cover`/`no_credits`/`musicbrainz`. A 0.4.1 (cor só
+em comandos/rótulos na home/ajuda) e a 0.5.0 foram publicadas no PyPI
+em 2026-12-13 e adotadas pelos dois programas.
 
 ## 2. Regras que não se quebram
 
 - Só dependências Python puras que os dois programas já usam: `httpx`,
-  `mutagen`, `tqdm`. Nada que quebre o a-Shell.
+  `mutagen`, `tqdm`, com pisos conservadores abaixo das versões do
+  a-Shell (`httpx>=0.24`, `mutagen>=1.45`, `tqdm>=4.62`). Nada que
+  quebre o a-Shell. Recursos compilados só como extras opcionais com
+  degradação elegante, nos nomes dos programas e sem piso de versão:
+  `covers` (Pillow, prova da capa Apple; sem ele "não verificada") e
+  `speed` (rapidfuzz, fuzzy do scan; sem ele `difflib`), mais `all`.
 - O núcleo não conhece Qobuz nem Tidal e não lê `config.ini`/credenciais
   por conta própria (caminho/seção entram como parâmetro; ver Fase 4). Opções entram como `OpcoesLetra` (duck-typed); user-agent,
   terminal e sessão HTTP são injetáveis, com padrões neutros. Nas tags,
@@ -149,9 +155,12 @@ recebe o dicionário e os bytes da capa prontos.
 pytest, Ruff `E9,F`, mypy com baseline (`engine`, `provedores_extra`,
 `http_resiliente` fora até serem tipados) e Vulture `--min-confidence 80`,
 configurados no `pyproject.toml`. Workflows criados manualmente pelo
-Eduardo em 2026-12-13: `.github/workflows/tests.yml`, `qualidade.yml` e
-`pypi.yml` (publica no PyPI ao sair uma release, via trusted publishing,
-environment `pypi`).
+Eduardo em 2026-12-13: `.github/workflows/tests.yml` (matriz Python
+3.10--3.13; sem 3.14 no CI, o classifier 3.14 fica de fora até a matriz
+incluir), `qualidade.yml` e `pypi.yml` (publica no PyPI ao sair uma
+release, via trusted publishing, environment `pypi`).
+`.github/dependabot.yml` (pip + github-actions, semanal agrupado, mesmo
+padrão dos programas) entrou no lote barato de 2026-12-14.
 
 ## 5. Registro de alterações
 
@@ -164,3 +173,4 @@ environment `pypi`).
 | 2026-12-13 | **Subpacote de UI/terminal + config 0.4.0 (Fase 4, parte 1/3):** `ultra_core.ui` extraído do qobuz (accent `R;G;B` com presets/preview/seletor injetável, desenhista único de caixas/painéis com estilos por parâmetro e fallback ASCII, árvore de downloads sequencial ao vivo e paralela com bloco atômico Arquivo/Origem/Letras via contextvars, home/help/doctor parametrizados, base testável do seletor/busca sem prompt_toolkit) e `ultra_core.configuracao` (tabela única de chaves comuns com polaridade/default únicos, migração das chaves antigas dos dois programas, get/set/completar preservando comentários e 0600, erro claro em valor inválido); nenhuma dependência nova (sem colorama/prompt_toolkit); 49 testes novos; sem publicar e sem consumidores ainda -- adoção é as partes 2/3 | `ultra_core/ui/`, `ultra_core/configuracao.py`, `tests/test_ui_*.py`, `tests/test_configuracao.py`, `pyproject.toml`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Cor da home/ajuda 0.4.1:** só comandos (nome/aliases, uso/exemplo, flags, início rápido, dicas), logo e rótulos curtos antes de `:` em accent; bordas/títulos e texto depois do `:` na cor padrão do terminal via `caixa(neutro=True)`; doctor idem nos rótulos com `:`; UI de download intacta | `ultra_core/ui/paineis.py`, `ultra_core/ui/terminal.py`, `tests/test_ui_cor_paineis_seletor.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Apple + auxiliares + MusicBrainz 0.5.0 (lotes 4/5 da paridade):** `ultra_core.apple` (capa HQ com prova de identidade por UPC/ISRC, diário de erros, links Apple Music; `VocabularioApple` parametriza nome/env/pasta do diário), `ultra_core.auxiliares` (Tracklist.txt, .report.json/report.html, collection_index.jsonl, escrita atômica; eventos injetáveis), `ultra_core.musicbrainz` (IDs opt-in, correspondência estrita, UA/fábrica injetáveis), chaves comuns `og_cover`/`no_credits`/`musicbrainz`; Pillow opcional, nenhuma dependência nova; 12 testes novos offline; sem publicar -- programas declaram `>=0.5.0,<0.6` e o CI deles pode falhar até a publicação | `ultra_core/apple/`, `ultra_core/auxiliares/`, `ultra_core/musicbrainz.py`, `ultra_core/configuracao.py`, `tests/test_apple_auxiliares_musicbrainz.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
+| 2026-12-14 | **Lote barato (sem subir versão):** CHANGELOG datado (0.5.0 e 0.4.1 publicadas em 2026-12-13, saindo do "Não lançado"), pisos conservadores `httpx>=0.24`/`mutagen>=1.45`/`tqdm>=4.62` (abaixo das versões do a-Shell), extras declarados `covers` (Pillow) e `speed` (rapidfuzz) + `all`, sem piso e com a degradação elegante que o código já tinha, e `.github/dependabot.yml` novo (pip + github-actions, espelhando os programas); classifier Python 3.14 de fora porque a matriz do CI ainda é 3.10--3.13 e workflow não é gravável pela ferramenta | `CHANGELOG.md`, `pyproject.toml`, `.github/dependabot.yml`, `SKILL.md` |
