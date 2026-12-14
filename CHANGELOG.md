@@ -2,6 +2,24 @@
 
 ## Não lançado
 
+- **Capa Apple HQ + links, arquivos auxiliares e MusicBrainz (0.5.0).**
+  Novos subpacotes extraídos do qobuz-dl-ultra, com o específico de cada
+  serviço parametrizado (vocabulário), para os dois programas gerarem o
+  mesmo: `ultra_core.apple` (busca da capa em alta resolução na
+  Apple/iTunes com prova de identidade por UPC/ISRC -- título/versão,
+  artistas, duração, posição, nº de faixas e a própria imagem quando há
+  Pillow; diário de erros `apple_cover_erros.json`; links Apple Music
+  p/ o COMMENT e as tags `APPLE_MUSIC_*_URL`/`COVER_SOURCE`),
+  `ultra_core.auxiliares` (`<Álbum> - Tracklist.txt`, `.report.json` +
+  `report.html`, `collection_index.jsonl`, escrita atômica; eventos
+  injetáveis p/ não duplicar os de quem já emite do downloader) e
+  `ultra_core.musicbrainz` (IDs opt-in com correspondência estrita,
+  1 req/s; User-Agent/fábrica HTTP de quem chama). Chaves comuns novas
+  na tabela: `og_cover=true` (capa Apple), `no_credits=false`
+  (Tracklist.txt) e `musicbrainz=false` -- mesmos nomes/defaults
+  históricos do qobuz. Pillow continua opcional (sem ele a imagem fica
+  "não verificada"); nenhuma dependência nova.
+
 - **Home/ajuda: só os comandos e os rótulos coloridos (0.4.1).** Nos
   painéis da tela inicial e da ajuda de comando, bordas, títulos e
   explicações ficam na cor padrão do terminal; o `accent_color` fica só
