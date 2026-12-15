@@ -4,7 +4,7 @@ Núcleo compartilhado do **qobuz-dl-ultra** e do **tidal-dl-ultra**: o código
 que os dois programas têm em comum, num pacote só, para parar de portar
 melhorias à mão de um para o outro.
 
-## O que tem aqui (0.6.0, não lançado)
+## O que tem aqui (0.7.0)
 
 A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a
 **base de configuração unificada** (`ultra_core.configuracao`): o mesmo
@@ -25,7 +25,7 @@ ui = TerminalUI(accent=valores["accent_color"], estilo_caixa="round")
 ui.header("ÁLBUM", [("Título", titulo), ("Qualidade", qualidade)])
 token = ui.begin_track_view(parallel=True)
 indice = ui.set_track_index(ui.format_index(1, 15))
-ui.progress(ui.tail("Baixando: Faixa", "57.4 MB"))
+ui.progress(ui.tail("Baixando: Faixa", "57,4 MB"))
 ui.done(ui.tail("Concluído: Faixa", ui.stats_text(57_400_000, 3.7, 57_400_000)))
 ui.finish_track_view("Faixa", success=True)  # bloco Arquivo/Origem/Letras
 ui.reset_track_index(indice)
@@ -43,10 +43,16 @@ bloco por item com status (`[+]`/`[-]`/`[!]`) e diff por campo,
 resumo explicado com conclusão e comando sugerido em accent, e
 respiros padronizados (uma linha em branco entre blocos, nenhuma no
 início). A heurística do `:` é única e não colore fragmento de
-explicação (`a 4; padrão:`, `socks5 exige:`).
+explicação (`a 4; padrão:`, `socks5 exige:`). Desde a 0.7.0 o
+**resumo final de download** também é esse desenho
+(`Apresentacao.resumo_download`, que `ui.summary_downloads` desenha):
+painel de até 72 colunas com pares `rótulo: valor`, itens resumidos
+(primeiros 5 + `… e mais N faixas`; falhas/puladas sempre todas),
+qualidade/diagnóstico em frase única e decimais com vírgula -- nada
+de caixa de 48 com notas em texto livre cinza.
 
 ```python
-from ultra_core.ui import BlocoItem, DiffCampo, LinhaResumo
+from ultra_core.ui import BlocoItem, DiffCampo, ItemResumo, LinhaResumo
 
 ap = ui.apresentacao()  # ui: TerminalUI do programa
 ap.emitir(
@@ -58,6 +64,14 @@ ap.emitir(
     ap.resumo("Resumo", [LinhaResumo("Atualizados", 1, "tags alteradas", tom="verde")],
               conclusao="Simulação concluída.", comando="meu-dl tags"),
 )
+# resumo final do download (ou direto: ui.summary_downloads(..., itens=...)):
+ap.emitir(ap.resumo_download(
+    "RESUMO DO ÁLBUM", subtitulo=album,
+    pares=[("Baixadas", "15/15", "", "verde"), ("Tempo total", "42,0 s")],
+    itens=[ItemResumo(titulo) for titulo in titulos],  # status="falha" sai sempre
+    qualidade="24bit/44,1kHz · 15 faixas",
+    diagnostico="15 faixas no limite do catálogo, confirmado pelo playback.",
+))
 ```
 
 A **capa Apple HQ + links Apple Music** (`ultra_core.apple`, desde a
@@ -150,7 +164,8 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
   sincronizada é aceita; letra plana é sempre descartada.
 - Traduções TTML associadas às linhas (BiniLyrics e afins) e tradução do
   Musixmatch com checagens de completude, versão e idioma.
-- Gravação no metadata (FLAC/MP3/M4A, idioma correto no frame USLT) e em
+- Gravação no metadata (FLAC/MP3/M4A, idioma correto no frame USLT,
+  preservando o frame `UNSYNCEDLYRICS` de outro programa) e em
   arquivo `.lrc`, com pausas instrumentais `♪ ♪ ♪`.
 - HTTP resiliente (cooldown de 429, orçamento de espera por fonte).
 

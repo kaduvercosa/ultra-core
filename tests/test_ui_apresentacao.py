@@ -9,6 +9,7 @@ from ultra_core.ui import (
     Apresentacao,
     BlocoItem,
     DiffCampo,
+    ItemResumo,
     LinhaResumo,
     TerminalUI,
     colorir_rotulo,
@@ -106,8 +107,34 @@ def test_pares_rotulo_longo_nao_empurra_o_grupo():
         [("Pasta", "/tmp/x"), ("Um rótulo comprido demais para a coluna", "valor")]
     )
     assert linhas[0] == " • Pasta: /tmp/x"
-    assert "Um rótulo comprido demais para a coluna:" in linhas[1]
-    assert linhas[2].strip() == "valor"
+    # Rótulo longo com valor curto: uma linha só, sem empurrar o grupo.
+    assert linhas[1] == " • Um rótulo comprido demais para a coluna: valor"
+    # Rótulo longo com valor longo: empilha, valor recuado abaixo.
+    linhas = ap.pares(
+        [("Um rótulo comprido demais para a coluna", "um valor bem comprido " * 4)]
+    )
+    assert linhas[0] == " • Um rótulo comprido demais para a coluna:"
+    assert linhas[1].startswith("      um valor bem comprido")
+
+
+def test_resumo_explicado_estreito_empilha_rotulo_longo():
+    # A 40 colunas a coluna do valor espremeria a explicação numa
+    # tirinha ("Erros : 0 falhas ao / gravar no / arquivo"): empilha.
+    ap = _ap(largura=40)
+    linhas = ap.resumo(
+        "Resumo",
+        [
+            LinhaResumo("Arquivos analisados", 5, "faixas encontradas na pasta"),
+            LinhaResumo("Erros", 0, "falhas ao gravar no arquivo", tom="cinza"),
+        ],
+    )
+    assert linhas == [
+        " Resumo:",
+        " • Arquivos analisados:",
+        "      5 faixas encontradas na pasta",
+        " • Erros:",
+        "      0 falhas ao gravar no arquivo",
+    ]
 
 
 def test_legenda_cores_snapshot_e_cores():
@@ -328,3 +355,128 @@ def test_terminal_apresentacao_e_ascii_sem_unicode():
     assert linhas[0].startswith("+- LIMPEZA -")
     assert ap.pares([("Pasta", "/tmp/x")]) == [" - Pasta: /tmp/x"]
     assert ap.legenda_cores()[1].strip().startswith("- verde")
+
+
+# -- resumo de download estruturado -------------------------------------------
+
+
+def _resumo_album(ap: Apresentacao) -> list[str]:
+    titulos = ["Abertura em Maré Alta", "Quando a Cidade Dorme Cedo Demais"] + [
+        f"Faixa {i}" for i in range(3, 16)
+    ]
+    return ap.resumo_download(
+        "RESUMO DO ÁLBUM",
+        subtitulo="Maré Alta — Edição Comemorativa de Dez Anos",
+        pares=[
+            ("Baixadas", "15/15", "", "verde"),
+            ("Tamanho baixado", "412 MB"),
+            ("Velocidade média", "9,8 MB/s"),
+            ("Tempo total", "42,0 s"),
+        ],
+        itens=[ItemResumo(titulo) for titulo in titulos],
+        qualidade="24bit/44,1kHz · 15 faixas",
+        diagnostico=(
+            "15 faixas no limite do catálogo, confirmado pelo playback "
+            "(é o máximo deste álbum)."
+        ),
+    )
+
+
+def test_resumo_download_snapshot_40_colunas():
+    # O desenho aprovado: caixa de 39 (terminal - 1), respiro entre
+    # seções, itens resumidos, qualidade/diagnóstico empilhados.
+    linhas = _resumo_album(_ap(largura=40))
+    assert linhas == [
+        "╭─ RESUMO DO ÁLBUM ───────────────────╮",
+        "│ Maré Alta — Edição Comemorativa de  │",
+        "│ Dez Anos                            │",
+        "├─────────────────────────────────────┤",
+        "│ Baixadas        : 15/15             │",
+        "│ Tamanho baixado : 412 MB            │",
+        "│ Velocidade média: 9,8 MB/s          │",
+        "│ Tempo total     : 42,0 s            │",
+        "│                                     │",
+        "│ Itens: 15 faixas                    │",
+        "│ • [01/15] Abertura em Maré Alta     │",
+        "│ • [02/15] Quando a Cidade Dorme     │",
+        "│           Cedo Demais               │",
+        "│ • [03/15] Faixa 3                   │",
+        "│ • [04/15] Faixa 4                   │",
+        "│ • [05/15] Faixa 5                   │",
+        "│ • … e mais 10 faixas                │",
+        "│                                     │",
+        "│ Qualidade entregue:                 │",
+        "│    24bit/44,1kHz · 15 faixas        │",
+        "│ Diagnóstico:                        │",
+        "│    15 faixas no limite do catálogo, │",
+        "│    confirmado pelo playback (é o    │",
+        "│    máximo deste álbum).             │",
+        "╰─────────────────────────────────────╯",
+    ]
+
+
+def test_resumo_download_snapshot_80_colunas():
+    # No largo: teto de 72 e qualidade/diagnóstico na mesma linha do
+    # rótulo, continuação alinhada sob o texto.
+    linhas = _resumo_album(_ap(largura=80))
+    assert all(largura_celulas(linha) == 72 for linha in linhas)
+    texto = "\n".join(linhas)
+    assert "│ Baixadas        : 15/15" in texto
+    assert "│ • … e mais 10 faixas" in texto
+    assert "│ Qualidade entregue: 24bit/44,1kHz · 15 faixas" in texto
+    assert "│ Diagnóstico: 15 faixas no limite do catálogo, confirmado pelo" in texto
+    assert "│              playback (é o máximo deste álbum)." in texto
+
+
+def test_resumo_download_cores_rotulo_accent_valor_padrao():
+    linhas = _resumo_album(_ap(cor=True, largura=40))
+    texto = "\n".join(linhas)
+    assert CINZA not in texto  # nada cinza
+    assert f"{ACCENT}Baixadas        :{RESET} {VERDE}15/15{RESET}" in texto
+    assert f"{ACCENT}Tamanho baixado :{RESET} 412 MB" in texto
+    assert f"{ACCENT}Itens:{RESET} 15 faixas" in texto
+    assert f"{ACCENT}Qualidade entregue:{RESET}" in texto
+    assert f"{ACCENT}Diagnóstico:{RESET}" in texto
+
+
+def test_resumo_download_falhas_e_puladas_sempre_todas():
+    ap = _ap(largura=80)
+    itens = [ItemResumo(f"Faixa {i}") for i in range(1, 11)]
+    itens.append(ItemResumo("Pulou Essa", status="pulada", detalhe="indisponível"))
+    itens.append(ItemResumo("Quebrou", status="falha", detalhe="erro de rede"))
+    linhas = ap.resumo_download(
+        "RESUMO DO ÁLBUM",
+        pares=[("Baixadas", "10/12", "", "verde")],
+        itens=itens,
+    )
+    texto = "\n".join(linhas)
+    assert "Itens: 12 faixas" in texto
+    assert "• … e mais 5 faixas" in texto
+    assert "↷ [11/12] Pulou Essa — indisponível" in texto
+    assert "✖ [12/12] Quebrou — erro de rede" in texto
+    # max_itens=None lista todos os baixados, sem reticências.
+    texto = "\n".join(
+        ap.resumo_download("RESUMO", itens=itens, max_itens=None)
+    )
+    assert "… e mais" not in texto
+    assert "[10/12] Faixa 10" in texto
+
+
+def test_resumo_download_itens_tupla_dict_e_texto():
+    ap = _ap(largura=80)
+    linhas = ap.resumo_download(
+        "RESUMO DA PLAYLIST",
+        itens=[
+            ("Primeira", "ok", (1, 3)),
+            {"titulo": "Segunda", "status": "existente"},
+            "Terceira",
+        ],
+        rotulo_itens="Itens",
+        unidade_itens="faixas",
+    )
+    texto = "\n".join(linhas)
+    assert "Itens: 3 faixas" in texto
+    assert "• [1/3] Primeira" in texto
+    assert "• [2/3] Segunda" in texto
+    assert "• [3/3] Terceira" in texto
+    assert ap.resumo_download("RESUMO") == []

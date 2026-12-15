@@ -1715,8 +1715,12 @@ class LyricsEngine:
                 desc = source if source else ""
                 # O frame USLT e' identificado por (descricao, idioma): sem apagar
                 # os antigos, uma letra de outra fonte (descricao diferente) ficava
-                # ao lado da nova e podia ser lida no lugar dela.
-                audio_id3.delall("USLT")
+                # ao lado da nova e podia ser lida no lugar dela. O de descricao
+                # UNSYNCEDLYRICS nao e' o alvo (e' a letra plana de outro
+                # programa, mesma semantica de ultra_core.tags): preserva.
+                for frame in list(audio_id3.getall("USLT")):
+                    if frame.desc != "UNSYNCEDLYRICS":
+                        del audio_id3[frame.HashKey]
                 # Idioma do frame = idioma da letra (ISO 639-2); bilíngue/desconhecido = xxx.
                 lang = uslt_lang(language, bilingual)
                 audio_id3.add(USLT(encoding=3, lang=lang, desc=desc, text=lyrics))

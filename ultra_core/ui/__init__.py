@@ -20,15 +20,15 @@ Uso::
     ui.header("ÁLBUM", [("Título", titulo), ("Qualidade", qualidade)])
     token = ui.begin_track_view(parallel=True)
     indice = ui.set_track_index(ui.format_index(1, 15))
-    ui.progress(ui.tail("Baixando: Faixa", "57.4 MB"))
+    ui.progress(ui.tail("Baixando: Faixa", "57,4 MB"))
     ui.done(ui.tail("Concluído: Faixa", ui.stats_text(57_400_000, 3.7, 57_400_000)))
     ui.finish_track_view("Faixa", success=True)
     ui.reset_track_index(indice)
     ui.end_track_view(token)
 
 A apresentação de uma operação (painel com conteúdo, pares
-``rótulo: valor``, legenda de cores, bloco por item, resumo explicado)
-é um desenho só em :class:`Apresentacao` (``ultra_core.ui.apresentacao``,
+``rótulo: valor``, legenda de cores, bloco por item, resumo explicado e
+resumo de download estruturado) é um desenho só em :class:`Apresentacao` (``ultra_core.ui.apresentacao``,
 teto de 72 colunas), para todos os modos dos dois programas.
 
 A fachada de módulo (``from ultra_core.ui import terminal as ui`` +
@@ -43,6 +43,7 @@ from ultra_core.ui.apresentacao import (
     Apresentacao,
     BlocoItem,
     DiffCampo,
+    ItemResumo,
     LinhaResumo,
     Par,
     colorir_rotulo,
@@ -129,6 +130,7 @@ __all__ = [
     "Apresentacao",
     "BlocoItem",
     "DiffCampo",
+    "ItemResumo",
     "LinhaResumo",
     "Par",
     "colorir_rotulo",

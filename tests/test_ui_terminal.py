@@ -85,6 +85,8 @@ def test_caixa_mede_por_celulas_emoji_e_cjk():
 
 
 def test_resumo_snapshot():
+    # Desenho único: painel de 72 (não mais a caixa de 48), pares
+    # "rótulo: valor" alinhados e decimais com vírgula.
     ui, saida = terminal()
     ui.summary_downloads(
         "DO ÁLBUM", "Random Access Memories", 13, 13,
@@ -92,9 +94,54 @@ def test_resumo_snapshot():
     )
     texto = "".join(saida)
     assert "╭─ RESUMO DO ÁLBUM ─" in texto
-    assert "│ ✔ Baixadas                            13/13 │" in texto
-    assert "│ ↷ Já existentes                            2 │" in texto
-    assert "│ • Tempo total                     1 min 24 s │" in texto
+    assert all(
+        largura_celulas(linha) == 72
+        for linha in texto.splitlines()
+        if linha.startswith(("╭", "│", "├", "╰"))
+    )
+    assert "│ Baixadas        : 13/13" in texto
+    assert "│ Já existentes   : 2" in texto
+    assert "│ Tempo total     : 1 min 24 s" in texto
+
+
+def test_resumo_notas_legadas_sem_cinza():
+    # Compatibilidade: notes em texto livre continuam, mas na cor
+    # padrão com rótulo em accent -- nada do cinza inteiro de antes.
+    ui, saida = terminal()
+    ui.configure(cor=True)
+    ui.summary_downloads(
+        "DO ÁLBUM", "Álbum", 1, 1,
+        notes=["Qualidade: FLAC 24-bit", "texto livre qualquer"],
+    )
+    texto = "".join(saida)
+    assert "\033[38;5;245m" not in texto  # CINZA
+    assert "Qualidade:" in sem_ansi(texto)
+
+
+def test_decimais_com_virgula():
+    ui, _ = terminal()
+    assert ui.format_elapsed(42.0) == "42,0 s"
+    assert ui.format_bytes(9_800_000) == "9,8 MB"
+    assert ui.format_bytes(412_000_000) == "412 MB"
+    assert ui.format_speed(412_000_000, 42.0) == "9,8 MB/s"
+    assert ui.stats_text(57.4 * 1024 * 1024, 3.7, 57.4 * 1024 * 1024) == (
+        "57,4 MB · 3,7 s · 15,5 MB/s"
+    )
+
+
+def test_painel_detail_rotulo_e_comando_em_accent():
+    saida: list[str] = []
+    ui = TerminalUI(
+        accent="255;128;0", cor=True, unicode=True, largura=80,
+        saida=lambda texto, fim="\n": saida.append(texto + fim),
+    )
+    painel = ui.painel("INSPECT", cols=48)
+    painel.detail("Comando: meu-dl tags PASTA").detail("Pasta: /tmp/x")
+    texto = "\n".join(painel.render())
+    accent = "\033[38;2;255;128;0m"
+    assert "\033[38;5;245m" not in texto  # nada de cinza inteiro
+    assert f"{accent}Comando:\033[0m{accent} meu-dl tags PASTA\033[0m" in texto
+    assert f"{accent}Pasta:\033[0m /tmp/x" in texto
 
 
 def test_painel_snapshot():
@@ -112,7 +159,7 @@ def _download(ui: TerminalUI, paralelo: bool) -> None:
     token = ui.begin_track_view(parallel=paralelo)
     indice = ui.set_track_index(ui.format_index(1, 15))
     try:
-        ui.progress(ui.tail("Baixando: Essa Confusao", "57.4 MB · capa Apple (HQ)"))
+        ui.progress(ui.tail("Baixando: Essa Confusao", "57,4 MB · capa Apple (HQ)"))
         ui.done(
             ui.tail(
                 "Concluído: Essa Confusao",
@@ -139,8 +186,8 @@ def test_arvore_sequencial_snapshot():
     ui, saida = terminal()
     _download(ui, paralelo=False)
     assert "".join(saida) == (
-        "[01/15] Baixando: Essa Confusao   57.4 MB · capa Apple (HQ)\n"
-        "[01/15] ├─ Áudio transferido   57.4 MB · 3.7 s · 15.5 MB/s · 4 conexões\n"
+        "[01/15] Baixando: Essa Confusao   57,4 MB · capa Apple (HQ)\n"
+        "[01/15] ├─ Áudio transferido   57,4 MB · 3,7 s · 15,5 MB/s · 4 conexões\n"
         "[01/15] ├─ Procurando letras: Essa Confusao\n"
         "[01/15] ├─ Letras: Essa Confusao   sincronizadas · bilíngue PT · via Servico\n"
         "[01/15] └─ Concluído: Essa Confusao\n"
@@ -153,9 +200,9 @@ def test_arvore_paralela_bloco_atomico_snapshot():
     # Largada + UM bloco (uma escrita) com um único └─ final.
     assert len(saida) == 2
     assert "".join(saida) == (
-        "[01/15] Baixando: Essa Confusao   57.4 MB · capa Apple (HQ)\n"
+        "[01/15] Baixando: Essa Confusao   57,4 MB · capa Apple (HQ)\n"
         "[01/15] └─ Concluído: Essa Confusao\n"
-        "           ├─ Arquivo  57.4 MB · 3.7 s · 15.5 MB/s\n"
+        "           ├─ Arquivo  57,4 MB · 3,7 s · 15,5 MB/s\n"
         "           ├─ Origem   via Servico · 4 conexões\n"
         "           └─ Letras   sincronizadas · bilíngue PT\n"
     )
@@ -230,7 +277,7 @@ def test_arvore_estreita_sem_rotulos():
     _download(ui, paralelo=True)
     texto = "".join(saida)
     assert "Arquivo" not in texto
-    assert "57.4 MB" in texto
+    assert "57,4 MB" in texto
 
 
 @pytest.mark.parametrize(

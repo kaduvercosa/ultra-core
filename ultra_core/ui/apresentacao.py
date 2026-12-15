@@ -30,7 +30,17 @@ cleanup, organize, scan, library, stats, inspect, sync, config...):
 - **resumo explicado**: ``• rótulo: número  explicação`` (rótulo em
   accent, número no tom semântico quando dado, explicação na cor
   padrão), linha de conclusão ``[+]`` verde e comando sugerido em
-  accent com a explicação na cor padrão.
+  accent com a explicação na cor padrão. Em tela estreita, par cuja
+  coluna de valor espremeria a explicação empilha: rótulo na linha e
+  valor/explicação recuados abaixo.
+- **resumo de download** (:meth:`Apresentacao.resumo_download`): o
+  painel final do download (``RESUMO DO ÁLBUM`` etc.) neste mesmo
+  desenho -- subtítulo, pares ``rótulo: valor`` alinhados, itens
+  resumidos (primeiros 5 + ``… e mais N faixas``; falhas e puladas
+  sempre todas), qualidade e diagnóstico com rótulo em accent
+  (empilhados no estreito, na mesma linha no largo), respiro entre
+  seções e nada de texto livre cinza. É o que
+  ``TerminalUI.summary_downloads``/``summary`` desenham.
 - **respiros padronizados**: nenhum bloco nasce com linha em branco
   inicial nem final; :func:`juntar_blocos` põe exatamente UMA linha em
   branco entre blocos. Quem emite vários blocos de uma vez usa
@@ -184,6 +194,52 @@ class DiffCampo:
             else:
                 valor = tuple(valor)
             object.__setattr__(self, nome, valor)
+
+
+# Status do item do resumo de download -> (glifo bonito, glifo ASCII, cor).
+# Baixada sai na cor padrão (só o marcador); pulada/existente levam o
+# amarelo de atenção e falha o vermelho de erro, só no marcador.
+_STATUS_ITEM_RESUMO: dict[str, tuple[str, str, str]] = {
+    "ok": ("•", "-", ""),
+    "baixada": ("•", "-", ""),
+    "baixado": ("•", "-", ""),
+    "existente": ("•", "-", AMARELO),
+    "ja_existente": ("•", "-", AMARELO),
+    "pulada": ("↷", "-", AMARELO),
+    "pulado": ("↷", "-", AMARELO),
+    "skip": ("↷", "-", AMARELO),
+    "indisponivel": ("↷", "-", AMARELO),
+    "indisponível": ("↷", "-", AMARELO),
+    "falha": ("✖", "!", VERMELHO),
+    "erro": ("✖", "!", VERMELHO),
+    "error": ("✖", "!", VERMELHO),
+}
+
+# Status que NUNCA são resumidos fora da lista: falha e pulada saem
+# todas, mesmo com max_itens pequeno.
+_STATUS_ATENCAO = frozenset(
+    {"pulada", "pulado", "skip", "indisponivel", "indisponível", "falha", "erro", "error"}
+)
+
+
+@dataclass(frozen=True)
+class ItemResumo:
+    """Um item do resumo de download (faixa/álbum/vídeo baixado ou não).
+
+    ``status``: ``ok``/``baixada`` (resumível: só os primeiros
+    ``max_itens`` saem, o resto vira ``… e mais N``), ``existente``,
+    ``pulada``/``indisponivel`` e ``falha``/``erro`` (puladas e falhas
+    saem SEMPRE todas, com marcador de atenção/erro). ``indice`` aceita
+    ``(1, 15)`` (vira ``[01/15]``, com zeros até a largura do total),
+    texto pronto (``"01/15"``) ou vazio (a posição na lista dada).
+    ``detalhe`` é o motivo curto (ex.: ``"indisponível na região"``),
+    que sai depois do título separado por ``—``.
+    """
+
+    titulo: str
+    status: str = "ok"
+    indice: Any = ""
+    detalhe: str = ""
 
 
 @dataclass(frozen=True)
@@ -395,12 +451,26 @@ class Apresentacao:
         if explicacao:
             texto = f"{valor}  {explicacao}" if valor else explicacao
         cor_rotulo = self._codigo_tom(par.tom_rotulo) or self.terminal.accent.escape
-        if largura_celulas(rotulo) > largura_rotulo:
-            # Rótulo longo demais para a coluna: linha própria e o valor
-            # desce recuado, sem empurrar o grupo inteiro para a direita.
+        espaco_valor = largura_linha - len(prefixo) - largura_rotulo - 2
+        # Empilha quando o rótulo não cabe na coluna OU quando a coluna
+        # do valor espremeria o texto numa tirinha (resumo explicado em
+        # tela estreita: "Erros : 0 falhas ao / gravar no / arquivo").
+        # Valor curto continua na mesma linha, alinhado como sempre.
+        empilhar = largura_celulas(rotulo) > largura_rotulo or (
+            bool(texto) and espaco_valor < 20 and largura_celulas(texto) > espaco_valor
+        )
+        if empilhar:
             cabeca = self._pintar(cor_rotulo, f"{rotulo}:")
             if not texto:
                 return [prefixo + cabeca]
+            if largura_celulas(rotulo) + 2 + largura_celulas(texto) <= (
+                largura_linha - len(prefixo)
+            ):
+                # Rótulo longo, mas rótulo + valor curto cabem na linha:
+                # uma linha só, sem alinhar com a coluna do grupo.
+                return [
+                    prefixo + cabeca + " " + self._colorir_segmento(texto, valor, par.tom)
+                ]
             recuo = " " * (len(prefixo) + 3)
             linhas = [prefixo + cabeca]
             segmentos = quebrar_com_prefixo(texto, largura_linha, recuo, recuo)
@@ -729,6 +799,206 @@ class Apresentacao:
             )
         texto = juntar_blocos(*blocos)
         return texto.split("\n") if texto else []
+
+    # -- resumo de download ----------------------------------------------------------
+    @staticmethod
+    def _item_resumo(item: Any) -> ItemResumo:
+        if isinstance(item, ItemResumo):
+            return item
+        if isinstance(item, dict):
+            return ItemResumo(
+                titulo=str(item.get("titulo", "")),
+                status=str(item.get("status", "ok") or "ok"),
+                indice=item.get("indice", ""),
+                detalhe=str(item.get("detalhe", "") or ""),
+            )
+        if isinstance(item, (tuple, list)):
+            partes = tuple(item)
+            return ItemResumo(
+                titulo=str(partes[0]) if partes else "",
+                status=str(partes[1]) if len(partes) > 1 and partes[1] else "ok",
+                indice=partes[2] if len(partes) > 2 else "",
+                detalhe=str(partes[3]) if len(partes) > 3 and partes[3] else "",
+            )
+        return ItemResumo(titulo=str(item))
+
+    def _linhas_item_resumo(
+        self, item: ItemResumo, posicao: int, total_itens: int, interno: int
+    ) -> list[str]:
+        status = str(item.status or "ok").strip().lower()
+        bonito, ascii_, cor = _STATUS_ITEM_RESUMO.get(status, _STATUS_ITEM_RESUMO["ok"])
+        marcador = self._glifo(bonito, ascii_)
+        if isinstance(item.indice, (tuple, list)) and len(item.indice) == 2:
+            numero, total = item.indice
+            largura_numero = len(str(total))
+            indice_txt = f"[{int(numero):0{largura_numero}d}/{total}] "
+        elif item.indice:
+            texto_indice = str(item.indice).strip()
+            indice_txt = (
+                f"{texto_indice} "
+                if texto_indice.startswith("[")
+                else f"[{texto_indice}] "
+            )
+        else:
+            largura_numero = len(str(total_itens))
+            indice_txt = f"[{posicao:0{largura_numero}d}/{total_itens}] "
+        prefixo = f"{marcador} {indice_txt}"
+        recuo = " " * largura_celulas(prefixo)
+        texto = str(item.titulo)
+        if item.detalhe:
+            texto = f"{texto} — {item.detalhe}" if texto else str(item.detalhe)
+        linhas = quebrar_com_prefixo(texto, interno, prefixo, recuo)
+        if cor and linhas:
+            # Só o marcador leva a cor do status; título na cor padrão.
+            linhas[0] = self._pintar(cor, marcador) + linhas[0][len(marcador) :]
+        return linhas
+
+    def _linhas_rotulo_texto(self, rotulo: str, texto: str, interno: int) -> list[str]:
+        """``Rótulo: texto`` -- mesma linha no largo, empilhado no estreito.
+
+        No estreito o rótulo (accent) ganha a linha e o texto desce
+        recuado de 3, com a continuação alinhada; no largo o texto
+        começa na mesma linha e a continuação alinha sob ele.
+        """
+        rotulo = str(rotulo).rstrip(":")
+        cabeca = self._accent(f"{rotulo}:")
+        texto = str(texto).strip()
+        if not texto:
+            return [cabeca]
+        if interno >= 48 or largura_celulas(rotulo) + 2 + largura_celulas(texto) <= interno:
+            prefixo = " " * (largura_celulas(rotulo) + 2)
+            segmentos = quebrar_com_prefixo(texto, interno, prefixo, prefixo)
+            segmentos[0] = cabeca + " " + segmentos[0][len(prefixo) :]
+            return segmentos
+        return [cabeca] + quebrar_com_prefixo(texto, interno, "   ", "   ")
+
+    def resumo_download(
+        self,
+        titulo: str,
+        *,
+        subtitulo: str = "",
+        pares: Iterable[Any] = (),
+        itens: Iterable[Any] = (),
+        rotulo_itens: str = "Itens",
+        unidade_itens: str = "faixas",
+        max_itens: int | None = 5,
+        qualidade: str = "",
+        rotulo_qualidade: str = "Qualidade entregue",
+        diagnostico: str = "",
+        rotulo_diagnostico: str = "Diagnóstico",
+        notas: Iterable[Any] = (),
+    ) -> list[str]:
+        """Painel final do download, estruturado, no desenho único.
+
+        Substitui a caixa antiga de 48 colunas com ``notes`` em texto
+        livre cinza: largura ``min(72, terminal - 1)``, respiro entre
+        seções e nada cinza. As seções, na ordem:
+
+        - ``subtitulo``: nome do álbum/playlist (negrito, cor padrão),
+          com divisória abaixo;
+        - ``pares``: ``(rótulo, valor[, explicação[, tom]])`` ou
+          :class:`Par` alinhados numa coluna só -- rótulo + ``:`` em
+          accent, valor na cor padrão (tom só quando semântico, ex.:
+          ``Baixadas`` verde);
+        - ``itens``: TODOS os itens (:class:`ItemResumo`, tupla
+          ``(título, status[, índice[, detalhe]])``, dict ou texto).
+          Saem os primeiros ``max_itens`` baixados/existentes +
+          ``• … e mais N faixas``; puladas e falhas saem sempre todas,
+          depois dos resumidos. Prefixo curto ``[01/15]`` e
+          continuação alinhada sob o título. ``max_itens=None`` lista
+          todos; ``rotulo_itens``/``unidade_itens`` nomeiam a seção
+          (``Itens: 15 faixas``);
+        - ``qualidade``/``diagnostico``: frase única de cada um, com o
+          rótulo em accent -- empilhados no estreito (rótulo na linha,
+          texto recuado), na mesma linha no largo. Decimais com
+          vírgula são de quem monta o texto (``44,1kHz``);
+        - ``notas``: texto livre de compatibilidade, agora na cor
+          padrão com rótulo curto em accent -- prefira as seções
+          estruturadas acima.
+
+        Devolve as linhas da caixa (sem escrever); sem nenhuma seção,
+        devolve ``[]``.
+        """
+        interno = self.largura - 4
+        secoes: list[list[Any]] = []
+
+        lista_pares = [self._par(p) for p in pares]
+        if lista_pares:
+            largura_rotulo = self._largura_rotulo(lista_pares, interno, "")
+            secao: list[Any] = []
+            for par in lista_pares:
+                secao += self._linhas_par(par, interno, "", largura_rotulo)
+            secoes.append(secao)
+
+        lista_itens = [self._item_resumo(i) for i in itens]
+        if lista_itens:
+            total_itens = len(lista_itens)
+            unidade = str(unidade_itens or "itens")
+            unidade_um = unidade[:-1] if unidade.endswith("s") else unidade
+            contagem = unidade_um if total_itens == 1 else unidade
+            secao = [
+                self._accent(f"{str(rotulo_itens).rstrip(':')}:")
+                + f" {total_itens} {contagem}"
+            ]
+            resumiveis = [
+                (pos, item)
+                for pos, item in enumerate(lista_itens, start=1)
+                if str(item.status or "ok").strip().lower() not in _STATUS_ATENCAO
+            ]
+            atencao = [
+                (pos, item)
+                for pos, item in enumerate(lista_itens, start=1)
+                if str(item.status or "ok").strip().lower() in _STATUS_ATENCAO
+            ]
+            exibidos = resumiveis if max_itens is None else resumiveis[: max(0, max_itens)]
+            for pos, item in exibidos:
+                secao += self._linhas_item_resumo(item, pos, total_itens, interno)
+            restantes = len(resumiveis) - len(exibidos)
+            if restantes > 0:
+                bullet = self._glifo("•", "-")
+                contagem_resto = unidade_um if restantes == 1 else unidade
+                secao.append(f"{bullet} … e mais {restantes} {contagem_resto}")
+            for pos, item in atencao:
+                secao += self._linhas_item_resumo(item, pos, total_itens, interno)
+            secoes.append(secao)
+
+        secao_qualidade: list[Any] = []
+        if qualidade:
+            secao_qualidade += self._linhas_rotulo_texto(
+                rotulo_qualidade, qualidade, interno
+            )
+        if diagnostico:
+            secao_qualidade += self._linhas_rotulo_texto(
+                rotulo_diagnostico, diagnostico, interno
+            )
+        if secao_qualidade:
+            secoes.append(secao_qualidade)
+
+        lista_notas = [str(n) for n in notas if n and str(n).strip()]
+        if lista_notas:
+            secao = []
+            for nota in lista_notas:
+                for parte in quebrar_linhas(nota, interno):
+                    secao.append(colorir_rotulo(parte, self.terminal))
+            secoes.append(secao)
+
+        if not secoes and not str(subtitulo).strip():
+            return []
+        internas: list[Any] = []
+        if str(subtitulo).strip():
+            reset = self.terminal.c(RESET)
+            negrito = self.terminal.c(NEGRITO)
+            internas += [
+                f"{negrito}{parte}{reset}" if negrito else parte
+                for parte in quebrar_linhas(str(subtitulo), interno)
+            ]
+            if secoes:
+                internas.append(BOX_RULE)
+        for i, secao in enumerate(secoes):
+            if i:
+                internas.append("")  # respiro entre seções
+            internas += secao
+        return self.terminal.caixa(str(titulo), internas, largura_exata=self.largura)
 
     # -- texto e lista ---------------------------------------------------------------
     def texto(self, texto: str, *, recuo: int = 0) -> list[str]:

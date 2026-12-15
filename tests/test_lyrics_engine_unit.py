@@ -279,6 +279,7 @@ class FakeID3:
     def __init__(self, *args, **kwargs):
         self.added = []
         self.deleted = []
+        self.apagados = []
         self.saved = False
 
     def add(self, frame):
@@ -290,6 +291,9 @@ class FakeID3:
     def getall(self, key):
         # Arquivo sem frames anteriores (o ID3 real também devolve lista vazia).
         return []
+
+    def __delitem__(self, hashkey):
+        self.apagados.append(hashkey)
 
     def save(self, file_path=None):
         self.saved = True
@@ -334,8 +338,10 @@ def test_inject_metadata_mp3(engine, tmp_path, monkeypatch):
     assert ok is True
     assert len(fake_id3.added) > 0
     assert fake_id3.saved is True
-    # A letra antiga (outra fonte) é apagada e a origem vai para o comentário.
-    assert "USLT" in fake_id3.deleted
+    # Sem frames anteriores, nada é apagado (o delall("USLT") antigo
+    # levava junto o UNSYNCEDLYRICS) e a origem vai para o comentário.
+    assert "USLT" not in fake_id3.deleted
+    assert fake_id3.apagados == []
     comentarios = [f for f in fake_id3.added if type(f).__name__ == "COMM"]
     assert [c.text for c in comentarios] == [["Letra: LRCLIB (sincronizada, EN)"]]
 
@@ -448,3 +454,30 @@ def test_fetch_and_inject_lrclib_only_save_lrc(engine, tmp_path, monkeypatch):
     assert result["source"] == "LRCLIB"
     assert result["saved_external"] is True
     assert result["embedded"] is False
+
+
+def test_inject_metadata_mp3_preserva_unsyncedlyrics(engine, tmp_path):
+    # Arquivo ID3 de verdade: gravar a letra sincronizada apaga a letra
+    # antiga de outra fonte, mas preserva o frame UNSYNCEDLYRICS (a
+    # letra plana de outro programa), como ultra_core.tags já fazia.
+    from mutagen.id3 import ID3, USLT
+
+    mp3_file = tmp_path / "song.mp3"
+    id3 = ID3()
+    id3.add(USLT(encoding=3, lang="eng", desc="UNSYNCEDLYRICS", text="letra plana"))
+    id3.add(USLT(encoding=3, lang="eng", desc="OutraFonte", text="[00:01.000]velha"))
+    id3.save(str(mp3_file))
+
+    ok = engine._inject_metadata(
+        str(mp3_file),
+        "[00:01.000]Letra nova",
+        source="LRCLIB",
+        language="en",
+        bilingual=False,
+    )
+    assert ok is True
+    frames = {f.desc: str(f.text) for f in ID3(str(mp3_file)).getall("USLT")}
+    assert frames == {
+        "UNSYNCEDLYRICS": "letra plana",
+        "LRCLIB": "[00:01.000]Letra nova",
+    }
