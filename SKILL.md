@@ -6,8 +6,8 @@
 
 ## 1. O que é
 
-Pacote `ultra-core` (versão `0.7.0` no código; a 0.6.0 foi publicada
-no PyPI em 2026-12-14),
+Pacote `ultra-core` (versão `0.8.0` no código; a 0.6.0 foi publicada
+no PyPI em 2026-12-14 e a 0.7.0 ainda não saiu),
 núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra. Nasceu na
 Fase 1 do plano do núcleo compartilhado (2026-12-13), com a pilha de
 letras extraída do qobuz-dl-ultra; a Fase 2a (2026-12-13) acrescentou o
@@ -24,7 +24,11 @@ report.html, collection_index.jsonl) e `ultra_core.musicbrainz` (IDs
 opt-in), extraídos do qobuz-dl-ultra com vocabulário parametrizado, +
 as chaves comuns `og_cover`/`no_credits`/`musicbrainz`. A 0.4.1 (cor só
 em comandos/rótulos na home/ajuda) e a 0.5.0 foram publicadas no PyPI
-em 2026-12-13 e adotadas pelos dois programas.
+em 2026-12-13 e adotadas pelos dois programas. A 0.8.0
+(2026-12-15, fatia "qualidade real em tudo", só o núcleo) acrescentou
+`ultra_core.qualidade`: `QualidadeReal`/`agregar_qualidades`/
+`sondar_qualidade` como base única de terminal/tags/resumo/pasta dos
+dois programas; adoção em cada programa é a fatia seguinte.
 
 ## 2. Regras que não se quebram
 
@@ -94,6 +98,25 @@ em 2026-12-13 e adotadas pelos dois programas.
   leitura migra as chaves antigas dos dois (nova manda), valor inválido
   é `ErroConfig` claro, credencial fora da tabela e do `set` genérico,
   formato do INI intacto (edição preservando comentários, 0600).
+- Qualidade real (`ultra_core.qualidade`, 0.8.0): bits/taxa/bitrate só
+  quando reais e conhecidos -- nunca o teto do nível configurado (o
+  "192 kHz" fixo do tier) como se fosse do conteúdo; sem fonte
+  confiável, `qualidade desconhecida` e pasta sem qualidade falsa
+  (`rotulo_pasta == ""`). Terminal/tags com vírgula decimal
+  (`24bit/96kHz`, `FLAC 16-bit / 44,1 kHz`), pasta com ponto e bits/
+  taxa (`[FLAC 24/96]`, misto `[FLAC 24/96 · 16/44.1]` até 3
+  distintas, `[FLAC misto]`/`[misto]` acima), AAC/MP3 por bitrate sem
+  profundidade PCM, Atmos `Dolby Atmos`/`ATMOS` sem número do
+  contêiner. Agregação: `uniforme` só com 1 distinta conhecida e
+  nenhuma desconhecida (bits/taxa uniformes só aí; misto devolve
+  `None`), ordenação sem perda (bits, depois taxa) > Atmos > com
+  perda (bitrate) > desconhecida. Probe (`sondar_qualidade`) só com
+  mutagen (sem ffprobe, a-Shell ok), ilegível devolve `None` sem
+  exceção, e **nunca** deduz Atmos/AAC do contêiner/extensão: `ec-3`
+  volta `EAC3` (o mutagen não distingue DD+ comum de Atmos/JOC);
+  Atmos só de quem sabe pela API (`QualidadeReal(atmos=True)`).
+  `sufixo_qualidade` delega para `QualidadeReal.rotulo_pasta`
+  mantendo o histórico (`ec-3` -> `ATMOS` só nessa função).
 - Código, comentários, mensagens, testes e commits em pt-BR.
 - Testes nunca tocam a rede real.
 - Variáveis de ambiente: `ULTRA_CORE_MXM_TRADUCAO`/`ULTRA_CORE_MXM_ISRC`,
@@ -176,6 +199,15 @@ em 2026-12-13 e adotadas pelos dois programas.
 - `ultra_core/configuracao.py`: `CHAVES_COMUNS`/`ChaveConfig`,
   `ler_valores` (migração), `obter`/`definir`/`completar`,
   `validar_valor`, `ErroConfig`.
+- `ultra_core/qualidade.py`: `QualidadeReal` (forma canônica,
+  `conhecida`, `rotulo_curto`/`rotulo_longo`/`rotulo_pasta`,
+  ordenação maior->menor), `agregar_qualidades`/`AgregadoQualidade`
+  (`distintas`/`grupos`, `uniforme`/`tem_desconhecida`,
+  `tag_pasta` com colchetes e `quality_tag` sem, `linhas_resumo`/
+  `texto_resumo`, valores uniformes p/ placeholders) e
+  `sondar_qualidade` (probe mutagen FLAC/MP3/MP4-M4A, `None` sem
+  exceção, sem deduzir Atmos). `biblioteca/nomes.sufixo_qualidade`
+  delega para cá (+ `taxa_hz=`/`bitrate_kbps=` opcionais).
 
 Ficou de fora da Fase 2a (fatia seguinte, de propósito): a montagem dos
 dicionários a partir das APIs (`_get_tags_to_add`/`retro_tags` do qobuz,
@@ -210,3 +242,4 @@ padrão dos programas) entrou no lote barato de 2026-12-14.
 | 2026-12-14 | **Lote barato (sem subir versão):** CHANGELOG datado (0.5.0 e 0.4.1 publicadas em 2026-12-13, saindo do "Não lançado"), pisos conservadores `httpx>=0.24`/`mutagen>=1.45`/`tqdm>=4.62` (abaixo das versões do a-Shell), extras declarados `covers` (Pillow) e `speed` (rapidfuzz) + `all`, sem piso e com a degradação elegante que o código já tinha, e `.github/dependabot.yml` novo (pip + github-actions, espelhando os programas); classifier Python 3.14 de fora porque a matriz do CI ainda é 3.10--3.13 e workflow não é gravável pela ferramenta | `CHANGELOG.md`, `pyproject.toml`, `.github/dependabot.yml`, `SKILL.md` |
 | 2026-12-14 | **Apresentação unificada 0.6.0 (não publicada):** novo `ultra_core/ui/apresentacao.py` com o desenho único de todos os modos (teto de 72 colunas, painel com conteúdo e sem caixa vazia, pares `rótulo: valor` com rótulo em accent, legenda de cores, bloco por item `[+]`/`[-]`/`[!]` com diff, resumo explicado com conclusão/comando em accent, respiros padronizados), heurística do `:` única sem colorir fragmento de explicação (home/ajuda/doctor passam a usá-la), `TerminalUI.apresentacao()`; 21 testes novos; adoção pelos programas é a fatia seguinte | `ultra_core/ui/apresentacao.py`, `ultra_core/ui/__init__.py`, `ultra_core/ui/terminal.py`, `ultra_core/ui/paineis.py`, `tests/test_ui_apresentacao.py`, `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-15 | **Resumo estruturado + preservação UNSYNCEDLYRICS 0.7.0:** resumo final de download sai da caixa antiga de 48 colunas com `notes` cinza para o desenho único (`Apresentacao.resumo_download`/`ItemResumo`: painel até 72, pares `rótulo: valor` com rótulo em accent, itens resumidos 5 + `… e mais N` com falhas/puladas sempre todas, qualidade/diagnóstico em frase única empilhados no estreito, respiro entre seções, decimais com vírgula também em `stats_text`/`format_*`); `summary_downloads`/`summary` ganham as seções por palavra-chave mantendo a assinatura posicional (`notes` vira compatibilidade na cor padrão); gravar letra no MP3 preserva o frame `UNSYNCEDLYRICS`; bônus: `Painel.detail` com rótulo/comando em accent sem cinza inteiro, painéis home/ajuda/doctor em `terminal - 1`, resumo explicado empilha no estreito; 11 testes novos (snapshots 40/80 do resumo) | `ultra_core/ui/apresentacao.py`, `ultra_core/ui/terminal.py`, `ultra_core/ui/paineis.py`, `ultra_core/ui/__init__.py`, `ultra_core/letras/engine.py`, `tests/test_ui_*.py`, `tests/test_lyrics_engine_unit.py`, `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
+| 2026-12-15 | **Qualidade real 0.8.0 (fatia "qualidade real em tudo", só o núcleo):** novo `ultra_core/qualidade.py` com `QualidadeReal` (forma canônica, `conhecida`, `rotulo_curto`/`rotulo_longo`/`rotulo_pasta`, ordenação sem perda por bits>taxa, depois Atmos, depois com perda por bitrate), `agregar_qualidades`/`AgregadoQualidade` (distintas/grupos com desconhecida por último, `uniforme` só sem desconhecida, `tag_pasta` `[FLAC 24/96 · 16/44.1]` até 3 distintas e `[FLAC misto]`/`[misto]` acima, `quality_tag` sem colchetes p/ template, resumo agrupado com codec/plural, bits/taxa uniformes só quando uniforme) e `sondar_qualidade` (probe mutagen FLAC bits/taxa, MP3 bitrate, MP4/M4A codec real AAC/ALAC/EAC3; ilegível `None` sem exceção; nunca deduz Atmos/AAC do contêiner/extensão -- limitação do mutagen documentada); `sufixo_qualidade` delega p/ `rotulo_pasta` mantendo o histórico + `taxa_hz=`/`bitrate_kbps=`; 41 testes novos com arquivos sintéticos; sem publicar e sem consumidores ainda -- adoção tidal/qobuz é as fatias seguintes | `ultra_core/qualidade.py`, `ultra_core/biblioteca/nomes.py`, `tests/test_qualidade_real.py`, `ultra_core/__init__.py`, `pyproject.toml`, `README.md`, `CHANGELOG.md`, `SKILL.md` |

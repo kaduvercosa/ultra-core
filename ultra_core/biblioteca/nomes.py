@@ -18,6 +18,8 @@ import string
 import unicodedata
 from typing import Any, Iterable, Optional
 
+from ultra_core.qualidade import QualidadeReal
+
 # ---------------------------------------------------------------------------
 # Templates padrão (referência: qobuz-dl-ultra)
 # ---------------------------------------------------------------------------
@@ -189,7 +191,6 @@ format_release_type = rotulo_release_type
 # Sufixo de qualidade e marcador de explícito
 # ---------------------------------------------------------------------------
 
-_FORMATOS_SEM_PROFUNDIDADE = {"MP3", "AAC"}
 _CODECS_ATMOS = {"ATMOS", "DOLBY_ATMOS", "EAC3", "EC-3", "EC+3", "AC-4", "AC4"}
 
 
@@ -198,23 +199,35 @@ def sufixo_qualidade(
     bit_depth: Any = None,
     *,
     atmos: bool = False,
+    taxa_hz: Any = None,
+    bitrate_kbps: Any = None,
 ) -> str:
     """``quality_tag`` único: ``FLAC 24``, ``MP3``, ``AAC``, ``ATMOS``.
 
-    Formato com perda não ganha profundidade ("[MP3 16]" enganaria: os
-    16 bits são do PCM de origem, não do arquivo). Atmos não tem
-    profundidade PCM -- sai só ``ATMOS``, nunca ``ATMOS `` com espaço.
+    Delega para :class:`ultra_core.qualidade.QualidadeReal` (a base da
+    qualidade real): com ``taxa_hz`` conhecida sai ``FLAC 24/96``, com
+    ``bitrate_kbps`` sai ``AAC 320``. Formato com perda não ganha
+    profundidade ("[MP3 16]" enganaria: os 16 bits são do PCM de
+    origem, não do arquivo). Atmos não tem profundidade PCM -- sai só
+    ``ATMOS``, nunca ``ATMOS `` com espaço.
+
+    Compatibilidade histórica desta função: codec da lista Atmos
+    (``ec-3``/``EAC3``/``ac-4``...) continua saindo ``ATMOS``, como os
+    programas já gravavam. Código novo que só sabe o codec do arquivo
+    (sem saber se é Atmos) deve usar ``QualidadeReal``/
+    ``sondar_qualidade``, que não deduzem Atmos do contêiner.
     """
     fmt = str(formato or "").strip().upper()
     if atmos or fmt in _CODECS_ATMOS:
         return "ATMOS"
     if not fmt:
         return ""
-    if fmt in _FORMATOS_SEM_PROFUNDIDADE:
-        return fmt
-    if bit_depth:
-        return f"{fmt} {bit_depth}"
-    return fmt
+    return QualidadeReal(
+        formato=fmt,
+        bits=bit_depth,
+        taxa_hz=taxa_hz,
+        bitrate_kbps=bitrate_kbps,
+    ).rotulo_pasta
 
 
 def marcador_explicito(explicito: Any) -> str:
