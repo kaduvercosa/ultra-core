@@ -4,7 +4,7 @@ Núcleo compartilhado do **qobuz-dl-ultra** e do **tidal-dl-ultra**: o código
 que os dois programas têm em comum, num pacote só, para parar de portar
 melhorias à mão de um para o outro.
 
-## O que tem aqui (0.7.0)
+## O que tem aqui (0.8.0)
 
 A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a
 **base de configuração unificada** (`ultra_core.configuracao`): o mesmo
@@ -72,6 +72,33 @@ ap.emitir(ap.resumo_download(
     qualidade="24bit/44,1kHz · 15 faixas",
     diagnostico="15 faixas no limite do catálogo, confirmado pelo playback.",
 ))
+```
+
+A **qualidade real do conteúdo** (`ultra_core.qualidade`, desde a
+0.8.0): bits/taxa/bitrate só aparecem quando são reais e conhecidos --
+nunca o teto do nível configurado como se fosse do conteúdo; sem fonte
+confiável, `qualidade desconhecida` e pasta sem qualidade falsa.
+`QualidadeReal` traz os rótulos únicos dos dois programas
+(`rotulo_curto` `24bit/96kHz`/`AAC 320 kbps`/`Dolby Atmos` para
+terminal/resumo, `rotulo_longo` `FLAC 24-bit / 96 kHz` para
+tags/COMMENT, `rotulo_pasta` `FLAC 24/96` com ponto decimal),
+`agregar_qualidades` junta álbum/playlist misto sem mentir
+(`[FLAC 24/96 · 16/44.1]` até 3 distintas, `[FLAC misto]`/`[misto]`
+acima disso, resumo agrupado `FLAC 24bit/96kHz · 10 faixas`, bits/taxa
+uniformes só quando uniforme de verdade) e `sondar_qualidade` lê a
+qualidade do arquivo real com mutagen (sem ffprobe; ilegível devolve
+`None`). O probe nunca deduz Atmos do contêiner: `ec-3` volta `EAC3`,
+porque o mutagen não distingue Dolby Digital Plus comum de Atmos/JOC --
+quem sabe pela API constrói `QualidadeReal(atmos=True)`.
+
+```python
+from ultra_core.qualidade import QualidadeReal, agregar_qualidades, sondar_qualidade
+
+agregado = agregar_qualidades(sondar_qualidade(p) for p in arquivos_baixados)
+pasta = f"{album} {agregado.tag_pasta}"        # "Álbum [FLAC 24/96 · 16/44.1]"
+resumo = agregado.texto_resumo()               # "FLAC 24bit/96kHz · 10 faixas · ..."
+qualidade = QualidadeReal(formato="FLAC", bits=24, taxa_hz=96000)
+qualidade.rotulo_curto, qualidade.rotulo_longo  # "24bit/96kHz", "FLAC 24-bit / 96 kHz"
 ```
 
 A **capa Apple HQ + links Apple Music** (`ultra_core.apple`, desde a

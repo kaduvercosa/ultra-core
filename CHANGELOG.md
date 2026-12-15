@@ -1,5 +1,60 @@
 # Changelog
 
+## 0.8.0 - 2026-12-15
+
+- **Qualidade real do conteúdo (`ultra_core.qualidade`).** Base única
+  para os dois programas pararem de mostrar o teto do nível
+  configurado (o "192 kHz" fixo do tier) como se fosse do conteúdo:
+  bits/taxa/bitrate só aparecem quando reais e conhecidos; sem fonte
+  confiável, `qualidade desconhecida` e a pasta não ganha qualidade
+  falsa. API nova:
+  - `QualidadeReal(formato=None, bits=None, taxa_hz=None,
+    bitrate_kbps=None, atmos=False)` (dataclass congelada, forma
+    canônica: Atmos apaga o contêiner, formato com perda apaga
+    bits/taxa, bits/taxa apagam o bitrate redundante, número inválido
+    vira `None`), com `conhecida`, `rotulo_curto`
+    (`24bit/96kHz`, `16bit/44,1kHz`, `AAC 320 kbps`, `Dolby Atmos`;
+    parcial não inventa o outro lado: `24bit`, `96kHz`),
+    `rotulo_longo` p/ tags/COMMENT (`FLAC 24-bit / 96 kHz`) e
+    `rotulo_pasta` sem colchetes e com ponto decimal (`FLAC 24/96`,
+    `FLAC 16/44.1`, `AAC 320`, `ATMOS`; desconhecida `""`).
+    Ordenação maior->menor definida: sem perda por bits depois taxa
+    (`24/44,1` antes de `16/192`), depois Atmos, depois com perda
+    por bitrate, desconhecida por último.
+  - `agregar_qualidades(qualidades)` -> `AgregadoQualidade` p/
+    álbum/playlist misto: `distintas` ordenadas (desconhecidas fora),
+    `grupos` `(QualidadeReal, contagem)` com o grupo desconhecido por
+    último, `uniforme` só com uma distinta conhecida e nenhuma
+    desconhecida (`tem_desconhecida`/`desconhecidas` expõem o resto),
+    `tag_pasta` com colchetes (`[FLAC 24/96]` uniforme,
+    `[FLAC 24/96 · 16/44.1]`/`[FLAC 24/96 · AAC 320]`/
+    `[FLAC 24/96 · ATMOS]` misto até 3 distintas omitindo o formato
+    repetido, `[FLAC misto]` acima de 3 do mesmo formato e `[misto]`
+    de formatos mistos) e `quality_tag` sem colchetes p/ o
+    placeholder do template de pasta, `linhas_resumo()`/
+    `texto_resumo()` agrupados com codec e plural
+    (`FLAC 24bit/96kHz · 10 faixas`), e `formato`/`bits`
+    (`bit_depth`)/`taxa_hz` (`sampling_rate_khz`)/`bitrate_kbps`/
+    `atmos` uniformes só quando uniforme -- misto devolve `None` em
+    vez de prometer a qualidade de uma faixa pelas outras.
+  - `sondar_qualidade(caminho)` -> `QualidadeReal | None`: probe do
+    arquivo real com mutagen (sem ffprobe, funciona no a-Shell).
+    FLAC devolve bits/taxa do STREAMINFO, MP3 o bitrate, MP4/M4A o
+    codec real da trilha (`mp4a` -> AAC com bitrate, sem transformar
+    `sample_size`/`sample_rate` do contêiner em bits/taxa; `alac` ->
+    ALAC com bits/taxa; `ec-3` -> `EAC3`). Limitação documentada: o
+    mutagen não expõe sinal confiável de Atmos (`ec-3` pode ser
+    Dolby Digital Plus comum ou Atmos/JOC), então o probe nunca
+    afirma Atmos nem inventa AAC pela extensão -- quem sabe pela API
+    constrói `QualidadeReal(atmos=True)`. Arquivo ausente/ilegível/
+    sem trilha conhecida devolve `None`, sem exceção vazando.
+  `sufixo_qualidade` de `ultra_core.biblioteca.nomes` passa a delegar
+  para `QualidadeReal.rotulo_pasta` (comportamento histórico intacto,
+  inclusive `ec-3` -> `ATMOS` nessa função) e ganha os parâmetros
+  opcionais `taxa_hz=`/`bitrate_kbps=` (`FLAC 24/96`, `AAC 320`).
+  Nenhuma dependência nova; adoção pelos programas é a fatia seguinte
+  de cada um.
+
 ## 0.7.0 - 2026-12-15
 
 - **Resumo de download estruturado no desenho único.** O resumo final
