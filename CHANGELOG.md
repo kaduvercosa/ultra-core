@@ -1,6 +1,49 @@
 # Changelog
 
-## 0.6.0 - não lançado
+## 0.7.0 - 2026-12-15
+
+- **Resumo de download estruturado no desenho único.** O resumo final
+  (`RESUMO DO ÁLBUM` etc.) sai da caixa antiga de 48 colunas com
+  `notes` em texto livre pintado inteiro de cinza e entra no desenho
+  da `Apresentacao`: largura `min(72, terminal - 1)`, pares
+  `rótulo: valor` alinhados com o rótulo em `accent_color` e o valor
+  na cor padrão (só status semântico colore o valor: `Baixadas`
+  verde, puladas amarelo, falhas vermelho), respiro entre seções,
+  itens resumidos (primeiros 5 + `• … e mais N faixas`; falhas e
+  puladas sempre todas, com marcador de atenção/erro e motivo),
+  prefixo curto `[01/15]` com a continuação alinhada sob o título,
+  qualidade e diagnóstico em frase única com o rótulo em accent
+  (empilhados no estreito, na mesma linha no largo) e decimais com
+  vírgula (`9,8 MB/s`, `42,0 s` -- vale também para
+  `stats_text`/`format_bytes`/`format_elapsed`/`format_speed`).
+  API nova: `Apresentacao.resumo_download(titulo, *, subtitulo,
+  pares, itens, rotulo_itens, unidade_itens, max_itens, qualidade,
+  rotulo_qualidade, diagnostico, rotulo_diagnostico, notas)` com
+  `ItemResumo(titulo, status, indice, detalhe)` (exportado em
+  `ultra_core.ui`; tupla/dict/texto também servem como item), e
+  `TerminalUI.summary_downloads`/`summary` ganham as mesmas seções
+  por palavra-chave (`itens=`, `qualidade=`, `diagnostico=`,
+  `pares=` extras) mantendo a assinatura posicional histórica.
+  `notes` em texto livre continua aceito por compatibilidade, agora
+  na cor padrão com rótulo curto em accent -- prefira as seções
+  estruturadas. Mudança visual: quem chamava `summary`/`summary_
+  downloads` sem `cols` passa da caixa de 48 para o painel de até 72;
+  `cols` continua encolhendo o teto.
+- **Letra sincronizada preserva o `UNSYNCEDLYRICS` no MP3.** Gravar a
+  letra apaga só os frames USLT que são o alvo (a letra antiga de
+  outra fonte); o frame de descrição `UNSYNCEDLYRICS` (letra plana de
+  outro programa) é preservado, mesma semântica que
+  `ultra_core.tags` já tinha.
+- **Bônus de apresentação.** `Painel.detail` não sai mais cinza
+  inteiro: rótulo curto antes de `:` em accent, resto na cor padrão,
+  e em `Comando: ...` o comando também leva accent. Os painéis de
+  home/ajuda/doctor usam `terminal - 1` (a caixa não encosta mais na
+  última coluna). O resumo explicado empilha o par em tela estreita
+  quando a coluna do valor espremeria a explicação numa tirinha
+  (rótulo na linha, valor/explicação recuados abaixo); rótulo longo
+  com valor curto sai numa linha só, sem empurrar o grupo.
+
+## 0.6.0 - 2026-12-14
 
 - **Apresentação unificada de todos os modos (`ultra_core.ui.apresentacao`).**
   Novo desenho único para os dois programas usarem em todos os modos

@@ -1064,49 +1064,78 @@ class TerminalUI:
             "info": ("•", "*", self.accent.escape),
         }
 
+    # Tom histórico das linhas (rows) -> tom do valor no desenho novo.
+    # "info" não colore o valor: só status semântico leva cor.
+    _TOM_LINHA_RESUMO = {"ok": "verde", "warn": "amarelo", "err": "vermelho", "info": ""}
+
     def summary(
         self,
         title: Any,
-        rows: Iterable[tuple[Any, Any, str]],
+        rows: Iterable[tuple[Any, Any, str]] = (),
         notes: Iterable[Any] = (),
         cols: int | None = None,
         subtitle: str = "",
         elapsed: float | None = None,
         lead: bool = True,
+        *,
+        itens: Iterable[Any] = (),
+        rotulo_itens: str = "Itens",
+        unidade_itens: str = "faixas",
+        max_itens: int | None = 5,
+        qualidade: str = "",
+        rotulo_qualidade: str = "Qualidade entregue",
+        diagnostico: str = "",
+        rotulo_diagnostico: str = "Diagnóstico",
     ) -> None:
-        """Resumo fechado: glifo por tom e valor alinhado à direita."""
-        interno = self.largura_caixa(cols) - 4
-        reset = self.c(RESET)
-        linhas: list[Any] = []
-        if subtitle:
-            linhas.extend(
-                f"{self.c(NEGRITO)}{p}{reset}" for p in quebrar_linhas(subtitle, interno)
-            )
-            linhas.append(BOX_RULE)
+        """Resumo fechado no desenho único (painel de até 72 colunas).
+
+        ``rows`` são ``(rótulo, valor, tom)`` com tom ``ok``/``warn``/
+        ``err``/``info``: viram pares ``rótulo: valor`` alinhados, com o
+        rótulo em accent e o valor na cor padrão (verde/amarelo/
+        vermelho só no valor semântico). ``notes`` em texto livre
+        continuam aceitas por compatibilidade -- agora na cor padrão,
+        com rótulo curto em accent, sem o cinza inteiro de antes -- mas
+        o conteúdo rico vai nas seções estruturadas ``itens``/
+        ``qualidade``/``diagnostico`` (ver
+        :meth:`Apresentacao.resumo_download`). Nota em tupla de 3
+        ``(rótulo, valor, tom)`` continua virando linha de par.
+        ``cols`` só encolhe o teto de 72.
+        """
         notas = list(notes)
-        linhas_nota = [n for n in notas if isinstance(n, (tuple, list)) and len(n) == 3]
-        textos_nota = [n for n in notas if n and isinstance(n, str)]
-        todas = list(rows) + [tuple(n) for n in linhas_nota]
+        todas = list(rows) + [
+            tuple(n) for n in notas if isinstance(n, (tuple, list)) and len(n) == 3
+        ]
         if elapsed is not None:
             todas.append(self.elapsed_row(elapsed))
-        for rotulo, valor, tom in todas:
-            bonito, ascii_, cor = self._tons_resumo().get(tom, self._tons_resumo()["info"])
-            glifo = self._glifo(bonito, ascii_)
-            esquerda = f"{self.c(cor)}{glifo}{reset} {rotulo}"
-            direita = f"{self.c(cor)}{valor}{reset}"
-            folga = interno - largura_celulas(esquerda) - largura_celulas(direita)
-            if folga >= 2:
-                linhas.append(esquerda + " " * folga + direita)
-            else:
-                linhas.append(esquerda)
-                linhas.append("  " + direita)
-        if textos_nota:
-            linhas.append(BOX_RULE)
-            for nota in textos_nota:
-                linhas.extend(
-                    f"{self.c(CINZA)}{p}{reset}" for p in quebrar_linhas(nota, interno)
-                )
-        self.emit_box(title, linhas, cols=cols, lead=lead)
+        pares = [
+            (
+                str(rotulo),
+                valor,
+                "",
+                self._TOM_LINHA_RESUMO.get(
+                    str(tom),
+                    str(tom) if str(tom) in ("verde", "amarelo", "vermelho", "cinza", "accent") else "",
+                ),
+            )
+            for rotulo, valor, tom in todas
+        ]
+        linhas = self.apresentacao(cols).resumo_download(
+            str(title),
+            subtitulo=str(subtitle or ""),
+            pares=pares,
+            itens=itens,
+            rotulo_itens=rotulo_itens,
+            unidade_itens=unidade_itens,
+            max_itens=max_itens,
+            qualidade=qualidade,
+            rotulo_qualidade=rotulo_qualidade,
+            diagnostico=diagnostico,
+            rotulo_diagnostico=rotulo_diagnostico,
+            notas=[n for n in notas if n and isinstance(n, str)],
+        )
+        if linhas:
+            inicio = "\n" if lead else ""
+            self.emit(inicio + "\n".join(linhas) + "\n")
 
     def summary_downloads(
         self,
@@ -1120,8 +1149,33 @@ class TerminalUI:
         existing: int = 0,
         elapsed: float | None = None,
         total_bytes: float | None = None,
+        *,
+        itens: Iterable[Any] = (),
+        rotulo_itens: str = "Itens",
+        unidade_itens: str = "faixas",
+        max_itens: int | None = 5,
+        qualidade: str = "",
+        rotulo_qualidade: str = "Qualidade entregue",
+        diagnostico: str = "",
+        rotulo_diagnostico: str = "Diagnóstico",
+        pares: Iterable[Any] = (),
+        cols: int | None = None,
+        lead: bool = True,
     ) -> None:
-        """Resumo consolidado de download (``RESUMO DO ÁLBUM`` etc.)."""
+        """Resumo consolidado de download (``RESUMO DO ÁLBUM`` etc.).
+
+        Os contadores viram pares ``rótulo: valor`` (``Baixadas`` verde,
+        ``Já existentes``/``Puladas / indisponíveis`` amarelo,
+        ``Falhas`` vermelho, tamanho/velocidade/tempo na cor padrão,
+        decimais com vírgula) e o conteúdo rico entra estruturado:
+        ``itens`` (todos, com status -- baixadas resumidas nos
+        primeiros ``max_itens``, falhas/puladas sempre todas),
+        ``qualidade`` e ``diagnostico`` em frase única, ``pares``
+        extras depois dos contadores. ``notes`` em texto livre é
+        compatibilidade (cor padrão, sem cinza); prefira as seções.
+        Assinatura completa e desenho em
+        :meth:`Apresentacao.resumo_download`.
+        """
         tom_ok = "ok" if success else ("err" if failed else "info")
         rows: list[tuple[Any, Any, str]] = [("Baixadas", f"{success}/{total}", tom_ok)]
         if existing:
@@ -1136,7 +1190,35 @@ class TerminalUI:
                 rows.append(
                     ("Velocidade média", self.format_speed(total_bytes, elapsed), "info")
                 )
-        self.summary(f"RESUMO {kind}", rows, notes=notes, subtitle=name, elapsed=elapsed)
+        # Pares extras do programa entram depois dos contadores, no
+        # mesmo alinhamento (tupla de 3 aqui é (rótulo, valor, tom)).
+        notas = list(notes)
+        for par in pares:
+            if hasattr(par, "rotulo") and hasattr(par, "valor"):
+                rows.append((par.rotulo, par.valor, getattr(par, "tom", "") or "info"))
+            elif isinstance(par, (tuple, list)) and len(par) == 3:
+                rows.append((par[0], par[1], par[2]))
+            elif isinstance(par, (tuple, list)) and len(par) >= 2:
+                rows.append((par[0], par[1], "info"))
+            else:
+                notas.append(par)
+        self.summary(
+            f"RESUMO {kind}",
+            rows,
+            notes=notas,
+            cols=cols,
+            subtitle=name,
+            elapsed=elapsed,
+            lead=lead,
+            itens=itens,
+            rotulo_itens=rotulo_itens,
+            unidade_itens=unidade_itens,
+            max_itens=max_itens,
+            qualidade=qualidade,
+            rotulo_qualidade=rotulo_qualidade,
+            diagnostico=diagnostico,
+            rotulo_diagnostico=rotulo_diagnostico,
+        )
 
     # -- formatação de números ---------------------------------------------------
     def stats_text(
@@ -1145,27 +1227,36 @@ class TerminalUI:
         seconds: float | None,
         transferred: float | None = None,
     ) -> str:
-        """``57.4 MB · 3.7 s · 15.5 MB/s``; velocidade só com dados reais."""
+        """``57,4 MB · 3,7 s · 15,5 MB/s``; velocidade só com dados reais.
+
+        Decimais com vírgula, como no resto do desenho (pt-BR).
+        """
         partes: list[str] = []
         if size_bytes and size_bytes > 0:
             mb = size_bytes / (1024 * 1024)
-            partes.append(f"{mb / 1024:.2f} GB" if mb >= 1024 else f"{mb:.1f} MB")
+            partes.append(
+                f"{mb / 1024:.2f} GB".replace(".", ",")
+                if mb >= 1024
+                else f"{mb:.1f} MB".replace(".", ",")
+            )
         if seconds is not None and seconds >= 0:
-            partes.append(f"{seconds:.1f} s")
+            partes.append(f"{seconds:.1f} s".replace(".", ","))
         if (
             transferred
             and seconds
             and transferred >= _VELOCIDADE_MIN_BYTES
             and seconds >= _VELOCIDADE_MIN_S
         ):
-            partes.append(f"{transferred / (1024 * 1024) / seconds:.1f} MB/s")
+            partes.append(
+                f"{transferred / (1024 * 1024) / seconds:.1f} MB/s".replace(".", ",")
+            )
         return self.join_meta(*partes)
 
     @staticmethod
     def format_elapsed(seconds: Any) -> str:
         secs = max(0.0, float(seconds))
         if secs < 59.95:
-            return f"{secs:.1f} s"
+            return f"{secs:.1f} s".replace(".", ",")
         total = int(round(secs))
         horas, resto = divmod(total, 3600)
         minutos, seg = divmod(resto, 60)
@@ -1180,7 +1271,9 @@ class TerminalUI:
             if valor < 1000 or unidade == "TB":
                 if unidade == "B":
                     return f"{int(valor)} B"
-                return f"{valor:.0f} {unidade}" if valor >= 100 else f"{valor:.1f} {unidade}"
+                if valor >= 100:
+                    return f"{valor:.0f} {unidade}"
+                return f"{valor:.1f} {unidade}".replace(".", ",")
             valor /= 1000
         return f"{valor:.0f} TB"
 
@@ -1403,10 +1496,32 @@ class Painel:
                 recuo = " " * item[1]
                 saida.extend(recuo + p for p in quebrar_linhas(item[2], interno - item[1]))
             elif tipo == "detail":
-                saida.extend(
-                    f"{' ' * item[1]}{terminal.c(CINZA)}{p}{reset}"
-                    for p in quebrar_linhas(item[2], interno - item[1])
+                # Nada de cinza inteiro: rótulo curto antes de ":" em
+                # accent e o resto na cor padrão (a regra do desenho
+                # único); em "Comando: ..." o comando também leva
+                # accent, como o comando sugerido da Apresentacao.
+                from ultra_core.ui.apresentacao import colorir_rotulo, parece_rotulo
+
+                recuo = " " * item[1]
+                partes = quebrar_linhas(item[2], interno - item[1])
+                cabeca, sep, cauda = item[2].partition(":")
+                eh_comando = bool(sep) and parece_rotulo(cabeca) and (
+                    cabeca.strip().lower().startswith("comando")
                 )
+                for i, parte in enumerate(partes):
+                    if i == 0 and eh_comando:
+                        rotulo, _, resto = parte.partition(":")
+                        linha = (
+                            f"{terminal.accent.escape}{rotulo}:{reset}"
+                            f"{terminal.accent.escape}{resto}{reset}"
+                        )
+                    elif i == 0:
+                        linha = colorir_rotulo(parte, terminal)
+                    elif eh_comando:
+                        linha = f"{terminal.accent.escape}{parte}{reset}"
+                    else:
+                        linha = parte
+                    saida.append(recuo + linha)
             else:
                 saida.append(BOX_RULE)
         return saida
@@ -1733,15 +1848,24 @@ def header(
 
 def summary(
     title: Any,
-    rows: Iterable[tuple[Any, Any, str]],
+    rows: Iterable[tuple[Any, Any, str]] = (),
     notes: Iterable[Any] = (),
     cols: int | None = None,
     subtitle: str = "",
     elapsed: float | None = None,
     lead: bool = True,
+    **estruturado: Any,
 ) -> None:
+    """Ver :meth:`TerminalUI.summary` (``itens``/``qualidade``/...)."""
     padrao.summary(
-        title, rows, notes=notes, cols=cols, subtitle=subtitle, elapsed=elapsed, lead=lead
+        title,
+        rows,
+        notes=notes,
+        cols=cols,
+        subtitle=subtitle,
+        elapsed=elapsed,
+        lead=lead,
+        **estruturado,
     )
 
 
@@ -1756,7 +1880,9 @@ def summary_downloads(
     existing: int = 0,
     elapsed: float | None = None,
     total_bytes: float | None = None,
+    **estruturado: Any,
 ) -> None:
+    """Ver :meth:`TerminalUI.summary_downloads` (``itens``/``qualidade``/...)."""
     padrao.summary_downloads(
         kind,
         name,
@@ -1768,6 +1894,7 @@ def summary_downloads(
         existing=existing,
         elapsed=elapsed,
         total_bytes=total_bytes,
+        **estruturado,
     )
 
 

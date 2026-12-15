@@ -70,7 +70,9 @@ def _terminal(terminal: TerminalUI | None, largura: int | None) -> tuple[Termina
     term = terminal if terminal is not None else TerminalUI(cor=False)
     total = largura if largura is not None else term.raw_width(fallback=(100, 24))
     total = max(LARGURA_MIN, int(total))
-    caixa = min(total, LARGURA_MAX)
+    # Terminal - 1, como nas caixas do desenho único: a caixa nunca
+    # encosta na última coluna (quebra feia no a-Shell estreito).
+    caixa = min(total - 1, LARGURA_MAX)
     margem = " " * ((total - caixa) // 2)
     return term, total, caixa, margem
 

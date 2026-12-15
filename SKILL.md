@@ -6,8 +6,8 @@
 
 ## 1. O que é
 
-Pacote `ultra-core` (versão `0.6.0` no código, ainda não publicada; a
-0.5.0 foi publicada no PyPI em 2026-12-13),
+Pacote `ultra-core` (versão `0.7.0` no código; a 0.6.0 foi publicada
+no PyPI em 2026-12-14),
 núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra. Nasceu na
 Fase 1 do plano do núcleo compartilhado (2026-12-13), com a pilha de
 letras extraída do qobuz-dl-ultra; a Fase 2a (2026-12-13) acrescentou o
@@ -45,6 +45,9 @@ em 2026-12-13 e adotadas pelos dois programas.
   limpeza total só com `preservar_desconhecidas=False`. Não regredir
   isso: é o critério da Fase 2.
 - Só letra sincronizada é gravada; letra plana é sempre descartada.
+  Gravar a letra no MP3 apaga só os frames USLT alvo (letra antiga de
+  outra fonte); o frame `UNSYNCEDLYRICS` é preservado (mesma
+  semântica de `ultra_core.tags`).
 - Biblioteca (Fase 3): schema único do `library.db` é a v6 (base: v5 do
   qobuz); banco tidal v1 e qobuz v5 migram de forma aditiva sem perda e
   o programa antigo continua abrindo o banco migrado -- não regredir a
@@ -75,7 +78,18 @@ em 2026-12-13 e adotadas pelos dois programas.
   sugerido em accent, um respiro entre blocos e nenhum no início. A
   heurística do `:` (`parece_rotulo`/`colorir_rotulo`) é única e não
   colore fragmento de explicação (`a 4; padrão:`, `socks5 exige:`);
-  home/ajuda/doctor usam a mesma. Título de painel sem emoji.
+  home/ajuda/doctor usam a mesma. Título de painel sem emoji. O
+  resumo final de download é o mesmo desenho
+  (`Apresentacao.resumo_download` + `ItemResumo`, desenhado por
+  `TerminalUI.summary_downloads`/`summary`): painel de até 72, pares
+  `rótulo: valor`, itens resumidos (5 + `… e mais N`; falhas/puladas
+  sempre todas), qualidade/diagnóstico em frase única empilhados no
+  estreito, respiro entre seções, decimais com vírgula e nada de
+  `notes` cinza (texto livre só como compatibilidade, na cor
+  padrão). `Painel.detail` idem: rótulo/comando em accent, sem cinza
+  inteiro. Painéis home/ajuda/doctor usam `terminal - 1`. Resumo
+  explicado empilha o par no estreito quando a coluna do valor
+  espremeria a explicação.
   Config: nome/polaridade/default únicos na tabela `CHAVES_COMUNS`,
   leitura migra as chaves antigas dos dois (nova manda), valor inválido
   é `ErroConfig` claro, credencial fora da tabela e do `set` genérico,
@@ -142,10 +156,13 @@ em 2026-12-13 e adotadas pelos dois programas.
   `configure`, `estado_temporario`) com os nomes históricos do qobuz.
 - `ultra_core/ui/apresentacao.py`: `Apresentacao` (painel com
   conteúdo, pares, legenda de cores, bloco por item, resumo explicado,
-  conclusão, comando sugerido, texto/lista, `emitir`/`juntar`),
-  `Par`/`LinhaResumo`/`BlocoItem`/`DiffCampo`, `juntar_blocos`,
-  `colorir_rotulo`/`parece_rotulo`, `LARGURA_APRESENTACAO=72`;
-  `TerminalUI.apresentacao()` liga ao terminal do programa.
+  resumo de download estruturado `resumo_download`, conclusão,
+  comando sugerido, texto/lista, `emitir`/`juntar`),
+  `Par`/`LinhaResumo`/`BlocoItem`/`DiffCampo`/`ItemResumo`,
+  `juntar_blocos`, `colorir_rotulo`/`parece_rotulo`,
+  `LARGURA_APRESENTACAO=72`; `TerminalUI.apresentacao()` liga ao
+  terminal do programa e `summary_downloads`/`summary` desenham o
+  resumo estruturado (assinatura posicional histórica mantida).
 - `ultra_core/ui/paineis.py`: `render_home`/`render_ajuda_comando`/
   `render_doctor` puros e parametrizados (`ComandoInfo`). Na home/ajuda
   só os comandos, o logo e os rótulos curtos antes de `:` (com os
@@ -192,3 +209,4 @@ padrão dos programas) entrou no lote barato de 2026-12-14.
 | 2026-12-13 | **Apple + auxiliares + MusicBrainz 0.5.0 (lotes 4/5 da paridade):** `ultra_core.apple` (capa HQ com prova de identidade por UPC/ISRC, diário de erros, links Apple Music; `VocabularioApple` parametriza nome/env/pasta do diário), `ultra_core.auxiliares` (Tracklist.txt, .report.json/report.html, collection_index.jsonl, escrita atômica; eventos injetáveis), `ultra_core.musicbrainz` (IDs opt-in, correspondência estrita, UA/fábrica injetáveis), chaves comuns `og_cover`/`no_credits`/`musicbrainz`; Pillow opcional, nenhuma dependência nova; 12 testes novos offline; sem publicar -- programas declaram `>=0.5.0,<0.6` e o CI deles pode falhar até a publicação | `ultra_core/apple/`, `ultra_core/auxiliares/`, `ultra_core/musicbrainz.py`, `ultra_core/configuracao.py`, `tests/test_apple_auxiliares_musicbrainz.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-14 | **Lote barato (sem subir versão):** CHANGELOG datado (0.5.0 e 0.4.1 publicadas em 2026-12-13, saindo do "Não lançado"), pisos conservadores `httpx>=0.24`/`mutagen>=1.45`/`tqdm>=4.62` (abaixo das versões do a-Shell), extras declarados `covers` (Pillow) e `speed` (rapidfuzz) + `all`, sem piso e com a degradação elegante que o código já tinha, e `.github/dependabot.yml` novo (pip + github-actions, espelhando os programas); classifier Python 3.14 de fora porque a matriz do CI ainda é 3.10--3.13 e workflow não é gravável pela ferramenta | `CHANGELOG.md`, `pyproject.toml`, `.github/dependabot.yml`, `SKILL.md` |
 | 2026-12-14 | **Apresentação unificada 0.6.0 (não publicada):** novo `ultra_core/ui/apresentacao.py` com o desenho único de todos os modos (teto de 72 colunas, painel com conteúdo e sem caixa vazia, pares `rótulo: valor` com rótulo em accent, legenda de cores, bloco por item `[+]`/`[-]`/`[!]` com diff, resumo explicado com conclusão/comando em accent, respiros padronizados), heurística do `:` única sem colorir fragmento de explicação (home/ajuda/doctor passam a usá-la), `TerminalUI.apresentacao()`; 21 testes novos; adoção pelos programas é a fatia seguinte | `ultra_core/ui/apresentacao.py`, `ultra_core/ui/__init__.py`, `ultra_core/ui/terminal.py`, `ultra_core/ui/paineis.py`, `tests/test_ui_apresentacao.py`, `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
+| 2026-12-15 | **Resumo estruturado + preservação UNSYNCEDLYRICS 0.7.0:** resumo final de download sai da caixa antiga de 48 colunas com `notes` cinza para o desenho único (`Apresentacao.resumo_download`/`ItemResumo`: painel até 72, pares `rótulo: valor` com rótulo em accent, itens resumidos 5 + `… e mais N` com falhas/puladas sempre todas, qualidade/diagnóstico em frase única empilhados no estreito, respiro entre seções, decimais com vírgula também em `stats_text`/`format_*`); `summary_downloads`/`summary` ganham as seções por palavra-chave mantendo a assinatura posicional (`notes` vira compatibilidade na cor padrão); gravar letra no MP3 preserva o frame `UNSYNCEDLYRICS`; bônus: `Painel.detail` com rótulo/comando em accent sem cinza inteiro, painéis home/ajuda/doctor em `terminal - 1`, resumo explicado empilha no estreito; 11 testes novos (snapshots 40/80 do resumo) | `ultra_core/ui/apresentacao.py`, `ultra_core/ui/terminal.py`, `ultra_core/ui/paineis.py`, `ultra_core/ui/__init__.py`, `ultra_core/letras/engine.py`, `tests/test_ui_*.py`, `tests/test_lyrics_engine_unit.py`, `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |

@@ -299,3 +299,20 @@ def test_doctor_rotulo_colorido_sem_mudar_resto():
     # "rapidfuzz" segue só negrito (como era), sem accent.
     assert "\033[38;2;255;100;100mOpcional:" in texto
     assert "\033[38;2;255;100;100mrapidfuzz" not in texto
+
+
+def test_paineis_usam_terminal_menos_um():
+    # A caixa nunca encosta na última coluna (a-Shell estreito).
+    for largura in (40, 80):
+        texto = render_home("meu-dl", COMANDOS, largura=largura)
+        caixas = [
+            linha for linha in texto.splitlines() if linha.startswith(("╭", "│", "╰"))
+        ]
+        assert caixas
+        assert all(largura_celulas(linha) == largura - 1 for linha in caixas)
+    texto = render_doctor(
+        "Doctor", [("PASS", "Python", "3.12")], largura=40
+    )
+    assert all(
+        largura_celulas(linha) <= 39 for linha in texto.splitlines()
+    )
