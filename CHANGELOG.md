@@ -1,6 +1,32 @@
 # Changelog
 
-## Não lançado
+## 0.6.0 - não lançado
+
+- **Apresentação unificada de todos os modos (`ultra_core.ui.apresentacao`).**
+  Novo desenho único para os dois programas usarem em todos os modos
+  (retroativos, manutenção, sync, config), no lugar dos dois desenhos
+  que conviviam (caixa-título vazia de 48 colunas + pares soltos num
+  programa, painéis de 72 no outro): teto único de 72 colunas
+  (`LARGURA_APRESENTACAO`; em terminal estreito, largura - 1), painel
+  com título na borda e corpo dentro da caixa (sem corpo, sem caixa),
+  pares `rótulo: valor` alinhados com o rótulo em `accent_color` e
+  valor/explicação na cor padrão, legenda de cores (verde/amarelo/
+  cinza/vermelho, palavra colorida e explicação na cor padrão), bloco
+  por item com status (`[+]` verde alterado, `[-]` cinza inalterado,
+  `[!]` amarelo/vermelho), detalhes com rótulo em accent e diff por
+  campo (`~ CAMPO:` / `- velho` amarelo / `+ novo` verde), resumo
+  explicado com conclusão `[+]` e comando sugerido em accent, e
+  respiros padronizados (nenhum bloco nasce com linha em branco;
+  `juntar_blocos` põe exatamente uma entre blocos). API:
+  `Apresentacao` (ou `ui.apresentacao()`), `Par`/`LinhaResumo`,
+  `BlocoItem`, `DiffCampo`, `juntar_blocos`, `colorir_rotulo`/
+  `parece_rotulo` -- exportados em `ultra_core.ui`, só stdlib, sem
+  ANSI com cor desligada (`NO_COLOR`/sem TTY). A heurística do `:`
+  vira única do núcleo e não colore mais fragmento de explicação
+  (`a 4; padrão:`, `socks5 exige:`): home/ajuda/doctor passam a usá-la.
+  Os programas adotam trocando os desenhos próprios por estas
+  primitivas; download (árvore/caixas do álbum) e home/ajuda/doctor
+  não mudam de desenho nesta fatia.
 
 - **Pisos de dependência, extras declarados e Dependabot.** Pisos
   conservadores para as dependências do núcleo (`httpx>=0.24`,

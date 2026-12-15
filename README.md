@@ -4,7 +4,7 @@ Núcleo compartilhado do **qobuz-dl-ultra** e do **tidal-dl-ultra**: o código
 que os dois programas têm em comum, num pacote só, para parar de portar
 melhorias à mão de um para o outro.
 
-## O que tem aqui (0.5.0)
+## O que tem aqui (0.6.0, não lançado)
 
 A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a
 **base de configuração unificada** (`ultra_core.configuracao`): o mesmo
@@ -32,6 +32,32 @@ ui.reset_track_index(indice)
 ui.end_track_view(token)
 # no assistente de configuração (os dois programas):
 accent_color = escolher_accent()  # presets + RGB, preview escuro/claro
+```
+
+A **apresentação unificada** (`ultra_core.ui.apresentacao`, desde a
+0.6.0): o desenho único de todos os modos dos dois programas --
+painel com conteúdo (título na borda, corpo dentro, teto único de 72
+colunas; sem corpo, sem caixa), pares `rótulo: valor` com o rótulo em
+`accent_color` e valor/explicação na cor padrão, legenda de cores,
+bloco por item com status (`[+]`/`[-]`/`[!]`) e diff por campo,
+resumo explicado com conclusão e comando sugerido em accent, e
+respiros padronizados (uma linha em branco entre blocos, nenhuma no
+início). A heurística do `:` é única e não colore fragmento de
+explicação (`a 4; padrão:`, `socks5 exige:`).
+
+```python
+from ultra_core.ui import BlocoItem, DiffCampo, LinhaResumo
+
+ap = ui.apresentacao()  # ui: TerminalUI do programa
+ap.emitir(
+    ap.painel("TAGS RETROATIVAS", pares=[("Pasta", pasta), ("Arquivos", total)]),
+    ap.legenda_cores(),
+    ap.bloco_item(BlocoItem("02 - Segunda.flac", status="alterado", indice=(2, 5),
+                            detalhes=[("Capa", "não pesquisada")],
+                            diffs=[DiffCampo("ARTIST", antigos="A, B", novos=["A", "B"])])),
+    ap.resumo("Resumo", [LinhaResumo("Atualizados", 1, "tags alteradas", tom="verde")],
+              conclusao="Simulação concluída.", comando="meu-dl tags"),
+)
 ```
 
 A **capa Apple HQ + links Apple Music** (`ultra_core.apple`, desde a

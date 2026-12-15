@@ -6,7 +6,8 @@
 
 ## 1. O que é
 
-Pacote `ultra-core` (versão `0.5.0` no código, publicada no PyPI em 2026-12-13),
+Pacote `ultra-core` (versão `0.6.0` no código, ainda não publicada; a
+0.5.0 foi publicada no PyPI em 2026-12-13),
 núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra. Nasceu na
 Fase 1 do plano do núcleo compartilhado (2026-12-13), com a pilha de
 letras extraída do qobuz-dl-ultra; a Fase 2a (2026-12-13) acrescentou o
@@ -65,6 +66,16 @@ em 2026-12-13 e adotadas pelos dois programas.
   parâmetro) e não ganha colorama/prompt_toolkit -- ANSI à mão, medição
   por células com `unicodedata`, tema do seletor como dict. A tela do
   seletor (key bindings/navegação) continua nos programas nesta fatia.
+  Apresentação de operação é um desenho só
+  (`ultra_core/ui/apresentacao.py`): teto único de 72 colunas, painel
+  com conteúdo (sem corpo, sem caixa -- nada de caixa-título vazia),
+  pares `rótulo: valor` com rótulo em accent e valor/explicação na cor
+  padrão, legenda de cores, bloco por item `[+]`/`[-]`/`[!]` com diff
+  `~ CAMPO:`/`-`/`+`, resumo explicado com conclusão e comando
+  sugerido em accent, um respiro entre blocos e nenhum no início. A
+  heurística do `:` (`parece_rotulo`/`colorir_rotulo`) é única e não
+  colore fragmento de explicação (`a 4; padrão:`, `socks5 exige:`);
+  home/ajuda/doctor usam a mesma. Título de painel sem emoji.
   Config: nome/polaridade/default únicos na tabela `CHAVES_COMUNS`,
   leitura migra as chaves antigas dos dois (nova manda), valor inválido
   é `ErroConfig` claro, credencial fora da tabela e do `set` genérico,
@@ -129,6 +140,12 @@ em 2026-12-13 e adotadas pelos dois programas.
   `box`/`header`/`Painel`/`summary`, árvore sequencial/paralela atômica
   via contextvars, logging) + fachada de módulo (`terminal as ui`,
   `configure`, `estado_temporario`) com os nomes históricos do qobuz.
+- `ultra_core/ui/apresentacao.py`: `Apresentacao` (painel com
+  conteúdo, pares, legenda de cores, bloco por item, resumo explicado,
+  conclusão, comando sugerido, texto/lista, `emitir`/`juntar`),
+  `Par`/`LinhaResumo`/`BlocoItem`/`DiffCampo`, `juntar_blocos`,
+  `colorir_rotulo`/`parece_rotulo`, `LARGURA_APRESENTACAO=72`;
+  `TerminalUI.apresentacao()` liga ao terminal do programa.
 - `ultra_core/ui/paineis.py`: `render_home`/`render_ajuda_comando`/
   `render_doctor` puros e parametrizados (`ComandoInfo`). Na home/ajuda
   só os comandos, o logo e os rótulos curtos antes de `:` (com os
@@ -174,3 +191,4 @@ padrão dos programas) entrou no lote barato de 2026-12-14.
 | 2026-12-13 | **Cor da home/ajuda 0.4.1:** só comandos (nome/aliases, uso/exemplo, flags, início rápido, dicas), logo e rótulos curtos antes de `:` em accent; bordas/títulos e texto depois do `:` na cor padrão do terminal via `caixa(neutro=True)`; doctor idem nos rótulos com `:`; UI de download intacta | `ultra_core/ui/paineis.py`, `ultra_core/ui/terminal.py`, `tests/test_ui_cor_paineis_seletor.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Apple + auxiliares + MusicBrainz 0.5.0 (lotes 4/5 da paridade):** `ultra_core.apple` (capa HQ com prova de identidade por UPC/ISRC, diário de erros, links Apple Music; `VocabularioApple` parametriza nome/env/pasta do diário), `ultra_core.auxiliares` (Tracklist.txt, .report.json/report.html, collection_index.jsonl, escrita atômica; eventos injetáveis), `ultra_core.musicbrainz` (IDs opt-in, correspondência estrita, UA/fábrica injetáveis), chaves comuns `og_cover`/`no_credits`/`musicbrainz`; Pillow opcional, nenhuma dependência nova; 12 testes novos offline; sem publicar -- programas declaram `>=0.5.0,<0.6` e o CI deles pode falhar até a publicação | `ultra_core/apple/`, `ultra_core/auxiliares/`, `ultra_core/musicbrainz.py`, `ultra_core/configuracao.py`, `tests/test_apple_auxiliares_musicbrainz.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-14 | **Lote barato (sem subir versão):** CHANGELOG datado (0.5.0 e 0.4.1 publicadas em 2026-12-13, saindo do "Não lançado"), pisos conservadores `httpx>=0.24`/`mutagen>=1.45`/`tqdm>=4.62` (abaixo das versões do a-Shell), extras declarados `covers` (Pillow) e `speed` (rapidfuzz) + `all`, sem piso e com a degradação elegante que o código já tinha, e `.github/dependabot.yml` novo (pip + github-actions, espelhando os programas); classifier Python 3.14 de fora porque a matriz do CI ainda é 3.10--3.13 e workflow não é gravável pela ferramenta | `CHANGELOG.md`, `pyproject.toml`, `.github/dependabot.yml`, `SKILL.md` |
+| 2026-12-14 | **Apresentação unificada 0.6.0 (não publicada):** novo `ultra_core/ui/apresentacao.py` com o desenho único de todos os modos (teto de 72 colunas, painel com conteúdo e sem caixa vazia, pares `rótulo: valor` com rótulo em accent, legenda de cores, bloco por item `[+]`/`[-]`/`[!]` com diff, resumo explicado com conclusão/comando em accent, respiros padronizados), heurística do `:` única sem colorir fragmento de explicação (home/ajuda/doctor passam a usá-la), `TerminalUI.apresentacao()`; 21 testes novos; adoção pelos programas é a fatia seguinte | `ultra_core/ui/apresentacao.py`, `ultra_core/ui/__init__.py`, `ultra_core/ui/terminal.py`, `ultra_core/ui/paineis.py`, `tests/test_ui_apresentacao.py`, `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
