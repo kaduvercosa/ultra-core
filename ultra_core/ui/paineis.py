@@ -18,6 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from ultra_core.ui.apresentacao import colorir_rotulo
 from ultra_core.ui.cor import CINZA, ESMAECIDO, NEGRITO, RESET
 from ultra_core.ui.terminal import BOX_RULE, TerminalUI
 from ultra_core.ui.texto import largura_celulas, preencher, quebrar_linhas, truncar
@@ -96,30 +97,15 @@ class _Estilo:
     def rotulo(self, texto: str, resto: Any = None) -> str:
         """Rótulo curto antes do primeiro ``:`` em accent, resto como dado.
 
-        Regra do Eduardo: tudo que fica antes de ``:`` é colorido (com os
-        dois-pontos) e o texto depois fica na cor padrão. Só vale para
-        rótulo curto (até 4 palavras / 32 células): frase longa antes do
-        ``:`` é explicação, não rótulo, e fica na cor padrão. ``(PKCE:``
-        (parêntese aberto) e URL também não são rótulo. ``resto`` estiliza
-        o trecho depois do ``:`` (ex.: mudo no doctor); sem ele, o resto
-        sai cru (cor padrão do terminal).
+        Regra do Eduardo: só o rótulo curto (com os dois-pontos) é
+        colorido e o texto depois fica na cor padrão. A heurística é a
+        única do núcleo (:func:`ultra_core.ui.apresentacao.colorir_rotulo`):
+        frase longa, fragmento de explicação (``a 4; padrão:``,
+        ``socks5 exige:``), parêntese aberto e URL não são rótulo.
+        ``resto`` estiliza o trecho depois do ``:`` (ex.: mudo no
+        doctor); sem ele, o resto sai cru (cor padrão do terminal).
         """
-        cabeca, sep, cauda = texto.partition(":")
-        rot = cabeca.strip()
-        if (
-            not sep
-            or not rot
-            or len(rot.split()) > 4
-            or largura_celulas(rot) > 32
-            or cabeca.count("(") > cabeca.count(")")
-            or "://" in cabeca
-            or rot.endswith("/")
-            or (cauda and not cauda[0].isspace())
-        ):
-            return resto(texto) if resto else texto
-        recuo = cabeca[: len(cabeca) - len(cabeca.lstrip())]
-        cauda_txt = resto(cauda) if resto else cauda
-        return recuo + self.dest(rot + ":") + cauda_txt
+        return colorir_rotulo(texto, self.term, resto=resto)
 
     def rotulos(self, linhas: list[str], resto: Any = None) -> list[str]:
         return [self.rotulo(linha, resto) for linha in linhas]

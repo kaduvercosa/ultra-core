@@ -26,11 +26,29 @@ Uso::
     ui.reset_track_index(indice)
     ui.end_track_view(token)
 
+A apresentação de uma operação (painel com conteúdo, pares
+``rótulo: valor``, legenda de cores, bloco por item, resumo explicado)
+é um desenho só em :class:`Apresentacao` (``ultra_core.ui.apresentacao``,
+teto de 72 colunas), para todos os modos dos dois programas.
+
 A fachada de módulo (``from ultra_core.ui import terminal as ui`` +
 ``ui.configure(...)``) mantém as chamadas históricas do ``ui.py`` do
 qobuz para a adoção ser trocar o import.
 """
 
+from ultra_core.ui.apresentacao import (
+    LEGENDA_PADRAO,
+    LARGURA_APRESENTACAO,
+    ROTULO_MAX,
+    Apresentacao,
+    BlocoItem,
+    DiffCampo,
+    LinhaResumo,
+    Par,
+    colorir_rotulo,
+    juntar_blocos,
+    parece_rotulo,
+)
 from ultra_core.ui.cor import (
     ACCENT_PADRAO,
     ACCENT_PRESETS,
@@ -104,6 +122,18 @@ from ultra_core.ui.texto import (
 )
 
 __all__ = [
+    # apresentação unificada (todos os modos)
+    "LEGENDA_PADRAO",
+    "LARGURA_APRESENTACAO",
+    "ROTULO_MAX",
+    "Apresentacao",
+    "BlocoItem",
+    "DiffCampo",
+    "LinhaResumo",
+    "Par",
+    "colorir_rotulo",
+    "juntar_blocos",
+    "parece_rotulo",
     # cor/accent
     "ACCENT_PADRAO",
     "ACCENT_PRESETS",

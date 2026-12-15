@@ -1047,6 +1047,15 @@ class TerminalUI:
     def painel(self, titulo: Any, cols: int | None = None) -> Painel:
         return Painel(titulo, cols=cols, terminal=self)
 
+    def apresentacao(self, largura: int | None = None) -> Any:
+        """A apresentação unificada ligada a este terminal (ver
+        :mod:`ultra_core.ui.apresentacao`): painel com conteúdo, pares
+        ``rótulo: valor``, legenda, bloco por item e resumo explicado,
+        no mesmo desenho para todos os modos dos dois programas."""
+        from ultra_core.ui.apresentacao import Apresentacao
+
+        return Apresentacao(self, largura=largura)
+
     def _tons_resumo(self) -> dict[str, tuple[str, str, str]]:
         return {
             "ok": ("✔", "+", VERDE),
@@ -1819,6 +1828,11 @@ def resumo_linhas(
 
 def install_logging(level: int | None = None) -> logging.Handler:
     return padrao.install_logging(level)
+
+
+def apresentacao(largura: int | None = None) -> Any:
+    """Apresentação unificada da instância padrão (ver TerminalUI.apresentacao)."""
+    return padrao.apresentacao(largura=largura)
 
 
 def run_in_executor(loop: Any, executor: Any, fn: Callable[..., Any], *args: Any) -> Any:
