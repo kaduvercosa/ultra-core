@@ -307,7 +307,7 @@ class LyricsEngine:
 
     # Fontes em ordem de prioridade. Cada nome e um metodo
     # `_provider_*(query) -> LyricsCandidate | None` desta classe.
-    PROVIDERS = (
+    PROVIDERS: tuple[str, ...] = (
         "_provider_qobuz",
         "_provider_lrcred",
         "_provider_betterlyrics",
@@ -352,7 +352,7 @@ class LyricsEngine:
     # traducao, deixam a busca continuar nelas (so' quando o usuario pediu
     # traducao): a letra sem traducao fica de reserva ate' ver se uma fonte
     # seguinte tem a bilingue. Ver `_fetch_and_inject`.
-    TRANSLATING_PROVIDERS = (
+    TRANSLATING_PROVIDERS: tuple[str, ...] = (
         "_provider_qobuz",
         "_provider_lrcred",
         "_provider_betterlyrics",
@@ -360,7 +360,7 @@ class LyricsEngine:
         "_provider_musixmatch",
         "_provider_unison",
     )
-    TRANSLATION_SEEKERS = (
+    TRANSLATION_SEEKERS: tuple[str, ...] = (
         "_provider_qobuz",
         "_provider_lrcred",
         "_provider_betterlyrics",
