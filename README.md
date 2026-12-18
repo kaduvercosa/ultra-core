@@ -4,7 +4,7 @@ Núcleo compartilhado do **qobuz-dl-ultra** e do **tidal-dl-ultra**: o código
 que os dois programas têm em comum, num pacote só, para parar de portar
 melhorias à mão de um para o outro.
 
-## O que tem aqui (0.8.0)
+## O que tem aqui (0.8.2)
 
 A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a
 **base de configuração unificada** (`ultra_core.configuracao`): o mesmo
@@ -99,6 +99,23 @@ pasta = f"{album} {agregado.tag_pasta}"        # "Álbum [FLAC 24/96 · 16/44.1]
 resumo = agregado.texto_resumo()               # "FLAC 24bit/96kHz · 10 faixas · ..."
 qualidade = QualidadeReal(formato="FLAC", bits=24, taxa_hz=96000)
 qualidade.rotulo_curto, qualidade.rotulo_longo  # "24bit/96kHz", "FLAC 24-bit / 96 kHz"
+```
+
+A **análise local de ReplayGain** (`ultra_core.replaygain`, desde a
+0.8.2) mede cada arquivo com FFmpeg/EBU R128, sem alterar o áudio. O ganho
+de faixa é calculado em relação a -18 LUFS e o pico em dBFS é convertido
+para a escala linear usada por `REPLAYGAIN_TRACK_PEAK`. FFmpeg não é
+dependência: sem o executável ou sem medidas úteis, a análise retorna
+`None`. O programa consumidor decide quando preencher tags e como
+preservar valores já existentes.
+
+```python
+from ultra_core.replaygain import analisar_replaygain
+
+medicao = analisar_replaygain("faixa.flac")
+if medicao is not None:
+    ganho_db = medicao.ganho_db
+    pico_linear = medicao.pico
 ```
 
 A **capa Apple HQ + links Apple Music** (`ultra_core.apple`, desde a

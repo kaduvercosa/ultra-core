@@ -6,7 +6,7 @@
 
 ## 1. O que é
 
-Pacote `ultra-core` (versão `0.8.0` no código; a 0.6.0 foi publicada
+Pacote `ultra-core` (versão `0.8.2` no código; a 0.6.0 foi publicada
 no PyPI em 2026-12-14 e a 0.7.0 ainda não saiu),
 núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra. Nasceu na
 Fase 1 do plano do núcleo compartilhado (2026-12-13), com a pilha de
@@ -28,15 +28,20 @@ em 2026-12-13 e adotadas pelos dois programas. A 0.8.0
 (2026-12-15, fatia "qualidade real em tudo", só o núcleo) acrescentou
 `ultra_core.qualidade`: `QualidadeReal`/`agregar_qualidades`/
 `sondar_qualidade` como base única de terminal/tags/resumo/pasta dos
-dois programas; adoção em cada programa é a fatia seguinte.
+dois programas; adoção em cada programa é a fatia seguinte. A 0.8.2
+(2026-12-17) acrescenta `ultra_core.replaygain`, medição local opcional
+com FFmpeg/EBU R128 e cálculo puro das tags de faixa, sem dependência
+Python nova.
 
 ## 2. Regras que não se quebram
 
 - Só dependências Python puras que os dois programas já usam: `httpx`,
   `mutagen`, `tqdm`, com pisos conservadores abaixo das versões do
   a-Shell (`httpx>=0.24`, `mutagen>=1.45`, `tqdm>=4.62`). Nada que
-  quebre o a-Shell. Recursos compilados só como extras opcionais com
-  degradação elegante, nos nomes dos programas e sem piso de versão:
+  quebre o a-Shell. FFmpeg é opcional em `ultra_core.replaygain`,
+  injetável e não é dependência Python; sem ele, a análise retorna
+  `None`. Recursos compilados só como extras opcionais com degradação
+  elegante, nos nomes dos programas e sem piso de versão:
   `covers` (Pillow, prova da capa Apple; sem ele "não verificada") e
   `speed` (rapidfuzz, fuzzy do scan; sem ele `difflib`), mais `all`.
 - O núcleo não conhece Qobuz nem Tidal e não lê `config.ini`/credenciais
@@ -117,6 +122,11 @@ dois programas; adoção em cada programa é a fatia seguinte.
   Atmos só de quem sabe pela API (`QualidadeReal(atmos=True)`).
   `sufixo_qualidade` delega para `QualidadeReal.rotulo_pasta`
   mantendo o histórico (`ec-3` -> `ATMOS` só nessa função).
+- ReplayGain local (`ultra_core.replaygain`, 0.8.2): `analisar_replaygain`
+  usa FFmpeg/EBU R128 sem alterar o arquivo, calcula ganho de faixa a
+  -18 LUFS por padrão e converte o pico dBFS para amplitude linear;
+  `calcular_replaygain` oferece o mesmo cálculo sem executar FFmpeg.
+  Sem executável, arquivo decodificável ou medidas úteis, retorna `None`.
 - Código, comentários, mensagens, testes e commits em pt-BR.
 - Testes nunca tocam a rede real.
 - Variáveis de ambiente: `ULTRA_CORE_MXM_TRADUCAO`/`ULTRA_CORE_MXM_ISRC`,
@@ -146,6 +156,10 @@ dois programas; adoção em cada programa é a fatia seguinte.
 - `ultra_core/tags/valores.py`: quebra multivalorada protegida,
   número/total. `ultra_core/tags/links.py`: URLs do COMMENT por
   vocabulário.
+- `ultra_core/replaygain.py`: `analisar_replaygain` (FFmpeg opcional,
+  caminho injetável, -18 LUFS, sem escrita no áudio) e
+  `calcular_replaygain` (cálculo puro); ambos devolvem `None` para
+  medidas inválidas.
 
 - `ultra_core/biblioteca/modelo.py`: `VocabularioBiblioteca`.
 - `ultra_core/biblioteca/catalogo.py`: `LibraryDB` (schema único v6,
@@ -243,3 +257,4 @@ padrão dos programas) entrou no lote barato de 2026-12-14.
 | 2026-12-14 | **Apresentação unificada 0.6.0 (não publicada):** novo `ultra_core/ui/apresentacao.py` com o desenho único de todos os modos (teto de 72 colunas, painel com conteúdo e sem caixa vazia, pares `rótulo: valor` com rótulo em accent, legenda de cores, bloco por item `[+]`/`[-]`/`[!]` com diff, resumo explicado com conclusão/comando em accent, respiros padronizados), heurística do `:` única sem colorir fragmento de explicação (home/ajuda/doctor passam a usá-la), `TerminalUI.apresentacao()`; 21 testes novos; adoção pelos programas é a fatia seguinte | `ultra_core/ui/apresentacao.py`, `ultra_core/ui/__init__.py`, `ultra_core/ui/terminal.py`, `ultra_core/ui/paineis.py`, `tests/test_ui_apresentacao.py`, `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-15 | **Resumo estruturado + preservação UNSYNCEDLYRICS 0.7.0:** resumo final de download sai da caixa antiga de 48 colunas com `notes` cinza para o desenho único (`Apresentacao.resumo_download`/`ItemResumo`: painel até 72, pares `rótulo: valor` com rótulo em accent, itens resumidos 5 + `… e mais N` com falhas/puladas sempre todas, qualidade/diagnóstico em frase única empilhados no estreito, respiro entre seções, decimais com vírgula também em `stats_text`/`format_*`); `summary_downloads`/`summary` ganham as seções por palavra-chave mantendo a assinatura posicional (`notes` vira compatibilidade na cor padrão); gravar letra no MP3 preserva o frame `UNSYNCEDLYRICS`; bônus: `Painel.detail` com rótulo/comando em accent sem cinza inteiro, painéis home/ajuda/doctor em `terminal - 1`, resumo explicado empilha no estreito; 11 testes novos (snapshots 40/80 do resumo) | `ultra_core/ui/apresentacao.py`, `ultra_core/ui/terminal.py`, `ultra_core/ui/paineis.py`, `ultra_core/ui/__init__.py`, `ultra_core/letras/engine.py`, `tests/test_ui_*.py`, `tests/test_lyrics_engine_unit.py`, `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-15 | **Qualidade real 0.8.0 (fatia "qualidade real em tudo", só o núcleo):** novo `ultra_core/qualidade.py` com `QualidadeReal` (forma canônica, `conhecida`, `rotulo_curto`/`rotulo_longo`/`rotulo_pasta`, ordenação sem perda por bits>taxa, depois Atmos, depois com perda por bitrate), `agregar_qualidades`/`AgregadoQualidade` (distintas/grupos com desconhecida por último, `uniforme` só sem desconhecida, `tag_pasta` `[FLAC 24/96 · 16/44.1]` até 3 distintas e `[FLAC misto]`/`[misto]` acima, `quality_tag` sem colchetes p/ template, resumo agrupado com codec/plural, bits/taxa uniformes só quando uniforme) e `sondar_qualidade` (probe mutagen FLAC bits/taxa, MP3 bitrate, MP4/M4A codec real AAC/ALAC/EAC3; ilegível `None` sem exceção; nunca deduz Atmos/AAC do contêiner/extensão -- limitação do mutagen documentada); `sufixo_qualidade` delega p/ `rotulo_pasta` mantendo o histórico + `taxa_hz=`/`bitrate_kbps=`; 41 testes novos com arquivos sintéticos; sem publicar e sem consumidores ainda -- adoção tidal/qobuz é as fatias seguintes | `ultra_core/qualidade.py`, `ultra_core/biblioteca/nomes.py`, `tests/test_qualidade_real.py`, `ultra_core/__init__.py`, `pyproject.toml`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
+| 2026-12-17 | **ReplayGain local opcional 0.8.2:** `ultra_core.replaygain` mede loudness/pico com FFmpeg/EBU R128, calcula ganho a -18 LUFS e pico linear sem alterar áudio; FFmpeg continua opcional, não adiciona dependência Python; arquivo ilegível, silêncio, timeout ou medida inválida retornam `None`; 10 testes offline; sem publicação nesta alteração | `ultra_core/replaygain.py`, `tests/test_replaygain.py`, `ultra_core/__init__.py`, `pyproject.toml`, `README.md`, `CHANGELOG.md`, `SKILL.md` |

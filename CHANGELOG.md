@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.2 - 2026-12-17
+
+- **Análise local de ReplayGain (`ultra_core.replaygain`).** A API
+  `analisar_replaygain(caminho, *, ffmpeg=None, timeout=300,
+  referencia_lufs=-18.0)` mede loudness EBU R128 sem alterar o arquivo e
+  retorna ganho de faixa relativo a -18 LUFS e pico em escala linear para
+  `REPLAYGAIN_TRACK_GAIN`/`REPLAYGAIN_TRACK_PEAK`. FFmpeg é opcional,
+  injetável e não vira dependência Python; arquivo ausente, silêncio,
+  timeout, falha de decodificação ou medidas inválidas retornam `None`.
+  `calcular_replaygain(loudness_lufs, pico_dbfs, *,
+  referencia_lufs=-18.0)` expõe o cálculo puro para outros analisadores.
+  Inclui testes offline; a integração em cada downloader permanece no
+  programa consumidor.
+
 ## 0.8.0 - 2026-12-15
 
 - **Qualidade real do conteúdo (`ultra_core.qualidade`).** Base única
