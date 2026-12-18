@@ -5,6 +5,9 @@
 - **ReplayGain no a-Shell:** captura stdout e stderr do FFmpeg, pois algumas
   builds escrevem o resumo `ebur128` em stdout; antes, a análise descartava
   essa saída e retornava `None` mesmo quando havia medidas válidas.
+- **Diagnóstico ReplayGain:** expõe o motivo da falha por callback opcional
+  (timeout, código de saída ou medidas ausentes), mantendo o retorno `None`
+  para consumidores que não pedem detalhes.
 
 ## 0.8.2 - 2026-12-17
 

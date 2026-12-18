@@ -13,6 +13,7 @@ import math
 import re
 import shutil
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
 from os import PathLike
 from pathlib import Path
@@ -85,27 +86,63 @@ def _medidas_do_resumo(saida: str) -> tuple[float, float] | None:
         return None
 
 
+def _notificar_erro(callback: Callable[[str], None] | None, motivo: str) -> None:
+    """Entrega o diagnóstico opcional sem deixar o callback interromper a análise."""
+    if callback is None:
+        return
+    try:
+        callback(motivo)
+    except Exception:
+        pass
+
+
+def _motivo_sem_medidas(saida: str) -> str:
+    """Explica qual parte do resumo ebur128 não pôde ser usada."""
+    if "Summary:" not in saida:
+        return "FFmpeg terminou sem o bloco Summary do ebur128"
+    resumo = saida.rsplit("Summary:", 1)[-1]
+    if not _INTEGRADO.search(resumo):
+        return "o Summary do ebur128 não contém loudness integrada (I/LUFS)"
+    if not _PICO.search(resumo):
+        return "o Summary do ebur128 não contém true peak (Peak/dBFS)"
+    return "o Summary contém medidas não finitas ou inválidas"
+
+
+def _detalhe_saida(saida: str) -> str:
+    """Retorna uma linha útil do erro do FFmpeg, limitada para exibição no terminal."""
+    linhas = [linha.strip() for linha in saida.splitlines() if linha.strip()]
+    for linha in reversed(linhas):
+        if re.search(r"\b(error|failed|invalid|no such|unknown|cannot|could not)\b", linha, re.IGNORECASE):
+            return linha[:180]
+    return ""
+
+
 def analisar_replaygain(
     caminho: str | PathLike[str],
     *,
     ffmpeg: str | PathLike[str] | None = None,
     timeout: float = 300,
     referencia_lufs: float = -18.0,
+    on_error: Callable[[str], None] | None = None,
 ) -> AnaliseReplayGain | None:
     """Analisa uma faixa com FFmpeg/EBU R128 sem modificar o arquivo.
 
     ``ffmpeg`` permite injetar o caminho encontrado pelo aplicativo. Se
     omitido, procura o executável no ``PATH``. FFmpeg é opcional; ausência,
     timeout, falha de decodificação e arquivo sem medidas úteis devolvem
-    ``None``.
+    ``None``. ``on_error``, quando informado, recebe um motivo conciso para
+    cada falha sem alterar o retorno compatível da função.
     """
     if timeout <= 0:
+        _notificar_erro(on_error, "o limite de tempo precisa ser maior que zero")
         return None
     arquivo = Path(caminho)
     if not arquivo.is_file():
+        _notificar_erro(on_error, "arquivo de áudio não existe ou não é um arquivo")
         return None
     executavel = str(ffmpeg) if ffmpeg else shutil.which("ffmpeg")
     if not executavel:
+        _notificar_erro(on_error, "FFmpeg não encontrado")
         return None
     try:
         resultado = subprocess.run(
@@ -132,12 +169,28 @@ def analisar_replaygain(
             timeout=timeout,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired, ValueError):
+    except subprocess.TimeoutExpired:
+        _notificar_erro(on_error, f"FFmpeg excedeu o limite de {timeout:g} s")
         return None
+    except OSError as exc:
+        _notificar_erro(on_error, f"não foi possível executar o FFmpeg: {exc}")
+        return None
+    except ValueError as exc:
+        _notificar_erro(on_error, f"parâmetros inválidos ao executar o FFmpeg: {exc}")
+        return None
+    saida = f"{getattr(resultado, 'stderr', '') or ''}\n{getattr(resultado, 'stdout', '') or ''}"
     if resultado.returncode != 0:
+        detalhe = _detalhe_saida(saida)
+        motivo = f"FFmpeg terminou com código {resultado.returncode}"
+        if detalhe:
+            motivo += f": {detalhe}"
+        _notificar_erro(on_error, motivo)
         return None
-    saida = f"{resultado.stderr or ''}\n{resultado.stdout or ''}"
     medidas = _medidas_do_resumo(saida)
     if medidas is None:
+        _notificar_erro(on_error, _motivo_sem_medidas(saida))
         return None
-    return calcular_replaygain(*medidas, referencia_lufs=referencia_lufs)
+    analise = calcular_replaygain(*medidas, referencia_lufs=referencia_lufs)
+    if analise is None:
+        _notificar_erro(on_error, "as medidas EBU R128 são não finitas ou inválidas")
+    return analise
