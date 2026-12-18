@@ -1,5 +1,11 @@
 # Changelog
 
+## Em desenvolvimento
+
+- **ReplayGain no a-Shell:** captura stdout e stderr do FFmpeg, pois algumas
+  builds escrevem o resumo `ebur128` em stdout; antes, a análise descartava
+  essa saída e retornava `None` mesmo quando havia medidas válidas.
+
 ## 0.8.2 - 2026-12-17
 
 - **Análise local de ReplayGain (`ultra_core.replaygain`).** A API
