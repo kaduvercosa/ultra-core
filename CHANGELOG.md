@@ -8,6 +8,9 @@
 - **Diagnóstico ReplayGain:** expõe o motivo da falha por callback opcional
   (timeout, código de saída ou medidas ausentes), mantendo o retorno `None`
   para consumidores que não pedem detalhes.
+- **Recuperação ReplayGain opt-in:** permite uma segunda tentativa após erro
+  de decodificação com `discardcorrupt`/`ignore_err`; resultados recuperados
+  são marcados como tolerantes e podem ser aproximados. Timeout não é repetido.
 
 ## 0.8.2 - 2026-12-17
 
