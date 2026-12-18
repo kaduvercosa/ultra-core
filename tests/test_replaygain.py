@@ -124,6 +124,64 @@ def test_callback_informa_saida_sem_medidas(tmp_path, monkeypatch):
     assert motivos == ["o Summary do ebur128 não contém true peak (Peak/dBFS)"]
 
 
+def test_recuperacao_tolerante_tenta_uma_vez_e_marca_resultado(tmp_path, monkeypatch):
+    arquivo = tmp_path / "faixa.flac"
+    arquivo.write_bytes(b"audio de teste")
+    chamadas = []
+    respostas = iter(
+        [
+            SimpleNamespace(returncode=1, stdout="", stderr="invalid channel mode: 12"),
+            SimpleNamespace(returncode=0, stdout=_RESUMO, stderr=""),
+        ]
+    )
+
+    def executar(comando, **_kwargs):
+        chamadas.append(comando)
+        return next(respostas)
+
+    monkeypatch.setattr("ultra_core.replaygain.subprocess.run", executar)
+    resultado = analisar_replaygain(
+        arquivo,
+        ffmpeg="/usr/bin/ffmpeg",
+        recuperar_erros=True,
+    )
+
+    assert resultado is not None
+    assert resultado.medicao_tolerante is True
+    assert len(chamadas) == 2
+    assert "-err_detect" not in chamadas[0]
+    assert chamadas[1][chamadas[1].index("-fflags") + 1] == "+discardcorrupt"
+    assert chamadas[1][chamadas[1].index("-err_detect") + 1] == "ignore_err"
+
+
+def test_recuperacao_tolerante_mantem_falha_com_motivos_das_duas_tentativas(tmp_path, monkeypatch):
+    arquivo = tmp_path / "faixa.flac"
+    arquivo.write_bytes(b"audio de teste")
+    motivos = []
+    respostas = iter(
+        [
+            SimpleNamespace(returncode=1, stdout="", stderr="invalid channel mode: 12"),
+            SimpleNamespace(returncode=1, stdout="", stderr="broken stream"),
+        ]
+    )
+    monkeypatch.setattr(
+        "ultra_core.replaygain.subprocess.run",
+        lambda *_args, **_kwargs: next(respostas),
+    )
+
+    resultado = analisar_replaygain(
+        arquivo,
+        ffmpeg="/usr/bin/ffmpeg",
+        on_error=motivos.append,
+        recuperar_erros=True,
+    )
+
+    assert resultado is None
+    assert len(motivos) == 1
+    assert "invalid channel mode: 12" in motivos[0]
+    assert "broken stream" in motivos[0]
+
+
 def test_callback_informa_timeout(tmp_path, monkeypatch):
     arquivo = tmp_path / "faixa.flac"
     arquivo.write_bytes(b"audio de teste")

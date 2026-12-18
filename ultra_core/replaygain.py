@@ -23,6 +23,10 @@ __all__ = ["AnaliseReplayGain", "analisar_replaygain", "calcular_replaygain"]
 _NUMERO = r"(-?\d+(?:\.\d+)?|-inf)"
 _INTEGRADO = re.compile(rf"\bI:\s*{_NUMERO}\s*LUFS", re.IGNORECASE)
 _PICO = re.compile(rf"\bPeak:\s*{_NUMERO}\s*dBFS", re.IGNORECASE)
+_ERRO_FFMPEG = re.compile(
+    r"\b(error|failed|invalid|no such|unknown|cannot|could not|broken|corrupt|damaged)\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -34,6 +38,7 @@ class AnaliseReplayGain:
     loudness_lufs: float
     pico_dbfs: float
     referencia_lufs: float
+    medicao_tolerante: bool = False
 
 
 def calcular_replaygain(
@@ -112,7 +117,7 @@ def _detalhe_saida(saida: str) -> str:
     """Retorna uma linha útil do erro do FFmpeg, limitada para exibição no terminal."""
     linhas = [linha.strip() for linha in saida.splitlines() if linha.strip()]
     for linha in reversed(linhas):
-        if re.search(r"\b(error|failed|invalid|no such|unknown|cannot|could not)\b", linha, re.IGNORECASE):
+        if _ERRO_FFMPEG.search(linha):
             return linha[:180]
     return ""
 
@@ -124,6 +129,7 @@ def analisar_replaygain(
     timeout: float = 300,
     referencia_lufs: float = -18.0,
     on_error: Callable[[str], None] | None = None,
+    recuperar_erros: bool = False,
 ) -> AnaliseReplayGain | None:
     """Analisa uma faixa com FFmpeg/EBU R128 sem modificar o arquivo.
 
@@ -131,7 +137,10 @@ def analisar_replaygain(
     omitido, procura o executável no ``PATH``. FFmpeg é opcional; ausência,
     timeout, falha de decodificação e arquivo sem medidas úteis devolvem
     ``None``. ``on_error``, quando informado, recebe um motivo conciso para
-    cada falha sem alterar o retorno compatível da função.
+    cada falha sem alterar o retorno compatível da função. ``recuperar_erros``
+    habilita uma única segunda tentativa com descarte de pacotes danificados
+    e tolerância a erros do decoder; resultados dessa tentativa são marcados
+    em ``medicao_tolerante`` e podem ser aproximados.
     """
     if timeout <= 0:
         _notificar_erro(on_error, "o limite de tempo precisa ser maior que zero")
@@ -144,10 +153,14 @@ def analisar_replaygain(
     if not executavel:
         _notificar_erro(on_error, "FFmpeg não encontrado")
         return None
-    try:
-        resultado = subprocess.run(
+
+    def executar(tolerante: bool) -> tuple[AnaliseReplayGain | None, str, bool]:
+        """Executa uma passada; a última flag informa se vale tentar recuperar."""
+        comando = [executavel]
+        if tolerante:
+            comando.extend(["-fflags", "+discardcorrupt", "-err_detect", "ignore_err"])
+        comando.extend(
             [
-                executavel,
                 "-nostdin",
                 "-hide_banner",
                 "-nostats",
@@ -158,39 +171,64 @@ def analisar_replaygain(
                 "-f",
                 "null",
                 "-",
-            ],
-            stdin=subprocess.DEVNULL,
-            # Algumas builds do FFmpeg (incluindo a do a-Shell) escrevem os
-            # logs do ebur128 em stdout em vez de stderr.
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            errors="replace",
-            timeout=timeout,
-            check=False,
+            ]
         )
-    except subprocess.TimeoutExpired:
-        _notificar_erro(on_error, f"FFmpeg excedeu o limite de {timeout:g} s")
+        prefixo = "na tentativa tolerante, " if tolerante else ""
+        try:
+            resultado = subprocess.run(
+                comando,
+                stdin=subprocess.DEVNULL,
+                # Algumas builds do FFmpeg (incluindo a do a-Shell) escrevem
+                # os logs do ebur128 em stdout em vez de stderr.
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                errors="replace",
+                timeout=timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return None, f"{prefixo}FFmpeg excedeu o limite de {timeout:g} s", False
+        except OSError as exc:
+            return None, f"{prefixo}não foi possível executar o FFmpeg: {exc}", False
+        except ValueError as exc:
+            return None, f"{prefixo}parâmetros inválidos ao executar o FFmpeg: {exc}", False
+
+        saida = f"{getattr(resultado, 'stderr', '') or ''}\n{getattr(resultado, 'stdout', '') or ''}"
+        if resultado.returncode != 0:
+            detalhe = _detalhe_saida(saida)
+            motivo = f"{prefixo}FFmpeg terminou com código {resultado.returncode}"
+            if detalhe:
+                motivo += f": {detalhe}"
+            return None, motivo, True
+        medidas = _medidas_do_resumo(saida)
+        if medidas is None:
+            return None, f"{prefixo}{_motivo_sem_medidas(saida)}", True
+        analise = calcular_replaygain(*medidas, referencia_lufs=referencia_lufs)
+        if analise is None:
+            return None, f"{prefixo}as medidas EBU R128 são não finitas ou inválidas", True
+        if tolerante:
+            analise = AnaliseReplayGain(
+                ganho_db=analise.ganho_db,
+                pico=analise.pico,
+                loudness_lufs=analise.loudness_lufs,
+                pico_dbfs=analise.pico_dbfs,
+                referencia_lufs=analise.referencia_lufs,
+                medicao_tolerante=True,
+            )
+        return analise, "", False
+
+    analise, motivo, pode_recuperar = executar(tolerante=False)
+    if analise is not None:
+        return analise
+    if recuperar_erros and pode_recuperar:
+        recuperada, motivo_recuperacao, _ = executar(tolerante=True)
+        if recuperada is not None:
+            return recuperada
+        _notificar_erro(
+            on_error,
+            f"modo estrito: {motivo}; modo tolerante: {motivo_recuperacao}",
+        )
         return None
-    except OSError as exc:
-        _notificar_erro(on_error, f"não foi possível executar o FFmpeg: {exc}")
-        return None
-    except ValueError as exc:
-        _notificar_erro(on_error, f"parâmetros inválidos ao executar o FFmpeg: {exc}")
-        return None
-    saida = f"{getattr(resultado, 'stderr', '') or ''}\n{getattr(resultado, 'stdout', '') or ''}"
-    if resultado.returncode != 0:
-        detalhe = _detalhe_saida(saida)
-        motivo = f"FFmpeg terminou com código {resultado.returncode}"
-        if detalhe:
-            motivo += f": {detalhe}"
-        _notificar_erro(on_error, motivo)
-        return None
-    medidas = _medidas_do_resumo(saida)
-    if medidas is None:
-        _notificar_erro(on_error, _motivo_sem_medidas(saida))
-        return None
-    analise = calcular_replaygain(*medidas, referencia_lufs=referencia_lufs)
-    if analise is None:
-        _notificar_erro(on_error, "as medidas EBU R128 são não finitas ou inválidas")
-    return analise
+    _notificar_erro(on_error, motivo)
+    return None
