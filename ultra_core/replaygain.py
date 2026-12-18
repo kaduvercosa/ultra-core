@@ -72,9 +72,9 @@ def calcular_replaygain(
     )
 
 
-def _medidas_do_resumo(stderr: str) -> tuple[float, float] | None:
+def _medidas_do_resumo(saida: str) -> tuple[float, float] | None:
     """Extrai loudness integrado e pico do bloco final do ebur128."""
-    resumo = stderr.rsplit("Summary:", 1)[-1] if "Summary:" in stderr else ""
+    resumo = saida.rsplit("Summary:", 1)[-1] if "Summary:" in saida else ""
     integrado = _INTEGRADO.search(resumo)
     pico = _PICO.search(resumo)
     if not integrado or not pico:
@@ -123,7 +123,9 @@ def analisar_replaygain(
                 "-",
             ],
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
+            # Algumas builds do FFmpeg (incluindo a do a-Shell) escrevem os
+            # logs do ebur128 em stdout em vez de stderr.
+            stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
             errors="replace",
@@ -134,7 +136,8 @@ def analisar_replaygain(
         return None
     if resultado.returncode != 0:
         return None
-    medidas = _medidas_do_resumo(resultado.stderr or "")
+    saida = f"{resultado.stderr or ''}\n{resultado.stdout or ''}"
+    medidas = _medidas_do_resumo(saida)
     if medidas is None:
         return None
     return calcular_replaygain(*medidas, referencia_lufs=referencia_lufs)

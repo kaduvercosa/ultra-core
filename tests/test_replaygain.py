@@ -1,5 +1,6 @@
 """Cálculo local de ReplayGain; testes offline sem invocar FFmpeg."""
 
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -57,14 +58,23 @@ def test_extrai_medidas_somente_do_resumo_final():
     assert _medidas_do_resumo("Summary:\nI: -14 LUFS") is None
 
 
-def test_analisar_replaygain_chama_ffmpeg_sem_escrever_no_arquivo(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("stdout", "stderr"),
+    [
+        (_RESUMO, ""),
+        ("", _RESUMO),
+    ],
+)
+def test_analisar_replaygain_captura_resumo_de_ambos_os_canais(
+    tmp_path, monkeypatch, stdout, stderr
+):
     arquivo = tmp_path / "faixa.flac"
     arquivo.write_bytes(b"audio de teste")
     chamadas = []
 
     def executar(comando, **kwargs):
         chamadas.append((comando, kwargs))
-        return SimpleNamespace(returncode=0, stderr=_RESUMO)
+        return SimpleNamespace(returncode=0, stdout=stdout, stderr=stderr)
 
     monkeypatch.setattr("ultra_core.replaygain.subprocess.run", executar)
     resultado = analisar_replaygain(arquivo, ffmpeg="/usr/bin/ffmpeg")
@@ -75,6 +85,7 @@ def test_analisar_replaygain_chama_ffmpeg_sem_escrever_no_arquivo(tmp_path, monk
     comando, kwargs = chamadas[0]
     assert comando[0] == "/usr/bin/ffmpeg"
     assert "ebur128=peak=true" in comando
+    assert kwargs["stdout"] == subprocess.PIPE
     assert kwargs["timeout"] == 300
     assert arquivo.read_bytes() == b"audio de teste"
 
