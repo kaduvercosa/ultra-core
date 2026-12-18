@@ -104,6 +104,39 @@ def test_sem_ffmpeg_arquivo_ausente_ou_erro_de_decode_degrada_para_none(tmp_path
     assert analisar_replaygain(arquivo, ffmpeg="/usr/bin/ffmpeg") is None
 
 
+def test_callback_informa_saida_sem_medidas(tmp_path, monkeypatch):
+    arquivo = tmp_path / "faixa.flac"
+    arquivo.write_bytes(b"audio de teste")
+    motivos = []
+    saida = "Summary:\n  Integrated loudness:\n    I: -14.0 LUFS\n"
+    monkeypatch.setattr(
+        "ultra_core.replaygain.subprocess.run",
+        lambda *_args, **_kwargs: SimpleNamespace(returncode=0, stdout=saida, stderr=""),
+    )
+
+    resultado = analisar_replaygain(
+        arquivo,
+        ffmpeg="/usr/bin/ffmpeg",
+        on_error=motivos.append,
+    )
+
+    assert resultado is None
+    assert motivos == ["o Summary do ebur128 não contém true peak (Peak/dBFS)"]
+
+
+def test_callback_informa_timeout(tmp_path, monkeypatch):
+    arquivo = tmp_path / "faixa.flac"
+    arquivo.write_bytes(b"audio de teste")
+    motivos = []
+
+    def timeout(*_args, **_kwargs):
+        raise subprocess.TimeoutExpired("ffmpeg", 12)
+
+    monkeypatch.setattr("ultra_core.replaygain.subprocess.run", timeout)
+    assert analisar_replaygain(arquivo, ffmpeg="/usr/bin/ffmpeg", timeout=12, on_error=motivos.append) is None
+    assert motivos == ["FFmpeg excedeu o limite de 12 s"]
+
+
 def test_timeout_e_capturado(tmp_path, monkeypatch):
     arquivo = tmp_path / "faixa.flac"
     arquivo.write_bytes(b"audio de teste")
