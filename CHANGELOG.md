@@ -2,6 +2,9 @@
 
 ## Em desenvolvimento
 
+- **Letras bilíngues:** omite a linha traduzida quando o texto completo já
+  aparece na letra original, mesmo com pequena diferença no timestamp. Linhas
+  apenas parcialmente iguais continuam visíveis.
 - **ReplayGain no a-Shell:** captura stdout e stderr do FFmpeg, pois algumas
   builds escrevem o resumo `ebur128` em stdout; antes, a análise descartava
   essa saída e retornava `None` mesmo quando havia medidas válidas.

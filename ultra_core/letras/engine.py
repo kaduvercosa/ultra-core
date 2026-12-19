@@ -615,6 +615,11 @@ class LyricsEngine:
 
         orig_lines = parse_lrc(original_lrc, is_translation=False)
         trans_lines = parse_lrc(translated_lrc, is_translation=True)
+        # Alguns provedores repetem na resposta traduzida uma linha que não
+        # precisou ser traduzida. Compare o texto completo já sem timestamp e
+        # espaços externos; assim, diferenças de horário não duplicam a linha,
+        # mas uma linha apenas parcialmente igual continua visível.
+        original_texts = {text for _, text, _ in orig_lines}
 
         def tag_to_ms(tag: Any) -> int:
             if not tag:
@@ -630,6 +635,8 @@ class LyricsEngine:
 
         combined = []
         for tag, text, is_trans in orig_lines + trans_lines:
+            if is_trans and text in original_texts:
+                continue
             combined.append((tag_to_ms(tag), tag, text, is_trans))
 
         # Ordena por timestamp e mantém a linha original antes da tradução.
