@@ -8,7 +8,7 @@ Núcleo compartilhado do **qobuz-dl-ultra** e do **tidal-dl-ultra**: o código
 que os dois programas têm em comum, num pacote só, para parar de portar
 melhorias à mão de um para o outro.
 
-## O que tem aqui (0.8.2)
+## O que tem aqui (0.8.4)
 
 A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a **base de configuração unificada** (`ultra_core.configuracao`): o mesmo terminal nos dois programas -- caixas coloridas com `accent_color`, árvore de downloads paralelos com bloco atômico, home/help/doctor em painéis -- e uma tabela única de chaves de `config.ini` com migração das chaves antigas dos dois. O específico de cada serviço (nome do programa, comandos, qualidade, métricas, env de caixa) entra como parâmetro; o núcleo não lê env de programa nem ganha dependência nova (sem colorama/prompt_toolkit: ANSI à mão, tema do seletor como dict).
 
@@ -113,6 +113,24 @@ e Tidal buscarem a capa com a mesma prova de identidade por UPC/ISRC e
 gerarem os mesmos arquivos. Chaves comuns: `og_cover`, `no_credits`,
 `musicbrainz`. Pillow é opcional (sem ele a imagem não é verificada,
 mas duração/posição/contagem continuam vetando).
+
+Desde a 0.8.4, `ultra_core.auxiliares.destinos` oferece o mecanismo neutro de
+preflight de diretórios usado pelos dois programas: cria uma pasta ausente,
+testa gravação real com um arquivo temporário exclusivo e tenta o fallback
+fornecido pelo consumidor somente se o destino preferido falhar. O core não
+escolhe defaults nem interpreta configuração, iCloud ou plataforma; cada
+programa resolve seus caminhos e recebe o caminho efetivo, o indicador de
+fallback e a causa para informar ao usuário.
+
+```python
+from ultra_core.auxiliares.destinos import prepare_download_directory
+
+destino = prepare_download_directory(
+    preferred=caminho_escolhido,
+    fallback=default_do_programa_para_este_runtime,
+)
+print(destino.path, destino.fallback_used, destino.reason)
+```
 
 As **tags/metadados genéricos** (`ultra_core.tags`, desde a 0.2.0):
 

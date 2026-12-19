@@ -9,7 +9,7 @@ ligar/desligar é pelas chaves comuns ``no_credits`` (tracklist) -- o
 relatório é sempre gerado, como no qobuz.
 """
 
-from ultra_core.auxiliares import arquivos, relatorio, report_viewer, tracklist
+from ultra_core.auxiliares import arquivos, destinos, relatorio, report_viewer, tracklist
 from ultra_core.auxiliares.relatorio import REPORT_FILENAME
 from ultra_core.auxiliares.tracklist import (
     anexar_letras,
@@ -22,6 +22,7 @@ __all__ = [
     "anexar_letras",
     "arquivos",
     "caminho_tracklist",
+    "destinos",
     "gerar_tracklist",
     "relatorio",
     "report_viewer",

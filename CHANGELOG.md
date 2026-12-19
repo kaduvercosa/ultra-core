@@ -2,6 +2,11 @@
 
 ## Em desenvolvimento
 
+- **Destinos de download (`ultra_core.auxiliares.destinos`):**
+  `ensure_writable_directory` cria e testa gravação/remover no destino;
+  `prepare_download_directory` tenta o caminho preferido e, se falhar, o
+  fallback resolvido pelo consumidor. O core retorna o caminho efetivo,
+  a causa e o indicador de fallback, sem decidir defaults, plataforma ou iCloud.
 - **Letras bilíngues:** omite a linha traduzida quando o texto completo já
   aparece na letra original, mesmo com pequena diferença no timestamp. Linhas
   apenas parcialmente iguais continuam visíveis.
