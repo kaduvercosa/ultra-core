@@ -229,6 +229,29 @@ def test_build_bilingual_lrc(engine):
     assert bilingual.index("Hello") < bilingual.index("Olá")
 
 
+def test_build_bilingual_lrc_omits_only_full_duplicate_translation_line(engine):
+    original = (
+        "[00:01.000]Stay with me\n"
+        "[00:02.000]The words are the same\n"
+        "[00:03.000]Stay"
+    )
+    translated = (
+        "[00:01.000]Stay with me tonight\n"
+        "[00:02.020]The words are the same\n"
+        "[00:03.000]Stay again"
+    )
+
+    result = engine._build_bilingual_lrc(original, translated)
+
+    assert result.splitlines() == [
+        "[00:01.000]Stay with me",
+        "[00:01.000]Stay with me tonight",
+        "[00:02.000]The words are the same",
+        "[00:03.000]Stay",
+        "[00:03.000]Stay again",
+    ]
+
+
 def test_build_bilingual_lrc_deduplicates_same_pause_timestamp(engine):
     orig = "[00:19.500]♪ ♪ ♪\n[00:20.000]Bye"
     trans = "[00:19.500]♪ ♪ ♪\n[00:20.000]Tchau"
