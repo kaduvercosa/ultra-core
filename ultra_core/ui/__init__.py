@@ -37,8 +37,8 @@ qobuz para a adoção ser trocar o import.
 """
 
 from ultra_core.ui.apresentacao import (
-    LEGENDA_PADRAO,
     LARGURA_APRESENTACAO,
+    LEGENDA_PADRAO,
     ROTULO_MAX,
     Apresentacao,
     BlocoItem,
@@ -60,9 +60,9 @@ from ultra_core.ui.cor import (
     analisar_rgb,
     detectar_cor,
     detectar_unicode,
-    escurecer,
-    escolher_accent,
     escape_rgb,
+    escolher_accent,
+    escurecer,
     formatar_rgb,
     preview_accent,
     rgb_para_hex,

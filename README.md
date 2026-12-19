@@ -1,4 +1,8 @@
-# ultra-core
+# ULTRA-CORE
+
+[![Versão PyPI](https://img.shields.io/pypi/v/ultra-core.svg)](https://pypi.org/project/ultra-core/) 
+[![Downloads PyPI](https://static.pepy.tech/personalized-badge/ultra-core?period=total&units=INTERNATIONAL_SYSTEM&left_color=BLACK&right_color=BLUE&left_text=downloads)](https://pepy.tech/projects/ultra-core) 
+[![codecov](https://codecov.io/gh/kaduvercosa/ultra-core/branch/main/graph/badge.svg)](https://codecov.io/gh/kaduvercosa/ultra-core)
 
 Núcleo compartilhado do **qobuz-dl-ultra** e do **tidal-dl-ultra**: o código
 que os dois programas têm em comum, num pacote só, para parar de portar
@@ -6,15 +10,7 @@ melhorias à mão de um para o outro.
 
 ## O que tem aqui (0.8.2)
 
-A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a
-**base de configuração unificada** (`ultra_core.configuracao`): o mesmo
-terminal nos dois programas -- caixas coloridas com `accent_color`,
-árvore de downloads paralelos com bloco atômico, home/help/doctor em
-painéis -- e uma tabela única de chaves de `config.ini` com migração das
-chaves antigas dos dois. O específico de cada serviço (nome do programa,
-comandos, qualidade, métricas, env de caixa) entra como parâmetro; o
-núcleo não lê env de programa nem ganha dependência nova (sem
-colorama/prompt_toolkit: ANSI à mão, tema do seletor como dict).
+A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a **base de configuração unificada** (`ultra_core.configuracao`): o mesmo terminal nos dois programas -- caixas coloridas com `accent_color`, árvore de downloads paralelos com bloco atômico, home/help/doctor em painéis -- e uma tabela única de chaves de `config.ini` com migração das chaves antigas dos dois. O específico de cada serviço (nome do programa, comandos, qualidade, métricas, env de caixa) entra como parâmetro; o núcleo não lê env de programa nem ganha dependência nova (sem colorama/prompt_toolkit: ANSI à mão, tema do seletor como dict).
 
 ```python
 from ultra_core.configuracao import ler_config, ler_valores
@@ -34,22 +30,10 @@ ui.end_track_view(token)
 accent_color = escolher_accent()  # presets + RGB, preview escuro/claro
 ```
 
-A **apresentação unificada** (`ultra_core.ui.apresentacao`, desde a
-0.6.0): o desenho único de todos os modos dos dois programas --
-painel com conteúdo (título na borda, corpo dentro, teto único de 72
-colunas; sem corpo, sem caixa), pares `rótulo: valor` com o rótulo em
-`accent_color` e valor/explicação na cor padrão, legenda de cores,
-bloco por item com status (`[+]`/`[-]`/`[!]`) e diff por campo,
-resumo explicado com conclusão e comando sugerido em accent, e
-respiros padronizados (uma linha em branco entre blocos, nenhuma no
-início). A heurística do `:` é única e não colore fragmento de
-explicação (`a 4; padrão:`, `socks5 exige:`). Desde a 0.7.0 o
-**resumo final de download** também é esse desenho
-(`Apresentacao.resumo_download`, que `ui.summary_downloads` desenha):
-painel de até 72 colunas com pares `rótulo: valor`, itens resumidos
-(primeiros 5 + `… e mais N faixas`; falhas/puladas sempre todas),
-qualidade/diagnóstico em frase única e decimais com vírgula -- nada
-de caixa de 48 com notas em texto livre cinza.
+A **apresentação unificada** (`ultra_core.ui.apresentacao`, desde a 0.6.0): o desenho único de todos os modos dos dois programas --
+painel com conteúdo (título na borda, corpo dentro, teto único de 72 colunas; sem corpo, sem caixa), pares `rótulo: valor` com o rótulo em `accent_color` e valor/explicação na cor padrão, legenda de cores, bloco por item com status (`[+]`/`[-]`/`[!]`) e diff por campo, resumo explicado com conclusão e comando sugerido em accent, e respiros padronizados (uma linha em branco entre blocos, nenhuma no início).  
+A heurística do `:` é única e não colore fragmento de explicação (`a 4; padrão:`, `socks5 exige:`).  
+Desde a 0.7.0 o **resumo final de download** também é esse desenho (`Apresentacao.resumo_download`, que `ui.summary_downloads` desenha): painel de até 72 colunas com pares `rótulo: valor`, itens resumidos (primeiros 5 + `… e mais N faixas`; falhas/puladas sempre todas), qualidade/diagnóstico em frase única e decimais com vírgula -- nada de caixa de 48 com notas em texto livre cinza.
 
 ```python
 from ultra_core.ui import BlocoItem, DiffCampo, ItemResumo, LinhaResumo
@@ -87,22 +71,9 @@ ap.emitir(
 )
 ```
 
-A **qualidade real do conteúdo** (`ultra_core.qualidade`, desde a
-0.8.0): bits/taxa/bitrate só aparecem quando são reais e conhecidos --
-nunca o teto do nível configurado como se fosse do conteúdo; sem fonte
-confiável, `qualidade desconhecida` e pasta sem qualidade falsa.
-`QualidadeReal` traz os rótulos únicos dos dois programas
-(`rotulo_curto` `24bit/96kHz`/`AAC 320 kbps`/`Dolby Atmos` para
-terminal/resumo, `rotulo_longo` `FLAC 24-bit / 96 kHz` para
-tags/COMMENT, `rotulo_pasta` `FLAC 24/96` com ponto decimal),
-`agregar_qualidades` junta álbum/playlist misto sem mentir
-(`[FLAC 24/96 · 16/44.1]` até 3 distintas, `[FLAC misto]`/`[misto]`
-acima disso, resumo agrupado `FLAC 24bit/96kHz · 10 faixas`, bits/taxa
-uniformes só quando uniforme de verdade) e `sondar_qualidade` lê a
-qualidade do arquivo real com mutagen (sem ffprobe; ilegível devolve
-`None`). O probe nunca deduz Atmos do contêiner: `ec-3` volta `EAC3`,
-porque o mutagen não distingue Dolby Digital Plus comum de Atmos/JOC --
-quem sabe pela API constrói `QualidadeReal(atmos=True)`.
+A **qualidade real do conteúdo** (`ultra_core.qualidade`, desde a 0.8.0): bits/taxa/bitrate só aparecem quando são reais e conhecidos -- nunca o teto do nível configurado como se fosse do conteúdo; sem fonteconfiável, `qualidade desconhecida` e pasta sem qualidade falsa. `QualidadeReal` traz os rótulos únicos dos dois programas (`rotulo_curto` `24bit/96kHz`/`AAC 320 kbps`/`Dolby Atmos` para
+terminal/resumo, `rotulo_longo` `FLAC 24-bit / 96 kHz` para tags/COMMENT,  
+`rotulo_pasta` `FLAC 24/96` com ponto decimal), `agregar_qualidades` junta álbum/playlist misto sem mentir (`[FLAC 24/96 · 16/44.1]` até 3 distintas, `[FLAC misto]`/`[misto]` acima disso, resumo agrupado `FLAC 24bit/96kHz · 10 faixas`, bits/taxa uniformes só quando uniforme de verdade) e `sondar_qualidade` lê a qualidade do arquivo real com mutagen (sem ffprobe; ilegível devolve `None`). O probe nunca deduz Atmos do contêiner: `ec-3` volta `EAC3`, porque o mutagen não distingue Dolby Digital Plus comum de Atmos/JOC -- quem sabe pela API constrói `QualidadeReal(atmos=True)`.
 
 ```python
 from ultra_core.qualidade import QualidadeReal, agregar_qualidades, sondar_qualidade

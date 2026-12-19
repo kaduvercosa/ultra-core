@@ -27,14 +27,14 @@ from mutagen.id3 import COMM, ID3, TXXX, USLT, ID3NoHeaderError
 from tqdm import tqdm
 
 from ultra_core import __version__
+from ultra_core.http_cliente import make_sync_client
+from ultra_core.http_resiliente import HttpBudgetExceeded, http_budget, request_sync
 from ultra_core.letras import binilyrics, mxm_traducao
 from ultra_core.letras import comentario as lyrics_comment
 from ultra_core.letras import terminal as _ui_padrao
-from ultra_core.http_cliente import make_sync_client
 from ultra_core.letras.idiomas import uslt_lang
-from ultra_core.letras.provedores_extra import ExtraLyricsProviders
-from ultra_core.http_resiliente import HttpBudgetExceeded, http_budget, request_sync
 from ultra_core.letras.provedores import OpcoesLetra
+from ultra_core.letras.provedores_extra import ExtraLyricsProviders
 
 logger = logging.getLogger(__name__)
 

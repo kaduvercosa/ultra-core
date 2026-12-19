@@ -11,8 +11,8 @@ from unittest.mock import MagicMock
 
 from ultra_core import __version__
 from ultra_core.letras.engine import USER_AGENT_PADRAO, LyricsEngine
-from ultra_core.letras.provedores_extra import USER_AGENT, ExtraLyricsProviders
 from ultra_core.letras.provedores import OpcoesLetra
+from ultra_core.letras.provedores_extra import USER_AGENT, ExtraLyricsProviders
 
 
 def test_user_agent_padrao_continua_o_do_nucleo():
