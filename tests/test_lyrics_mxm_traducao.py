@@ -105,9 +105,7 @@ def _engine(traducao, macro=None, lang="pt"):
 
     session = MagicMock()
     session.get.side_effect = get
-    eng = LyricsEngine(
-        session=session, settings=QobuzDLSettings(lyrics_translation_lang=lang)
-    )
+    eng = LyricsEngine(session=session, settings=QobuzDLSettings(lyrics_translation_lang=lang))
     eng.calls = chamadas
     return eng
 
@@ -206,9 +204,7 @@ def test_variavel_de_ambiente_desliga_a_traducao(monkeypatch):
 def test_letra_ja_no_idioma_pedido_nao_e_traduzida():
     pt_sync = "\n".join(f"[00:{i * 5:02d}.00]{t}" for i, t in enumerate(PT))
     macro = _macro([{"from": "pt", "to": "pt"}])
-    corpo = macro["message"]["body"]["macro_calls"]["track.subtitles.get"]["message"][
-        "body"
-    ]
+    corpo = macro["message"]["body"]["macro_calls"]["track.subtitles.get"]["message"]["body"]
     corpo["subtitle_list"][0]["subtitle"]["subtitle_body"] = pt_sync
     eng = _engine(_traducoes(PT, PT), macro=macro)
     c = eng._provider_musixmatch(_query())
@@ -266,9 +262,7 @@ def test_binilyrics_bilingue_encerra_sem_consultar_o_musixmatch():
 
 
 def test_sem_pedido_de_traducao_a_cascata_nao_muda():
-    eng = _cascata(
-        settings_lang="", bini=_cand("BiniLyrics"), mxm=_cand("Musixmatch", True)
-    )
+    eng = _cascata(settings_lang="", bini=_cand("BiniLyrics"), mxm=_cand("Musixmatch", True))
     assert _rodar(eng)["source"] == "BiniLyrics"
     assert not eng._provider_musixmatch.called
 
@@ -281,9 +275,7 @@ def test_better_than_continua_valendo_com_a_letra_de_reserva():
 
 
 def test_qobuz_sincronizada_sem_traducao_continua_sendo_a_primeira():
-    eng = _cascata(
-        settings_lang="", bini=_cand("BiniLyrics"), mxm=_cand("Musixmatch", True)
-    )
+    eng = _cascata(settings_lang="", bini=_cand("BiniLyrics"), mxm=_cand("Musixmatch", True))
     eng._provider_qobuz = MagicMock(return_value=_cand("Qobuz"))
     assert _rodar(eng)["source"] == "Qobuz"
     assert not eng._provider_binilyrics.called

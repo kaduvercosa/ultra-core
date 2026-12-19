@@ -92,9 +92,7 @@ def _box(tipo, payload):
 
 
 def m4a_minimo(caminho):
-    caminho.write_bytes(
-        _box(b"ftyp", b"M4A \x00\x00\x00\x00M4A mp42") + _box(b"moov", b"")
-    )
+    caminho.write_bytes(_box(b"ftyp", b"M4A \x00\x00\x00\x00M4A mp42") + _box(b"moov", b""))
     return str(caminho)
 
 
@@ -222,9 +220,7 @@ class TestMp3:
         frame = id3.ID3(arquivo).getall("USLT")[0]
         assert (frame.lang, str(frame.text)) == ("por", "letra")
 
-        gravar_tags(
-            arquivo, {"LYRICS": "lyrics"}, opcoes=OpcoesTags(idioma_uslt="en")
-        )
+        gravar_tags(arquivo, {"LYRICS": "lyrics"}, opcoes=OpcoesTags(idioma_uslt="en"))
         frames = id3.ID3(arquivo).getall("USLT")
         assert len(frames) == 1
         assert frames[0].lang == "eng"

@@ -17,9 +17,7 @@ class TestBuildLine:
         assert linha == "Letra: BiniLyrics (sincronizada, EN)"
 
     def test_idioma_desconhecido_e_omitido(self):
-        assert lc.build_line("LRCLIB", language="unknown") == (
-            "Letra: LRCLIB (sincronizada)"
-        )
+        assert lc.build_line("LRCLIB", language="unknown") == ("Letra: LRCLIB (sincronizada)")
 
     def test_nao_usa_o_separador_do_mp3_nem_quebra_de_linha(self):
         linha = lc.build_line("Qobuz", bilingual=True, language="en+pt")
@@ -59,9 +57,7 @@ class TestFlac:
         ]
 
     def test_merge_sem_comentario_previo(self):
-        assert lc.merge_flac(None, "Letra: Qobuz (sincronizada)") == (
-            "Letra: Qobuz (sincronizada)"
-        )
+        assert lc.merge_flac(None, "Letra: Qobuz (sincronizada)") == ("Letra: Qobuz (sincronizada)")
 
     def test_extract_so_devolve_linhas_de_letra(self):
         valores = [
@@ -75,14 +71,10 @@ class TestMp3:
     def test_merge_troca_o_trecho_antigo_e_mantem_os_outros(self):
         antigo = "Qobuz | Trk ID: 1 | Letra: LRCLIB (sincronizada) | Capa: Apple/iTunes"
         novo = lc.merge_mp3(antigo, "Letra: Qobuz (sincronizada, EN)")
-        assert novo == (
-            "Qobuz | Trk ID: 1 | Capa: Apple/iTunes | Letra: Qobuz (sincronizada, EN)"
-        )
+        assert novo == ("Qobuz | Trk ID: 1 | Capa: Apple/iTunes | Letra: Qobuz (sincronizada, EN)")
 
     def test_merge_sem_comentario_previo(self):
-        assert lc.merge_mp3("", "Letra: Qobuz (sincronizada)") == (
-            "Letra: Qobuz (sincronizada)"
-        )
+        assert lc.merge_mp3("", "Letra: Qobuz (sincronizada)") == ("Letra: Qobuz (sincronizada)")
 
     def test_extract_so_devolve_trechos_de_letra(self):
         texto = "Qobuz | Trk ID: 1 | Letra: Qobuz (sincronizada, EN)"

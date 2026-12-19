@@ -160,9 +160,7 @@ def request_sync(
         try:
             response = getattr(client, method.lower())(url, **kwargs)
             status = getattr(response, "status_code", 200)
-            retryable = isinstance(status, int) and (
-                status in {408, 425, 429} or status >= 500
-            )
+            retryable = isinstance(status, int) and (status in {408, 425, 429} or status >= 500)
             if not retryable:
                 return response
             if attempt == attempts:
@@ -220,9 +218,7 @@ async def request_async(
             else:
                 response = await getattr(client, method.lower())(url, **kwargs)
             status = getattr(response, "status_code", 200)
-            retryable = isinstance(status, int) and (
-                status in {408, 425, 429} or status >= 500
-            )
+            retryable = isinstance(status, int) and (status in {408, 425, 429} or status >= 500)
             if not retryable:
                 return response
             if attempt == attempts:

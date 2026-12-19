@@ -58,20 +58,33 @@ ap = ui.apresentacao()  # ui: TerminalUI do programa
 ap.emitir(
     ap.painel("TAGS RETROATIVAS", pares=[("Pasta", pasta), ("Arquivos", total)]),
     ap.legenda_cores(),
-    ap.bloco_item(BlocoItem("02 - Segunda.flac", status="alterado", indice=(2, 5),
-                            detalhes=[("Capa", "não pesquisada")],
-                            diffs=[DiffCampo("ARTIST", antigos="A, B", novos=["A", "B"])])),
-    ap.resumo("Resumo", [LinhaResumo("Atualizados", 1, "tags alteradas", tom="verde")],
-              conclusao="Simulação concluída.", comando="meu-dl tags"),
+    ap.bloco_item(
+        BlocoItem(
+            "02 - Segunda.flac",
+            status="alterado",
+            indice=(2, 5),
+            detalhes=[("Capa", "não pesquisada")],
+            diffs=[DiffCampo("ARTIST", antigos="A, B", novos=["A", "B"])],
+        )
+    ),
+    ap.resumo(
+        "Resumo",
+        [LinhaResumo("Atualizados", 1, "tags alteradas", tom="verde")],
+        conclusao="Simulação concluída.",
+        comando="meu-dl tags",
+    ),
 )
 # resumo final do download (ou direto: ui.summary_downloads(..., itens=...)):
-ap.emitir(ap.resumo_download(
-    "RESUMO DO ÁLBUM", subtitulo=album,
-    pares=[("Baixadas", "15/15", "", "verde"), ("Tempo total", "42,0 s")],
-    itens=[ItemResumo(titulo) for titulo in titulos],  # status="falha" sai sempre
-    qualidade="24bit/44,1kHz · 15 faixas",
-    diagnostico="15 faixas no limite do catálogo, confirmado pelo playback.",
-))
+ap.emitir(
+    ap.resumo_download(
+        "RESUMO DO ÁLBUM",
+        subtitulo=album,
+        pares=[("Baixadas", "15/15", "", "verde"), ("Tempo total", "42,0 s")],
+        itens=[ItemResumo(titulo) for titulo in titulos],  # status="falha" sai sempre
+        qualidade="24bit/44,1kHz · 15 faixas",
+        diagnostico="15 faixas no limite do catálogo, confirmado pelo playback.",
+    )
+)
 ```
 
 A **qualidade real do conteúdo** (`ultra_core.qualidade`, desde a
@@ -95,8 +108,8 @@ quem sabe pela API constrói `QualidadeReal(atmos=True)`.
 from ultra_core.qualidade import QualidadeReal, agregar_qualidades, sondar_qualidade
 
 agregado = agregar_qualidades(sondar_qualidade(p) for p in arquivos_baixados)
-pasta = f"{album} {agregado.tag_pasta}"        # "Álbum [FLAC 24/96 · 16/44.1]"
-resumo = agregado.texto_resumo()               # "FLAC 24bit/96kHz · 10 faixas · ..."
+pasta = f"{album} {agregado.tag_pasta}"  # "Álbum [FLAC 24/96 · 16/44.1]"
+resumo = agregado.texto_resumo()  # "FLAC 24bit/96kHz · 10 faixas · ..."
 qualidade = QualidadeReal(formato="FLAC", bits=24, taxa_hz=96000)
 qualidade.rotulo_curto, qualidade.rotulo_longo  # "24bit/96kHz", "FLAC 24-bit / 96 kHz"
 ```

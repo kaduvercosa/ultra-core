@@ -33,10 +33,7 @@ def test_bilingual_lrc_uses_same_timestamp_without_translation_marker():
     )
 
     assert result == (
-        "[00:12.500]First line\n"
-        "[00:12.500]Primeira linha\n"
-        "[00:16.200]Second line\n"
-        "[00:16.200]Segunda linha"
+        "[00:12.500]First line\n[00:12.500]Primeira linha\n[00:16.200]Second line\n[00:16.200]Segunda linha"
     )
     assert "~" not in result
     assert "»" not in result

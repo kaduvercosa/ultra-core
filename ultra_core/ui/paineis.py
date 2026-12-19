@@ -131,9 +131,7 @@ def _painel(
     (``neutro=True``): bordas e título na cor padrão do terminal -- lá só
     os comandos levam accent, a explicação fica na cor padrão.
     """
-    return term.caixa(
-        titulo, linhas, cor_borda=CINZA, largura_exata=largura, neutro=neutro
-    )
+    return term.caixa(titulo, linhas, cor_borda=CINZA, largura_exata=largura, neutro=neutro)
 
 
 def _juntar(paineis: list[list[str]], margem: str) -> str:
@@ -152,13 +150,7 @@ def _painel_comandos_largo(
     w_cmd = max(largura_celulas(c.nome) for c in cmds + [ComandoInfo("COMANDO")]) + 1
     w_desc = max(30, (interno - w_cmd) * 40 // 100)
     w_dir = interno - w_cmd - w_desc - 4
-    cab = (
-        preencher("COMANDO", w_cmd)
-        + "  "
-        + preencher("O QUE FAZ", w_desc)
-        + "  "
-        + "COMO USAR"
-    )
+    cab = preencher("COMANDO", w_cmd) + "  " + preencher("O QUE FAZ", w_desc) + "  " + "COMO USAR"
     blocos: list[list[Any]] = []
     for cmd in cmds:
         esq = quebrar_linhas(cmd.descricao, w_desc) if cmd.descricao else [""]
@@ -202,19 +194,14 @@ def _painel_comandos_estreito(
                 bloco += [st.dest(linha) for linha in quebrar_linhas(alias, interno)]
         if cmd.descricao:
             bloco += [
-                " " * recuo + st.rotulo(linha)
-                for linha in quebrar_linhas(cmd.descricao, interno - recuo)
+                " " * recuo + st.rotulo(linha) for linha in quebrar_linhas(cmd.descricao, interno - recuo)
             ]
         uso = cmd.uso or cmd.nome
-        for i, linha in enumerate(
-            quebrar_linhas(f"{programa} {uso}", interno - recuo - pre)
-        ):
+        for i, linha in enumerate(quebrar_linhas(f"{programa} {uso}", interno - recuo - pre)):
             marca = preencher("uso", pre) if i == 0 else " " * pre
             bloco.append(" " * recuo + marca + st.dest(linha))
         if cmd.exemplo:
-            for i, linha in enumerate(
-                quebrar_linhas(f"{programa} {cmd.exemplo}", interno - recuo - pre)
-            ):
+            for i, linha in enumerate(quebrar_linhas(f"{programa} {cmd.exemplo}", interno - recuo - pre)):
                 marca = preencher("ex", pre) if i == 0 else " " * pre
                 bloco.append(" " * recuo + marca + st.dest(linha))
         blocos.append(bloco)
@@ -259,11 +246,7 @@ def _painel_flags(
                 esq = st.dest(preencher(flag, w_op)) if i == 0 else " " * w_op
                 bloco.append(esq + st.rotulo(parte))
             blocos.append(bloco)
-        linhas = (
-            _com_separadores(blocos)
-            if separadores
-            else [linha for bloco in blocos for linha in bloco]
-        )
+        linhas = _com_separadores(blocos) if separadores else [linha for bloco in blocos for linha in bloco]
         return _painel(term, titulo, linhas, largura, neutro=True)
     blocos = []
     for flag, desc in flags:
@@ -273,9 +256,7 @@ def _painel_flags(
     return _painel(term, titulo, _com_separadores(blocos), largura, neutro=True)
 
 
-def _painel_dicas(
-    term: TerminalUI, dicas: list[tuple[str, str]], largura: int, st: _Estilo
-) -> list[str]:
+def _painel_dicas(term: TerminalUI, dicas: list[tuple[str, str]], largura: int, st: _Estilo) -> list[str]:
     interno = largura - 4
     blocos: list[list[Any]] = []
     for comando, nota in dicas:
@@ -306,9 +287,7 @@ def render_aviso_update(
         + (f"  {st.mudo('·')}  {st.mudo(comando)}" if comando else ""),
         f"{marca} {st.neg(st.dest('v' + nova))} disponível",
     ]
-    linha = next(
-        (c for c in candidatas if largura_celulas(c) <= total), candidatas[-1]
-    )
+    linha = next((c for c in candidatas if largura_celulas(c) <= total), candidatas[-1])
     margem = " " * max((total - largura_celulas(linha)) // 2, 0)
     return margem + linha
 
@@ -355,9 +334,7 @@ def render_home(
     paineis: list[list[str]] = [cabecalho]
     passos = [tuple(p) for p in inicio_rapido]
     if passos:
-        paineis.append(
-            _painel_passos(term, "Início rápido", passos, caixa, st)
-        )
+        paineis.append(_painel_passos(term, "Início rápido", passos, caixa, st))
     if cmds:
         if caixa >= LARGURA_TABELA:
             paineis.append(_painel_comandos_largo(term, programa, cmds, caixa, st))
@@ -409,27 +386,22 @@ def render_doctor(
 
     linhas_itens: list[Any] = []
     for nivel, nome, detalhe in itens:
-        marca_txt, cor_nome = _MARCAS_DOCTOR.get(
-            str(nivel).upper(), (str(nivel), "amarelo")
-        )
+        marca_txt, cor_nome = _MARCAS_DOCTOR.get(str(nivel).upper(), (str(nivel), "amarelo"))
         cor = term.c(cores[cor_nome])
-        marca = f"{cor}{preencher(marca_txt, pre - 1)}{term.c(RESET)} " if cor else (
-            preencher(marca_txt, pre - 1) + " "
+        marca = (
+            f"{cor}{preencher(marca_txt, pre - 1)}{term.c(RESET)} "
+            if cor
+            else (preencher(marca_txt, pre - 1) + " ")
         )
         nome, detalhe = str(nome), str(detalhe or "")
         if detalhe and largura_celulas(nome) + 2 + largura_celulas(detalhe) <= interno - pre:
-            linhas_itens.append(
-                marca + st.rotulo(nome, st.neg) + "  " + st.rotulo(detalhe, st.mudo)
-            )
+            linhas_itens.append(marca + st.rotulo(nome, st.neg) + "  " + st.rotulo(detalhe, st.mudo))
             continue
         for i, linha in enumerate(quebrar_linhas(nome, interno - pre)):
-            linhas_itens.append(
-                (marca if i == 0 else " " * pre) + st.rotulo(linha, st.neg)
-            )
+            linhas_itens.append((marca if i == 0 else " " * pre) + st.rotulo(linha, st.neg))
         if detalhe:
             linhas_itens += [
-                " " * pre + st.rotulo(linha, st.mudo)
-                for linha in quebrar_linhas(detalhe, interno - pre)
+                " " * pre + st.rotulo(linha, st.mudo) for linha in quebrar_linhas(detalhe, interno - pre)
             ]
     paineis = [_painel(term, titulo, linhas_itens, caixa)]
 
@@ -440,9 +412,7 @@ def render_doctor(
             bloco: list[Any] = [st.dest(linha) for linha in quebrar_linhas(nome, interno)]
             bloco += ["  " + st.rotulo(linha) for linha in quebrar_linhas(fazer, interno - 2)]
             blocos.append(bloco)
-        paineis.append(
-            _painel(term, "Próximos passos", _com_separadores(blocos), caixa)
-        )
+        paineis.append(_painel(term, "Próximos passos", _com_separadores(blocos), caixa))
     if resumo:
         paineis.append(_painel(term, "Resumo", st.rotulos(quebrar_linhas(resumo, interno)), caixa))
     return _juntar(paineis, margem)
@@ -482,16 +452,12 @@ def render_ajuda_comando(
     if exemplo:
         corpo_uso += [
             (preencher("ex", 4) if i == 0 else " " * 4) + st.dest(linha)
-            for i, linha in enumerate(
-                quebrar_linhas(f"{programa} {exemplo}", interno - 4)
-            )
+            for i, linha in enumerate(quebrar_linhas(f"{programa} {exemplo}", interno - 4))
         ]
     linhas_uso = corpo + ([BOX_RULE] if corpo and corpo_uso else []) + corpo_uso
     paineis: list[list[str]] = [_painel(term, "Uso", linhas_uso, caixa, neutro=True)]
     for titulo, itens in grupos:
         lista = [(str(r), str(d)) for r, d in itens]
         if lista:
-            paineis.append(
-                _painel_flags(term, lista, caixa, st, str(titulo), separadores=True)
-            )
+            paineis.append(_painel_flags(term, lista, caixa, st, str(titulo), separadores=True))
     return _juntar(paineis, margem)

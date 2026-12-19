@@ -103,16 +103,12 @@ def test_pares_valor_longo_quebra_alinhado_sob_o_valor():
 
 def test_pares_rotulo_longo_nao_empurra_o_grupo():
     ap = _ap()
-    linhas = ap.pares(
-        [("Pasta", "/tmp/x"), ("Um rótulo comprido demais para a coluna", "valor")]
-    )
+    linhas = ap.pares([("Pasta", "/tmp/x"), ("Um rótulo comprido demais para a coluna", "valor")])
     assert linhas[0] == " • Pasta: /tmp/x"
     # Rótulo longo com valor curto: uma linha só, sem empurrar o grupo.
     assert linhas[1] == " • Um rótulo comprido demais para a coluna: valor"
     # Rótulo longo com valor longo: empilha, valor recuado abaixo.
-    linhas = ap.pares(
-        [("Um rótulo comprido demais para a coluna", "um valor bem comprido " * 4)]
-    )
+    linhas = ap.pares([("Um rótulo comprido demais para a coluna", "um valor bem comprido " * 4)])
     assert linhas[0] == " • Um rótulo comprido demais para a coluna:"
     assert linhas[1].startswith("      um valor bem comprido")
 
@@ -158,9 +154,7 @@ def test_legenda_cores_snapshot_e_cores():
 
 
 def test_legenda_explicacoes_do_programa():
-    linhas = _ap().legenda_cores(
-        [("verde", "letra inserida ou alterada"), ("cinza", "nada a alterar")]
-    )
+    linhas = _ap().legenda_cores([("verde", "letra inserida ou alterada"), ("cinza", "nada a alterar")])
     assert linhas[1].strip().startswith("• verde")
     assert "letra inserida ou alterada" in linhas[1]
 
@@ -268,9 +262,7 @@ def test_resumo_cores_rotulo_numero_e_comando():
     # Rótulo em accent, número no tom, explicação na cor padrão.
     assert f"{ACCENT}Atualizados:{RESET} {VERDE}1{RESET} faixas alteradas" in linhas[1]
     # Comando sugerido em accent (rótulo e comando), sem cor na explicação.
-    assert linhas[-1] == (
-        f"{ACCENT}[i] Para desfazer:{RESET} {ACCENT}meu-dl tags --undo abc123{RESET}"
-    )
+    assert linhas[-1] == (f"{ACCENT}[i] Para desfazer:{RESET} {ACCENT}meu-dl tags --undo abc123{RESET}")
 
 
 def test_comando_sugerido_rotulo_longo_desce_o_comando():
@@ -291,21 +283,37 @@ def test_juntar_blocos_um_respiro_sem_inicio_nem_fim():
 
 
 def test_heuristica_rotulo_curto():
-    for bom in ("Pasta raiz", "Uso", "Capas Apple", "SIMULAÇÃO", "TPE1",
-                "modo visual", "rode", "Sem letra / com falha", "Multi-tags"):
+    for bom in (
+        "Pasta raiz",
+        "Uso",
+        "Capas Apple",
+        "SIMULAÇÃO",
+        "TPE1",
+        "modo visual",
+        "rode",
+        "Sem letra / com falha",
+        "Multi-tags",
+    ):
         assert parece_rotulo(bom), bom
-    for fragmento in ("a 4; padrão", "socks5 exige", "queda de rede)",
-                      "Tidal inválido...)", "scripts)", "http://exemplo",
-                      "Mostra tudo de uma faixa local bem detalhado",
-                      "rode sem --dry-run", "pasta/arquivo", ""):
+    for fragmento in (
+        "a 4; padrão",
+        "socks5 exige",
+        "queda de rede)",
+        "Tidal inválido...)",
+        "scripts)",
+        "http://exemplo",
+        "Mostra tudo de uma faixa local bem detalhado",
+        "rode sem --dry-run",
+        "pasta/arquivo",
+        "",
+    ):
         assert not parece_rotulo(fragmento), fragmento
 
 
 def test_colorir_rotulo_nao_colore_fragmento_de_explicacao():
     ui = TerminalUI(accent="255;128;0", cor=True, unicode=True, largura=80)
     assert colorir_rotulo("Pasta raiz: /tmp/x", ui) == f"{ACCENT}Pasta raiz:{RESET} /tmp/x"
-    for fragmento in ("a 4; padrão: 27", "socks5 exige: usuário:senha",
-                      "queda de rede): tente de novo"):
+    for fragmento in ("a 4; padrão: 27", "socks5 exige: usuário:senha", "queda de rede): tente de novo"):
         assert colorir_rotulo(fragmento, ui) == fragmento
     # URL e hora não são rótulo (":" colado no resto).
     assert colorir_rotulo("https://exemplo.invalid", ui) == "https://exemplo.invalid"
@@ -317,10 +325,15 @@ def test_sem_cor_nenhum_ansi_em_nenhum_bloco():
     texto = ap.juntar(
         ap.painel("TAGS", pares=[("Pasta", "/tmp/x")]),
         ap.legenda_cores(),
-        ap.bloco_item("a.flac", status="erro", detalhes=[("Erro", "x")],
-                      diffs=[DiffCampo("A", antigos="1", novos="2")]),
-        ap.resumo("Resumo", [LinhaResumo("Erros", 1, "falhas", tom="vermelho")],
-                  conclusao="Fim.", comando="meu-dl tags"),
+        ap.bloco_item(
+            "a.flac", status="erro", detalhes=[("Erro", "x")], diffs=[DiffCampo("A", antigos="1", novos="2")]
+        ),
+        ap.resumo(
+            "Resumo",
+            [LinhaResumo("Erros", 1, "falhas", tom="vermelho")],
+            conclusao="Fim.",
+            comando="meu-dl tags",
+        ),
         ap.texto("Atenção: confira a pasta."),
         ap.lista(["um", "dois"]),
         ap.titulo_secao("CAPAS"),
@@ -330,10 +343,12 @@ def test_sem_cor_nenhum_ansi_em_nenhum_bloco():
     assert "\n\n\n" not in texto
 
 
-def test_emitir_respeita_quiet_e_nao_poe_respiro_inicial():
+def test_emitir_respeita_quiet_e_nao_poe_respiro_inicial() -> None:
     escritos: list[str] = []
     ui = TerminalUI(
-        cor=False, unicode=True, largura=80,
+        cor=False,
+        unicode=True,
+        largura=80,
         saida=lambda texto, fim: escritos.append(texto + fim),
     )
     ap = Apresentacao(ui)
@@ -375,10 +390,7 @@ def _resumo_album(ap: Apresentacao) -> list[str]:
         ],
         itens=[ItemResumo(titulo) for titulo in titulos],
         qualidade="24bit/44,1kHz · 15 faixas",
-        diagnostico=(
-            "15 faixas no limite do catálogo, confirmado pelo playback "
-            "(é o máximo deste álbum)."
-        ),
+        diagnostico=("15 faixas no limite do catálogo, confirmado pelo playback (é o máximo deste álbum)."),
     )
 
 
@@ -455,9 +467,7 @@ def test_resumo_download_falhas_e_puladas_sempre_todas():
     assert "↷ [11/12] Pulou Essa — indisponível" in texto
     assert "✖ [12/12] Quebrou — erro de rede" in texto
     # max_itens=None lista todos os baixados, sem reticências.
-    texto = "\n".join(
-        ap.resumo_download("RESUMO", itens=itens, max_itens=None)
-    )
+    texto = "\n".join(ap.resumo_download("RESUMO", itens=itens, max_itens=None))
     assert "… e mais" not in texto
     assert "[10/12] Faixa 10" in texto
 

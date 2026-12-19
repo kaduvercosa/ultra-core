@@ -31,9 +31,7 @@ from ultra_core.auxiliares.arquivos import atomic_write_json
 logger = logging.getLogger(__name__)
 
 _renderizar_report_html: Callable[[dict[Any, Any]], str] | None
-_render_html_context: ContextVar[bool] = ContextVar(
-    "render_html_context", default=False
-)
+_render_html_context: ContextVar[bool] = ContextVar("render_html_context", default=False)
 
 try:
     from ultra_core.auxiliares.report_viewer import (
@@ -168,9 +166,7 @@ def _release_process_lock(handle: Any) -> None:
 async def _acquire_process_lock(path: str) -> Any:
     handle = None
     while handle is None:
-        acquire_task = asyncio.create_task(
-            asyncio.to_thread(_try_acquire_process_lock, path)
-        )
+        acquire_task = asyncio.create_task(asyncio.to_thread(_try_acquire_process_lock, path))
         try:
             handle = await asyncio.shield(acquire_task)
         except asyncio.CancelledError:
@@ -504,9 +500,7 @@ async def init_report(
             )
         else:
             _garantir_estrutura_item(report)
-            promovendo = _TIPO_PRIORIDADE.get(tipo, 0) > _TIPO_PRIORIDADE.get(
-                report.get("tipo", ""), 0
-            )
+            promovendo = _TIPO_PRIORIDADE.get(tipo, 0) > _TIPO_PRIORIDADE.get(report.get("tipo", ""), 0)
             if promovendo:
                 report["tipo"] = tipo
 
@@ -727,9 +721,7 @@ async def update_track_status(
             )
 
 
-async def resumable_track_ids(
-    directory: str, scan_ids: Callable[[str], Any] | None = None
-) -> set[str]:
+async def resumable_track_ids(directory: str, scan_ids: Callable[[str], Any] | None = None) -> set[str]:
     """Retorna IDs marcados como concluidos cujo arquivo de audio ainda existe.
 
     O relatorio por faixa ja e a fonte persistente do progresso. Cruzar os IDs
@@ -741,9 +733,7 @@ async def resumable_track_ids(
     return await asyncio.to_thread(_resumable_track_ids_sync, directory, scan_ids)
 
 
-def _resumable_track_ids_sync(
-    directory: str, scan_ids: Callable[[str], Any] | None = None
-) -> set[str]:
+def _resumable_track_ids_sync(directory: str, scan_ids: Callable[[str], Any] | None = None) -> set[str]:
     if not os.path.isdir(directory):
         return set()
 
@@ -875,15 +865,9 @@ def _recalc_cabecalho_dinamico(report: dict) -> None:
     faixas = report.get("faixas", [])
 
     artistas = {
-        (
-            f.get("identificacao", {}).get("artista_album")
-            or f.get("identificacao", {}).get("artista")
-        )
+        (f.get("identificacao", {}).get("artista_album") or f.get("identificacao", {}).get("artista"))
         for f in faixas
-        if (
-            f.get("identificacao", {}).get("artista_album")
-            or f.get("identificacao", {}).get("artista")
-        )
+        if (f.get("identificacao", {}).get("artista_album") or f.get("identificacao", {}).get("artista"))
     }
     if len(artistas) == 1:
         identificacao["artista"] = next(iter(artistas))
@@ -941,14 +925,10 @@ def _organizar_report(report: dict) -> dict:
     organizado = _ordenar(report, _REPORT_FIELD_ORDER)
 
     if isinstance(organizado.get("identificacao"), dict):
-        organizado["identificacao"] = _ordenar(
-            organizado["identificacao"], _IDENTIFICACAO_ITEM_ORDER
-        )
+        organizado["identificacao"] = _ordenar(organizado["identificacao"], _IDENTIFICACAO_ITEM_ORDER)
 
     if isinstance(organizado.get("qualidade"), dict):
-        organizado["qualidade"] = _ordenar(
-            organizado["qualidade"], _QUALIDADE_ITEM_ORDER
-        )
+        organizado["qualidade"] = _ordenar(organizado["qualidade"], _QUALIDADE_ITEM_ORDER)
 
     progresso = organizado.get("progresso")
     if isinstance(progresso, dict):
@@ -969,13 +949,9 @@ def _organizar_report(report: dict) -> dict:
                     faixa_organizada["identificacao"], _IDENTIFICACAO_FAIXA_ORDER
                 )
             if isinstance(faixa_organizada.get("download"), dict):
-                faixa_organizada["download"] = _ordenar(
-                    faixa_organizada["download"], _DOWNLOAD_FAIXA_ORDER
-                )
+                faixa_organizada["download"] = _ordenar(faixa_organizada["download"], _DOWNLOAD_FAIXA_ORDER)
             if isinstance(faixa_organizada.get("letras"), dict):
-                faixa_organizada["letras"] = _ordenar(
-                    faixa_organizada["letras"], _LETRAS_FAIXA_ORDER
-                )
+                faixa_organizada["letras"] = _ordenar(faixa_organizada["letras"], _LETRAS_FAIXA_ORDER)
             faixas_organizadas.append(faixa_organizada)
         organizado["faixas"] = faixas_organizadas
 

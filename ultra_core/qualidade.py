@@ -61,14 +61,10 @@ __all__ = [
 # Formatos com perda: bits/taxa do PCM de origem não são qualidade do
 # arquivo -- o rótulo é por bitrate. (MP3/AAC já eram a regra do
 # sufixo_qualidade; EAC3/AC3/AC4/Opus/Vorbis/WMA seguem a mesma lógica.)
-_FORMATOS_COM_PERDA = frozenset(
-    {"AAC", "MP3", "EAC3", "AC3", "AC4", "OPUS", "OGG", "VORBIS", "WMA"}
-)
+_FORMATOS_COM_PERDA = frozenset({"AAC", "MP3", "EAC3", "AC3", "AC4", "OPUS", "OGG", "VORBIS", "WMA"})
 # Formatos sem perda conhecidos: com bits/taxa presentes, bitrate é
 # redundante e sai da forma canônica.
-_FORMATOS_SEM_PERDA = frozenset(
-    {"FLAC", "ALAC", "WAV", "AIFF", "APE", "WV", "TTA", "DSF", "DFF"}
-)
+_FORMATOS_SEM_PERDA = frozenset({"FLAC", "ALAC", "WAV", "AIFF", "APE", "WV", "TTA", "DSF", "DFF"})
 # Grafias que as APIs/contêineres usam para o mesmo formato.
 _ALIASES_FORMATO = {
     "EC-3": "EAC3",
@@ -351,9 +347,7 @@ class AgregadoQualidade:
     @property
     def desconhecidas(self) -> int:
         """Faixas sem qualidade conhecida (``None`` ou desconhecida)."""
-        return sum(
-            contagem for qualidade, contagem in self.grupos if not qualidade.conhecida
-        )
+        return sum(contagem for qualidade, contagem in self.grupos if not qualidade.conhecida)
 
     @property
     def tem_desconhecida(self) -> bool:
@@ -362,9 +356,7 @@ class AgregadoQualidade:
     @property
     def distintas(self) -> tuple[QualidadeReal, ...]:
         """Qualidades conhecidas distintas, da maior para a menor."""
-        return tuple(
-            qualidade for qualidade, _ in self.grupos if qualidade.conhecida
-        )
+        return tuple(qualidade for qualidade, _ in self.grupos if qualidade.conhecida)
 
     @property
     def uniforme(self) -> bool:
@@ -482,11 +474,7 @@ class AgregadoQualidade:
         linhas = []
         for qualidade, contagem in self.grupos:
             rotulo = qualidade.rotulo_curto
-            if (
-                qualidade.formato
-                and not qualidade._com_perda
-                and rotulo != qualidade.formato
-            ):
+            if qualidade.formato and not qualidade._com_perda and rotulo != qualidade.formato:
                 rotulo = f"{qualidade.formato} {rotulo}"
             unidade = "faixa" if contagem == 1 else "faixas"
             linhas.append(f"{rotulo} · {contagem} {unidade}")
@@ -516,9 +504,7 @@ def agregar_qualidades(
         if qualidade is None or not qualidade.conhecida:
             qualidade = QualidadeReal()
         contagens[qualidade] = contagens.get(qualidade, 0) + 1
-    grupos = tuple(
-        sorted(contagens.items(), key=lambda item: item[0], reverse=True)
-    )
+    grupos = tuple(sorted(contagens.items(), key=lambda item: item[0], reverse=True))
     return AgregadoQualidade(grupos=grupos)
 
 

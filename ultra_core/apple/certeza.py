@@ -176,10 +176,7 @@ def artistas_do_texto(texto: str) -> frozenset:
     lados são cortados do mesmo jeito, então um nome com "&" ou vírgula
     ("Earth, Wind & Fire") continua igual a si mesmo.
     """
-    partes = (
-        _ac.extrair_essencia(parte)
-        for parte in _ac._SEPARADORES_ARTISTAS.split(texto or "")
-    )
+    partes = (_ac.extrair_essencia(parte) for parte in _ac._SEPARADORES_ARTISTAS.split(texto or ""))
     return frozenset(parte for parte in partes if parte)
 
 
@@ -189,9 +186,7 @@ def _mesmo_artista(a: str, b: str) -> bool:
     return (
         max(
             difflib.SequenceMatcher(None, a, b).ratio(),
-            difflib.SequenceMatcher(
-                None, a.replace(" ", ""), b.replace(" ", "")
-            ).ratio(),
+            difflib.SequenceMatcher(None, a.replace(" ", ""), b.replace(" ", "")).ratio(),
         )
         >= _ARTISTA_SIMILARIDADE_MIN
     )
@@ -216,19 +211,13 @@ def veto_artista(
     pedidos, achados = artistas_do_texto(pedido), artistas_do_texto(candidato)
     if not pedidos or not achados:
         return None
-    faltam = sorted(
-        p for p in pedidos if not any(_mesmo_artista(p, c) for c in achados)
-    )
+    faltam = sorted(p for p in pedidos if not any(_mesmo_artista(p, c) for c in achados))
     if faltam:
         return f"artista(s) {vocab.do_servico} que a Apple não tem: {faltam} (Apple: {sorted(achados)})"
     if len(pedidos) >= 2:
-        a_mais = sorted(
-            c for c in achados if not any(_mesmo_artista(c, p) for p in pedidos)
-        )
+        a_mais = sorted(c for c in achados if not any(_mesmo_artista(c, p) for p in pedidos))
         if a_mais:
-            return (
-                f"a Apple lista artista(s) a mais: {a_mais} ({vocab.nome_servico}: {sorted(pedidos)})"
-            )
+            return f"a Apple lista artista(s) a mais: {a_mais} ({vocab.nome_servico}: {sorted(pedidos)})"
     return None
 
 
@@ -319,11 +308,7 @@ def assinatura_imagem(dados: bytes) -> Optional[tuple]:
         with Image.open(io.BytesIO(dados)) as original:
             rgb = original.convert("RGB")
             cinza = list(_pixels(rgb.convert("L").resize((9, 8), filtro)))
-            cores = tuple(
-                canal
-                for pixel in _pixels(rgb.resize((4, 4), filtro))
-                for canal in pixel
-            )
+            cores = tuple(canal for pixel in _pixels(rgb.resize((4, 4), filtro)) for canal in pixel)
     except Exception as exc:
         logger.debug("Imagem ilegível na prova de identidade: %s", exc)
         return None
@@ -361,16 +346,12 @@ url_pequena_qobuz = url_pequena_referencia
 
 
 def url_pequena_apple(url: str) -> str:
-    return re.sub(
-        r"\d+x\d+(bb|cc|sr)", rf"{_IMAGEM_LADO}x{_IMAGEM_LADO}\1", url, count=1
-    )
+    return re.sub(r"\d+x\d+(bb|cc|sr)", rf"{_IMAGEM_LADO}x{_IMAGEM_LADO}\1", url, count=1)
 
 
 async def _baixar(client: Any, url: str, headers: Optional[dict]) -> Optional[bytes]:
     try:
-        resposta = await client.get(
-            url, headers=headers, timeout=8, follow_redirects=True
-        )
+        resposta = await client.get(url, headers=headers, timeout=8, follow_redirects=True)
     except Exception as exc:
         logger.debug("Falha ao baixar imagem da prova de identidade: %s", exc)
         return None
@@ -382,9 +363,7 @@ async def _baixar(client: Any, url: str, headers: Optional[dict]) -> Optional[by
     return conteudo
 
 
-async def _assinatura_de(
-    client: Any, url: str, headers: Optional[dict]
-) -> Optional[tuple]:
+async def _assinatura_de(client: Any, url: str, headers: Optional[dict]) -> Optional[tuple]:
     if url in _cache_assinaturas:
         return _cache_assinaturas[url]
     dados = await _baixar(client, url, headers)

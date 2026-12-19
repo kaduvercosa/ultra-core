@@ -83,9 +83,7 @@ def _banco_tidal_v1(caminho):
     """library.db como o tidal-dl-ultra 0.2.x criava (SCHEMA_VERSION=1)."""
     conn = sqlite3.connect(caminho)
     conn.executescript(ALBUMS_DDL)
-    conn.execute(
-        "CREATE INDEX idx_albums_status ON albums (source, download_status)"
-    )
+    conn.execute("CREATE INDEX idx_albums_status ON albums (source, download_status)")
     conn.execute(
         "INSERT INTO albums (source, source_album_id, title, artist, track_count,"
         " bit_depth, sample_rate, release_date, upc, download_status,"
@@ -160,18 +158,8 @@ def _banco_qobuz_v5(caminho):
 def _versao_e_tabelas(caminho):
     conn = sqlite3.connect(caminho)
     versao = conn.execute("PRAGMA user_version").fetchone()[0]
-    tabelas = {
-        r[0]
-        for r in conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table'"
-        )
-    }
-    indices = {
-        r[0]
-        for r in conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='index'"
-        )
-    }
+    tabelas = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    indices = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
     conn.close()
     return versao, tabelas, indices
 
@@ -239,8 +227,7 @@ def test_ida_e_volta_programa_antigo_abre_banco_migrado(tmp_path):
         assert titulo.startswith("Álbum")
         # E consegue escrever no schema que conhece.
         conn.execute(
-            "UPDATE albums SET download_status='incomplete'"
-            " WHERE source=? AND source_album_id=?",
+            "UPDATE albums SET download_status='incomplete' WHERE source=? AND source_album_id=?",
             (source, album_id),
         )
         conn.commit()
@@ -259,9 +246,7 @@ def test_catalogo_novo_wal_e_upsert_estreito(tmp_path):
     conn.close()
     assert len(colunas) == 21
 
-    album_id = lib.upsert_album(
-        None, "1", "Título", "Artista", track_count=3, cover_url="http://x/c.jpg"
-    )
+    album_id = lib.upsert_album(None, "1", "Título", "Artista", track_count=3, cover_url="http://x/c.jpg")
     # Upsert estreito: campo omitido não apaga o gravado.
     lib.upsert_album(None, "1", "Título", "Artista")
     album = lib.get_album(album_id)
@@ -358,10 +343,13 @@ def test_migracao_dedup_qobuz_sem_perda(tmp_path):
     assert get_record(caminho, "a1", "album", quality=6)["bit_depth"] == 16
     assert (tmp_path / "qobuz_dl.db.bak").exists()
     conn = sqlite3.connect(caminho)
-    pk = [r[1] for r in sorted(
-        (r for r in conn.execute("PRAGMA table_info(downloads)") if r[5]),
-        key=lambda r: r[5],
-    )]
+    pk = [
+        r[1]
+        for r in sorted(
+            (r for r in conn.execute("PRAGMA table_info(downloads)") if r[5]),
+            key=lambda r: r[5],
+        )
+    ]
     conn.close()
     assert pk == ["id", "media_type", "quality"]
 
@@ -405,10 +393,19 @@ def test_dedup_escrita_stats_e_nome_por_programa(tmp_path):
     pasta = tmp_path / "Album"
     pasta.mkdir()
     mark_downloaded(
-        caminho, "7", "album", quality=4, saved_path=str(pasta),
-        file_format="FLAC", bit_depth=24, sampling_rate=96.0,
-        artist="Artista", album="Álbum", title="Álbum",
-        release_date="2022-02-02", vocabulario=VOCAB_TIDAL,
+        caminho,
+        "7",
+        "album",
+        quality=4,
+        saved_path=str(pasta),
+        file_format="FLAC",
+        bit_depth=24,
+        sampling_rate=96.0,
+        artist="Artista",
+        album="Álbum",
+        title="Álbum",
+        release_date="2022-02-02",
+        vocabulario=VOCAB_TIDAL,
     )
     # Upsert estreito: regravar sem artista não apaga o artista.
     mark_downloaded(caminho, "7", "album", quality=4, saved_path=str(pasta))
@@ -429,7 +426,10 @@ def test_dedup_escrita_stats_e_nome_por_programa(tmp_path):
 def test_dedup_registro_obsoleto_some(tmp_path):
     caminho = str(tmp_path / "tidal_dl.db")
     mark_downloaded(
-        caminho, "7", "album", quality=4,
+        caminho,
+        "7",
+        "album",
+        quality=4,
         saved_path=str(tmp_path / "sumiu"),
     )
     assert is_downloaded(caminho, "7", "album") is None
@@ -445,11 +445,21 @@ async def _handle_download_id_compativel_qobuz(tmp_path):
     pasta.mkdir()
     caminho = str(tmp_path / "qobuz_dl.db")
     await handle_download_id(
-        caminho, "a1", add_id=True, media_type="album", quality=27,
-        file_format="FLAC", quality_met=1, bit_depth="24",
-        sampling_rate="96", saved_path=str(pasta), status="downloaded",
-        url="https://open.qobuz.com/album/a1", artist="Artista",
-        album="Álbum", vocabulario=VOCAB_QOBUZ,
+        caminho,
+        "a1",
+        add_id=True,
+        media_type="album",
+        quality=27,
+        file_format="FLAC",
+        quality_met=1,
+        bit_depth="24",
+        sampling_rate="96",
+        saved_path=str(pasta),
+        status="downloaded",
+        url="https://open.qobuz.com/album/a1",
+        artist="Artista",
+        album="Álbum",
+        vocabulario=VOCAB_QOBUZ,
     )
     achado = await handle_download_id(caminho, "a1", quality=27)
     assert achado == ("a1", str(pasta), "downloaded", "album")

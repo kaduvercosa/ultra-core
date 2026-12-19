@@ -41,15 +41,11 @@ class TestRotulos:
             (192000, "192kHz", "192"),
         ],
     )
-    def test_taxas_comuns_virgula_no_terminal_ponto_na_pasta(
-        self, taxa_hz, curto, pasta
-    ):
+    def test_taxas_comuns_virgula_no_terminal_ponto_na_pasta(self, taxa_hz, curto, pasta):
         qualidade = QualidadeReal(formato="FLAC", bits=24, taxa_hz=taxa_hz)
         assert qualidade.rotulo_curto == f"24bit/{curto}"
         assert qualidade.rotulo_pasta == f"FLAC 24/{pasta}"
-        assert qualidade.rotulo_longo == (
-            f"FLAC 24-bit / {curto.removesuffix('kHz')} kHz"
-        )
+        assert qualidade.rotulo_longo == (f"FLAC 24-bit / {curto.removesuffix('kHz')} kHz")
 
     def test_exemplos_aprovados(self):
         assert FLAC_24_96.rotulo_curto == "24bit/96kHz"
@@ -107,23 +103,15 @@ class TestRotulos:
 
     def test_normalizacao_canonica(self):
         # AAC com bits/taxa do contêiner não divide grupo nem ganha 16bit.
-        assert (
-            QualidadeReal(formato="aac", bits=16, taxa_hz=44100, bitrate_kbps=320)
-            == AAC_320
-        )
+        assert QualidadeReal(formato="aac", bits=16, taxa_hz=44100, bitrate_kbps=320) == AAC_320
         # Atmos apaga o contêiner; grafias de Atmos viram atmos=True.
         assert QualidadeReal(atmos=True, formato="EAC3", bitrate_kbps=768) == ATMOS
         assert QualidadeReal(formato="Dolby Atmos") == ATMOS
         assert QualidadeReal(formato="ATMOS") == ATMOS
         # Bits/taxa presentes apagam o bitrate redundante.
-        assert (
-            QualidadeReal(formato="FLAC", bits=24, taxa_hz=96000, bitrate_kbps=3000)
-            == FLAC_24_96
-        )
+        assert QualidadeReal(formato="FLAC", bits=24, taxa_hz=96000, bitrate_kbps=3000) == FLAC_24_96
         # Lixo numérico vira desconhecido, nunca default inventado.
-        assert QualidadeReal(formato="FLAC", bits=0, taxa_hz=-96000) == QualidadeReal(
-            formato="FLAC"
-        )
+        assert QualidadeReal(formato="FLAC", bits=0, taxa_hz=-96000) == QualidadeReal(formato="FLAC")
         assert QualidadeReal(bits=True, taxa_hz=44.1) == DESCONHECIDA
         assert QualidadeReal(formato="  ") == DESCONHECIDA
 
@@ -195,9 +183,7 @@ class TestAgregacao:
             "Dolby Atmos · 1 faixa",
             "AAC 320 kbps · 2 faixas",
         )
-        assert agregar_qualidades([AAC_320, FLAC_24_96]).tag_pasta == (
-            "[FLAC 24/96 · AAC 320]"
-        )
+        assert agregar_qualidades([AAC_320, FLAC_24_96]).tag_pasta == ("[FLAC 24/96 · AAC 320]")
 
     def test_misto_tres_distintas_lista_todas(self):
         agregado = agregar_qualidades(
@@ -260,9 +246,7 @@ class TestAgregacao:
         so_desconhecidas = agregar_qualidades([None, None, DESCONHECIDA])
         assert so_desconhecidas.distintas == ()
         assert so_desconhecidas.tag_pasta == ""
-        assert so_desconhecidas.texto_resumo() == (
-            "qualidade desconhecida · 3 faixas"
-        )
+        assert so_desconhecidas.texto_resumo() == ("qualidade desconhecida · 3 faixas")
 
     def test_uniforme_aac_e_atmos(self):
         aac = agregar_qualidades([AAC_320, AAC_320])
@@ -302,9 +286,7 @@ def flac_minimo(caminho, taxa_hz=44100, bits=16, canais=2):
         struct.pack(">HH", 4096, 4096)
         + (0).to_bytes(3, "big")
         + (0).to_bytes(3, "big")
-        + ((taxa_hz << 44) | ((canais - 1) << 41) | ((bits - 1) << 36)).to_bytes(
-            8, "big"
-        )
+        + ((taxa_hz << 44) | ((canais - 1) << 41) | ((bits - 1) << 36)).to_bytes(8, "big")
         + bytes(16)
     )
     caminho.write_bytes(b"fLaC" + bytes([0x80, 0, 0, 34]) + info)
@@ -342,10 +324,7 @@ def _esds_aac(bitrate_bps):
     dsi = _descritor(0x05, struct.pack(">H", asc))
     dcd = _descritor(
         0x04,
-        bytes([0x40, 0x15])
-        + bytes(3)
-        + struct.pack(">II", bitrate_bps, bitrate_bps)
-        + dsi,
+        bytes([0x40, 0x15]) + bytes(3) + struct.pack(">II", bitrate_bps, bitrate_bps) + dsi,
     )
     es = _descritor(0x03, struct.pack(">HB", 1, 0) + dcd + _descritor(0x06, b"\x02"))
     return _box(b"esds", bytes(4) + es)
@@ -364,9 +343,7 @@ def _entrada_mp4(codec=b"mp4a", canais=2, bits=16, taxa_hz=44100, filho=b""):
 
 def m4a_minimo(caminho, entrada=None):
     if entrada is None:
-        caminho.write_bytes(
-            _box(b"ftyp", b"M4A \x00\x00\x00\x00M4A mp42") + _box(b"moov", b"")
-        )
+        caminho.write_bytes(_box(b"ftyp", b"M4A \x00\x00\x00\x00M4A mp42") + _box(b"moov", b""))
         return caminho
     stsd = _box(b"stsd", bytes(4) + struct.pack(">I", 1) + entrada)
     minf = _box(b"minf", _box(b"stbl", stsd))
@@ -381,14 +358,10 @@ def m4a_minimo(caminho, entrada=None):
 
 
 class TestProbe:
-    @pytest.mark.parametrize(
-        ("taxa_hz", "bits"), [(44100, 16), (96000, 24), (192000, 24), (48000, 16)]
-    )
+    @pytest.mark.parametrize(("taxa_hz", "bits"), [(44100, 16), (96000, 24), (192000, 24), (48000, 16)])
     def test_flac_bits_e_taxa_reais(self, tmp_path, taxa_hz, bits):
         arquivo = flac_minimo(tmp_path / "faixa.flac", taxa_hz=taxa_hz, bits=bits)
-        assert sondar_qualidade(arquivo) == QualidadeReal(
-            formato="FLAC", bits=bits, taxa_hz=taxa_hz
-        )
+        assert sondar_qualidade(arquivo) == QualidadeReal(formato="FLAC", bits=bits, taxa_hz=taxa_hz)
         assert sondar_qualidade(str(arquivo)).rotulo_pasta.startswith("FLAC ")
 
     @pytest.mark.parametrize("bitrate_kbps", [128, 192, 320])
@@ -405,18 +378,14 @@ class TestProbe:
             _entrada_mp4(filho=_esds_aac(bitrate_bps)),
         )
         qualidade = sondar_qualidade(arquivo)
-        assert qualidade == QualidadeReal(
-            formato="AAC", bitrate_kbps=bitrate_bps // 1000
-        )
+        assert qualidade == QualidadeReal(formato="AAC", bitrate_kbps=bitrate_bps // 1000)
         # sample_size/sample_rate do contêiner não viram bits/taxa.
         assert qualidade.bits is None and qualidade.taxa_hz is None
 
     def test_m4a_ec3_nao_inventa_atmos_nem_aac(self, tmp_path):
         arquivo = m4a_minimo(
             tmp_path / "atmos.m4a",
-            _entrada_mp4(
-                codec=b"ec-3", canais=6, taxa_hz=48000, filho=_box(b"dec3", bytes(10))
-            ),
+            _entrada_mp4(codec=b"ec-3", canais=6, taxa_hz=48000, filho=_box(b"dec3", bytes(10))),
         )
         qualidade = sondar_qualidade(arquivo)
         assert qualidade == QualidadeReal(formato="EAC3")
@@ -433,9 +402,7 @@ class TestProbe:
             tmp_path / "faixa.m4a",
             _entrada_mp4(codec=b"alac", filho=_box(b"alac", bytes(4) + cookie)),
         )
-        assert sondar_qualidade(arquivo) == QualidadeReal(
-            formato="ALAC", bits=24, taxa_hz=96000
-        )
+        assert sondar_qualidade(arquivo) == QualidadeReal(formato="ALAC", bits=24, taxa_hz=96000)
 
     def test_m4a_sem_trilha_nao_inventa_aac_pela_extensao(self, tmp_path):
         assert sondar_qualidade(m4a_minimo(tmp_path / "vazio.m4a")) is None

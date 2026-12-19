@@ -23,12 +23,8 @@ from ultra_core.biblioteca import (
 
 pytestmark = pytest.mark.unit
 
-VOCAB_QOBUZ = VocabularioBiblioteca(
-    source="qobuz", chaves_id_album=("QDL_ALBUM_ID", "QOBUZALBUMID")
-)
-VOCAB_TIDAL = VocabularioBiblioteca(
-    source="tidal", chaves_id_album=("TIDALALBUMID",)
-)
+VOCAB_QOBUZ = VocabularioBiblioteca(source="qobuz", chaves_id_album=("QDL_ALBUM_ID", "QOBUZALBUMID"))
+VOCAB_TIDAL = VocabularioBiblioteca(source="tidal", chaves_id_album=("TIDALALBUMID",))
 
 
 def _flac(caminho, tags):
@@ -53,17 +49,13 @@ def _m4a(caminho, tags, freeform):
         return struct.pack(">I", 8 + len(payload)) + tipo + payload
 
     caminho.parent.mkdir(parents=True, exist_ok=True)
-    caminho.write_bytes(
-        box(b"ftyp", b"M4A \x00\x00\x00\x00M4A mp42") + box(b"moov", b"")
-    )
+    caminho.write_bytes(box(b"ftyp", b"M4A \x00\x00\x00\x00M4A mp42") + box(b"moov", b""))
     audio = MP4(str(caminho))
     audio["\xa9ART"] = [tags["artist"]]
     audio["aART"] = [tags["artist"]]
     audio["\xa9alb"] = [tags["album"]]
     for chave, valor in freeform.items():
-        audio[f"----:com.apple.iTunes:{chave}"] = [
-            MP4FreeForm(valor.encode("utf-8"))
-        ]
+        audio[f"----:com.apple.iTunes:{chave}"] = [MP4FreeForm(valor.encode("utf-8"))]
     audio.save()
     return caminho
 
@@ -72,13 +64,11 @@ def _arvore_mista(raiz):
     """Álbum qobuz (FLAC), álbum tidal (M4A), sem tag, incompleto, 2 discos."""
     _flac(
         raiz / "Album" / "Artista Um - Álbum Um (2020) [FLAC 24]" / "01. Um.flac",
-        {"ALBUMARTIST": "Artista Um", "ALBUM": "Álbum Um",
-         "QOBUZALBUMID": "111", "BARCODE": "7890000000011"},
+        {"ALBUMARTIST": "Artista Um", "ALBUM": "Álbum Um", "QOBUZALBUMID": "111", "BARCODE": "7890000000011"},
     )
     _flac(
         raiz / "Album" / "Artista Um - Álbum Um (2020) [FLAC 24]" / "02. Dois.flac",
-        {"ALBUMARTIST": "Artista Um", "ALBUM": "Álbum Um",
-         "QOBUZALBUMID": "111"},
+        {"ALBUMARTIST": "Artista Um", "ALBUM": "Álbum Um", "QOBUZALBUMID": "111"},
     )
     _m4a(
         raiz / "EP" / "Artista Dois - EP Dois (2021) [AAC]" / "01. Um.m4a",
@@ -93,25 +83,20 @@ def _arvore_mista(raiz):
     # Multi-disco: UM álbum, não dois.
     for disco in ("CD 01", "CD 02"):
         _flac(
-            raiz / "Album" / "Artista Quatro - Duplo (2018) [FLAC 16]"
-            / disco / "01. Um.flac",
-            {"ALBUMARTIST": "Artista Quatro", "ALBUM": "Duplo",
-             "QOBUZALBUMID": "444"},
+            raiz / "Album" / "Artista Quatro - Duplo (2018) [FLAC 16]" / disco / "01. Um.flac",
+            {"ALBUMARTIST": "Artista Quatro", "ALBUM": "Duplo", "QOBUZALBUMID": "444"},
         )
     # Pasta incompleta nunca vira completa.
     _flac(
         raiz / "Album" / "[INCOMPLETE] Artista Cinco - Parcial (2022)" / "01. Um.flac",
-        {"ALBUMARTIST": "Artista Cinco", "ALBUM": "Parcial",
-         "QOBUZALBUMID": "555"},
+        {"ALBUMARTIST": "Artista Cinco", "ALBUM": "Parcial", "QOBUZALBUMID": "555"},
     )
     return raiz
 
 
 def _catalogo(caminho, vocab):
     lib = LibraryDB(str(caminho), vocab)
-    lib.upsert_album(
-        None, "fav3", "Álbum Três", "Artista Três", track_count=1, bit_depth=24
-    )
+    lib.upsert_album(None, "fav3", "Álbum Três", "Artista Três", track_count=1, bit_depth=24)
     return lib
 
 
@@ -128,8 +113,7 @@ def test_read_folder_metadata_respeita_vocabulario(tmp_path):
     pasta = tmp_path / "Album"
     _flac(
         pasta / "01. Um.flac",
-        {"ALBUMARTIST": "A", "ALBUM": "B",
-         "QOBUZALBUMID": "q1", "TIDALALBUMID": "t1"},
+        {"ALBUMARTIST": "A", "ALBUM": "B", "QOBUZALBUMID": "q1", "TIDALALBUMID": "t1"},
     )
     assert read_folder_metadata(pasta, VOCAB_QOBUZ).service_album_id == "q1"
     assert read_folder_metadata(pasta, VOCAB_TIDAL).service_album_id == "t1"
@@ -140,9 +124,7 @@ def test_read_folder_metadata_respeita_vocabulario(tmp_path):
 def test_scan_arvore_mista_qobuz(tmp_path):
     raiz = _arvore_mista(tmp_path / "musica")
     lib = _catalogo(tmp_path / "library.db", VOCAB_QOBUZ)
-    relatorio = asyncio.run(
-        run_scan(lib, raiz, vocabulario=VOCAB_QOBUZ, sentinel_enabled=False)
-    )
+    relatorio = asyncio.run(run_scan(lib, raiz, vocabulario=VOCAB_QOBUZ, sentinel_enabled=False))
     assert relatorio["status"] == "complete"
     assert relatorio["scanned"] == 5
     # Favorito casou pelo nome; álbuns com ID qobuz foram adotados.
@@ -161,9 +143,7 @@ def test_scan_arvore_mista_qobuz(tmp_path):
 def test_scan_arvore_mista_tidal(tmp_path):
     raiz = _arvore_mista(tmp_path / "musica")
     lib = _catalogo(tmp_path / "library.db", VOCAB_TIDAL)
-    relatorio = asyncio.run(
-        run_scan(lib, raiz, vocabulario=VOCAB_TIDAL, sentinel_enabled=False)
-    )
+    relatorio = asyncio.run(run_scan(lib, raiz, vocabulario=VOCAB_TIDAL, sentinel_enabled=False))
     assert len(relatorio["auto_matched"]) == 1
     adotados = {a["source_album_id"] for a in relatorio["adopted"]}
     assert adotados == {"222"}  # só o álbum com TIDALALBUMID (M4A)
@@ -176,21 +156,23 @@ def test_scan_mesma_arvore_catalogo_identico(tmp_path):
         raiz = tmp_path / vocab.source / "musica"
         _flac(
             raiz / "Album" / "Artista - Álbum (2020) [FLAC 24]" / "01. Um.flac",
-            {"ALBUMARTIST": "Artista", "ALBUM": "Álbum", chave: "999",
-             "BARCODE": "7890000000099"},
+            {"ALBUMARTIST": "Artista", "ALBUM": "Álbum", chave: "999", "BARCODE": "7890000000099"},
         )
         lib = LibraryDB(str(tmp_path / vocab.source / "library.db"), vocab)
-        relatorio = asyncio.run(
-            run_scan(lib, raiz, vocabulario=vocab, sentinel_enabled=False)
-        )
+        relatorio = asyncio.run(run_scan(lib, raiz, vocabulario=vocab, sentinel_enabled=False))
         assert len(relatorio["adopted"]) == 1
         albuns = lib.get_albums()
         catalogos[vocab.source] = [
             {
                 k: a[k]
                 for k in (
-                    "title", "artist", "track_count", "bit_depth",
-                    "sample_rate", "upc", "download_status",
+                    "title",
+                    "artist",
+                    "track_count",
+                    "bit_depth",
+                    "sample_rate",
+                    "upc",
+                    "download_status",
                 )
             }
             for a in albuns
@@ -201,9 +183,7 @@ def test_scan_mesma_arvore_catalogo_identico(tmp_path):
 def test_scan_dry_run_nao_grava_e_exige_source(tmp_path):
     raiz = _arvore_mista(tmp_path / "musica")
     lib = _catalogo(tmp_path / "library.db", VOCAB_QOBUZ)
-    relatorio = asyncio.run(
-        run_scan(lib, raiz, vocabulario=VOCAB_QOBUZ, apply=False)
-    )
+    relatorio = asyncio.run(run_scan(lib, raiz, vocabulario=VOCAB_QOBUZ, apply=False))
     assert relatorio["dry_run"] is True
     assert lib.get_album_by_source_id("qobuz", "111") is None
     with pytest.raises(ValueError):
@@ -235,11 +215,14 @@ def test_reconcile_sentinelas_antigas_dos_dois(tmp_path):
     (pasta_q / ".streamrip.json").write_text(
         json.dumps(
             {
-                "source": "qobuz", "album_id": "q9", "title": "Álbum Q",
-                "artist": "AQ", "tracks_count": 2, "tracks_downloaded": 2,
+                "source": "qobuz",
+                "album_id": "q9",
+                "title": "Álbum Q",
+                "artist": "AQ",
+                "tracks_count": 2,
+                "tracks_downloaded": 2,
                 "downloaded_at": "2026-01-01T00:00:00+00:00",
-                "quality": {"format": "FLAC", "bit_depth": 24,
-                            "sampling_rate": 96},
+                "quality": {"format": "FLAC", "bit_depth": 24, "sampling_rate": 96},
                 "tracks": [
                     {"id": "1", "title": "Um", "success": True},
                     {"id": "2", "title": "Dois", "success": True},
@@ -253,7 +236,11 @@ def test_reconcile_sentinelas_antigas_dos_dois(tmp_path):
     write_sentinel(
         pasta_t,
         build_payload(
-            "tidal", "t9", "EP T", "AT", 1,
+            "tidal",
+            "t9",
+            "EP T",
+            "AT",
+            1,
             [{"id": "9", "title": "Um", "success": True, "path": "01. Um.m4a"}],
             quality={"tier": "HIGH", "format": "AAC", "bit_depth": 16},
         ),

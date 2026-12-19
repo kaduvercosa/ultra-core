@@ -129,10 +129,13 @@ class LibraryDB:
         # -- o WAL depende de memória compartilhada (-shm) e de locks de
         # arquivo, que em alguns sandboxes (iOS) podem travar.
         if usar_wal is None:
-            usar_wal = os.environ.get(
-                "ULTRA_CORE_SQLITE_WAL",
-                os.environ.get("QOBUZ_DL_SQLITE_WAL", "1"),
-            ) != "0"
+            usar_wal = (
+                os.environ.get(
+                    "ULTRA_CORE_SQLITE_WAL",
+                    os.environ.get("QOBUZ_DL_SQLITE_WAL", "1"),
+                )
+                != "0"
+            )
         self.usar_wal = usar_wal
         parent = os.path.dirname(self.path)
         if parent:
@@ -279,19 +282,13 @@ class LibraryDB:
                     },
                 ),
             ):
-                existentes = {
-                    row["name"] for row in c.execute(f"PRAGMA table_info({tabela})")
-                }
+                existentes = {row["name"] for row in c.execute(f"PRAGMA table_info({tabela})")}
                 for coluna, ddl in colunas.items():
                     if coluna not in existentes:
                         c.execute(f"ALTER TABLE {tabela} ADD COLUMN {coluna} {ddl}")
-            artist_columns = {
-                row["name"] for row in c.execute("PRAGMA table_info(followed_artists)")
-            }
+            artist_columns = {row["name"] for row in c.execute("PRAGMA table_info(followed_artists)")}
             if "tracking_since_at" not in artist_columns:
-                c.execute(
-                    "ALTER TABLE followed_artists ADD COLUMN tracking_since_at TEXT"
-                )
+                c.execute("ALTER TABLE followed_artists ADD COLUMN tracking_since_at TEXT")
             for column, ddl in (
                 ("review_playlist_id", "TEXT"),
                 ("undo_available", "INTEGER NOT NULL DEFAULT 0"),
@@ -300,19 +297,11 @@ class LibraryDB:
             ):
                 if column not in artist_columns:
                     c.execute(f"ALTER TABLE followed_artists ADD COLUMN {column} {ddl}")
-            release_columns = {
-                row["name"] for row in c.execute("PRAGMA table_info(artist_releases)")
-            }
+            release_columns = {row["name"] for row in c.execute("PRAGMA table_info(artist_releases)")}
             if "undo_pending" not in release_columns:
-                c.execute(
-                    "ALTER TABLE artist_releases ADD COLUMN undo_pending "
-                    "INTEGER NOT NULL DEFAULT 0"
-                )
+                c.execute("ALTER TABLE artist_releases ADD COLUMN undo_pending INTEGER NOT NULL DEFAULT 0")
             if "pending_review" not in release_columns:
-                c.execute(
-                    "ALTER TABLE artist_releases ADD COLUMN pending_review "
-                    "INTEGER NOT NULL DEFAULT 0"
-                )
+                c.execute("ALTER TABLE artist_releases ADD COLUMN pending_review INTEGER NOT NULL DEFAULT 0")
             # A migração não converte o histórico v3 em novidades: usa a última
             # sincronização/revisão como baseline e deixa os registros antigos fora da fila.
             c.execute(
@@ -353,9 +342,7 @@ class LibraryDB:
         """``source`` explícito, ou o do vocabulário; erro se nenhum dos dois."""
         fonte = source or (self.vocabulario.source if self.vocabulario else None)
         if not fonte:
-            raise ValueError(
-                "source não informado e LibraryDB sem VocabularioBiblioteca"
-            )
+            raise ValueError("source não informado e LibraryDB sem VocabularioBiblioteca")
         return fonte
 
     # -- álbuns ------------------------------------------------------------
@@ -377,9 +364,7 @@ class LibraryDB:
         source = self._fonte(source)
         source_album_id = str(source_album_id)
         now = _now()
-        extras = {
-            k: v for k, v in fields.items() if k in _ALBUM_COLUMNS and v is not None
-        }
+        extras = {k: v for k, v in fields.items() if k in _ALBUM_COLUMNS and v is not None}
         added_at = fields.get("added_to_library_at")
         with self._conn() as c:
             row = c.execute(
@@ -411,9 +396,7 @@ class LibraryDB:
                     cols.append(k)
                     vals.append(v)
                 marks = ",".join("?" for _ in cols)
-                cur = c.execute(
-                    f"INSERT INTO albums ({','.join(cols)}) VALUES ({marks})", vals
-                )
+                cur = c.execute(f"INSERT INTO albums ({','.join(cols)}) VALUES ({marks})", vals)
                 return int(cur.lastrowid or 0)
             sets = ["last_seen_at=?", "removed_from_service=0"]
             vals = [now]
@@ -437,9 +420,7 @@ class LibraryDB:
             row = c.execute("SELECT * FROM albums WHERE id=?", (album_id,)).fetchone()
         return dict(row) if row else None
 
-    def get_album_by_source_id(
-        self, source: Optional[str], source_album_id: Any
-    ) -> Optional[dict]:
+    def get_album_by_source_id(self, source: Optional[str], source_album_id: Any) -> Optional[dict]:
         with self._conn() as c:
             row = c.execute(
                 "SELECT * FROM albums WHERE source=? AND source_album_id=?",
@@ -498,22 +479,18 @@ class LibraryDB:
                     (source, artist_id, name, now, now),
                 )
             rows = c.execute(
-                "SELECT source_artist_id FROM followed_artists "
-                "WHERE source=? AND is_followed=1",
+                "SELECT source_artist_id FROM followed_artists WHERE source=? AND is_followed=1",
                 (source,),
             ).fetchall()
             for row in rows:
                 if row["source_artist_id"] not in parsed:
                     c.execute(
-                        "UPDATE followed_artists SET is_followed=0 "
-                        "WHERE source=? AND source_artist_id=?",
+                        "UPDATE followed_artists SET is_followed=0 WHERE source=? AND source_artist_id=?",
                         (source, row["source_artist_id"]),
                     )
         return len(parsed)
 
-    def record_artist_releases(
-        self, source: Optional[str], artist_id: Any, releases: Iterable[dict]
-    ) -> int:
+    def record_artist_releases(self, source: Optional[str], artist_id: Any, releases: Iterable[dict]) -> int:
         """Registra lançamentos e retorna quantos novos entraram na fila de revisão."""
         source = self._fonte(source)
         artist_id = str(artist_id)
@@ -528,16 +505,13 @@ class LibraryDB:
             if artist is None:
                 return 0
             cutoff = (
-                artist["tracking_since_at"]
-                or artist["last_reviewed_at"]
-                or artist["last_catalog_sync_at"]
+                artist["tracking_since_at"] or artist["last_reviewed_at"] or artist["last_catalog_sync_at"]
             )
             first_catalog = cutoff is None
             if first_catalog:
                 cutoff = now
                 c.execute(
-                    "UPDATE followed_artists SET tracking_since_at=? "
-                    "WHERE source=? AND source_artist_id=?",
+                    "UPDATE followed_artists SET tracking_since_at=? WHERE source=? AND source_artist_id=?",
                     (cutoff, source, artist_id),
                 )
             for release in releases:
@@ -547,11 +521,7 @@ class LibraryDB:
                 pending = (
                     0
                     if first_catalog
-                    else int(
-                        _release_is_after_cutoff(
-                            release.get("release_date"), now, str(cutoff)
-                        )
-                    )
+                    else int(_release_is_after_cutoff(release.get("release_date"), now, str(cutoff)))
                 )
                 cur = c.execute(
                     "INSERT OR IGNORE INTO artist_releases "
@@ -588,8 +558,7 @@ class LibraryDB:
                     ),
                 )
             c.execute(
-                "UPDATE followed_artists SET last_catalog_sync_at=? "
-                "WHERE source=? AND source_artist_id=?",
+                "UPDATE followed_artists SET last_catalog_sync_at=? WHERE source=? AND source_artist_id=?",
                 (now, source, artist_id),
             )
         return newly_pending
@@ -711,21 +680,17 @@ class LibraryDB:
                 )
             else:
                 c.execute(
-                    "UPDATE followed_artists SET last_reviewed_at=NULL "
-                    "WHERE source=? AND source_artist_id=?",
+                    "UPDATE followed_artists SET last_reviewed_at=NULL WHERE source=? AND source_artist_id=?",
                     (source, str(artist_id)),
                 )
         return True
 
-    def set_artist_review_playlist(
-        self, source: Optional[str], artist_id: Any, playlist_id: Any
-    ) -> bool:
+    def set_artist_review_playlist(self, source: Optional[str], artist_id: Any, playlist_id: Any) -> bool:
         """Guarda o id da playlist de controle do artista (None limpa)."""
         source = self._fonte(source)
         with self._conn() as c:
             cur = c.execute(
-                "UPDATE followed_artists SET review_playlist_id=? "
-                "WHERE source=? AND source_artist_id=?",
+                "UPDATE followed_artists SET review_playlist_id=? WHERE source=? AND source_artist_id=?",
                 (
                     None if playlist_id in (None, "") else str(playlist_id),
                     source,
@@ -738,9 +703,7 @@ class LibraryDB:
 
     def update_status(self, album_id: int, status: str) -> None:
         with self._conn() as c:
-            c.execute(
-                "UPDATE albums SET download_status=? WHERE id=?", (status, album_id)
-            )
+            c.execute("UPDATE albums SET download_status=? WHERE id=?", (status, album_id))
 
     def set_download_state(
         self,
@@ -782,9 +745,7 @@ class LibraryDB:
     def set_local_folder(self, album_id: int, path: Optional[str]) -> None:
         """Grava só o caminho local (sem mexer no status)."""
         with self._conn() as c:
-            c.execute(
-                "UPDATE albums SET local_folder_path=? WHERE id=?", (path, album_id)
-            )
+            c.execute("UPDATE albums SET local_folder_path=? WHERE id=?", (path, album_id))
 
     def reset_stuck(self, source: Optional[str] = None) -> int:
         """Devolve ``queued``/``downloading`` a ``not_downloaded`` (artefato de reinício)."""
@@ -900,9 +861,7 @@ class LibraryDB:
     def interrupt_sync_run(self, run_id: int) -> None:
         self._finish_run(run_id, "interrupted")
 
-    def get_sync_history(
-        self, source: Optional[str] = None, limit: int = 10
-    ) -> list[dict]:
+    def get_sync_history(self, source: Optional[str] = None, limit: int = 10) -> list[dict]:
         sql = "SELECT * FROM sync_runs"
         args: list[Any] = []
         if source:

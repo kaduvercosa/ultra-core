@@ -364,9 +364,7 @@ class Apresentacao:
     blocos juntos, com um respiro entre eles e nenhum no início.
     """
 
-    def __init__(
-        self, terminal: TerminalUI | None = None, *, largura: int | None = None
-    ) -> None:
+    def __init__(self, terminal: TerminalUI | None = None, *, largura: int | None = None) -> None:
         self.terminal = terminal if terminal is not None else TerminalUI()
         self._largura = largura
 
@@ -435,15 +433,11 @@ class Apresentacao:
         # Rótulo acima do teto sai da conta: ele ganha linha própria e
         # não empurra os valores do grupo inteiro para a direita.
         candidatos = [
-            largura
-            for largura in (largura_celulas(p.rotulo.rstrip(":")) for p in pares)
-            if largura <= teto
+            largura for largura in (largura_celulas(p.rotulo.rstrip(":")) for p in pares) if largura <= teto
         ]
         return max(candidatos, default=teto)
 
-    def _linhas_par(
-        self, par: Par, largura_linha: int, prefixo: str, largura_rotulo: int
-    ) -> list[str]:
+    def _linhas_par(self, par: Par, largura_linha: int, prefixo: str, largura_rotulo: int) -> list[str]:
         rotulo = str(par.rotulo).rstrip(":")
         valor = "" if par.valor is None else str(par.valor)
         explicacao = str(par.explicacao or "")
@@ -463,21 +457,15 @@ class Apresentacao:
             cabeca = self._pintar(cor_rotulo, f"{rotulo}:")
             if not texto:
                 return [prefixo + cabeca]
-            if largura_celulas(rotulo) + 2 + largura_celulas(texto) <= (
-                largura_linha - len(prefixo)
-            ):
+            if largura_celulas(rotulo) + 2 + largura_celulas(texto) <= (largura_linha - len(prefixo)):
                 # Rótulo longo, mas rótulo + valor curto cabem na linha:
                 # uma linha só, sem alinhar com a coluna do grupo.
-                return [
-                    prefixo + cabeca + " " + self._colorir_segmento(texto, valor, par.tom)
-                ]
+                return [prefixo + cabeca + " " + self._colorir_segmento(texto, valor, par.tom)]
             recuo = " " * (len(prefixo) + 3)
             linhas = [prefixo + cabeca]
             segmentos = quebrar_com_prefixo(texto, largura_linha, recuo, recuo)
             if segmentos:
-                segmentos[0] = recuo + self._colorir_segmento(
-                    segmentos[0][len(recuo) :], valor, par.tom
-                )
+                segmentos[0] = recuo + self._colorir_segmento(segmentos[0][len(recuo) :], valor, par.tom)
             linhas += segmentos
             return linhas
         rotulo_txt = preencher(rotulo, largura_rotulo) + ":"
@@ -486,13 +474,9 @@ class Apresentacao:
         prefixo_valor = " " * (len(prefixo) + largura_rotulo + 2)
         if not texto:
             return [prefixo + self._pintar(cor_rotulo, rotulo_txt)]
-        segmentos = quebrar_com_prefixo(
-            texto, largura_linha, prefixo_valor, prefixo_valor
-        )
+        segmentos = quebrar_com_prefixo(texto, largura_linha, prefixo_valor, prefixo_valor)
         # A primeira linha troca o recuo pelo rótulo colorido (mesma largura).
-        primeira = self._colorir_segmento(
-            segmentos[0][len(prefixo_valor) :], valor, par.tom
-        )
+        primeira = self._colorir_segmento(segmentos[0][len(prefixo_valor) :], valor, par.tom)
         linhas = [prefixo + self._pintar(cor_rotulo, rotulo_txt) + " " + primeira]
         linhas += segmentos[1:]
         return linhas
@@ -564,9 +548,7 @@ class Apresentacao:
             else:
                 for parte in quebrar_linhas(str(linha), interno):
                     internas.append(colorir_rotulo(parte, self.terminal))
-        return self.terminal.caixa(
-            str(titulo), internas, largura_exata=self.largura
-        )
+        return self.terminal.caixa(str(titulo), internas, largura_exata=self.largura)
 
     # -- legenda de cores ---------------------------------------------------------
     def legenda_cores(
@@ -602,9 +584,7 @@ class Apresentacao:
             if not explicacao:
                 linhas.append(f"   {marca}")
                 continue
-            segmentos = quebrar_com_prefixo(
-                explicacao, self.largura, prefixo, prefixo
-            )
+            segmentos = quebrar_com_prefixo(explicacao, self.largura, prefixo, prefixo)
             primeira = segmentos[0][len(prefixo) :]
             folga = " " * (largura_palavra - largura_celulas(palavra))
             linhas.append(f"   {marca}{folga}{primeira}")
@@ -623,9 +603,7 @@ class Apresentacao:
                 texto = str(valor) if str(valor) else "(vazio)"
                 prefixo = f"          {sinal} "
                 recuo = " " * len(prefixo)
-                for segmento in quebrar_com_prefixo(
-                    texto, self.largura, prefixo, recuo
-                ):
+                for segmento in quebrar_com_prefixo(texto, self.largura, prefixo, recuo):
                     linhas.append(self._pintar(cor, segmento))
         return linhas
 
@@ -676,9 +654,7 @@ class Apresentacao:
         cabecalho = f"{indice_txt}{bloco.titulo}".strip()
         linhas = [
             self._pintar(cor, segmento)
-            for segmento in quebrar_com_prefixo(
-                cabecalho, self.largura, prefixo, " " * len(prefixo)
-            )
+            for segmento in quebrar_com_prefixo(cabecalho, self.largura, prefixo, " " * len(prefixo))
         ]
         # Detalhes em pares alinham entre si; texto livre e diff saem na
         # posição em que foram dados.
@@ -692,13 +668,9 @@ class Apresentacao:
             if isinstance(detalhe, DiffCampo):
                 linhas += self._linhas_diff(detalhe)
             elif isinstance(detalhe, (Par, tuple, dict)):
-                linhas += self._linhas_par(
-                    self._par(detalhe), self.largura, "   ", largura_rotulo
-                )
+                linhas += self._linhas_par(self._par(detalhe), self.largura, "   ", largura_rotulo)
             else:
-                for segmento in quebrar_com_prefixo(
-                    str(detalhe), self.largura, "   ", "   "
-                ):
+                for segmento in quebrar_com_prefixo(str(detalhe), self.largura, "   ", "   "):
                     linhas.append(colorir_rotulo(segmento, self.terminal))
         for diff in bloco.diffs:
             linhas += self._linhas_diff(self._diff(diff))
@@ -719,9 +691,7 @@ class Apresentacao:
         prefixo = f"[{marcador}] "
         return [
             self._pintar(cor, segmento)
-            for segmento in quebrar_com_prefixo(
-                str(texto), self.largura, prefixo, " " * len(prefixo)
-            )
+            for segmento in quebrar_com_prefixo(str(texto), self.largura, prefixo, " " * len(prefixo))
         ]
 
     def comando_sugerido(
@@ -742,19 +712,14 @@ class Apresentacao:
         disponivel = self.largura - largura_celulas(cabeca)
         linhas: list[str] = []
         if disponivel >= 20 and largura_celulas(cabeca) <= 34:
-            segmentos = quebrar_com_prefixo(
-                str(comando), self.largura, " " * len(cabeca), "    "
-            )
+            segmentos = quebrar_com_prefixo(str(comando), self.largura, " " * len(cabeca), "    ")
             primeira = segmentos[0][len(cabeca) :]
-            linhas.append(
-                self._accent(cabeca.rstrip()) + " " + self._accent(primeira)
-            )
+            linhas.append(self._accent(cabeca.rstrip()) + " " + self._accent(primeira))
             linhas += [self._accent(s) for s in segmentos[1:]]
         else:
             linhas.append(self._accent(cabeca.rstrip()))
             linhas += [
-                self._accent(s)
-                for s in quebrar_com_prefixo(str(comando), self.largura, "    ", "    ")
+                self._accent(s) for s in quebrar_com_prefixo(str(comando), self.largura, "    ", "    ")
             ]
         if sufixo:
             # Sufixo na cor padrão, colado se couber, senão recuado abaixo.
@@ -792,11 +757,7 @@ class Apresentacao:
             bloco += self.pares(lista)
             blocos.append(bloco)
         if comando:
-            blocos.append(
-                self.comando_sugerido(
-                    comando, rotulo=rotulo_comando, sufixo=sufixo_comando
-                )
-            )
+            blocos.append(self.comando_sugerido(comando, rotulo=rotulo_comando, sufixo=sufixo_comando))
         texto = juntar_blocos(*blocos)
         return texto.split("\n") if texto else []
 
@@ -834,11 +795,7 @@ class Apresentacao:
             indice_txt = f"[{int(numero):0{largura_numero}d}/{total}] "
         elif item.indice:
             texto_indice = str(item.indice).strip()
-            indice_txt = (
-                f"{texto_indice} "
-                if texto_indice.startswith("[")
-                else f"[{texto_indice}] "
-            )
+            indice_txt = f"{texto_indice} " if texto_indice.startswith("[") else f"[{texto_indice}] "
         else:
             largura_numero = len(str(total_itens))
             indice_txt = f"[{posicao:0{largura_numero}d}/{total_itens}] "
@@ -936,10 +893,7 @@ class Apresentacao:
             unidade = str(unidade_itens or "itens")
             unidade_um = unidade[:-1] if unidade.endswith("s") else unidade
             contagem = unidade_um if total_itens == 1 else unidade
-            secao = [
-                self._accent(f"{str(rotulo_itens).rstrip(':')}:")
-                + f" {total_itens} {contagem}"
-            ]
+            secao = [self._accent(f"{str(rotulo_itens).rstrip(':')}:") + f" {total_itens} {contagem}"]
             resumiveis = [
                 (pos, item)
                 for pos, item in enumerate(lista_itens, start=1)
@@ -964,13 +918,9 @@ class Apresentacao:
 
         secao_qualidade: list[Any] = []
         if qualidade:
-            secao_qualidade += self._linhas_rotulo_texto(
-                rotulo_qualidade, qualidade, interno
-            )
+            secao_qualidade += self._linhas_rotulo_texto(rotulo_qualidade, qualidade, interno)
         if diagnostico:
-            secao_qualidade += self._linhas_rotulo_texto(
-                rotulo_diagnostico, diagnostico, interno
-            )
+            secao_qualidade += self._linhas_rotulo_texto(rotulo_diagnostico, diagnostico, interno)
         if secao_qualidade:
             secoes.append(secao_qualidade)
 
@@ -1010,9 +960,7 @@ class Apresentacao:
         prefixo = " " * recuo
         return [
             colorir_rotulo(segmento, self.terminal)
-            for segmento in quebrar_com_prefixo(
-                str(texto), self.largura, prefixo, prefixo
-            )
+            for segmento in quebrar_com_prefixo(str(texto), self.largura, prefixo, prefixo)
         ]
 
     def lista(
@@ -1030,9 +978,7 @@ class Apresentacao:
         codigo = self._codigo_tom(tom)
         linhas: list[str] = []
         for item in itens:
-            for segmento in quebrar_com_prefixo(
-                str(item), self.largura, prefixo, recuo_cont
-            ):
+            for segmento in quebrar_com_prefixo(str(item), self.largura, prefixo, recuo_cont):
                 linhas.append(self._pintar(codigo, segmento) if codigo else segmento)
         return linhas
 
@@ -1043,10 +989,13 @@ class Apresentacao:
         quando o conteúdo é pares, prefira :meth:`painel` ou
         :meth:`resumo`, que já trazem o título no desenho.
         """
-        return [" " + self._pintar(
-            self.terminal.accent.escape + self.terminal.c(NEGRITO),
-            str(titulo).rstrip(":") + ":",
-        )]
+        return [
+            " "
+            + self._pintar(
+                self.terminal.accent.escape + self.terminal.c(NEGRITO),
+                str(titulo).rstrip(":") + ":",
+            )
+        ]
 
     # -- emissão ----------------------------------------------------------------------
     def juntar(self, *blocos: Any) -> str:

@@ -200,9 +200,7 @@ def achar_faixa(
 # --------------------------------------------------------------------------
 # Captura (preenchida por get_apple_hq_cover) e registro em memória
 # --------------------------------------------------------------------------
-_DESTINO: contextvars.ContextVar[Optional[dict]] = contextvars.ContextVar(
-    "apple_links_destino", default=None
-)
+_DESTINO: contextvars.ContextVar[Optional[dict]] = contextvars.ContextVar("apple_links_destino", default=None)
 _LOCK = threading.Lock()
 _ALBUNS: "OrderedDict[str, dict]" = OrderedDict()
 
@@ -335,6 +333,4 @@ def linhas_para(
 ) -> list:
     """Linhas Apple Music do COMMENT desta faixa (registro + o que o arquivo já tinha)."""
     faixa_url, album_url = obter(album_id, item, vocabulario)
-    return mesclar(
-        montar_linhas(faixa_url, album_url), extrair_linhas(comentario_atual)
-    )
+    return mesclar(montar_linhas(faixa_url, album_url), extrair_linhas(comentario_atual))

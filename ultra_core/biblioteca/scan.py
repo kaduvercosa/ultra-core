@@ -77,6 +77,7 @@ def _ratio(a: str, b: str) -> float:
         return difflib.SequenceMatcher(None, a, b).ratio()
     return fuzz.ratio(a, b) / 100.0
 
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -176,9 +177,7 @@ def _first(value: Any) -> Optional[str]:
     return value or None
 
 
-def _read_tags(
-    path: Path, chaves_id_album: tuple[str, ...] = CHAVES_ID_ALBUM_PADRAO
-) -> dict:
+def _read_tags(path: Path, chaves_id_album: tuple[str, ...] = CHAVES_ID_ALBUM_PADRAO) -> dict:
     """Lê artista/álbum/bit-depth/sample-rate + IDs de serviço de UM arquivo.
 
     Devolve ``{}`` se o mutagen não estiver instalado ou o arquivo for ilegível.
@@ -196,9 +195,7 @@ def _read_tags(
     if easy is not None:
         tags = getattr(easy, "tags", None)
         if tags is not None:
-            out["artist"] = _first(tags.get("albumartist")) or _first(
-                tags.get("artist")
-            )
+            out["artist"] = _first(tags.get("albumartist")) or _first(tags.get("artist"))
             out["album"] = _first(tags.get("album"))
         info = getattr(easy, "info", None)
         if info is not None:
@@ -238,9 +235,7 @@ def _read_tags(
 
             def _freeform(chave: str) -> Optional[str]:
                 vals = m.tags.get(f"----:com.apple.iTunes:{chave}") if m.tags else None
-                return (
-                    _first(bytes(vals[0]).decode("utf-8", "replace")) if vals else None
-                )
+                return _first(bytes(vals[0]).decode("utf-8", "replace")) if vals else None
 
             for chave in chaves_id_album:
                 out["service_album_id"] = _freeform(chave)
@@ -273,9 +268,7 @@ def read_folder_metadata(
     if not files:
         return None
     chaves = (
-        vocabulario.chaves_id_album
-        if vocabulario and vocabulario.chaves_id_album
-        else CHAVES_ID_ALBUM_PADRAO
+        vocabulario.chaves_id_album if vocabulario and vocabulario.chaves_id_album else CHAVES_ID_ALBUM_PADRAO
     )
     tags = _read_tags(files[0], chaves)
     artist = tags.get("artist")
@@ -348,9 +341,7 @@ def build_library_index(albums: list[dict]) -> LibraryIndex:
         upc = (a.get("upc") or "").strip().lstrip("0")
         if upc:
             by_upc[upc].append(a)
-    return LibraryIndex(
-        dict(full), dict(by_album), dict(by_artist), by_id, dict(by_upc)
-    )
+    return LibraryIndex(dict(full), dict(by_album), dict(by_artist), by_id, dict(by_upc))
 
 
 def _bit_depth_matches(local: Optional[int], library: Optional[int]) -> bool:
@@ -374,20 +365,14 @@ def _track_count_matches(local: Optional[int], library: Optional[int]) -> bool:
 def _compat(meta: FolderMeta, album: dict) -> list[str]:
     reasons = []
     if not _bit_depth_matches(meta.bit_depth, album.get("bit_depth")):
-        reasons.append(
-            f"bit_depth_mismatch: local={meta.bit_depth} catalogo={album.get('bit_depth')}"
-        )
+        reasons.append(f"bit_depth_mismatch: local={meta.bit_depth} catalogo={album.get('bit_depth')}")
     if not _track_count_matches(meta.track_count, album.get("track_count")):
-        reasons.append(
-            f"track_count_mismatch: local={meta.track_count} catalogo={album.get('track_count')}"
-        )
+        reasons.append(f"track_count_mismatch: local={meta.track_count} catalogo={album.get('track_count')}")
     return reasons
 
 
 def _cand(album: dict, score: float, reason: str) -> Candidate:
-    return Candidate(
-        album["id"], album["source"], album["artist"], album["title"], score, reason
-    )
+    return Candidate(album["id"], album["source"], album["artist"], album["title"], score, reason)
 
 
 def classify(
@@ -429,9 +414,7 @@ def classify(
                 return MatchResult("auto_match", album["id"], "upc")
             if not can_auto:
                 reasons.append(f"pasta_{meta.state}")
-            return MatchResult(
-                "review", candidates=(_cand(album, 0.97, "; ".join(reasons) or "upc"),)
-            )
+            return MatchResult("review", candidates=(_cand(album, 0.97, "; ".join(reasons) or "upc"),))
 
     # 3) Nome exato normalizado.
     na, nt = normalize(meta.artist), normalize(meta.album)
@@ -467,15 +450,11 @@ def classify(
         for album in index.by_artist.get(na, []):
             r = _ratio(nt, normalize(album["title"]))
             if r >= fuzzy_threshold:
-                fuzzy_hits[album["id"]] = _cand(
-                    album, round(r, 3), f"fuzzy: titulo={r:.2f}"
-                )
+                fuzzy_hits[album["id"]] = _cand(album, round(r, 3), f"fuzzy: titulo={r:.2f}")
     for album in index.by_album_only.get(nt, []):
         r = _ratio(na, normalize(album["artist"])) if na else 0.0
         if r >= fuzzy_threshold and album["id"] not in fuzzy_hits:
-            fuzzy_hits[album["id"]] = _cand(
-                album, round(r, 3), f"fuzzy: artista={r:.2f}"
-            )
+            fuzzy_hits[album["id"]] = _cand(album, round(r, 3), f"fuzzy: artista={r:.2f}")
     if fuzzy_hits:
         ranked = sorted(fuzzy_hits.values(), key=lambda c: c.score, reverse=True)[:5]
         return MatchResult("review", candidates=tuple(ranked))
@@ -576,9 +555,7 @@ def mark_album_downloaded(
     return album
 
 
-def unmark_album_downloaded(
-    lib: LibraryDB, album_id: int, *, remove_files: bool = True
-) -> dict:
+def unmark_album_downloaded(lib: LibraryDB, album_id: int, *, remove_files: bool = True) -> dict:
     """Desmarca o álbum e remove a sentinela da pasta (se houver)."""
     old = lib.set_download_state(album_id, downloaded=False)
     if remove_files:
@@ -717,12 +694,8 @@ async def run_scan(
                         }
                     )
                     if apply:
-                        await asyncio.to_thread(
-                            lib.update_status, cand.album_id, STATUS_INCOMPLETE
-                        )
-                        await asyncio.to_thread(
-                            lib.set_local_folder, cand.album_id, str(folder)
-                        )
+                        await asyncio.to_thread(lib.update_status, cand.album_id, STATUS_INCOMPLETE)
+                        await asyncio.to_thread(lib.set_local_folder, cand.album_id, str(folder))
                 else:
                     report["review"].append(_review_item(meta, result))
 
@@ -774,9 +747,7 @@ def apply_review_choice(
     sentinel_enabled: bool = True,
 ) -> dict:
     """Aplica a escolha manual do usuário para um item de revisão."""
-    return mark_album_downloaded(
-        lib, album_id, folder=item["folder"], sentinel_enabled=sentinel_enabled
-    )
+    return mark_album_downloaded(lib, album_id, folder=item["folder"], sentinel_enabled=sentinel_enabled)
 
 
 # ---------------------------------------------------------------------------
@@ -841,9 +812,7 @@ def reconcile_sentinels(
                     sid,
                     title,
                     artist,
-                    track_count=int(count)
-                    if isinstance(count, int) and count > 0
-                    else None,
+                    track_count=int(count) if isinstance(count, int) and count > 0 else None,
                     release_date=rec.payload.get("release_date"),
                 )
                 lib.set_download_state(
@@ -852,9 +821,7 @@ def reconcile_sentinels(
                     downloaded_at=sentinel_downloaded_at(rec.payload),
                     local_folder_path=str(rec.folder),
                 )
-            report["reconciled"].append(
-                {"source": source, "album_id": sid, "folder": str(rec.folder)}
-            )
+            report["reconciled"].append({"source": source, "album_id": sid, "folder": str(rec.folder)})
         except (SentinelValidationError, ValueError) as exc:
             report["invalid"].append({"folder": str(rec.folder), "error": str(exc)})
 

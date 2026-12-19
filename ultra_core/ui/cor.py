@@ -264,14 +264,8 @@ def preview_accent(
         claro = f"{fundo_claro} {escape}[FX] {texto_escuro}The Weeknd {reset}"
         recuo = " " * max(2, min(10, largura - 26))
         return f"\n\n{recuo}Escuro:  {escuro}\n{recuo}Claro:   {claro}\n"
-    escuro = (
-        f"{fundo_escuro} {escape}[FAIXA] {texto_claro}ARTISTA "
-        f"{escape}The Weeknd {reset}"
-    )
-    claro = (
-        f"{fundo_claro} {escape}[FAIXA] {texto_escuro}ARTISTA "
-        f"{escape}The Weeknd {reset}"
-    )
+    escuro = f"{fundo_escuro} {escape}[FAIXA] {texto_claro}ARTISTA {escape}The Weeknd {reset}"
+    claro = f"{fundo_claro} {escape}[FAIXA] {texto_escuro}ARTISTA {escape}The Weeknd {reset}"
     return f"  Escuro: {escuro}    Claro: {claro}"
 
 
@@ -334,10 +328,7 @@ def escolher_accent(
                     rgb_texto = formatar_rgb(rgb)
                     nome = f"Personalizada ({rgb_texto})"
                 else:
-                    escrever(
-                        " Formato inválido. Use três números de 0 a 255, "
-                        "ex: 150;80;220"
-                    )
+                    escrever(" Formato inválido. Use três números de 0 a 255, ex: 150;80;220")
 
         escrever("\n Preview da sua cor:")
         escrever(preview_accent(rgb_texto, cor=cor, largura=largura))

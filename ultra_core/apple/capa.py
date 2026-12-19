@@ -50,12 +50,7 @@ def extrair_essencia(texto: str) -> str:
         return ""
 
     texto = texto.translate(str.maketrans(_TRANSLITERACAO))
-    texto = (
-        unicodedata.normalize("NFKD", texto)
-        .encode("ASCII", "ignore")
-        .decode("utf-8")
-        .lower()
-    )
+    texto = unicodedata.normalize("NFKD", texto).encode("ASCII", "ignore").decode("utf-8").lower()
     texto = re.sub(r"\s+-\s+(?:single|ep)\s*$", "", texto)
     texto = re.sub(r"[\(\[].*?[\)\]]", "", texto)
     texto = re.sub(r"[^\w\s]", " ", texto)
@@ -68,12 +63,7 @@ def extrair_titulo_completo(texto: str) -> str:
         return ""
 
     texto = texto.translate(str.maketrans(_TRANSLITERACAO))
-    texto = (
-        unicodedata.normalize("NFKD", texto)
-        .encode("ASCII", "ignore")
-        .decode("utf-8")
-        .lower()
-    )
+    texto = unicodedata.normalize("NFKD", texto).encode("ASCII", "ignore").decode("utf-8").lower()
 
     texto = texto.replace("&", " and ")
     texto = texto.replace("'", "").replace("\u2019", "").replace("\u2018", "")
@@ -121,9 +111,7 @@ _EDICOES_ALBUM = {
     "remaster": re.compile(r"\bremaster(?:ed)?\b"),
     "bonus": re.compile(r"\bbonus\b"),
 }
-_PALAVRAS_NEUTRAS_ALBUM = re.compile(
-    r"\b(?:explicit|explicito|clean|edited|censored)\b"
-)
+_PALAVRAS_NEUTRAS_ALBUM = re.compile(r"\b(?:explicit|explicito|clean|edited|censored)\b")
 
 
 def edicao_album(texto: str) -> frozenset:
@@ -210,9 +198,7 @@ _MARCADORES_VERSAO = {
 # EPs ("- EP") e álbuns são tratados como "completos": a regra de contagem de
 # faixas do serviço e a da Apple divergem justamente entre EP e álbum, mas
 # concordam em quem é single (<= 3 faixas).
-_APPLE_SINGLE = re.compile(
-    r"\s[-\u2013\u2014]\s*(?:single|sencillo|sencilla)\s*$", re.I
-)
+_APPLE_SINGLE = re.compile(r"\s[-\u2013\u2014]\s*(?:single|sencillo|sencilla)\s*$", re.I)
 
 
 def apple_release_kind(collection_name: str) -> str:
@@ -310,9 +296,7 @@ def faixas_equivalentes(
     return difflib.SequenceMatcher(None, a, b).ratio() >= minimo
 
 
-def contar_faixas_em_comum(
-    titulos_pedidos, titulos_candidatos, album_pedido="", album_candidata=""
-) -> int:
+def contar_faixas_em_comum(titulos_pedidos, titulos_candidatos, album_pedido="", album_candidata="") -> int:
     """Quantas faixas pedidas existem na lista candidata (uma a uma, sem repetir)."""
     livres = list(titulos_candidatos)
     achadas = 0
@@ -493,9 +477,7 @@ async def get_apple_hq_cover(
     exige_prova = estrito and bool(duration or reference_cover_url)
     chave_pedido = memoria.chave(upc, artist, album, track_title) if estrito else ""
     erros_conhecidos: dict = (
-        await asyncio.to_thread(memoria.erros_do_pedido, chave_pedido, vocab)
-        if estrito
-        else {}
+        await asyncio.to_thread(memoria.erros_do_pedido, chave_pedido, vocab) if estrito else {}
     )
     # Por URL validada: provas positivas e dados do candidato (para o diário).
     provas_por_url: dict[str, set] = {}
@@ -600,9 +582,7 @@ async def get_apple_hq_cover(
             if motivo:
                 return motivo, provas
             if track_title and cand_track:
-                motivo = certeza.veto_titulo(
-                    track_title, cand_track, album or "", cand_album
-                )
+                motivo = certeza.veto_titulo(track_title, cand_track, album or "", cand_album)
             elif album and cand_album:
                 motivo = certeza.veto_titulo(album, cand_album)
             if motivo:
@@ -611,8 +591,7 @@ async def get_apple_hq_cover(
                 track_title
                 and album
                 and cand_album
-                and certeza.numeros_do_titulo(album)
-                != certeza.numeros_do_titulo(cand_album)
+                and certeza.numeros_do_titulo(album) != certeza.numeros_do_titulo(cand_album)
             ):
                 return (
                     f"números diferentes no álbum ({album!r} x {cand_album!r})",
@@ -641,10 +620,7 @@ async def get_apple_hq_cover(
                     f"faixa {result.get('trackNumber')})",
                     provas,
                 )
-        if (
-            certeza.contagem_confere(album_track_count, result.get("trackCount"))
-            is False
-        ):
+        if certeza.contagem_confere(album_track_count, result.get("trackCount")) is False:
             return (
                 f"número de faixas do álbum diferente ({vocab.nome_servico} {album_track_count}, "
                 f"Apple {result.get('trackCount')})",
@@ -665,19 +641,13 @@ async def get_apple_hq_cover(
         if rejections:
             ordered = sorted(rejections, key=lambda item: item[0], reverse=True)
             detail = (
-                f"{ordered[0][1]} (candidato mais próximo; "
-                f"{len(rejections)} rejeitado(s) no total)" + extras
+                f"{ordered[0][1]} (candidato mais próximo; {len(rejections)} rejeitado(s) no total)" + extras
             )
-            examples = [
-                f"{reason}: {label}" for _, reason, label in ordered[:3] if label
-            ]
+            examples = [f"{reason}: {label}" for _, reason, label in ordered[:3] if label]
             if examples:
                 detail += "; exemplos: " + " | ".join(examples)
             return detail
-        return (
-            "Apple retornou resultados, mas nenhum tinha capa em resolução acessível"
-            + extras
-        )
+        return "Apple retornou resultados, mas nenhum tinha capa em resolução acessível" + extras
 
     async def artwork_url(client, artwork: str) -> tuple[Optional[str], Optional[str]]:
         if not artwork:
@@ -686,9 +656,7 @@ async def get_apple_hq_cover(
         for resolution in resolutions:
             url = artwork.replace("100x100bb", resolution)
             try:
-                response = await client.head(
-                    url, headers=headers, timeout=5, follow_redirects=True
-                )
+                response = await client.head(url, headers=headers, timeout=5, follow_redirects=True)
                 if response.status_code == 200:
                     return url, None
                 last_error = f"HTTP {response.status_code} em {resolution}"
@@ -696,9 +664,7 @@ async def get_apple_hq_cover(
                 last_error = f"{type(exc).__name__} em {resolution}"
         return None, last_error
 
-    async def evaluate(
-        data, client, exact: str = "", country: str = ""
-    ) -> Optional[str]:
+    async def evaluate(data, client, exact: str = "", country: str = "") -> Optional[str]:
         # exact: "" = busca textual (fuzzy), "upc" ou "isrc" = lookup exato.
         nonlocal search_had_results
         results = data.get("results", [])
@@ -715,10 +681,7 @@ async def get_apple_hq_cover(
             candidate_artist = str(result.get("artistName") or "")
             candidate_album = str(result.get("collectionName") or "")
             candidate_track = str(result.get("trackName") or "")
-            label = (
-                f"artist={candidate_artist!r}, album={candidate_album!r}, "
-                f"track={candidate_track!r}"
-            )
+            label = f"artist={candidate_artist!r}, album={candidate_album!r}, track={candidate_track!r}"
 
             if not candidate_album:
                 reject("resultado sem collectionName", label)
@@ -734,13 +697,9 @@ async def get_apple_hq_cover(
 
             candidate_album_norm = extrair_essencia(candidate_album)
             candidate_track_norm = extrair_essencia(candidate_track)
-            artist_score = (
-                score_artista(artist or "", candidate_artist) if q_artist else 1.0
-            )
+            artist_score = score_artista(artist or "", candidate_artist) if q_artist else 1.0
             album_score = (
-                difflib.SequenceMatcher(None, q_album, candidate_album_norm).ratio()
-                if q_album
-                else 1.0
+                difflib.SequenceMatcher(None, q_album, candidate_album_norm).ratio() if q_album else 1.0
             )
             compare_track = bool(track_title and candidate_track)
             track_full_score = track_score = 1.0
@@ -748,12 +707,8 @@ async def get_apple_hq_cover(
                 track_full_score = difflib.SequenceMatcher(
                     None, q_track_full, extrair_titulo_comparavel(candidate_track)
                 ).ratio()
-                track_score = difflib.SequenceMatcher(
-                    None, q_track, candidate_track_norm
-                ).ratio()
-            scores = [artist_score, album_score] + (
-                [track_full_score] if compare_track else []
-            )
+                track_score = difflib.SequenceMatcher(None, q_track, candidate_track_norm).ratio()
+            scores = [artist_score, album_score] + ([track_full_score] if compare_track else [])
             closeness = sum(scores) / len(scores)
 
             # --- Edição do álbum (Deluxe x padrão...): a capa muda de uma
@@ -764,11 +719,7 @@ async def get_apple_hq_cover(
             # mesma; pedido SEM edição continua aceitando a Deluxe quando a
             # faixa só existe nela (ex.: Jão, "Ressaca (Bonus Track)"), com
             # preferência pela edição idêntica.
-            if (
-                q_album
-                and exact != "upc"
-                and (exact == "isrc" or q_edition or strict_edition)
-            ):
+            if q_album and exact != "upc" and (exact == "isrc" or q_edition or strict_edition):
                 candidate_edition = edicao_album(candidate_album)
                 if candidate_edition != q_edition:
                     reject(
@@ -815,12 +766,7 @@ async def get_apple_hq_cover(
                 # Edição estrita: o UPC do serviço nem sempre é o da edição que a
                 # Apple vende com esse código. Antes de aceitar, a lista de
                 # faixas da Apple tem que ser a mesma do serviço.
-                if (
-                    strict_edition
-                    and exact == "upc"
-                    and album_tracks
-                    and result.get("collectionId")
-                ):
+                if strict_edition and exact == "upc" and album_tracks and result.get("collectionId"):
                     lookup_tracks = await cached_get(
                         client,
                         "https://itunes.apple.com/lookup",
@@ -837,12 +783,8 @@ async def get_apple_hq_cover(
                         for t in (lookup_tracks or {}).get("results", [])
                         if t.get("trackName")
                     ]
-                    common = contar_faixas_em_comum(
-                        album_tracks, apple_titles, album or "", candidate_album
-                    )
-                    if apple_titles and not faixas_mesma_lista(
-                        len(album_tracks), common, len(apple_titles)
-                    ):
+                    common = contar_faixas_em_comum(album_tracks, apple_titles, album or "", candidate_album)
+                    if apple_titles and not faixas_mesma_lista(len(album_tracks), common, len(apple_titles)):
                         reject(
                             f"UPC aponta para outra edição (faixas diferentes: "
                             f"{common}/{len(album_tracks)} {vocab.do_servico}, Apple tem "
@@ -862,13 +804,9 @@ async def get_apple_hq_cover(
                     anotar_erro("identidade", motivo_id, cand_info)
                     continue
                 provas |= provas_id
-                valid_url, url_error = await artwork_url(
-                    client, str(result.get("artworkUrl100") or "")
-                )
+                valid_url, url_error = await artwork_url(client, str(result.get("artworkUrl100") or ""))
                 if not valid_url:
-                    reject(
-                        f"URL da imagem não validada ({url_error})", label, closeness
-                    )
+                    reject(f"URL da imagem não validada ({url_error})", label, closeness)
                     continue
                 score = (artist_score + album_score) / 2.0
                 if exact == "isrc" and q_album_full:
@@ -890,11 +828,7 @@ async def get_apple_hq_cover(
             # --- Busca textual (fuzzy): mantem todas as travas.
             haystack = f"{candidate_album} {candidate_track}".casefold()
             requested_text = f"{album or ''} {track_title or ''}".casefold()
-            junk = [
-                word
-                for word in junk_words
-                if word in haystack and word not in requested_text
-            ]
+            junk = [word for word in junk_words if word in haystack and word not in requested_text]
             if junk:
                 reject(f"termo indesejado {junk[0]!r}", label, closeness)
                 continue
@@ -913,9 +847,7 @@ async def get_apple_hq_cover(
                     continue
 
             if compare_track:
-                candidate_markers = marcadores_versao(
-                    candidate_track
-                ) | marcadores_versao(candidate_album)
+                candidate_markers = marcadores_versao(candidate_track) | marcadores_versao(candidate_album)
                 if candidate_markers != q_markers:
                     reject(
                         f"versão da faixa incompatível "
@@ -937,8 +869,7 @@ async def get_apple_hq_cover(
                     continue
                 if track_score < thresholds["track"]:
                     reject(
-                        f"similaridade da faixa insuficiente "
-                        f"({track_score:.2f} < {thresholds['track']:.2f})",
+                        f"similaridade da faixa insuficiente ({track_score:.2f} < {thresholds['track']:.2f})",
                         label,
                         closeness,
                     )
@@ -990,13 +921,9 @@ async def get_apple_hq_cover(
                 continue
 
             divisor = 3.0 if track_title else 2.0
-            score = (
-                artist_score + album_score + (track_score if track_title else 0)
-            ) / divisor
+            score = (artist_score + album_score + (track_score if track_title else 0)) / divisor
             if score < 0.80:
-                reject(
-                    f"pontuação combinada baixa ({score:.2f} < 0.80)", label, closeness
-                )
+                reject(f"pontuação combinada baixa ({score:.2f} < 0.80)", label, closeness)
                 continue
 
             # Prova de identidade: o texto aceitou, mas números, versão, duração,
@@ -1011,9 +938,7 @@ async def get_apple_hq_cover(
             # título idêntico ao pedido (ex.: "Lobos" e não "LOBOS (Deluxe)")
             # vence. A validação da imagem (HEAD) fica para o melhor colocado.
             album_full_sim = (
-                difflib.SequenceMatcher(
-                    None, q_album_full, titulo_album_comparavel(candidate_album)
-                ).ratio()
+                difflib.SequenceMatcher(None, q_album_full, titulo_album_comparavel(candidate_album)).ratio()
                 if q_album_full
                 else 1.0
             )
@@ -1046,16 +971,12 @@ async def get_apple_hq_cover(
             ) in fuzzy_candidates:
                 valid_url, url_error = await artwork_url(client, artwork)
                 if not valid_url:
-                    reject(
-                        f"URL da imagem não validada ({url_error})", label, closeness
-                    )
+                    reject(f"URL da imagem não validada ({url_error})", label, closeness)
                     continue
                 accepted.append((rank, len(accepted), valid_url, perfect))
                 provas_por_url[valid_url] = provas_cand
                 info_por_url[valid_url] = info_cand
-                trace_add(
-                    {"type": "accept", "rank": rank, "perfect": perfect, "label": label}
-                )
+                trace_add({"type": "accept", "rank": rank, "perfect": perfect, "label": label})
                 best_url = valid_url
                 break
 
@@ -1068,14 +989,10 @@ async def get_apple_hq_cover(
         provas = set(provas_por_url.get(url, ()))
         info = info_por_url.get(url, {})
         if estrito and reference_cover_url:
-            igual, detalhe = await certeza.comparar_imagens(
-                client, reference_cover_url, url, headers
-            )
+            igual, detalhe = await certeza.comparar_imagens(client, reference_cover_url, url, headers)
             if igual is False:
                 motivo = f"a imagem da Apple não é a mesma arte {vocab.do_servico} ({detalhe})"
-                reject(
-                    f"prova de identidade: {motivo}", str(info.get("label", "")), 0.5
-                )
+                reject(f"prova de identidade: {motivo}", str(info.get("label", "")), 0.5)
                 anotar_erro("imagem", motivo, info)
                 return False
             if igual:
@@ -1176,8 +1093,7 @@ async def get_apple_hq_cover(
             item["artistId"]
             for item in (artist_data or {}).get("results", [])
             if item.get("artistId")
-            and score_artista(artist or "", str(item.get("artistName") or ""))
-            >= thresholds["artist"]
+            and score_artista(artist or "", str(item.get("artistName") or "")) >= thresholds["artist"]
         ][:2]
         for artist_id in artist_ids:
             data = await cached_get(
@@ -1215,9 +1131,7 @@ async def get_apple_hq_cover(
             accepted.append((rank, len(accepted), valid_url, perfect))
             provas_por_url[valid_url] = provas_cand
             info_por_url[valid_url] = info_cand
-            trace_add(
-                {"type": "accept", "rank": rank, "perfect": perfect, "label": label}
-            )
+            trace_add({"type": "accept", "rank": rank, "perfect": perfect, "label": label})
             best_url = valid_url
             break
         return best_url
@@ -1248,23 +1162,15 @@ async def get_apple_hq_cover(
             name = str(result.get("collectionName") or "")
             if not name:
                 continue
-            if (
-                score_artista(artist or "", str(result.get("artistName") or ""))
-                < (thresholds["artist"])
-            ):
+            if score_artista(artist or "", str(result.get("artistName") or "")) < (thresholds["artist"]):
                 continue
-            if (
-                difflib.SequenceMatcher(None, q_album, extrair_essencia(name)).ratio()
-                < thresholds["album"]
-            ):
+            if difflib.SequenceMatcher(None, q_album, extrair_essencia(name)).ratio() < thresholds["album"]:
                 continue
             if marcadores_versao(name) != requested_markers:
                 continue
             if (q_edition or strict_edition) and edicao_album(name) != q_edition:
                 continue
-            if release_kind in ("single", "full") and (
-                apple_release_kind(name) != release_kind
-            ):
+            if release_kind in ("single", "full") and (apple_release_kind(name) != release_kind):
                 continue
             if any(w in name.casefold() and w not in requested_text for w in junk):
                 continue
@@ -1275,27 +1181,18 @@ async def get_apple_hq_cover(
                 }
                 if ja_recusada(info_album, info_album["label"]):
                     continue
-                motivo_id = certeza.veto_titulo(
-                    album or "", name
-                ) or certeza.veto_artista(
+                motivo_id = certeza.veto_titulo(album or "", name) or certeza.veto_artista(
                     artist or "", str(result.get("artistName") or ""), vocab
                 )
                 if motivo_id:
-                    reject(
-                        f"prova de identidade: {motivo_id}", info_album["label"], 0.5
-                    )
+                    reject(f"prova de identidade: {motivo_id}", info_album["label"], 0.5)
                     anotar_erro("identidade", motivo_id, info_album)
                     continue
-            similarity = difflib.SequenceMatcher(
-                None, q_album_full, titulo_album_comparavel(name)
-            ).ratio()
+            similarity = difflib.SequenceMatcher(None, q_album_full, titulo_album_comparavel(name)).ratio()
             picks.append((-similarity, order, collection_id, name, result))
 
         if not picks:
-            note_album(
-                f"{country}: nenhum álbum compatível com {album!r} "
-                f"({len(unique_albums)} vistos)"
-            )
+            note_album(f"{country}: nenhum álbum compatível com {album!r} ({len(unique_albums)} vistos)")
             return
 
         picks.sort(key=lambda item: (item[0], item[1]))
@@ -1321,14 +1218,8 @@ async def get_apple_hq_cover(
             matched = contar_faixas_em_comum(album_tracks, titles, album or "", name)
             union = wanted + len(titles) - matched
             jaccard = matched / union if union else 0.0
-            note_album(
-                f"{country}: {name!r} ({len(titles)} faixas, "
-                f"{matched}/{wanted} conferem)"
-            )
-            label = (
-                f"artist={result.get('artistName')!r}, album={name!r}, "
-                f"faixas Apple={len(titles)}"
-            )
+            note_album(f"{country}: {name!r} ({len(titles)} faixas, {matched}/{wanted} conferem)")
+            label = f"artist={result.get('artistName')!r}, album={name!r}, faixas Apple={len(titles)}"
             if (
                 not faixas_mesma_lista(wanted, matched, len(titles))
                 if strict_edition
@@ -1388,27 +1279,18 @@ async def get_apple_hq_cover(
             candidate_album = str(result.get("collectionName") or "")
             if not candidate_album:
                 continue
-            if (
-                score_artista(artist or "", str(result.get("artistName") or ""))
-                < (thresholds["artist"])
-            ):
+            if score_artista(artist or "", str(result.get("artistName") or "")) < (thresholds["artist"]):
                 continue
             if (
-                difflib.SequenceMatcher(
-                    None, q_album, extrair_essencia(candidate_album)
-                ).ratio()
+                difflib.SequenceMatcher(None, q_album, extrair_essencia(candidate_album)).ratio()
                 < thresholds["album"]
             ):
                 continue
             if marcadores_versao(candidate_album) != requested_album_markers:
                 continue
-            if (q_edition or strict_edition) and (
-                edicao_album(candidate_album) != q_edition
-            ):
+            if (q_edition or strict_edition) and (edicao_album(candidate_album) != q_edition):
                 continue
-            if release_kind in ("single", "full") and (
-                apple_release_kind(candidate_album) != release_kind
-            ):
+            if release_kind in ("single", "full") and (apple_release_kind(candidate_album) != release_kind):
                 continue
             lowered = candidate_album.casefold()
             if any(w in lowered and w not in requested_text for w in album_junk):
@@ -1419,10 +1301,7 @@ async def get_apple_hq_cover(
             picks.append((-similarity, order, collection_id, candidate_album))
 
         if unique_albums and not picks:
-            note_album(
-                f"{country}: nenhum álbum compatível com {album!r} "
-                f"({len(unique_albums)} vistos)"
-            )
+            note_album(f"{country}: nenhum álbum compatível com {album!r} ({len(unique_albums)} vistos)")
         picks.sort(key=lambda item: (item[0], item[1]))
         for _similarity, _order, collection_id, collection_name in picks[:5]:
             tracks_data = await cached_get(
@@ -1436,11 +1315,7 @@ async def get_apple_hq_cover(
                 },
                 f"lookup álbum {country}",
             )
-            tracks = [
-                item
-                for item in (tracks_data or {}).get("results", [])
-                if item.get("trackName")
-            ]
+            tracks = [item for item in (tracks_data or {}).get("results", []) if item.get("trackName")]
             note_album(f"{country}: {collection_name!r} ({len(tracks)} faixas)")
             if tracks:
                 await evaluate({"results": tracks}, client)
@@ -1461,9 +1336,7 @@ async def get_apple_hq_cover(
                         timeout=8,
                     )
                     if response.status_code != 200:
-                        network_errors.append(
-                            f"lookup {kind}/{country}: HTTP {response.status_code}"
-                        )
+                        network_errors.append(f"lookup {kind}/{country}: HTTP {response.status_code}")
                         continue
                     data = response.json()
                     record_request(
@@ -1476,9 +1349,7 @@ async def get_apple_hq_cover(
                     if url and await confirmar(client, url):
                         return url, "Apple/iTunes", None
                 except Exception as exc:
-                    network_errors.append(
-                        f"lookup {kind}/{country}: {type(exc).__name__}: {exc}"
-                    )
+                    network_errors.append(f"lookup {kind}/{country}: {type(exc).__name__}: {exc}")
 
         # Busca textual. Nada aqui devolve "o primeiro que apareceu": todos os
         # candidatos de todas as etapas e países são avaliados e a escolha
@@ -1495,9 +1366,7 @@ async def get_apple_hq_cover(
                     try:
                         await verify_albums_by_tracklist(client, country)
                     except Exception as exc:
-                        network_errors.append(
-                            f"álbuns {country}: {type(exc).__name__}: {exc}"
-                        )
+                        network_errors.append(f"álbuns {country}: {type(exc).__name__}: {exc}")
                     if any(item[3] for item in accepted):
                         found = await pick_best(client)
                         if found:
@@ -1517,9 +1386,7 @@ async def get_apple_hq_cover(
                         timeout=8,
                     )
                     if response.status_code != 200:
-                        network_errors.append(
-                            f"search {country}: HTTP {response.status_code}"
-                        )
+                        network_errors.append(f"search {country}: HTTP {response.status_code}")
                     else:
                         main_data = response.json()
                         record_request(
@@ -1535,9 +1402,7 @@ async def get_apple_hq_cover(
                         )
                         await evaluate(main_data, client)
                 except Exception as exc:
-                    network_errors.append(
-                        f"search {country}: {type(exc).__name__}: {exc}"
-                    )
+                    network_errors.append(f"search {country}: {type(exc).__name__}: {exc}")
                 if any(item[3] for item in accepted):
                     found = await pick_best(client)
                     if found:
@@ -1561,9 +1426,7 @@ async def get_apple_hq_cover(
                         if album_songs:
                             await evaluate(album_songs, client)
                     except Exception as exc:
-                        network_errors.append(
-                            f"faixas do álbum {country}: {type(exc).__name__}: {exc}"
-                        )
+                        network_errors.append(f"faixas do álbum {country}: {type(exc).__name__}: {exc}")
                     if any(item[3] for item in accepted):
                         found = await pick_best(client)
                         if found:
@@ -1589,9 +1452,7 @@ async def get_apple_hq_cover(
                         if clean_songs:
                             await evaluate(clean_songs, client)
                     except Exception as exc:
-                        network_errors.append(
-                            f"faixa limpa {country}: {type(exc).__name__}: {exc}"
-                        )
+                        network_errors.append(f"faixa limpa {country}: {type(exc).__name__}: {exc}")
                     if any(item[3] for item in accepted):
                         found = await pick_best(client)
                         if found:
@@ -1607,13 +1468,9 @@ async def get_apple_hq_cover(
                             if item.get("collectionId")
                         }
                         if deep_results:
-                            await evaluate(
-                                {"results": list(deep_results.values())}, client
-                            )
+                            await evaluate({"results": list(deep_results.values())}, client)
                     except Exception as exc:
-                        network_errors.append(
-                            f"álbuns {country}: {type(exc).__name__}: {exc}"
-                        )
+                        network_errors.append(f"álbuns {country}: {type(exc).__name__}: {exc}")
                     if any(item[3] for item in accepted):
                         found = await pick_best(client)
                         if found:
@@ -1626,9 +1483,7 @@ async def get_apple_hq_cover(
                     try:
                         await search_inside_album(client, country)
                     except Exception as exc:
-                        network_errors.append(
-                            f"álbum {country}: {type(exc).__name__}: {exc}"
-                        )
+                        network_errors.append(f"álbum {country}: {type(exc).__name__}: {exc}")
                     if any(item[3] for item in accepted):
                         found = await pick_best(client)
                         if found:

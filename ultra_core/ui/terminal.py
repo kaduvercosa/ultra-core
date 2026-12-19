@@ -214,9 +214,7 @@ class TerminalUI:
     ) -> None:
         self._cor_forcada = cor
         self._unicode_forcado = unicode
-        self._accent_base = (
-            accent if isinstance(accent, Accent) else Accent.de_texto(accent)
-        )
+        self._accent_base = accent if isinstance(accent, Accent) else Accent.de_texto(accent)
         self.quiet = bool(quiet)
         self.verbose = bool(verbose)
         self._largura = largura
@@ -231,8 +229,8 @@ class TerminalUI:
         self._pending_status = False
         self._ultima_linha_vazia = False
         self._indice = contextvars.ContextVar("ui_indice_faixa", default="")
-        self._vista: contextvars.ContextVar[_VistaFaixa | None] = (
-            contextvars.ContextVar("ui_vista_faixa", default=None)
+        self._vista: contextvars.ContextVar[_VistaFaixa | None] = contextvars.ContextVar(
+            "ui_vista_faixa", default=None
         )
 
     # -- configuração -------------------------------------------------------
@@ -257,9 +255,7 @@ class TerminalUI:
         ``color`` é o nome que o qobuz já usa; ``cor`` é o mesmo parâmetro.
         """
         if accent is not None:
-            self._accent_base = (
-                accent if isinstance(accent, Accent) else Accent.de_texto(accent)
-            )
+            self._accent_base = accent if isinstance(accent, Accent) else Accent.de_texto(accent)
         if quiet is not None:
             self.quiet = bool(quiet)
         if verbose is not None:
@@ -400,9 +396,7 @@ class TerminalUI:
                 pass
 
     def _registrar(self, texto: Any, fim: str) -> None:
-        self._ultima_linha_vazia = fim == "\n" and (
-            str(texto) == "" or str(texto).endswith("\n")
-        )
+        self._ultima_linha_vazia = fim == "\n" and (str(texto) == "" or str(texto).endswith("\n"))
 
     def emit(self, texto: Any = "", end: str = "\n") -> None:
         """Único ponto de escrita; respeita ``--quiet``."""
@@ -490,9 +484,7 @@ class TerminalUI:
         discs = album_meta.get("media_count") or nested.get("media_count") or 1
         if display_index:
             return self.format_index(display_index, playlist=True)
-        return self.format_index(
-            track_meta.get("track_number"), total, track_meta.get("media_number"), discs
-        )
+        return self.format_index(track_meta.get("track_number"), total, track_meta.get("media_number"), discs)
 
     def set_track_index(self, valor: str | None) -> contextvars.Token[str]:
         return self._indice.set(valor or "")
@@ -503,9 +495,7 @@ class TerminalUI:
         except ValueError:
             pass  # token de outro contexto: nada a restaurar
 
-    def begin_track_view(
-        self, parallel: bool = False
-    ) -> contextvars.Token[_VistaFaixa | None]:
+    def begin_track_view(self, parallel: bool = False) -> contextvars.Token[_VistaFaixa | None]:
         """Abre a vista da faixa nesta tarefa (estado via ``contextvars``)."""
         return self._vista.set(_VistaFaixa(parallel))
 
@@ -596,9 +586,7 @@ class TerminalUI:
         for ramo in (self.tree_last(), self.tree_mid()):
             if rotulo_puro.startswith(ramo):
                 rotulo_puro = rotulo_puro[len(ramo) :].lstrip()
-        if rotulo_puro.startswith(
-            ("Procurando letras:", "Letras:", "Nenhuma letra encontrada:")
-        ):
+        if rotulo_puro.startswith(("Procurando letras:", "Letras:", "Nenhuma letra encontrada:")):
             cor = CINZA
         concluida = rotulo_puro.startswith(("Concluído:", "Concluída:"))
         if indice:
@@ -611,10 +599,7 @@ class TerminalUI:
                 partes = [f"{cabeca}{_TAIL_GAP}{self.faint(cauda)}"]
             else:
                 partes = quebrar_linhas(cabeca, limite)
-                if (
-                    largura_celulas(partes[-1]) + len(_TAIL_GAP) + largura_celulas(cauda)
-                    <= limite
-                ):
+                if largura_celulas(partes[-1]) + len(_TAIL_GAP) + largura_celulas(cauda) <= limite:
                     partes[-1] = f"{partes[-1]}{_TAIL_GAP}{self.faint(cauda)}"
                 else:
                     partes.extend(self.faint(p) for p in quebrar_linhas(cauda, limite))
@@ -799,9 +784,7 @@ class TerminalUI:
         _cabeca, sep, detalhe = str(mensagem).partition(_TAIL_MARK)
         vista.audio = detalhe.strip() if sep else ""
         if not vista.paralelo:
-            self._emit_kind(
-                "lyrics", self.tail(f"{self.tree_mid()} Áudio transferido", vista.audio)
-            )
+            self._emit_kind("lyrics", self.tail(f"{self.tree_mid()} Áudio transferido", vista.audio))
             vista.aberto = True
 
     def lyrics(self, mensagem: Any) -> None:
@@ -850,9 +833,7 @@ class TerminalUI:
         ramos += [(rotulo, itens) for rotulo, itens in vista.ramos.items()]
         return [(rotulo, itens) for rotulo, itens in ramos if itens]
 
-    def _linhas_do_bloco(
-        self, titulo: Any, vista: _VistaFaixa, concluida: bool = True
-    ) -> list[str]:
+    def _linhas_do_bloco(self, titulo: Any, vista: _VistaFaixa, concluida: bool = True) -> list[str]:
         if concluida:
             linhas = self._tagged(VERDE, "+", f"Concluído: {titulo}")
         else:
@@ -904,9 +885,7 @@ class TerminalUI:
             self._emit_kind("done", self.tail(f"{self.tree_last()} Concluído: {title}", ""))
             vista.aberto = False
         elif vista.aberto:
-            self._emit_kind(
-                "warn", self.tail(f"{self.tree_last()} Não concluída: {title}", "")
-            )
+            self._emit_kind("warn", self.tail(f"{self.tree_last()} Não concluída: {title}", ""))
             vista.aberto = False
 
     # -- caixas/painéis ---------------------------------------------------------
@@ -948,11 +927,7 @@ class TerminalUI:
         lá só os comandos levam accent.
         """
         tl, tr, bl, br, h, v, ml, mr = ESTILOS_CAIXA[self.nome_estilo_caixa()]
-        total = (
-            max(BOX_MIN, int(largura_exata))
-            if largura_exata is not None
-            else self.largura_caixa(cols)
-        )
+        total = max(BOX_MIN, int(largura_exata)) if largura_exata is not None else self.largura_caixa(cols)
         interno = total - 4
         if neutro:
             borda = ""
@@ -976,11 +951,7 @@ class TerminalUI:
                 saida.append(f"{borda}{ml}{h * (total - 2)}{mr}{reset_borda}")
                 continue
             texto = str(linha)
-            partes = (
-                quebrar_linhas(texto, interno)
-                if largura_celulas(texto) > interno
-                else [texto]
-            )
+            partes = quebrar_linhas(texto, interno) if largura_celulas(texto) > interno else [texto]
             for parte in partes:
                 pad = " " * max(0, interno - largura_celulas(parte))
                 saida.append(f"{borda}{v}{reset_borda} {parte}{reset}{pad} {borda}{v}{reset_borda}")
@@ -1102,9 +1073,7 @@ class TerminalUI:
         ``cols`` só encolhe o teto de 72.
         """
         notas = list(notes)
-        todas = list(rows) + [
-            tuple(n) for n in notas if isinstance(n, (tuple, list)) and len(n) == 3
-        ]
+        todas = list(rows) + [tuple(n) for n in notas if isinstance(n, (tuple, list)) and len(n) == 3]
         if elapsed is not None:
             todas.append(self.elapsed_row(elapsed))
         pares = [
@@ -1187,9 +1156,7 @@ class TerminalUI:
         if total_bytes:
             rows.append(("Tamanho baixado", self.format_bytes(total_bytes), "info"))
             if elapsed:
-                rows.append(
-                    ("Velocidade média", self.format_speed(total_bytes, elapsed), "info")
-                )
+                rows.append(("Velocidade média", self.format_speed(total_bytes, elapsed), "info"))
         # Pares extras do programa entram depois dos contadores, no
         # mesmo alinhamento (tupla de 3 aqui é (rótulo, valor, tom)).
         notas = list(notes)
@@ -1235,21 +1202,12 @@ class TerminalUI:
         if size_bytes and size_bytes > 0:
             mb = size_bytes / (1024 * 1024)
             partes.append(
-                f"{mb / 1024:.2f} GB".replace(".", ",")
-                if mb >= 1024
-                else f"{mb:.1f} MB".replace(".", ",")
+                f"{mb / 1024:.2f} GB".replace(".", ",") if mb >= 1024 else f"{mb:.1f} MB".replace(".", ",")
             )
         if seconds is not None and seconds >= 0:
             partes.append(f"{seconds:.1f} s".replace(".", ","))
-        if (
-            transferred
-            and seconds
-            and transferred >= _VELOCIDADE_MIN_BYTES
-            and seconds >= _VELOCIDADE_MIN_S
-        ):
-            partes.append(
-                f"{transferred / (1024 * 1024) / seconds:.1f} MB/s".replace(".", ",")
-            )
+        if transferred and seconds and transferred >= _VELOCIDADE_MIN_BYTES and seconds >= _VELOCIDADE_MIN_S:
+            partes.append(f"{transferred / (1024 * 1024) / seconds:.1f} MB/s".replace(".", ","))
         return self.join_meta(*partes)
 
     @staticmethod
@@ -1302,9 +1260,7 @@ class TerminalUI:
     def elapsed_row(self, seconds: Any) -> tuple[str, str, str]:
         return ("Tempo total", self.format_elapsed(seconds), "info")
 
-    def bar_gauge(
-        self, value: float, peak: float | None, max_blocks: int | None = None
-    ) -> str:
+    def bar_gauge(self, value: float, peak: float | None, max_blocks: int | None = None) -> str:
         if max_blocks is None:
             max_blocks = max(6, min(24, self.width() - 56))
         peak = peak or 1
@@ -1329,9 +1285,9 @@ class TerminalUI:
         return quebrar_com_prefixo(texto, cols - 1, prefixo, prefixo) or [prefixo]
 
     def labeled_lines(self, rotulo: str, texto: Any, cols: int) -> list[str]:
-        return quebrar_com_prefixo(
-            texto, cols - 1, f"   {preencher(rotulo, 6)} ", " " * 10
-        ) or [f"   {rotulo}"]
+        return quebrar_com_prefixo(texto, cols - 1, f"   {preencher(rotulo, 6)} ", " " * 10) or [
+            f"   {rotulo}"
+        ]
 
     def resumo_linhas(
         self,
@@ -1360,13 +1316,7 @@ class TerminalUI:
         """Roteia o ``logging`` da raiz por este terminal (lock + quiet)."""
         explicito = level is not None
         if level is None:
-            level = (
-                logging.WARNING
-                if self.quiet
-                else logging.DEBUG
-                if self.verbose
-                else logging.INFO
-            )
+            level = logging.WARNING if self.quiet else logging.DEBUG if self.verbose else logging.INFO
         raiz = logging.getLogger()
         for handler in list(raiz.handlers):
             raiz.removeHandler(handler)
@@ -1421,9 +1371,7 @@ class Painel:
     ``terminal=``, usa a instância padrão do módulo (fachada).
     """
 
-    def __init__(
-        self, titulo: Any, cols: int | None = None, terminal: TerminalUI | None = None
-    ) -> None:
+    def __init__(self, titulo: Any, cols: int | None = None, terminal: TerminalUI | None = None) -> None:
         self.titulo = str(titulo)
         self.title = self.titulo
         self.cols = PAINEL_COLS if cols is None else cols
@@ -1474,20 +1422,14 @@ class Painel:
         terminal = self.terminal
         interno = terminal.largura_caixa(self.cols) - 4
         reset = terminal.c(RESET)
-        largura_rotulo = max(
-            (largura_celulas(i[1]) for i in self._items if i[0] == "kv"), default=0
-        )
+        largura_rotulo = max((largura_celulas(i[1]) for i in self._items if i[0] == "kv"), default=0)
         saida: list[Any] = []
         for item in self._items:
             tipo = item[0]
             if tipo == "kv":
-                saida.extend(
-                    terminal._linhas_kv([(item[1], item[2])], interno, largura_rotulo)
-                )
+                saida.extend(terminal._linhas_kv([(item[1], item[2])], interno, largura_rotulo))
             elif tipo == "msg":
-                bonito, ascii_, cor = terminal._tons_resumo().get(
-                    item[1], terminal._tons_resumo()["info"]
-                )
+                bonito, ascii_, cor = terminal._tons_resumo().get(item[1], terminal._tons_resumo()["info"])
                 marca = f"{terminal.c(cor)}{terminal._glifo(bonito, ascii_)}{reset}"
                 partes = quebrar_linhas(item[2], interno - 2)
                 saida.append(f"{marca} {partes[0]}")
@@ -1505,15 +1447,14 @@ class Painel:
                 recuo = " " * item[1]
                 partes = quebrar_linhas(item[2], interno - item[1])
                 cabeca, sep, cauda = item[2].partition(":")
-                eh_comando = bool(sep) and parece_rotulo(cabeca) and (
-                    cabeca.strip().lower().startswith("comando")
+                eh_comando = (
+                    bool(sep) and parece_rotulo(cabeca) and (cabeca.strip().lower().startswith("comando"))
                 )
                 for i, parte in enumerate(partes):
                     if i == 0 and eh_comando:
                         rotulo, _, resto = parte.partition(":")
                         linha = (
-                            f"{terminal.accent.escape}{rotulo}:{reset}"
-                            f"{terminal.accent.escape}{resto}{reset}"
+                            f"{terminal.accent.escape}{rotulo}:{reset}{terminal.accent.escape}{resto}{reset}"
                         )
                     elif i == 0:
                         linha = colorir_rotulo(parte, terminal)
@@ -1819,9 +1760,7 @@ def box_width(cols: int | None = None) -> int:
     return padrao.box_width(cols)
 
 
-def box(
-    title: Any, lines: Iterable[Any], cols: int | None = None, color: str | None = None
-) -> list[str]:
+def box(title: Any, lines: Iterable[Any], cols: int | None = None, color: str | None = None) -> list[str]:
     return padrao.box(title, lines, cols=cols, color=color)
 
 
@@ -1898,9 +1837,7 @@ def summary_downloads(
     )
 
 
-def stats_text(
-    size_bytes: float | None, seconds: float | None, transferred: float | None = None
-) -> str:
+def stats_text(size_bytes: float | None, seconds: float | None, transferred: float | None = None) -> str:
     return padrao.stats_text(size_bytes, seconds, transferred)
 
 
@@ -1948,9 +1885,7 @@ def resumo_linhas(
     larg_rotulo: int = 26,
     cols: int | None = None,
 ) -> list[str]:
-    return padrao.resumo_linhas(
-        rotulo, valor, explicacao, larg_rotulo=larg_rotulo, cols=cols
-    )
+    return padrao.resumo_linhas(rotulo, valor, explicacao, larg_rotulo=larg_rotulo, cols=cols)
 
 
 def install_logging(level: int | None = None) -> logging.Handler:

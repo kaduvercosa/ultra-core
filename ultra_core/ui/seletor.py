@@ -205,6 +205,7 @@ def ordenar_itens(itens: list[dict[str, Any]], criterio: str = "relevancia") -> 
     """
     lista = list(itens)
     if criterio in ("data", "data_desc"):
+
         def ano(item: dict[str, Any]) -> int:
             try:
                 return int(str(item.get("year", "") or "")[:4])
@@ -213,15 +214,11 @@ def ordenar_itens(itens: list[dict[str, Any]], criterio: str = "relevancia") -> 
 
         return sorted(lista, key=ano, reverse=criterio == "data_desc")
     if criterio == "titulo":
-        return sorted(
-            lista, key=lambda i: _sem_acento(i.get("title") or i.get("name"))
-        )
+        return sorted(lista, key=lambda i: _sem_acento(i.get("title") or i.get("name")))
     if criterio == "artista":
         return sorted(lista, key=lambda i: _sem_acento(i.get("artist") or i.get("owner")))
     if criterio == "qualidade":
-        return sorted(
-            lista, key=lambda i: degrau_qualidade(i.get("quality")), reverse=True
-        )
+        return sorted(lista, key=lambda i: degrau_qualidade(i.get("quality")), reverse=True)
     return lista
 
 

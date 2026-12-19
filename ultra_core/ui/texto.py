@@ -148,9 +148,7 @@ def quebrar_linhas(texto: Any, limite: Any) -> list[str]:
     return linhas or [""]
 
 
-def quebrar_com_prefixo(
-    texto: Any, largura: int, prefixo_primeira: str, prefixo_seguintes: str
-) -> list[str]:
+def quebrar_com_prefixo(texto: Any, largura: int, prefixo_primeira: str, prefixo_seguintes: str) -> list[str]:
     """Quebra em linhas de até ``largura`` células, com prefixos por linha."""
     linhas: list[str] = []
     prefixo = prefixo_primeira

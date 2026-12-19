@@ -96,18 +96,14 @@ def _renderizar_faixa(faixa: dict[str, Any], mostrar_artista_col: bool) -> str:
     numero = esc(faixa.get("numero", "-"))
     titulo = esc(ident.get("titulo", "Faixa"))
     status_raw = download.get("situacao", "pendente")
-    status_label, status_cor, glifo = _STATUS_LABEL.get(
-        status_raw, (status_raw, "muted", "○")
-    )
+    status_label, status_cor, glifo = _STATUS_LABEL.get(status_raw, (status_raw, "muted", "○"))
     motivo = download.get("motivo") or ""
 
     linha_artista = ""
     if mostrar_artista_col and ident.get("artista"):
         linha_artista = f'<div class="track-sub">{esc(ident["artista"])}</div>'
 
-    linha_motivo = (
-        f'<div class="track-sub track-motivo">{esc(motivo)}</div>' if motivo else ""
-    )
+    linha_motivo = f'<div class="track-sub track-motivo">{esc(motivo)}</div>' if motivo else ""
 
     badges_letras = []
     situacao_letra = letras.get("situacao")
@@ -125,11 +121,7 @@ def _renderizar_faixa(faixa: dict[str, Any], mostrar_artista_col: bool) -> str:
     elif situacao_letra == "nao_encontrada":
         badges_letras.append(_badge("Letra não encontrada", "chip-muted"))
 
-    linha_letras = (
-        f'<div class="track-badges">{"".join(badges_letras)}</div>'
-        if badges_letras
-        else ""
-    )
+    linha_letras = f'<div class="track-badges">{"".join(badges_letras)}</div>' if badges_letras else ""
 
     # So' vira <details> CLICAVEL de verdade quando ha' algo pra
     # expandir (motivo de falha ou badges de letra). Faixa "limpa"
@@ -212,9 +204,7 @@ def renderizar_html(report: dict) -> str:
         badges_topo.append(_badge("Qualidade não atingida", "chip-warn"))
 
     situacao_estado = estado.get("situacao", "em_andamento")
-    estado_label, estado_cor = _ESTADO_LABEL.get(
-        situacao_estado, (situacao_estado, "muted")
-    )
+    estado_label, estado_cor = _ESTADO_LABEL.get(situacao_estado, (situacao_estado, "muted"))
 
     total = resumo.get("total", len(faixas)) or 0
     concluidas = resumo.get("concluidas", 0)
@@ -236,9 +226,7 @@ def renderizar_html(report: dict) -> str:
         )
 
     artistas_distintos = {
-        f.get("identificacao", {}).get("artista")
-        for f in faixas
-        if f.get("identificacao", {}).get("artista")
+        f.get("identificacao", {}).get("artista") for f in faixas if f.get("identificacao", {}).get("artista")
     }
     mostrar_artista_col = len(artistas_distintos) > 1
 
@@ -263,8 +251,7 @@ def renderizar_html(report: dict) -> str:
     total_segmentos = 20
     segmentos_cheios = int(round((pct / 100) * total_segmentos)) if total else 0
     barra_segmentos = "".join(
-        f'<span class="seg {"on" if i < segmentos_cheios else ""}"></span>'
-        for i in range(total_segmentos)
+        f'<span class="seg {"on" if i < segmentos_cheios else ""}"></span>' for i in range(total_segmentos)
     )
 
     return f"""<!DOCTYPE html>
@@ -444,18 +431,10 @@ def renderizar_html(report: dict) -> str:
 
 def main() -> None:
     """Main entry point for report viewer."""
-    parser = argparse.ArgumentParser(
-        description="Gera uma pagina HTML a partir de um .report.json."
-    )
-    parser.add_argument(
-        "caminho", help="Caminho do .report.json ou da pasta que o contem"
-    )
-    parser.add_argument(
-        "-o", "--saida", help="Arquivo .html de saida (padrao: ao lado do .report.json)"
-    )
-    parser.add_argument(
-        "--abrir", action="store_true", help="Abre o resultado no navegador padrao"
-    )
+    parser = argparse.ArgumentParser(description="Gera uma pagina HTML a partir de um .report.json.")
+    parser.add_argument("caminho", help="Caminho do .report.json ou da pasta que o contem")
+    parser.add_argument("-o", "--saida", help="Arquivo .html de saida (padrao: ao lado do .report.json)")
+    parser.add_argument("--abrir", action="store_true", help="Abre o resultado no navegador padrao")
     args = parser.parse_args()
 
     try:
@@ -467,11 +446,7 @@ def main() -> None:
         print(f"{REPORT_FILENAME} invalido/corrompido: {e}", file=sys.stderr)
         sys.exit(1)
 
-    pasta_base = (
-        args.caminho
-        if os.path.isdir(args.caminho)
-        else os.path.dirname(args.caminho) or "."
-    )
+    pasta_base = args.caminho if os.path.isdir(args.caminho) else os.path.dirname(args.caminho) or "."
     saida = args.saida or os.path.join(pasta_base, "report.html")
 
     with open(saida, "w", encoding="utf-8") as f:

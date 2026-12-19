@@ -46,9 +46,7 @@ def _query(**kwargs):
 
 
 def _adapter(settings=None):
-    settings = settings or SimpleNamespace(
-        lyrics_translation_lang="pt-BR", lyrics_word_sync=False
-    )
+    settings = settings or SimpleNamespace(lyrics_translation_lang="pt-BR", lyrics_word_sync=False)
     return providers.ExtraLyricsProviders(
         MagicMock(),
         settings,
@@ -79,9 +77,7 @@ def test_ttml_sem_timestamps_e_rejeitado():
 
 
 def test_lyricsplus_converte_linhas_e_tempos_silabicos():
-    adapter = _adapter(
-        SimpleNamespace(lyrics_translation_lang="", lyrics_word_sync=True)
-    )
+    adapter = _adapter(SimpleNamespace(lyrics_translation_lang="", lyrics_word_sync=True))
     payload = {
         "lyrics": [
             {

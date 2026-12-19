@@ -105,8 +105,13 @@ class TestCapaAppleVocabulario:
         apple = _AppleFake([_faixa_apple()])
         token = links.iniciar_captura()
         url, fonte, motivo = _buscar(
-            apple, VOCAB_TIDAL, upc="123456789012", duration=180,
-            track_number=1, disc_number=1, album_track_count=10,
+            apple,
+            VOCAB_TIDAL,
+            upc="123456789012",
+            duration=180,
+            track_number=1,
+            disc_number=1,
+            album_track_count=10,
         )
         capturado = links.finalizar_captura(token, 999, 888)
         assert url and "10000x10000bb" in url
@@ -114,8 +119,7 @@ class TestCapaAppleVocabulario:
         assert capturado["album_url"] == "https://music.apple.com/br/album/debut/111"
         linhas = links.linhas_para(
             999,
-            {"id": 888, "title": "Love Me", "track_number": 1,
-             "media_number": 1, "duration": 180},
+            {"id": 888, "title": "Love Me", "track_number": 1, "media_number": 1, "duration": 180},
             vocabulario=VOCAB_TIDAL,
         )
         assert linhas == [
@@ -157,12 +161,19 @@ class TestMemoria:
     def test_diario_na_pasta_do_vocabulario(self, tmp_path, monkeypatch):
         monkeypatch.delenv("TIDAL_DL_APPLE_COVER_ERROS", raising=False)
         vocab = VocabularioApple(
-            nome_servico="Tidal", env_erros="TIDAL_DL_APPLE_COVER_ERROS",
+            nome_servico="Tidal",
+            env_erros="TIDAL_DL_APPLE_COVER_ERROS",
             pasta_config=lambda: str(tmp_path),
         )
         assert memoria.caminho(vocab) == str(tmp_path / "apple_cover_erros.json")
-        entrada = {"chave": "k", "candidato": "c1", "tipo": "identidade",
-                   "motivo": "x", "pedido": "p", "achado": "a"}
+        entrada = {
+            "chave": "k",
+            "candidato": "c1",
+            "tipo": "identidade",
+            "motivo": "x",
+            "pedido": "p",
+            "achado": "a",
+        }
         assert memoria.anotar([entrada], vocab) == 1
         assert "c1" in memoria.erros_do_pedido("k", vocab)
         monkeypatch.setenv("TIDAL_DL_APPLE_COVER_ERROS", "off")
@@ -172,15 +183,25 @@ class TestMemoria:
 class TestAuxiliares:
     def test_tracklist_mesmo_formato(self, tmp_path):
         album = {
-            "titulo": "Debut Album", "artista": "Artist X", "compositor": "N/A",
-            "rotulo": "Label", "genero": "Pop", "data_lancamento": "2020-01-02",
-            "qualidade": "FLAC (24-Bit / 96 kHz)", "explicito": True,
+            "titulo": "Debut Album",
+            "artista": "Artist X",
+            "compositor": "N/A",
+            "rotulo": "Label",
+            "genero": "Pop",
+            "data_lancamento": "2020-01-02",
+            "qualidade": "FLAC (24-Bit / 96 kHz)",
+            "explicito": True,
             "total_discos": 1,
             "faixas": [
-                {"numero": 1, "disco": 1, "titulo": "Love Me", "duracao": 180,
-                 "artista": "Artist X"},
-                {"numero": 2, "disco": 1, "titulo": "Two", "duracao": 61,
-                 "explicito": True, "creditos": ["Producer: P"]},
+                {"numero": 1, "disco": 1, "titulo": "Love Me", "duracao": 180, "artista": "Artist X"},
+                {
+                    "numero": 2,
+                    "disco": 1,
+                    "titulo": "Two",
+                    "duracao": 61,
+                    "explicito": True,
+                    "creditos": ["Producer: P"],
+                },
             ],
         }
         caminho = tracklist.gerar_tracklist(str(tmp_path), album)
@@ -200,21 +221,35 @@ class TestAuxiliares:
 
         async def fluxo():
             await relatorio.init_report(
-                pasta, tipo="album", titulo="Debut", artista="Artist X",
-                tipo_lancamento="Album", item_id="999",
+                pasta,
+                tipo="album",
+                titulo="Debut",
+                artista="Artist X",
+                tipo_lancamento="Album",
+                item_id="999",
                 extra={"url": "https://tidal.com/album/999", "upc": "123"},
-                qualidade={"formato": "FLAC", "bit_depth": 24,
-                           "sampling_rate": 96},
-                faixas_previstas=[{
-                    "numero": "01", "id": 888, "titulo": "Love Me",
-                    "artista": "Artist X", "artista_album": "Artist X",
-                    "tipo_lancamento": "Album", "isrc": "USXXX2000001",
-                }],
+                qualidade={"formato": "FLAC", "bit_depth": 24, "sampling_rate": 96},
+                faixas_previstas=[
+                    {
+                        "numero": "01",
+                        "id": 888,
+                        "titulo": "Love Me",
+                        "artista": "Artist X",
+                        "artista_album": "Artist X",
+                        "tipo_lancamento": "Album",
+                        "isrc": "USXXX2000001",
+                    }
+                ],
             )
             await relatorio.update_track_status(
-                pasta, numero="01", item_id=888, titulo="Love Me",
-                status="concluido", artista="Artist X",
-                artista_album="Artist X", isrc="USXXX2000001",
+                pasta,
+                numero="01",
+                item_id=888,
+                titulo="Love Me",
+                status="concluido",
+                artista="Artist X",
+                artista_album="Artist X",
+                isrc="USXXX2000001",
             )
             await relatorio.finalize_report(pasta, completo=True)
 
@@ -229,12 +264,18 @@ class TestAuxiliares:
 
         db = str(tmp_path / "tidal_dl.db")
         relatorio.generate_index_entry(
-            db, "999", "Debut", "Artist X", pasta, "FLAC", 24, 96,
-            "2020-01-02", "https://tidal.com/album/999",
+            db,
+            "999",
+            "Debut",
+            "Artist X",
+            pasta,
+            "FLAC",
+            24,
+            96,
+            "2020-01-02",
+            "https://tidal.com/album/999",
         )
-        linha = json.loads(
-            open(tmp_path / "collection_index.jsonl", encoding="utf-8").readline()
-        )
+        linha = json.loads(open(tmp_path / "collection_index.jsonl", encoding="utf-8").readline())
         assert linha["album_id"] == "999" and linha["url"].endswith("/999")
         assert linha["caminho"] == os.path.abspath(pasta)
 
@@ -252,12 +293,8 @@ class TestAuxiliares:
                 eventos.append(("concluido", completo))
 
         async def fluxo():
-            await relatorio.init_report(
-                str(tmp_path), tipo="album", titulo="Debut", eventos=_Eventos()
-            )
-            await relatorio.finalize_report(
-                str(tmp_path), completo=True, eventos=_Eventos()
-            )
+            await relatorio.init_report(str(tmp_path), tipo="album", titulo="Debut", eventos=_Eventos())
+            await relatorio.finalize_report(str(tmp_path), completo=True, eventos=_Eventos())
 
         asyncio.run(fluxo())
         assert eventos == [("iniciado", "Debut"), ("concluido", True)]
@@ -278,13 +315,15 @@ class TestMusicBrainz:
         monkeypatch.setattr(musicbrainz.asyncio, "sleep", lambda *_: _coro())
         dados = {
             "count": 1,
-            "recordings": [{
-                "id": "rec-1", "title": "Love Me", "length": 180000,
-                "artist-credit": [{"name": "Artist X",
-                                   "artist": {"id": "art-1", "name": "Artist X"}}],
-                "releases": [{"id": "rel-1", "title": "Debut Album",
-                              "barcode": "0123456789012"}],
-            }],
+            "recordings": [
+                {
+                    "id": "rec-1",
+                    "title": "Love Me",
+                    "length": 180000,
+                    "artist-credit": [{"name": "Artist X", "artist": {"id": "art-1", "name": "Artist X"}}],
+                    "releases": [{"id": "rel-1", "title": "Debut Album", "barcode": "0123456789012"}],
+                }
+            ],
         }
         fake = _MBFake(dados)
         fabrica_kwargs = {}
@@ -294,28 +333,44 @@ class TestMusicBrainz:
             fake.aclose = _coro
             return fake
 
-        resultado = asyncio.run(musicbrainz.lookup_matching(
-            isrc="USXXX2000001", title="Love Me", album="Debut Album",
-            artists=["Artist X"], upc="123456789012", duration=180,
-            user_agent="tidal-dl-ultra/0.4.0 (https://example.invalid)",
-            fabrica_cliente=fabrica,
-        ))
+        resultado = asyncio.run(
+            musicbrainz.lookup_matching(
+                isrc="USXXX2000001",
+                title="Love Me",
+                album="Debut Album",
+                artists=["Artist X"],
+                upc="123456789012",
+                duration=180,
+                user_agent="tidal-dl-ultra/0.4.0 (https://example.invalid)",
+                fabrica_cliente=fabrica,
+            )
+        )
         assert fabrica_kwargs["headers"]["User-Agent"].startswith("tidal-dl-ultra/")
-        assert resultado == {"track": "rec-1", "album": "rel-1",
-                             "artists": ["art-1"]}
+        assert resultado == {"track": "rec-1", "album": "rel-1", "artists": ["art-1"]}
 
     def test_sem_conferencia_nao_grava(self, monkeypatch):
         monkeypatch.setattr(musicbrainz.asyncio, "sleep", lambda *_: _coro())
-        dados = {"count": 1, "recordings": [{
-            "id": "rec-2", "title": "Outra", "length": 180000,
-            "artist-credit": [{"name": "Artist X",
-                               "artist": {"id": "art-1", "name": "Artist X"}}],
-            "releases": [{"id": "rel-1", "title": "Debut Album"}],
-        }]}
-        resultado = asyncio.run(musicbrainz.lookup_matching(
-            isrc="USXXX2000002", title="Love Me", album="Debut Album",
-            artists=["Artist X"], session=_MBFake(dados),
-        ))
+        dados = {
+            "count": 1,
+            "recordings": [
+                {
+                    "id": "rec-2",
+                    "title": "Outra",
+                    "length": 180000,
+                    "artist-credit": [{"name": "Artist X", "artist": {"id": "art-1", "name": "Artist X"}}],
+                    "releases": [{"id": "rel-1", "title": "Debut Album"}],
+                }
+            ],
+        }
+        resultado = asyncio.run(
+            musicbrainz.lookup_matching(
+                isrc="USXXX2000002",
+                title="Love Me",
+                album="Debut Album",
+                artists=["Artist X"],
+                session=_MBFake(dados),
+            )
+        )
         assert resultado is None
 
 

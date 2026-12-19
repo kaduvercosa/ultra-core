@@ -16,9 +16,7 @@ from ultra_core.tags.modelo import NOMES_COM_VIRGULA_PADRAO, OpcoesTags
 _PH_ABRE, _PH_FECHA = "\ue000", "\ue001"  # marcadores temporários (área privada Unicode)
 
 
-def dividir_multi(
-    texto: str, protegidos: Collection[str] = NOMES_COM_VIRGULA_PADRAO
-) -> list[str]:
+def dividir_multi(texto: str, protegidos: Collection[str] = NOMES_COM_VIRGULA_PADRAO) -> list[str]:
     """Quebra ``"A, B"`` em ``["A", "B"]`` sem quebrar nomes protegidos.
 
     Cada nome protegido (sem diferenciar maiúsculas, só como palavra

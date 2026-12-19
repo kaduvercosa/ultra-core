@@ -32,8 +32,6 @@ __all__ = [
 ]
 
 
-
-
 def safe_remove(path: PathLike) -> bool:
     """Remove ``path`` sem levantar erro. Devolve True se removeu algo."""
     try:
@@ -66,9 +64,7 @@ def fsync_dir(directory: PathLike) -> None:
         os.close(fd)
 
 
-def replace_atomic(
-    src: PathLike, dest: PathLike, *, retries: int = 5, delay: float = 0.05
-) -> None:
+def replace_atomic(src: PathLike, dest: PathLike, *, retries: int = 5, delay: float = 0.05) -> None:
     """``os.replace`` com algumas tentativas no Windows.
 
     No Windows o destino pode estar momentaneamente travado por antivírus ou
@@ -87,9 +83,7 @@ def replace_atomic(
 def _unique_tmp(directory: str) -> str:
     # Nome curto e sem relação com o destino: evita estourar o limite de 255
     # bytes do nome do arquivo e colisão entre processos/threads.
-    return os.path.join(
-        directory, f".{os.getpid()}-{uuid.uuid4().hex}{_ATOMIC_TMP_SUFFIX}"
-    )
+    return os.path.join(directory, f".{os.getpid()}-{uuid.uuid4().hex}{_ATOMIC_TMP_SUFFIX}")
 
 
 # ----------------------------------------------------------------------------
@@ -125,9 +119,7 @@ def atomic_writer(
     os.makedirs(directory, exist_ok=True)
     tmp = _unique_tmp(directory)
 
-    open_kwargs: dict[str, Any] = (
-        {} if mode == "wb" else {"encoding": encoding, "newline": "\n"}
-    )
+    open_kwargs: dict[str, Any] = {} if mode == "wb" else {"encoding": encoding, "newline": "\n"}
     try:
         with open(tmp, "x" + mode[1:], **open_kwargs) as fh:
             yield fh
@@ -148,9 +140,7 @@ def atomic_write_bytes(dest: PathLike, data: bytes, *, fsync: bool = True) -> No
         fh.write(data)
 
 
-def atomic_write_text(
-    dest: PathLike, text: str, *, encoding: str = "utf-8", fsync: bool = True
-) -> None:
+def atomic_write_text(dest: PathLike, text: str, *, encoding: str = "utf-8", fsync: bool = True) -> None:
     """Grava ``text`` em ``dest`` de forma atômica (quebras de linha LF)."""
     with atomic_writer(dest, "w", encoding=encoding, fsync=fsync) as fh:
         fh.write(text)

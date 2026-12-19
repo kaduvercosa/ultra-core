@@ -110,17 +110,15 @@ def _vale(entrada: Any, regra_atual: int) -> bool:
     if not isinstance(entrada, dict) or entrada.get("regra") != regra_atual:
         return False
     try:
-        quando = datetime.strptime(
-            str(entrada.get("ultima_vez")), "%Y-%m-%d %H:%M:%S"
-        ).replace(tzinfo=timezone.utc)
+        quando = datetime.strptime(str(entrada.get("ultima_vez")), "%Y-%m-%d %H:%M:%S").replace(
+            tzinfo=timezone.utc
+        )
     except ValueError:
         return False
     return _agora() - quando <= timedelta(days=VALIDADE_DIAS)
 
 
-def erros_do_pedido(
-    chave_pedido: str, vocabulario: Optional[VocabularioApple] = None
-) -> dict[str, dict]:
+def erros_do_pedido(chave_pedido: str, vocabulario: Optional[VocabularioApple] = None) -> dict[str, dict]:
     """Candidatos já recusados para este pedido: {id do candidato: entrada}."""
     from ultra_core.apple.certeza import REGRA_VERSAO
 
@@ -131,19 +129,13 @@ def erros_do_pedido(
         with _trava:
             dados = _ler(arquivo)
         erros = dados["erros"].get(chave_pedido) or {}
-        return {
-            cid: entrada
-            for cid, entrada in erros.items()
-            if _vale(entrada, REGRA_VERSAO)
-        }
+        return {cid: entrada for cid, entrada in erros.items() if _vale(entrada, REGRA_VERSAO)}
     except Exception as exc:
         logger.debug("Falha ao consultar o diário de capas: %s", exc)
         return {}
 
 
-def anotar(
-    entradas: list[dict], vocabulario: Optional[VocabularioApple] = None
-) -> int:
+def anotar(entradas: list[dict], vocabulario: Optional[VocabularioApple] = None) -> int:
     """Grava erros novos (ou soma `vezes` nos já anotados). Devolve quantos.
 
     Cada entrada: chave, candidato, tipo, motivo, pedido, achado.

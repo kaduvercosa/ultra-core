@@ -123,11 +123,7 @@ def _normalizar_qualidade(quality: Any) -> Optional[dict]:
         bit_depth=quality.get("bit_depth"),
         sampling_rate=quality.get("sampling_rate"),
         tier=quality.get("tier"),
-        **{
-            k: v
-            for k, v in quality.items()
-            if k not in CAMPOS_QUALIDADE
-        },
+        **{k: v for k, v in quality.items() if k not in CAMPOS_QUALIDADE},
     )
     return normalizada or None
 
@@ -414,9 +410,7 @@ def discover_sentinels(
         scanned += 1
         sentinel = folder / SENTINEL_FILENAME
         if sentinel.is_symlink():
-            failures.append(
-                {"folder": str(actual), "error": "Sentinela é um symlink; recusada"}
-            )
+            failures.append({"folder": str(actual), "error": "Sentinela é um symlink; recusada"})
             continue
         try:
             with sentinel.open(encoding="utf-8") as fh:
@@ -429,9 +423,7 @@ def discover_sentinels(
             json.JSONDecodeError,
             SentinelValidationError,
         ) as exc:
-            failures.append(
-                {"folder": str(actual), "error": f"Sentinela inválida: {exc}"}
-            )
+            failures.append({"folder": str(actual), "error": f"Sentinela inválida: {exc}"})
             continue
         records.append(SentinelRecord(folder=actual, payload=normalizar_payload(payload)))
 
@@ -454,9 +446,7 @@ def count_audio_files(folder: str | os.PathLike, *, max_depth: int = 2) -> int:
         except ValueError:
             # Pasta fora da raiz: ignorada.
             continue
-        dirs[:] = (
-            [d for d in dirs if not (cur / d).is_symlink()] if depth < max_depth else []
-        )
+        dirs[:] = [d for d in dirs if not (cur / d).is_symlink()] if depth < max_depth else []
         for name in names:
             p = cur / name
             if p.suffix.lower() in AUDIO_EXTENSIONS and not p.is_symlink():
@@ -496,23 +486,17 @@ def validate_folder(folder: str | os.PathLike, payload: dict) -> list[str]:
     if expected is not None and found != expected:
         problemas.append(f"esperava {expected} arquivos de áudio, achou {found}")
     if expected is not None and downloaded is not None and downloaded != expected:
-        problemas.append(
-            f"sentinela registra {downloaded}/{expected} faixas baixadas (parcial)"
-        )
+        problemas.append(f"sentinela registra {downloaded}/{expected} faixas baixadas (parcial)")
     tracks = payload.get("tracks")
     if tracks is not None:
         if not isinstance(tracks, list):
             problemas.append("campo 'tracks' não é uma lista")
         else:
             ok_ids = [
-                str(t.get("id")).strip()
-                for t in tracks
-                if isinstance(t, dict) and t.get("success") is True
+                str(t.get("id")).strip() for t in tracks if isinstance(t, dict) and t.get("success") is True
             ]
             if len(set(ok_ids)) != len(ok_ids):
                 problemas.append("IDs de faixa duplicados na sentinela")
             if expected is not None and len(ok_ids) != expected:
-                problemas.append(
-                    f"só {len(ok_ids)} de {expected} faixas marcadas como sucesso"
-                )
+                problemas.append(f"só {len(ok_ids)} de {expected} faixas marcadas como sucesso")
     return problemas

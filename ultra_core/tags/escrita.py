@@ -93,9 +93,7 @@ _ID3_TEXTO: dict[str, type] = {
     "TITLESORT": id3.TSOT,
     "COMPILATION": id3.TCMP,
 }
-_ID3_TEXTO_INVERSO: dict[str, str] = {
-    frame.__name__: chave for chave, frame in _ID3_TEXTO.items()
-}
+_ID3_TEXTO_INVERSO: dict[str, str] = {frame.__name__: chave for chave, frame in _ID3_TEXTO.items()}
 # Frames de texto que voltam com o próprio nome quando lidos sem mapeamento
 # (ex.: TPE4 de outro programa): gravar a chave "TPE4" recria o frame.
 _ID3_FRAMES_TEXTO = {
@@ -159,9 +157,7 @@ def _primeiro(valores: list[str] | None) -> str | None:
     return valores[0] if valores else None
 
 
-def _fundir_pares(
-    novas: dict[str, list[str]], existentes: dict[str, list[str]]
-) -> None:
+def _fundir_pares(novas: dict[str, list[str]], existentes: dict[str, list[str]]) -> None:
     """Par número/total: lado ausente no dicionário herda o do arquivo.
 
     Vale também para remoção explícita de um lado (valor vazio): o outro
@@ -224,9 +220,7 @@ def _gravar_flac(
     audio.save()
 
 
-def _comentario_fonte(
-    novas: dict[str, list[str]], existentes: dict[str, list[str]]
-) -> str:
+def _comentario_fonte(novas: dict[str, list[str]], existentes: dict[str, list[str]]) -> str:
     """COMMENT do qual derivar os links: o novo, senão o já existente."""
     if "COMMENT" in novas:
         return "\n".join(novas["COMMENT"])
@@ -266,15 +260,9 @@ def _abrir_id3(caminho: str) -> id3.ID3:
         return id3.ID3()
 
 
-def _ler_id3(
-    audio: id3.ID3, vocabulario: VocabularioServico | None
-) -> dict[str, list[str]]:
+def _ler_id3(audio: id3.ID3, vocabulario: VocabularioServico | None) -> dict[str, list[str]]:
     resultado: dict[str, list[str]] = {}
-    descricoes_link = (
-        {descricao: campo for _, campo, descricao in vocabulario.links}
-        if vocabulario
-        else {}
-    )
+    descricoes_link = {descricao: campo for _, campo, descricao in vocabulario.links} if vocabulario else {}
     for frame in audio.values():
         fid = frame.FrameID
         if fid == "APIC":
@@ -295,9 +283,7 @@ def _ler_id3(
                 resultado["COMMENT"] = [str(v) for v in frame.text]
         elif fid == "UFID":
             if frame.owner == _MB_UFID_OWNER:
-                resultado["MUSICBRAINZ_TRACKID"] = [
-                    frame.data.decode("ascii", "replace")
-                ]
+                resultado["MUSICBRAINZ_TRACKID"] = [frame.data.decode("ascii", "replace")]
         elif fid in ("TRCK", "TPOS"):
             numero, total = separar_numero_total(_primeiro([str(v) for v in frame.text]))
             nomes = _PARES_NUMERO[0] if fid == "TRCK" else _PARES_NUMERO[1]
@@ -307,7 +293,7 @@ def _ler_id3(
                 resultado[nomes[1]] = [total]
         elif isinstance(frame, id3.TextFrame):
             chave = _ID3_TEXTO_INVERSO.get(fid, fid)
-            resultado[chave] = [str(v) for v in getattr(frame, 'text', [])]
+            resultado[chave] = [str(v) for v in getattr(frame, "text", [])]
     return resultado
 
 
@@ -383,11 +369,7 @@ def _gravar_id3(
         elif chave == "COMMENT":
             audio.add(id3.COMM(encoding=3, lang="eng", desc="", text=valores))
         elif chave == "LYRICS":
-            audio.add(
-                id3.USLT(
-                    encoding=3, lang=opcoes.idioma_uslt, desc="", text=valores[0]
-                )
-            )
+            audio.add(id3.USLT(encoding=3, lang=opcoes.idioma_uslt, desc="", text=valores[0]))
         elif chave == "UNSYNCEDLYRICS":
             audio.add(
                 id3.USLT(
@@ -398,9 +380,7 @@ def _gravar_id3(
                 )
             )
         elif chave == "MUSICBRAINZ_TRACKID":
-            audio.add(
-                id3.UFID(owner=_MB_UFID_OWNER, data=valores[0].encode("ascii", "replace"))
-            )
+            audio.add(id3.UFID(owner=_MB_UFID_OWNER, data=valores[0].encode("ascii", "replace")))
         elif chave in _MB_TXXX:
             audio.add(id3.TXXX(encoding=3, desc=_MB_TXXX[chave], text=valores))
         elif chave in _ID3_FRAMES_TEXTO:
@@ -411,9 +391,7 @@ def _gravar_id3(
     for (nome_numero, nome_total), fid in zip(_PARES_NUMERO, ("TRCK", "TPOS")):
         if nome_numero not in novas and nome_total not in novas:
             continue
-        texto = numero_e_total(
-            _primeiro(novas.get(nome_numero)), _primeiro(novas.get(nome_total))
-        )
+        texto = numero_e_total(_primeiro(novas.get(nome_numero)), _primeiro(novas.get(nome_total)))
         if texto is None and _primeiro(novas.get(nome_total)):
             # Total sem número: "0/total" preserva o total no TRCK/TPOS.
             texto = f"0/{_primeiro(novas.get(nome_total))}"
@@ -429,9 +407,7 @@ def _gravar_id3(
     _aplicar_links_id3(audio, novas, existentes, opcoes, vocabulario, explicitas)
     if capa:
         audio.delall("APIC")
-        audio.add(
-            id3.APIC(encoding=3, mime=image_mime(capa), type=3, desc="cover", data=capa)
-        )
+        audio.add(id3.APIC(encoding=3, mime=image_mime(capa), type=3, desc="cover", data=capa))
     tem_multi = any(len(v) > 1 for v in novas.values())
     versao = opcoes.id3_v2_version or (4 if tem_multi else 3)
     audio.save(caminho, v2_version=versao)
@@ -491,9 +467,7 @@ def _ler_m4a(audio: MP4) -> dict[str, list[str]]:
             resultado["COMPILATION"] = ["1" if v else "0" for v in valores]
         elif atomo.startswith("----:"):
             chave = atomo.rsplit(":", 1)[-1].upper()
-            resultado[chave] = [
-                bytes(v).decode("utf-8", "replace") for v in valores
-            ]
+            resultado[chave] = [bytes(v).decode("utf-8", "replace") for v in valores]
         elif atomo in _M4A_TEXTO_INVERSO:
             resultado[_M4A_TEXTO_INVERSO[atomo]] = [str(v) for v in valores]
         else:
@@ -583,9 +557,7 @@ def _gravar_m4a(
             audio.pop("\xa9day", None)
     _aplicar_links_m4a(audio, novas, existentes, opcoes, vocabulario, explicitas)
     if capa:
-        formato = (
-            MP4Cover.FORMAT_PNG if image_mime(capa) == "image/png" else MP4Cover.FORMAT_JPEG
-        )
+        formato = MP4Cover.FORMAT_PNG if image_mime(capa) == "image/png" else MP4Cover.FORMAT_JPEG
         audio["covr"] = [MP4Cover(capa, imageformat=formato)]
     audio.save()
 

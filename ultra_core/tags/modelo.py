@@ -98,22 +98,16 @@ class OpcoesTags:
     id3_v2_version: int | None = None
 
     def __post_init__(self) -> None:
-        object.__setattr__(
-            self, "multi_value_fields", _conjunto_maiusculo(self.multi_value_fields)
-        )
+        object.__setattr__(self, "multi_value_fields", _conjunto_maiusculo(self.multi_value_fields))
         object.__setattr__(
             self,
             "nomes_com_virgula",
             frozenset(str(n).strip() for n in self.nomes_com_virgula if str(n).strip()),
         )
         object.__setattr__(self, "idioma_uslt", uslt_lang(self.idioma_uslt))
-        object.__setattr__(
-            self, "remover_chaves", _conjunto_maiusculo(self.remover_chaves)
-        )
+        object.__setattr__(self, "remover_chaves", _conjunto_maiusculo(self.remover_chaves))
         if self.id3_v2_version not in (None, 3, 4):
-            raise ValueError(
-                f"id3_v2_version deve ser 3, 4 ou None: {self.id3_v2_version!r}"
-            )
+            raise ValueError(f"id3_v2_version deve ser 3, 4 ou None: {self.id3_v2_version!r}")
 
 
 @dataclass(frozen=True)

@@ -179,9 +179,7 @@ def detect_language(texts: list[str]) -> tuple[str | None, int]:
     tokens = _tokens(texts)
     if not tokens:
         return None, 0
-    scores = {
-        lang: sum(1 for t in tokens if t in words) for lang, words in _STOPWORDS.items()
-    }
+    scores = {lang: sum(1 for t in tokens if t in words) for lang, words in _STOPWORDS.items()}
     ranking = sorted(scores.items(), key=lambda kv: kv[1], reverse=True)
     (best, best_score), (_, second_score) = ranking[0], ranking[1]
     if best_score == 0 or best_score < second_score * MARGEM_IDIOMA:
@@ -290,9 +288,7 @@ def _par_do_item(item: Any) -> Par | None:
     if not isinstance(d, dict):
         return None
     texto = _primeiro(d, "description")
-    original = _primeiro(
-        d, "subtitle_matched_line", "matched_line", "lyrics_matched_line"
-    )
+    original = _primeiro(d, "subtitle_matched_line", "matched_line", "lyrics_matched_line")
     if not texto or not original:
         return None
     idioma = _primeiro(d, "selected_language", "lang", "language")
@@ -373,11 +369,7 @@ def _linhas_da_letra(synced_lrc: str) -> tuple[list[Linha], list[Linha], list[Li
     """(todas, com texto, traduziveis) da letra sincronizada."""
     linhas = parse_lrc(synced_lrc)
     com_texto = [ln for ln in linhas if ln.texto and ln.texto != PAUSE_SYMBOL]
-    traduziveis = [
-        ln
-        for ln in com_texto
-        if normalize_line(ln.texto) and not is_vocable_only(ln.texto)
-    ]
+    traduziveis = [ln for ln in com_texto if normalize_line(ln.texto) and not is_vocable_only(ln.texto)]
     return linhas, com_texto, traduziveis
 
 
@@ -418,9 +410,7 @@ def _preparar(synced_lrc: str, pares: list[Par], target: str) -> _Ctx | Veredito
     # Idioma dito pelo servidor, quando ele diz.
     declarados = {lang_base(p.idioma) for p in pares if p.idioma}
     if declarados - {alvo}:
-        return _recusa(
-            f"idioma declarado pelo servidor: {sorted(declarados)} (pedido: {alvo})"
-        )
+        return _recusa(f"idioma declarado pelo servidor: {sorted(declarados)} (pedido: {alvo})")
     return _Ctx(
         alvo,
         linhas,
@@ -439,9 +429,7 @@ def _ck_cobertura(c: _Ctx) -> Veredito | None:
     c.metricas.update(cobertura=cobertura, linhas=len(c.achadas))
     if cobertura >= MIN_COBERTURA:
         return None
-    faltando = [
-        ln.texto for ln in c.traduziveis if normalize_line(ln.texto) not in c.mapa
-    ]
+    faltando = [ln.texto for ln in c.traduziveis if normalize_line(ln.texto) not in c.mapa]
     return _recusa(
         f"traducao incompleta: {len(c.achadas)}/{len(c.traduziveis)} linhas "
         f"({cobertura:.0%}); faltam: {'; '.join(faltando[:3])}",
@@ -464,16 +452,11 @@ def _ck_versao(c: _Ctx) -> Veredito | None:
 
 def _ck_copia(c: _Ctx) -> Veredito | None:
     """Traducao igual ao original e' texto que nao foi traduzido."""
-    iguais = sum(
-        1
-        for ln in c.achadas
-        if normalize_line(c.traduzida(ln)) == normalize_line(ln.texto)
-    )
+    iguais = sum(1 for ln in c.achadas if normalize_line(c.traduzida(ln)) == normalize_line(ln.texto))
     c.metricas["iguais"] = iguais
     if iguais / len(c.achadas) > MAX_IGUAIS:
         return _recusa(
-            f"{iguais} de {len(c.achadas)} linhas traduzidas sao iguais ao original "
-            "(texto nao traduzido)"
+            f"{iguais} de {len(c.achadas)} linhas traduzidas sao iguais ao original (texto nao traduzido)"
         )
     return None
 
@@ -493,9 +476,7 @@ def _ck_alfabeto(c: _Ctx) -> Veredito | None:
     alfabeto = script_share(c.traduzidas, c.alvo)
     c.metricas["alfabeto"] = alfabeto
     if alfabeto is not None and alfabeto < MIN_SCRIPT:
-        return _recusa(
-            f"alfabeto errado: so' {alfabeto:.0%} das letras sao do alfabeto de {c.alvo}"
-        )
+        return _recusa(f"alfabeto errado: so' {alfabeto:.0%} das letras sao do alfabeto de {c.alvo}")
     return None
 
 
@@ -509,9 +490,7 @@ def _ck_idioma(c: _Ctx) -> Veredito | None:
     )
     if c.alvo not in _STOPWORDS:
         if c.metricas["alfabeto"] is None and not c.servidor_confirma:
-            return _recusa(
-                f"nao ha' como confirmar o idioma {c.alvo} (alfabeto desconhecido)"
-            )
+            return _recusa(f"nao ha' como confirmar o idioma {c.alvo} (alfabeto desconhecido)")
         return None
     if detectado is not None and evidencia >= MIN_EVIDENCIA_IDIOMA:
         if detectado == c.alvo:

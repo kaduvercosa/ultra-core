@@ -73,9 +73,7 @@ PAYLOAD_TIDAL_ANTIGO = {
 
 def _gravar_bruto(pasta, payload):
     pasta.mkdir(parents=True, exist_ok=True)
-    (pasta / ".streamrip.json").write_text(
-        json.dumps(payload, ensure_ascii=False), encoding="utf-8"
-    )
+    (pasta / ".streamrip.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
 
 def test_sentinela_antiga_qobuz_lida_e_normalizada(tmp_path):
@@ -135,9 +133,7 @@ def test_build_payload_unico_success_real_e_quality_unificada():
             {"id": 12, "title": "Três"},  # sem success: não inventa true
         ],
         release_date="2021-01-01",
-        quality=montar_qualidade(
-            format="FLAC", bit_depth=24, sampling_rate=96, tier="HI_RES_LOSSLESS"
-        ),
+        quality=montar_qualidade(format="FLAC", bit_depth=24, sampling_rate=96, tier="HI_RES_LOSSLESS"),
     )
     assert payload["album_id"] == "456"
     assert payload["quality"] == {
@@ -181,9 +177,7 @@ def test_write_e_read_roundtrip(tmp_path):
 
 
 def test_templates_padrao_sao_os_do_qobuz():
-    assert TEMPLATE_PASTA_ALBUM == (
-        "{release_type}/{album_artist} - {album_title} ({year}) [{quality_tag}]"
-    )
+    assert TEMPLATE_PASTA_ALBUM == ("{release_type}/{album_artist} - {album_title} ({year}) [{quality_tag}]")
     assert TEMPLATE_FAIXA == "{track_number}. {track_title_base} {explicit}"
     assert validar_template(TEMPLATE_PASTA_ALBUM, PLACEHOLDERS_PASTA) == []
     assert validar_template(TEMPLATE_FAIXA, PLACEHOLDERS_FAIXA) == []
@@ -226,14 +220,10 @@ def test_nome_faixa_titulo_base_e_explicito():
     )
     assert nome == "03. Canção \U0001f174"
     # Sem track_title_base, deriva do título completo + versão.
-    nome2 = nome_faixa(
-        {"track_number": 1, "track_title": "Canção (Remix)", "version": "Remix"}
-    )
+    nome2 = nome_faixa({"track_number": 1, "track_title": "Canção (Remix)", "version": "Remix"})
     assert nome2 == "01. Canção"
     # "(Explicit)" antigo do tidal também vira o marcador único.
-    nome3 = nome_faixa(
-        {"track_number": 2, "track_title_base": "X", "explicit": "(Explicit)"}
-    )
+    nome3 = nome_faixa({"track_number": 2, "track_title_base": "X", "explicit": "(Explicit)"})
     assert nome3 == "02. X \U0001f174"
     assert pasta_disco(2) == "CD 02"
 
@@ -291,10 +281,7 @@ def test_release_type_heuristica_com_type_da_api():
     assert rotulo_release_type("album", track_count=8) == "Album"
     # Palavras-chave têm prioridade sobre a contagem.
     assert rotulo_release_type("ALBUM", track_count=12, version="Live") == "Live"
-    assert (
-        rotulo_release_type("ALBUM", track_count=12, title="Greatest Hits")
-        == "Compilation"
-    )
+    assert rotulo_release_type("ALBUM", track_count=12, title="Greatest Hits") == "Compilation"
     assert rotulo_release_type("ALBUM", track_count=12, title="Sessões EP") == "EP"
     # Sem contagem: duração, depois o type da API, depois Desconhecido.
     assert rotulo_release_type(None, duration_seconds=3600) == "Album"

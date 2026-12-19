@@ -230,16 +230,8 @@ def test_build_bilingual_lrc(engine):
 
 
 def test_build_bilingual_lrc_omits_only_full_duplicate_translation_line(engine):
-    original = (
-        "[00:01.000]Stay with me\n"
-        "[00:02.000]The words are the same\n"
-        "[00:03.000]Stay"
-    )
-    translated = (
-        "[00:01.000]Stay with me tonight\n"
-        "[00:02.020]The words are the same\n"
-        "[00:03.000]Stay again"
-    )
+    original = "[00:01.000]Stay with me\n[00:02.000]The words are the same\n[00:03.000]Stay"
+    translated = "[00:01.000]Stay with me tonight\n[00:02.020]The words are the same\n[00:03.000]Stay again"
 
     result = engine._build_bilingual_lrc(original, translated)
 
@@ -277,9 +269,7 @@ def test_save_lrc_file(engine, tmp_path):
     audio_file = tmp_path / "test.flac"
     audio_file.write_bytes(b"dummy")
 
-    saved = engine._save_lrc_file(
-        str(audio_file), "[00:01.000] Teste", source="Qobuz", language="pt"
-    )
+    saved = engine._save_lrc_file(str(audio_file), "[00:01.000] Teste", source="Qobuz", language="pt")
     assert saved is True
     lrc_file = tmp_path / "test.lrc"
     assert lrc_file.exists()
@@ -419,9 +409,7 @@ def test_fetch_and_inject_qobuz_plain_failure(engine, tmp_path, monkeypatch):
     salvou = MagicMock(return_value=True)
     monkeypatch.setattr(engine, "_save_lrc_file", salvou)
     # Sem rede: as outras fontes nao devolvem nada.
-    monkeypatch.setattr(
-        engine, "_fetch_musixmatch_lyrics", lambda *args, **kwargs: None
-    )
+    monkeypatch.setattr(engine, "_fetch_musixmatch_lyrics", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         engine.session,
         "get",
@@ -464,9 +452,7 @@ def test_fetch_and_inject_lrclib_only_save_lrc(engine, tmp_path, monkeypatch):
     )
 
     # Impede que o Musixmatch processe o mock do LRCLIB e quebre o teste
-    monkeypatch.setattr(
-        engine, "_fetch_musixmatch_lyrics", lambda *args, **kwargs: None
-    )
+    monkeypatch.setattr(engine, "_fetch_musixmatch_lyrics", lambda *args, **kwargs: None)
 
     # Executa forçando embed_lyrics=False
     result = engine.fetch_and_inject(

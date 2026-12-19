@@ -91,7 +91,10 @@ CHAVES_COMUNS: tuple[ChaveConfig, ...] = (
     # Identidade/visual
     ChaveConfig("accent_color", "texto", ACCENT_PADRAO, descricao="cor de destaque R;G;B"),
     ChaveConfig(
-        "interactive_layout", "escolha", "auto", opcoes=LAYOUTS_INTERATIVOS,
+        "interactive_layout",
+        "escolha",
+        "auto",
+        opcoes=LAYOUTS_INTERATIVOS,
         descricao="layout da lista interativa",
     ),
     ChaveConfig("interactive_sort_date", "bool", "false"),
@@ -99,17 +102,24 @@ CHAVES_COMUNS: tuple[ChaveConfig, ...] = (
     ChaveConfig("progress_json", "bool", "false", descricao="progresso em JSON"),
     # Pasta e qualidade (default do programa/serviço)
     ChaveConfig(
-        "directory", "texto", None,
+        "directory",
+        "texto",
+        None,
         antigas=(("default_folder", False),),
         descricao="pasta de downloads",
     ),
     ChaveConfig(
-        "quality", "int", None, minimo=0,
+        "quality",
+        "int",
+        None,
+        minimo=0,
         antigas=(("default_quality", False),),
         descricao="qualidade padrão (escala do serviço)",
     ),
     ChaveConfig(
-        "allow_quality_fallback", "bool", "true",
+        "allow_quality_fallback",
+        "bool",
+        "true",
         antigas=(("no_fallback", True),),
         descricao="aceitar qualidade menor quando a pedida não existe",
     ),
@@ -126,7 +136,10 @@ CHAVES_COMUNS: tuple[ChaveConfig, ...] = (
     ChaveConfig("playlist_folder", "texto", TEMPLATE_PASTA_PLAYLIST),
     # Capas
     ChaveConfig(
-        "embed_art", "bool", "true", antigas=(("no_cover", True),),
+        "embed_art",
+        "bool",
+        "true",
+        antigas=(("no_cover", True),),
         descricao="embutir a capa no arquivo",
     ),
     ChaveConfig("save_cover_file", "bool", "true", descricao="gravar cover.jpg solto"),
@@ -136,29 +149,40 @@ CHAVES_COMUNS: tuple[ChaveConfig, ...] = (
     # busca da capa original na Apple (mesma chave/default históricos do
     # qobuz); desligada, vale só a capa do serviço, sem links Apple novos.
     ChaveConfig(
-        "og_cover", "bool", "true",
+        "og_cover",
+        "bool",
+        "true",
         descricao="buscar a capa em alta resolução na Apple (com prova de identidade)",
     ),
     # Arquivos auxiliares (ultra_core.auxiliares): no_credits desliga o
     # "<Álbum> - Tracklist.txt" (mesma chave/default do qobuz; o
     # .report.json/report.html/collection_index.jsonl são sempre gerados).
     ChaveConfig(
-        "no_credits", "bool", "false",
+        "no_credits",
+        "bool",
+        "false",
         descricao="não gerar o arquivo Tracklist.txt (créditos e notas do álbum)",
     ),
     # IDs do MusicBrainz (ultra_core.musicbrainz), opt-in nos dois.
     ChaveConfig(
-        "musicbrainz", "bool", "false",
+        "musicbrainz",
+        "bool",
+        "false",
         descricao="gravar IDs do MusicBrainz quando título/versão/álbum/artista conferem",
     ),
     # Letras
     ChaveConfig(
-        "lyrics", "bool", "true",
+        "lyrics",
+        "bool",
+        "true",
         antigas=(("fetch_lyrics", False), ("embed_lyrics", False)),
         descricao="buscar e embutir letra sincronizada",
     ),
     ChaveConfig(
-        "save_lrc", "bool", "true", antigas=(("no_lrc_files", True),),
+        "save_lrc",
+        "bool",
+        "true",
+        antigas=(("no_lrc_files", True),),
         descricao="gravar arquivo .lrc",
     ),
     ChaveConfig("lyrics_providers", "texto", ""),
@@ -192,8 +216,14 @@ CHAVES_SENSIVEIS: frozenset[str] = frozenset(
 )
 
 _BOOLEANOS = {
-    "true": True, "1": True, "yes": True, "on": True,
-    "false": False, "0": False, "no": False, "off": False,
+    "true": True,
+    "1": True,
+    "yes": True,
+    "on": True,
+    "false": False,
+    "0": False,
+    "no": False,
+    "off": False,
 }
 
 
@@ -216,24 +246,18 @@ def _converter(chave: ChaveConfig, bruto: str) -> Any:
     """Texto do INI -> valor tipado, ou ``ErroConfig`` claro."""
     texto = str(bruto).strip()
     if chave.nome == "accent_color" and texto and analisar_rgb(texto) is None:
-        raise ErroConfig(
-            f"accent_color inválido: {bruto!r} (use R;G;B, ex.: {ACCENT_PADRAO})"
-        )
+        raise ErroConfig(f"accent_color inválido: {bruto!r} (use R;G;B, ex.: {ACCENT_PADRAO})")
     if chave.tipo == "bool":
         valor_bool = _BOOLEANOS.get(texto.lower())
         if valor_bool is None:
-            raise ErroConfig(
-                f"valor inválido em {chave.nome}={bruto!r}: use true ou false"
-            )
+            raise ErroConfig(f"valor inválido em {chave.nome}={bruto!r}: use true ou false")
         return valor_bool
     if chave.tipo in ("int", "float"):
         try:
             numero: float = int(texto) if chave.tipo == "int" else float(texto)
         except ValueError:
             rotulo = "número inteiro" if chave.tipo == "int" else "número"
-            raise ErroConfig(
-                f"valor inválido em {chave.nome}={bruto!r}: esperado {rotulo}"
-            ) from None
+            raise ErroConfig(f"valor inválido em {chave.nome}={bruto!r}: esperado {rotulo}") from None
         if chave.minimo is not None and numero < chave.minimo:
             raise ErroConfig(f"{chave.nome}={bruto!r} abaixo do mínimo {chave.minimo:g}")
         if chave.maximo is not None and numero > chave.maximo:
@@ -241,10 +265,7 @@ def _converter(chave: ChaveConfig, bruto: str) -> Any:
         return numero
     if chave.tipo == "escolha":
         if texto.lower() not in chave.opcoes:
-            raise ErroConfig(
-                f"valores aceitos para {chave.nome}: {', '.join(chave.opcoes)}"
-                f" (veio {bruto!r})"
-            )
+            raise ErroConfig(f"valores aceitos para {chave.nome}: {', '.join(chave.opcoes)} (veio {bruto!r})")
         return texto.lower()
     return texto
 
@@ -291,9 +312,7 @@ def secao_padrao(cfg: configparser.ConfigParser, preferida: str) -> str:
     return preferida if cfg.has_section(preferida) else "DEFAULT"
 
 
-def valor_bruto(
-    cfg: configparser.ConfigParser, secao: str, chave: ChaveConfig
-) -> tuple[str, str] | None:
+def valor_bruto(cfg: configparser.ConfigParser, secao: str, chave: ChaveConfig) -> tuple[str, str] | None:
     """``(texto, origem)`` da chave: nova manda; antiga migra; senão None.
 
     ``origem`` é o nome da chave de onde o valor veio (para diagnóstico).
@@ -301,15 +320,10 @@ def valor_bruto(
     """
     if cfg.has_option(secao, chave.nome):
         return cfg.get(secao, chave.nome), chave.nome
-    if chave.nome == "lyrics" and all(
-        cfg.has_option(secao, antiga) for antiga, _ in chave.antigas
-    ):
+    if chave.nome == "lyrics" and all(cfg.has_option(secao, antiga) for antiga, _ in chave.antigas):
         # fetch_lyrics + embed_lyrics (qobuz) viram uma chave só: só é
         # "lyrics" se buscava E embutia; buscar só p/ .lrc vira save_lrc.
-        valores = [
-            _BOOLEANOS.get(cfg.get(secao, antiga).strip().lower())
-            for antiga, _ in chave.antigas
-        ]
+        valores = [_BOOLEANOS.get(cfg.get(secao, antiga).strip().lower()) for antiga, _ in chave.antigas]
         if any(v is None for v in valores):
             raise ErroConfig("valor inválido em fetch_lyrics/embed_lyrics: use true ou false")
         return ("true" if all(valores) else "false"), "fetch_lyrics+embed_lyrics"
@@ -319,9 +333,7 @@ def valor_bruto(
             if inverter:
                 booleano = _BOOLEANOS.get(bruto.strip().lower())
                 if booleano is None:
-                    raise ErroConfig(
-                        f"valor inválido em {antiga}={bruto!r}: use true ou false"
-                    )
+                    raise ErroConfig(f"valor inválido em {antiga}={bruto!r}: use true ou false")
                 bruto = "false" if booleano else "true"
             return bruto, antiga
     return None
@@ -386,9 +398,7 @@ def obter(
 
 
 _SECAO = re.compile(r"^\s*\[(?P<nome>[^\]]+)\]\s*$")
-_LINHA_CHAVE = re.compile(
-    r"^(?P<recuo>[ \t]*)(?P<chave>[^\s=:#;][^=:]*?)(?P<sep>\s*[=:]\s*)(?P<valor>.*)$"
-)
+_LINHA_CHAVE = re.compile(r"^(?P<recuo>[ \t]*)(?P<chave>[^\s=:#;][^=:]*?)(?P<sep>\s*[=:]\s*)(?P<valor>.*)$")
 
 
 def definir_no_texto(
@@ -420,11 +430,7 @@ def definir_no_texto(
         if casamento_chave and casamento_chave.group("chave").strip().lower() == chave.lower():
             antigo = casamento_chave.group("valor").rstrip()
             fim = i + 1
-            while (
-                fim < len(linhas)
-                and linhas[fim][:1] in (" ", "\t")
-                and linhas[fim].strip()
-            ):
+            while fim < len(linhas) and linhas[fim][:1] in (" ", "\t") and linhas[fim].strip():
                 fim += 1
             linhas[i:fim] = [
                 f"{casamento_chave.group('recuo')}{casamento_chave.group('chave')}"
@@ -434,9 +440,7 @@ def definir_no_texto(
     if not achou_secao:
         raise ErroConfig(f"a seção [{secao}] não existe no config.ini.")
     if not criar:
-        raise ErroConfig(
-            f"a opção '{chave}' não existe na seção [{secao}]. Use --nova para criá-la."
-        )
+        raise ErroConfig(f"a opção '{chave}' não existe na seção [{secao}]. Use --nova para criá-la.")
     if ultima_da_secao is None:
         raise ErroConfig(f"não foi possível localizar a seção [{secao}] no config.ini.")
     linhas.insert(ultima_da_secao + 1, f"{chave} = {valor}")
@@ -506,9 +510,7 @@ def definir(
         raise ErroConfig(f"o config.ini não existe em {caminho}") from None
     cfg = ler_config(caminho)
     secao_real = secao_padrao(cfg, secao)
-    novo_texto, antigo = definir_no_texto(
-        texto, secao_real, nome, texto_valor, criar=criar
-    )
+    novo_texto, antigo = definir_no_texto(texto, secao_real, nome, texto_valor, criar=criar)
     gravar_texto(caminho, novo_texto)
     return antigo
 

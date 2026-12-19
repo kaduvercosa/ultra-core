@@ -88,8 +88,7 @@ def normalizar_provedores_de_letra(valor: Any) -> tuple[str, ...]:
             nome = _APELIDOS_PROVEDOR.get(nome, nome)
             if nome not in PROVEDORES_DE_LETRA:
                 raise ValueError(
-                    f"provedor de letra desconhecido: '{nome}' "
-                    f"(valores: {', '.join(PROVEDORES_DE_LETRA)})"
+                    f"provedor de letra desconhecido: '{nome}' (valores: {', '.join(PROVEDORES_DE_LETRA)})"
                 )
             escolhidos.add(nome)
     return tuple(n for n in PROVEDORES_DE_LETRA if n in escolhidos)

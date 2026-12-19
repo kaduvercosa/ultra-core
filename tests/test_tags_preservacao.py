@@ -57,9 +57,7 @@ class TestPreservacao:
         assert lidas["QOBUZTRACKID"] == ["555"]
         assert lidas["QOBUZ_APP_TRACK_URL"] == ["https://open.qobuz.com/track/555"]
         # O link do Tidal continua lá (lido com o vocabulário dele).
-        assert ler_tags(arquivo, VOCAB_TIDAL)["TIDAL_TRACK_URL"] == [
-            "https://tidal.com/track/999"
-        ]
+        assert ler_tags(arquivo, VOCAB_TIDAL)["TIDAL_TRACK_URL"] == ["https://tidal.com/track/999"]
 
     def test_e_vice_versa(self, arquivo):
         gravar_tags(
@@ -78,9 +76,7 @@ class TestPreservacao:
         lidas = ler_tags(arquivo, VOCAB_TIDAL)
         assert lidas["QOBUZTRACKID"] == ["555"]
         assert lidas["TIDALTRACKID"] == ["999"]
-        assert ler_tags(arquivo, VOCAB_QOBUZ)["QOBUZ_APP_TRACK_URL"] == [
-            "https://open.qobuz.com/track/555"
-        ]
+        assert ler_tags(arquivo, VOCAB_QOBUZ)["QOBUZ_APP_TRACK_URL"] == ["https://open.qobuz.com/track/555"]
 
     def test_remover_chaves_apaga_so_o_pedido(self, arquivo):
         gravar_tags(
@@ -128,9 +124,7 @@ class TestPreservacaoMp3:
         audio = id3.ID3(arquivo)
         audio.add(id3.TPE4(encoding=3, text=["Remixer"]))
         audio.add(id3.COMM(encoding=3, lang="por", desc="nota", text=["anotação"]))
-        audio.add(
-            id3.USLT(encoding=3, lang="por", desc="fonte-antiga", text="letra velha")
-        )
+        audio.add(id3.USLT(encoding=3, lang="por", desc="fonte-antiga", text="letra velha"))
         audio.save(arquivo)
 
         gravar_tags(arquivo, {"TITLE": "X", "COMMENT": "comentário novo"})
@@ -146,9 +140,7 @@ class TestPreservacaoMp3:
     def test_lyrics_nova_substitui_uslt_antigo(self, tmp_path):
         arquivo = mp3_minimo(tmp_path / "a.mp3")
         audio = id3.ID3(arquivo)
-        audio.add(
-            id3.USLT(encoding=3, lang="por", desc="fonte-antiga", text="letra velha")
-        )
+        audio.add(id3.USLT(encoding=3, lang="por", desc="fonte-antiga", text="letra velha"))
         audio.save(arquivo)
         gravar_tags(arquivo, {"LYRICS": "letra nova", "UNSYNCEDLYRICS": "plana"})
         frames = id3.ID3(arquivo).getall("USLT")

@@ -40,9 +40,7 @@ logger = logging.getLogger(__name__)
 
 # Identificação HTTP padrão da pilha de letras. Quem chama pode injetar a
 # sua (user_agent=...) para se apresentar com o próprio nome e versão.
-USER_AGENT_PADRAO = (
-    f"ultra-core/{__version__} (https://github.com/kaduvercosa/ultra-core)"
-)
+USER_AGENT_PADRAO = f"ultra-core/{__version__} (https://github.com/kaduvercosa/ultra-core)"
 
 # Orcamento de espera por fonte de letra durante o DOWNLOAD (ver `network_budget`
 # em fetch_and_inject): ate' quanto uma fonte pode esperar cooldown/retries antes
@@ -143,9 +141,7 @@ _TITLE_VERSION_PAREN_RE = re.compile(
 _LRC_TS_CAPTURE_RE = re.compile(r"\[(\d{2,}):(\d{2})(?:\.(\d+))?\]")
 # Folga entre o ultimo verso e a duracao da faixa (arredondamentos, silencio).
 _LAST_LINE_SLACK_S = 5
-MAX_QUERY_VARIANTS = (
-    5  # as 4 de sempre + a variante "A & B" (so' p/ listas com virgula)
-)
+MAX_QUERY_VARIANTS = 5  # as 4 de sempre + a variante "A & B" (so' p/ listas com virgula)
 
 
 def artist_variants(artist: Any) -> list[str]:
@@ -229,9 +225,7 @@ except ImportError:
 
 # Símbolo gravado nas pausas instrumentais e leitura dos tempos dele numa letra.
 PAUSE_SYMBOL = "♪ ♪ ♪"
-_PAUSE_LINE_RE = re.compile(
-    r"\[(\d{1,}):(\d{2})\.(\d{1,3})\]\s*" + re.escape(PAUSE_SYMBOL)
-)
+_PAUSE_LINE_RE = re.compile(r"\[(\d{1,}):(\d{2})\.(\d{1,3})\]\s*" + re.escape(PAUSE_SYMBOL))
 
 
 def _fim_confiavel(start: Any, end: Any) -> Any:
@@ -254,9 +248,7 @@ def pause_marks(lrc_text: Any) -> list[int]:
     marks: list[int] = []
     for m in _PAUSE_LINE_RE.finditer(str(lrc_text or "")):
         minutos, segundos, fracao = m.groups()
-        marks.append(
-            int(minutos) * 60000 + int(segundos) * 1000 + int(fracao.ljust(3, "0")[:3])
-        )
+        marks.append(int(minutos) * 60000 + int(segundos) * 1000 + int(fracao.ljust(3, "0")[:3]))
     return sorted(marks)
 
 
@@ -409,9 +401,7 @@ class LyricsEngine:
         self._mxm_token: Any = None
 
         if self.genius_token and lyricsgenius:
-            self.genius = lyricsgenius.Genius(
-                self.genius_token, remove_section_headers=True
-            )
+            self.genius = lyricsgenius.Genius(self.genius_token, remove_section_headers=True)
             self.genius.verbose = False
 
         # Sessao HTTP sincrona separada (AsyncClient do downloader nao e' compativel)
@@ -524,9 +514,7 @@ class LyricsEngine:
                 minutes = int(match.group(1))
                 seconds = int(match.group(2))
                 millis = int(match.group(3).ljust(3, "0")[:3])
-                timestamps.append(
-                    self._ms_to_lrc_timestamp(minutes * 60000 + seconds * 1000 + millis)
-                )
+                timestamps.append(self._ms_to_lrc_timestamp(minutes * 60000 + seconds * 1000 + millis))
 
             text = timestamp_re.sub("", line).lstrip()
             normalized.append("".join(timestamps) + text)
@@ -540,9 +528,7 @@ class LyricsEngine:
         text = "\n".join(plain_rows).strip("\n")
         return text if text else None
 
-    def extract_qobuz_lyrics(
-        self, lyrics_response: Any, translation_response: Any = None
-    ) -> Any:
+    def extract_qobuz_lyrics(self, lyrics_response: Any, translation_response: Any = None) -> Any:
         """
         Normaliza letra original e traducao do Qobuz em um formato interno.
         O resultado separa conteudo sincronizado, texto simples e idiomas.
@@ -627,11 +613,7 @@ class LyricsEngine:
             m = re.match(r"\[(\d{2,}):(\d{2})\.(\d{2,3})\]", tag)
             if not m:
                 return -1
-            return (
-                int(m.group(1)) * 60000
-                + int(m.group(2)) * 1000
-                + int(m.group(3).ljust(3, "0")[:3])
-            )
+            return int(m.group(1)) * 60000 + int(m.group(2)) * 1000 + int(m.group(3).ljust(3, "0")[:3])
 
         combined = []
         for tag, text, is_trans in orig_lines + trans_lines:
@@ -702,12 +684,7 @@ class LyricsEngine:
 
                     if resp_token.status_code == 200:
                         data_token = resp_token.json()
-                        if (
-                            data_token.get("message", {})
-                            .get("header", {})
-                            .get("status_code")
-                            == 200
-                        ):
+                        if data_token.get("message", {}).get("header", {}).get("status_code") == 200:
                             corpo = data_token["message"]["body"]
                             self._mxm_token = corpo["user_token"]
 
@@ -738,10 +715,7 @@ class LyricsEngine:
                 )
 
                 if resp_lyric.status_code != 200:
-                    logger.debug(
-                        f"Musixmatch: HTTP {resp_lyric.status_code} para "
-                        f"{artist!r} / {title!r}"
-                    )
+                    logger.debug(f"Musixmatch: HTTP {resp_lyric.status_code} para {artist!r} / {title!r}")
                 if resp_lyric.status_code == 200:
                     data = resp_lyric.json()
                     cab = data.get("message", {}).get("header", {})
@@ -751,23 +725,12 @@ class LyricsEngine:
                             f"({cab.get('hint') or 'sem dica'}) para "
                             f"{artist!r} / {title!r}"
                         )
-                    if (
-                        data.get("message", {}).get("header", {}).get("status_code")
-                        == 200
-                    ):
+                    if data.get("message", {}).get("header", {}).get("status_code") == 200:
                         body = data["message"]["body"]
-                        if (
-                            "macro_calls" in body
-                            and "track.subtitles.get" in body["macro_calls"]
-                        ):
-                            sub_msg = body["macro_calls"]["track.subtitles.get"][
-                                "message"
-                            ]
+                        if "macro_calls" in body and "track.subtitles.get" in body["macro_calls"]:
+                            sub_msg = body["macro_calls"]["track.subtitles.get"]["message"]
 
-                            if (
-                                sub_msg["header"]["status_code"] == 200
-                                and "subtitle_list" in sub_msg["body"]
-                            ):
+                            if sub_msg["header"]["status_code"] == 200 and "subtitle_list" in sub_msg["body"]:
                                 subtitle_list = sub_msg["body"]["subtitle_list"]
                                 if subtitle_list:
                                     self._mxm_local.meta = self._mxm_meta(data, body)
@@ -778,10 +741,7 @@ class LyricsEngine:
                                 f"(status {sub_msg['header']['status_code']})"
                             )
                         else:
-                            logger.debug(
-                                f"Musixmatch: sem 'track.subtitles.get' para "
-                                f"{artist!r} / {title!r}"
-                            )
+                            logger.debug(f"Musixmatch: sem 'track.subtitles.get' para {artist!r} / {title!r}")
         except HttpBudgetExceeded:
             # Limite de requisições/prazo: quem chama (fetch_and_inject) pula
             # esta fonte em vez de repetir a mesma consulta com outras dicas.
@@ -792,7 +752,9 @@ class LyricsEngine:
 
     def _mxm_wants_translation(self) -> bool:
         """True se o usuario pediu traducao e ela nao foi desligada por variavel."""
-        if (os.environ.get(ENV_MXM_TRADUCAO) or os.environ.get(ENV_MXM_TRADUCAO_LEGADO, "")).strip().lower() in {"off", "0", "no"}:
+        if (
+            os.environ.get(ENV_MXM_TRADUCAO) or os.environ.get(ENV_MXM_TRADUCAO_LEGADO, "")
+        ).strip().lower() in {"off", "0", "no"}:
             return False
         return bool(getattr(self.settings, "lyrics_translation_lang", ""))
 
@@ -862,9 +824,7 @@ class LyricsEngine:
         """Veredito da traducao (ou None se nao ha' o que verificar ou deu erro)."""
         try:
             if mxm_traducao.status_allows(meta.get("status"), base) is False:
-                return (
-                    None  # o proprio Musixmatch diz que nao ha' (ou esta' incompleta)
-                )
+                return None  # o proprio Musixmatch diz que nao ha' (ou esta' incompleta)
             data = self._fetch_musixmatch_translation(meta["track_id"], base)
             pares = mxm_traducao.parse_translation_list(data)
             return mxm_traducao.verify(text, pares, base)
@@ -910,9 +870,7 @@ class LyricsEngine:
 
         Texto plano do Qobuz e' ignorado: sem timestamps, esta fonte nao serve.
         """
-        lyrics = self.extract_qobuz_lyrics(
-            query.qobuz_lyrics_response, query.qobuz_translation_response
-        )
+        lyrics = self.extract_qobuz_lyrics(query.qobuz_lyrics_response, query.qobuz_translation_response)
         if not lyrics:
             return None
 
@@ -925,11 +883,7 @@ class LyricsEngine:
         # vazio = nao quer): mesmo que o chamador entregue uma traducao, ela
         # nao entra na letra.
         quer_traducao = bool(getattr(self.settings, "lyrics_translation_lang", ""))
-        translations = (
-            [t for t in lyrics.get("translations", []) if t.get("synced")]
-            if quer_traducao
-            else []
-        )
+        translations = [t for t in lyrics.get("translations", []) if t.get("synced")] if quer_traducao else []
         orig_lang = str(lyrics.get("lang") or "unknown").lower()
         best = next(
             (t for t in translations if "pt" in str(t.get("language", "")).lower()),
@@ -995,9 +949,7 @@ class LyricsEngine:
         if not chosen:
             return None
 
-        ttml = request_sync(
-            self.session, "GET", chosen["lyricsUrl"], headers=headers, timeout=15
-        )
+        ttml = request_sync(self.session, "GET", chosen["lyricsUrl"], headers=headers, timeout=15)
         if ttml.status_code != 200:
             return None
         doc = binilyrics.parse_ttml(ttml.text)
@@ -1015,9 +967,7 @@ class LyricsEngine:
 
         # Por palavra so se o projeto pedir (settings.lyrics_word_sync):
         # a maioria dos players nao entende o LRC estendido.
-        use_words = doc.timing == "word" and getattr(
-            self.settings, "lyrics_word_sync", False
-        )
+        use_words = doc.timing == "word" and getattr(self.settings, "lyrics_word_sync", False)
         text = binilyrics.to_word_lrc(doc) if use_words else binilyrics.to_line_lrc(doc)
         if trans_lang:
             trans = binilyrics.translation_lrc(doc, trans_lang)
@@ -1079,9 +1029,7 @@ class LyricsEngine:
             for extra in attempts:
                 text = self._fetch_musixmatch_lyrics(artist, track, **extra)
                 if has_lrc_timestamps(text) and lrc_fits_duration(text, query.duration):
-                    return self._musixmatch_with_translation(
-                        LyricsCandidate(text, "Musixmatch", True), query
-                    )
+                    return self._musixmatch_with_translation(LyricsCandidate(text, "Musixmatch", True), query)
         return None
 
     @staticmethod
@@ -1090,7 +1038,11 @@ class LyricsEngine:
 
         `ULTRA_CORE_MXM_ISRC=off` volta a identificar so por nome/album/duracao.
         """
-        if (os.environ.get(ENV_MXM_ISRC) or os.environ.get(ENV_MXM_ISRC_LEGADO, "")).strip().lower() in {"off", "0", "no"}:
+        if (os.environ.get(ENV_MXM_ISRC) or os.environ.get(ENV_MXM_ISRC_LEGADO, "")).strip().lower() in {
+            "off",
+            "0",
+            "no",
+        }:
             return ""
         isrc = re.sub(r"[\s-]", "", str(getattr(query, "isrc", "") or "")).upper()
         return isrc if re.fullmatch(r"[A-Z]{2}[A-Z0-9]{3}\d{7}", isrc) else ""
@@ -1117,9 +1069,7 @@ class LyricsEngine:
                 params["album_name"] = query.album
             if duration:
                 params["duration"] = duration
-            response = request_sync(
-                self.session, "GET", url, params=params, headers=headers, timeout=12
-            )
+            response = request_sync(self.session, "GET", url, params=params, headers=headers, timeout=12)
 
             # Erros transitórios já passaram pelos retries de request_sync().
             # Repetir a mesma faixa sem álbum ou com outras variantes não ajuda
@@ -1127,8 +1077,7 @@ class LyricsEngine:
             status = response.status_code
             if status in {408, 425, 429} or status >= 500:
                 logger.debug(
-                    "LRCLIB indisponível para %s - %s (HTTP %s); "
-                    "interrompendo as variantes desta faixa",
+                    "LRCLIB indisponível para %s - %s (HTTP %s); interrompendo as variantes desta faixa",
                     artist,
                     track,
                     status,
@@ -1138,14 +1087,11 @@ class LyricsEngine:
             # 404/resultado não encontrado pode se beneficiar da busca sem álbum.
             if status != 200 and "album_name" in params:
                 params = {k: v for k, v in params.items() if k != "album_name"}
-                response = request_sync(
-                    self.session, "GET", url, params=params, headers=headers, timeout=12
-                )
+                response = request_sync(self.session, "GET", url, params=params, headers=headers, timeout=12)
                 status = response.status_code
                 if status in {408, 425, 429} or status >= 500:
                     logger.debug(
-                        "LRCLIB indisponível para %s - %s (HTTP %s); "
-                        "interrompendo as variantes desta faixa",
+                        "LRCLIB indisponível para %s - %s (HTTP %s); interrompendo as variantes desta faixa",
                         artist,
                         track,
                         status,
@@ -1358,9 +1304,7 @@ class LyricsEngine:
                     for linha in saida:
                         tqdm.write(linha)
 
-    def _consultar_fonte(
-        self, provider_name: str, query: Any, network_budget: Any
-    ) -> Any:
+    def _consultar_fonte(self, provider_name: str, query: Any, network_budget: Any) -> Any:
         """Consulta uma fonte e devolve a candidata (ou None).
 
         Cada fonte tem o proprio orcamento de espera: uma fonte limitada nao
@@ -1428,14 +1372,8 @@ class LyricsEngine:
                 ),
             )
         try:
-            ok = self._deliver(
-                file_path, candidate, result, embed_lyrics, save_lrc, dry_run
-            )
-            _tw(
-                *self._delivery_message(
-                    candidate, embed_lyrics, save_lrc, ok, _ident, self.terminal
-                )
-            )
+            ok = self._deliver(file_path, candidate, result, embed_lyrics, save_lrc, dry_run)
+            _tw(*self._delivery_message(candidate, embed_lyrics, save_lrc, ok, _ident, self.terminal))
         except Exception as e:
             _tw(
                 "error",
@@ -1471,9 +1409,7 @@ class LyricsEngine:
             return rotulos[0]
         return ", ".join(rotulos[:-1]) + " e " + rotulos[-1]
 
-    def _avisar_sem_letra(
-        self, result: Any, _tw: Any, _ident: str, last_error: Any, limitadas: list
-    ) -> None:
+    def _avisar_sem_letra(self, result: Any, _tw: Any, _ident: str, last_error: Any, limitadas: list) -> None:
         """Nenhuma fonte entregou: diz por que (erro, limite de requisicoes ou nada)."""
         if last_error is not None:
             _tw(
@@ -1587,10 +1523,7 @@ class LyricsEngine:
             )  # fmt: skip
 
         for provider_name in self._provedores_ativos():
-            if (
-                better_than is not None
-                and self.PROVIDER_RANKS.get(provider_name, RANK_PLAIN) >= better_than
-            ):
+            if better_than is not None and self.PROVIDER_RANKS.get(provider_name, RANK_PLAIN) >= better_than:
                 continue
             if reserva is not None and provider_name not in self.TRANSLATING_PROVIDERS:
                 continue  # com letra de reserva, so' interessa quem pode traduzir
@@ -1607,23 +1540,17 @@ class LyricsEngine:
             except Exception as e:
                 # Uma fonte com problema nao pode impedir as seguintes.
                 last_error = e
-                logger.debug(
-                    f"fonte {provider_name} falhou para {track}: {e}", exc_info=True
-                )
+                logger.debug(f"fonte {provider_name} falhou para {track}: {e}", exc_info=True)
                 continue
 
             if better_than is not None and candidate is not None:
-                candidate_rank = lyrics_source_rank(
-                    candidate.source, bilingual=candidate.bilingual
-                )
+                candidate_rank = lyrics_source_rank(candidate.source, bilingual=candidate.bilingual)
                 if candidate_rank is None:
                     candidate_rank = self.PROVIDER_RANKS.get(provider_name, RANK_PLAIN)
                 if candidate_rank >= better_than:
                     continue
 
-            acao = self._acao_da_candidata(
-                candidate, provider_name, quer_traducao, reserva is not None
-            )
+            acao = self._acao_da_candidata(candidate, provider_name, quer_traducao, reserva is not None)
             if acao == "reserva":
                 reserva = candidate
             if acao != "entregar":
@@ -1664,11 +1591,7 @@ class LyricsEngine:
 
             synced_lyrics = self._normalize_lrc(synced_lyrics)
 
-            content = (
-                ("\n".join(header_lines) + "\n" + synced_lyrics)
-                if header_lines
-                else synced_lyrics
-            )
+            content = ("\n".join(header_lines) + "\n" + synced_lyrics) if header_lines else synced_lyrics
 
             with open(lrc_path, "w", encoding="utf-8") as f:
                 f.write(content)
@@ -1709,9 +1632,7 @@ class LyricsEngine:
                     # Origem tambem no COMMENT (junto do Trk ID e da capa).
                     audio["COMMENT"] = lyrics_comment.merge_flac(
                         audio.get("COMMENT"),
-                        lyrics_comment.build_line(
-                            source, bilingual=bilingual, language=language
-                        ),
+                        lyrics_comment.build_line(source, bilingual=bilingual, language=language),
                     )
                 audio.save()
             elif ext == ".mp3":
@@ -1743,24 +1664,16 @@ class LyricsEngine:
                     )
                 )
                 if source:
-                    linha_letra = lyrics_comment.build_line(
-                        source, bilingual=bilingual, language=language
-                    )
+                    linha_letra = lyrics_comment.build_line(source, bilingual=bilingual, language=language)
                     comm = next(
-                        (
-                            f
-                            for f in audio_id3.getall("COMM")
-                            if any(str(t).strip() for t in (f.text or []))
-                        ),
+                        (f for f in audio_id3.getall("COMM") if any(str(t).strip() for t in (f.text or []))),
                         None,
                     )
                     if comm is not None:
                         atual = next((str(t) for t in comm.text if str(t).strip()), "")
                         comm.text = [lyrics_comment.merge_mp3(atual, linha_letra)]
                     else:
-                        audio_id3.add(
-                            COMM(encoding=3, lang="eng", desc="", text=[linha_letra])
-                        )
+                        audio_id3.add(COMM(encoding=3, lang="eng", desc="", text=[linha_letra]))
                 audio_id3.save(file_path)
             else:
                 return False

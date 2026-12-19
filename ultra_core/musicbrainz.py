@@ -150,8 +150,7 @@ async def lookup_by_isrc(
                 _MB_CACHE[isrc] = result
 
                 logger.debug(
-                    f"MusicBrainz: ISRC {isrc} → "
-                    f"track={track_mbid} album={album_mbid} artist={artist_mbid}"
+                    f"MusicBrainz: ISRC {isrc} → track={track_mbid} album={album_mbid} artist={artist_mbid}"
                 )
                 return result
 
@@ -216,11 +215,7 @@ def _norm(texto) -> str:
 def _com_versao(titulo, versao) -> str:
     titulo = str(titulo or "").strip()
     versao = str(versao or "").strip()
-    return (
-        f"{titulo} ({versao})"
-        if versao and _norm(versao) not in _norm(titulo)
-        else titulo
-    )
+    return f"{titulo} ({versao})" if versao and _norm(versao) not in _norm(titulo) else titulo
 
 
 def _titulo_confere(titulo, versao, mb_titulo, mb_desambiguacao) -> bool:
@@ -317,9 +312,7 @@ def escolher_correspondencia(
     for gravacao in gravacoes or []:
         if not isinstance(gravacao, dict) or not gravacao.get("id"):
             continue
-        if not _titulo_confere(
-            title, version, gravacao.get("title"), gravacao.get("disambiguation")
-        ):
+        if not _titulo_confere(title, version, gravacao.get("title"), gravacao.get("disambiguation")):
             continue
         if not _duracao_confere(duration, gravacao.get("length")):
             continue
@@ -331,9 +324,7 @@ def escolher_correspondencia(
             for r in gravacao.get("releases") or []
             if isinstance(r, dict)
             and r.get("id")
-            and _titulo_confere(
-                album, album_version, r.get("title"), r.get("disambiguation")
-            )
+            and _titulo_confere(album, album_version, r.get("title"), r.get("disambiguation"))
         ]
         if not releases:
             continue
@@ -377,11 +368,7 @@ async def lookup_matching(
     conferirem. Nunca levanta excecao: qualquer falha vira None.
     """
     isrc = (isrc or "").strip().upper()
-    artists = (
-        (artists,)
-        if isinstance(artists, str)
-        else tuple(a for a in (artists or ()) if a)
-    )
+    artists = (artists,) if isinstance(artists, str) else tuple(a for a in (artists or ()) if a)
     if not isrc or not title or not album or not (artists or artist_text):
         return None
 

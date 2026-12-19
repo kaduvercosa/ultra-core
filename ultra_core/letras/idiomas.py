@@ -41,11 +41,6 @@ def uslt_lang(language: object = None, bilingual: bool = False) -> str:
     base = texto.split("-")[0]
     if base in _ISO_639_1_PARA_2:
         return _ISO_639_1_PARA_2[base]
-    if (
-        len(base) == 3
-        and base.isascii()
-        and base.isalpha()
-        and base not in _INDEFINIDOS
-    ):
+    if len(base) == 3 and base.isascii() and base.isalpha() and base not in _INDEFINIDOS:
         return base
     return DESCONHECIDO

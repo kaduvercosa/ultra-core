@@ -21,9 +21,7 @@ from ultra_core.biblioteca.nomes import sanitizar_componente
 Sanitizar = Callable[[str], str]
 
 
-def caminho_tracklist(
-    dirn: str, titulo_album: str, sanitizar: Sanitizar = sanitizar_componente
-) -> str:
+def caminho_tracklist(dirn: str, titulo_album: str, sanitizar: Sanitizar = sanitizar_componente) -> str:
     """``<pasta>/<Álbum> - Tracklist.txt`` (título sanitizado p/ nome de arquivo)."""
     return os.path.join(dirn, f"{sanitizar(titulo_album)} - Tracklist.txt")
 
@@ -116,12 +114,8 @@ def gerar_tracklist(
 
         description = album.get("descricao")
         if description:
-            f.write(
-                "\n" + "=" * 70 + "\nÁLBUM REVIEW / NOTES\n" + "=" * 70 + "\n\n"
-            )
-            clean_desc = re.sub(
-                r"<[^<]+>", "", re.sub(r"<br\s*/?>", "\n", str(description))
-            )
+            f.write("\n" + "=" * 70 + "\nÁLBUM REVIEW / NOTES\n" + "=" * 70 + "\n\n")
+            clean_desc = re.sub(r"<[^<]+>", "", re.sub(r"<br\s*/?>", "\n", str(description)))
             for p in clean_desc.split("\n"):
                 if p.strip():
                     f.write(textwrap.fill(p.strip(), width=70) + "\n\n")
@@ -159,9 +153,7 @@ def anexar_letras(
         if os.path.exists(lrc_path):
             with open(lrc_path, encoding="utf-8") as f:
                 raw_lyrics = f.read()
-            clean_lyrics = re.sub(
-                r"\[[a-zA-Z]+:.*?\]\n?|\[\d{2,}:\d{2}\.\d{2,3}\]", "", raw_lyrics
-            )
+            clean_lyrics = re.sub(r"\[[a-zA-Z]+:.*?\]\n?|\[\d{2,}:\d{2}\.\d{2,3}\]", "", raw_lyrics)
             clean_lines = [
                 line.strip()
                 for line in clean_lyrics.splitlines()

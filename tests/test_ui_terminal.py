@@ -16,11 +16,15 @@ pytestmark = pytest.mark.unit
 
 def terminal(largura: int = 80, **kwargs) -> tuple[TerminalUI, list[str]]:
     saida: list[str] = []
+
+    def escrever(texto: str, fim: str = "\n") -> None:
+        saida.append(texto + fim)
+
     ui = TerminalUI(
         cor=False,
         unicode=True,
         largura=largura,
-        saida=lambda texto, fim="\n": saida.append(texto + fim),
+        saida=escrever,
         **kwargs,
     )
     return ui, saida
@@ -63,11 +67,17 @@ def test_estilos_de_caixa(estilo, topo):
     assert ui.box("X", ["oi"])[0].startswith(topo)
 
 
-def test_sem_unicode_cai_para_ascii():
+def test_sem_unicode_cai_para_ascii() -> None:
     saida: list[str] = []
+
+    def escrever(texto: str, fim: str = "\n") -> None:
+        saida.append(texto + fim)
+
     ui = TerminalUI(
-        cor=False, unicode=False, largura=80,
-        saida=lambda texto, fim="\n": saida.append(texto + fim),
+        cor=False,
+        unicode=False,
+        largura=80,
+        saida=escrever,
     )
     linhas = ui.box("ÁLBUM", ["oi"])
     assert linhas[0].startswith("+- ")
@@ -89,15 +99,18 @@ def test_resumo_snapshot():
     # "rótulo: valor" alinhados e decimais com vírgula.
     ui, saida = terminal()
     ui.summary_downloads(
-        "DO ÁLBUM", "Random Access Memories", 13, 13,
-        existing=2, elapsed=84, total_bytes=812_000_000,
+        "DO ÁLBUM",
+        "Random Access Memories",
+        13,
+        13,
+        existing=2,
+        elapsed=84,
+        total_bytes=812_000_000,
     )
     texto = "".join(saida)
     assert "╭─ RESUMO DO ÁLBUM ─" in texto
     assert all(
-        largura_celulas(linha) == 72
-        for linha in texto.splitlines()
-        if linha.startswith(("╭", "│", "├", "╰"))
+        largura_celulas(linha) == 72 for linha in texto.splitlines() if linha.startswith(("╭", "│", "├", "╰"))
     )
     assert "│ Baixadas        : 13/13" in texto
     assert "│ Já existentes   : 2" in texto
@@ -110,7 +123,10 @@ def test_resumo_notas_legadas_sem_cinza():
     ui, saida = terminal()
     ui.configure(cor=True)
     ui.summary_downloads(
-        "DO ÁLBUM", "Álbum", 1, 1,
+        "DO ÁLBUM",
+        "Álbum",
+        1,
+        1,
         notes=["Qualidade: FLAC 24-bit", "texto livre qualquer"],
     )
     texto = "".join(saida)
@@ -124,16 +140,21 @@ def test_decimais_com_virgula():
     assert ui.format_bytes(9_800_000) == "9,8 MB"
     assert ui.format_bytes(412_000_000) == "412 MB"
     assert ui.format_speed(412_000_000, 42.0) == "9,8 MB/s"
-    assert ui.stats_text(57.4 * 1024 * 1024, 3.7, 57.4 * 1024 * 1024) == (
-        "57,4 MB · 3,7 s · 15,5 MB/s"
-    )
+    assert ui.stats_text(57.4 * 1024 * 1024, 3.7, 57.4 * 1024 * 1024) == ("57,4 MB · 3,7 s · 15,5 MB/s")
 
 
-def test_painel_detail_rotulo_e_comando_em_accent():
+def test_painel_detail_rotulo_e_comando_em_accent() -> None:
     saida: list[str] = []
+
+    def escrever(texto: str, fim: str = "\n") -> None:
+        saida.append(texto + fim)
+
     ui = TerminalUI(
-        accent="255;128;0", cor=True, unicode=True, largura=80,
-        saida=lambda texto, fim="\n": saida.append(texto + fim),
+        accent="255;128;0",
+        cor=True,
+        unicode=True,
+        largura=80,
+        saida=escrever,
     )
     painel = ui.painel("INSPECT", cols=48)
     painel.detail("Comando: meu-dl tags PASTA").detail("Pasta: /tmp/x")
@@ -163,8 +184,7 @@ def _download(ui: TerminalUI, paralelo: bool) -> None:
         ui.done(
             ui.tail(
                 "Concluído: Essa Confusao",
-                ui.stats_text(57.4 * 1024 * 1024, 3.7, 57.4 * 1024 * 1024)
-                + " · 4 conexões",
+                ui.stats_text(57.4 * 1024 * 1024, 3.7, 57.4 * 1024 * 1024) + " · 4 conexões",
             )
         )
         ui.search("Procurando letras: Essa Confusao")
@@ -250,8 +270,7 @@ def test_ja_existe_nao_fecha_arvore_e_avisa_no_quiet():
         ui.reset_track_index(indice)
         ui.end_track_view(token)
     assert "".join(saida) == "[04/15] [!] Pulando: Ja Baixada (Ja existe)\n" or (
-        "Pulando: Ja Baixada (Ja existe)" in "".join(saida)
-        and "Concluído" not in "".join(saida)
+        "Pulando: Ja Baixada (Ja existe)" in "".join(saida) and "Concluído" not in "".join(saida)
     )
 
 

@@ -55,29 +55,71 @@ MARCADOR_EXPLICITO = "\U0001f174"
 # (placeholder desconhecido é erro de configuração, não nome quebrado).
 PLACEHOLDERS_PASTA = frozenset(
     {
-        "release_type", "album_artist", "album_title", "album_title_base",
-        "year", "format", "bit_depth", "sampling_rate", "quality_tag",
-        "quality", "album_id", "album_url", "artist", "album",
-        "album_genre", "album_composer", "label", "copyright", "upc",
-        "barcode", "release_date", "media_type", "album_version",
-        "version_tag", "disc_count", "track_count", "explicit",
+        "release_type",
+        "album_artist",
+        "album_title",
+        "album_title_base",
+        "year",
+        "format",
+        "bit_depth",
+        "sampling_rate",
+        "quality_tag",
+        "quality",
+        "album_id",
+        "album_url",
+        "artist",
+        "album",
+        "album_genre",
+        "album_composer",
+        "label",
+        "copyright",
+        "upc",
+        "barcode",
+        "release_date",
+        "media_type",
+        "album_version",
+        "version_tag",
+        "disc_count",
+        "track_count",
+        "explicit",
         "ExplicitFlag",
     }
 )
 PLACEHOLDERS_FAIXA = frozenset(
     {
-        "track_number", "disc_number", "track_title", "track_title_base",
-        "track_artist", "artist", "album_artist", "albumartist",
-        "album_title", "album_title_base", "track_id", "track_composer",
-        "isrc", "bit_depth", "sampling_rate", "version", "year",
-        "release_date", "explicit", "ExplicitFlag",
+        "track_number",
+        "disc_number",
+        "track_title",
+        "track_title_base",
+        "track_artist",
+        "artist",
+        "album_artist",
+        "albumartist",
+        "album_title",
+        "album_title_base",
+        "track_id",
+        "track_composer",
+        "isrc",
+        "bit_depth",
+        "sampling_rate",
+        "version",
+        "year",
+        "release_date",
+        "explicit",
+        "ExplicitFlag",
     }
 )
 PLACEHOLDERS_PASTA_PLAYLIST = frozenset({"playlist_title", "playlist_id", "creator"})
 PLACEHOLDERS_FAIXA_PLAYLIST = frozenset(
     {
-        "artist", "track_title", "track_title_base", "track_artist",
-        "explicit", "track_id", "album_title", "album_artist",
+        "artist",
+        "track_title",
+        "track_title_base",
+        "track_artist",
+        "explicit",
+        "track_id",
+        "album_title",
+        "album_artist",
     }
 )
 # Aliases no vocabulário do tidal (settings.py valida com estes nomes).
@@ -265,7 +307,10 @@ _FULLWIDTH = {
 }
 _CONTROLE_RE = re.compile(r"[\x00-\x1f\x7f]")
 _RESERVADOS_WINDOWS = {
-    "CON", "PRN", "AUX", "NUL",
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
     *(f"COM{i}" for i in range(1, 10)),
     *(f"LPT{i}" for i in range(1, 10)),
 }
@@ -307,19 +352,23 @@ def limpar_nome(nome: Any, legacy_charmap: bool = False) -> str:
     # Funde separadores consecutivos (não inclui "-") num só.
     texto = re.sub(r"(?:\s*([,.:;|/\\_])\s*){2,}", r"\1 ", texto)
     for padrao in (
-        r"\(\s*\W*\s*\)", r"\[\s*\W*\s*\]", r"\{\s*\W*\s*\}", r"<\s*\W*\s*>",
-        r"《\s*\W*\s*》", r"〈\s*\W*\s*〉", r"「\s*\W*\s*」", r"『\s*\W*\s*』",
-        r"（\s*\W*\s*）", r"［\s*\W*\s*］", r"【\s*\W*\s*】",
+        r"\(\s*\W*\s*\)",
+        r"\[\s*\W*\s*\]",
+        r"\{\s*\W*\s*\}",
+        r"<\s*\W*\s*>",
+        r"《\s*\W*\s*》",
+        r"〈\s*\W*\s*〉",
+        r"「\s*\W*\s*」",
+        r"『\s*\W*\s*』",
+        r"（\s*\W*\s*）",
+        r"［\s*\W*\s*］",
+        r"【\s*\W*\s*】",
         r"(?<=[\(\[\{<《〈「『（［【])(\s*[,.:;|/\\_]\s*)\b",
         r"\b(\s*[,.:;|/\\_]\s*)(?=[】］）』」〉》>\}\]\)])",
     ):
         texto = re.sub(padrao, "", texto)
     texto = re.sub(r"\s+", " ", texto).strip().strip(".").strip()
-    texto = (
-        aplicar_charmap_legado(texto)
-        if legacy_charmap
-        else caracteres_invalidos_para_fullwidth(texto)
-    )
+    texto = aplicar_charmap_legado(texto) if legacy_charmap else caracteres_invalidos_para_fullwidth(texto)
     # Reservados do Windows (CON, PRN, AUX, NUL, COM1-9, LPT1-9): o
     # tidal já tratava; o qobuz passou a tratar igual.
     if texto.split(".")[0].upper() in _RESERVADOS_WINDOWS:
@@ -331,9 +380,7 @@ def limpar_nome(nome: Any, legacy_charmap: bool = False) -> str:
 clean_filename = limpar_nome
 
 
-def sanitizar_componente(
-    valor: Any, *, legacy_charmap: bool = False, max_len: Optional[int] = None
-) -> str:
+def sanitizar_componente(valor: Any, *, legacy_charmap: bool = False, max_len: Optional[int] = None) -> str:
     """Um componente de caminho seguro e nunca vazio (``"_"`` se sobrar nada)."""
     texto = limpar_nome(valor, legacy_charmap=legacy_charmap)
     texto = texto.rstrip(". ")
@@ -365,9 +412,7 @@ def truncar_componente_pasta(nome: str, limite: int = LIMITE_COMPONENTE_PASTA) -
     return truncar_meio(nome, limite, 60, 50)
 
 
-def truncar_nome_faixa(
-    nome: str, limite: int = LIMITE_NOME_FAIXA, extensao: str = ""
-) -> str:
+def truncar_nome_faixa(nome: str, limite: int = LIMITE_NOME_FAIXA, extensao: str = "") -> str:
     """Nome de faixa >180 vira ``110...60`` (regra do qobuz).
 
     ``extensao`` (com ou sem ponto) conta no limite quando informada.
@@ -386,18 +431,14 @@ class _DictSeguro(dict):
         raise KeyError(chave)
 
 
-def renderizar_template(
-    template: str, valores: dict, fallback: Optional[str] = None
-) -> str:
+def renderizar_template(template: str, valores: dict, fallback: Optional[str] = None) -> str:
     """Formata ``template``; chave faltante usa ``fallback`` (ou levanta)."""
     try:
         return template.format_map(_DictSeguro(valores))
     except (KeyError, IndexError, ValueError):
         if fallback is None:
             raise
-        return (
-            fallback.format_map(_DictSeguro(valores)) if "{" in fallback else fallback
-        )
+        return fallback.format_map(_DictSeguro(valores)) if "{" in fallback else fallback
 
 
 # Alias com o nome que o tidal já usa.
@@ -419,11 +460,7 @@ def renderizar_caminho(
     (ex.: ``{year}`` vazio dentro de ``()``) some sem quebrar o resto.
     """
     limpos = {
-        chave: (
-            limpar_nome(valor, legacy_charmap=legacy_charmap)
-            if isinstance(valor, str)
-            else valor
-        )
+        chave: (limpar_nome(valor, legacy_charmap=legacy_charmap) if isinstance(valor, str) else valor)
         for chave, valor in valores.items()
     }
     bruto = renderizar_template(template, limpos, fallback)
@@ -480,9 +517,7 @@ def nome_pasta_album(
     """
     preparados = _preparar_valores(valores)
     fallback = "{album_artist} - {album_title}"
-    return renderizar_caminho(
-        template, preparados, fallback, legacy_charmap=legacy_charmap
-    )
+    return renderizar_caminho(template, preparados, fallback, legacy_charmap=legacy_charmap)
 
 
 def nome_faixa(
@@ -527,9 +562,7 @@ def caminho_playlist(
         "playlist_id": playlist_id,
         "creator": creator,
     }
-    return renderizar_caminho(
-        template, valores, "{playlist_title}", legacy_charmap=legacy_charmap
-    )
+    return renderizar_caminho(template, valores, "{playlist_title}", legacy_charmap=legacy_charmap)
 
 
 def nome_faixa_playlist(

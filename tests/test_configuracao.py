@@ -83,8 +83,8 @@ def test_migracao_chaves_do_tidal(tmp_path):
 
 def test_chave_nova_manda_sobre_antiga(tmp_path):
     caminho = escrever(
-        tmp_path, "[qobuz]\nquality = 6\ndefault_quality = 27\nno_fallback = true\n"
-        "allow_quality_fallback = true\n"
+        tmp_path,
+        "[qobuz]\nquality = 6\ndefault_quality = 27\nno_fallback = true\nallow_quality_fallback = true\n",
     )
     valores = ler_valores(ler_config(caminho), "qobuz")
     assert valores["quality"] == 6
@@ -136,9 +136,7 @@ def test_set_valida_e_recusa_sensivel_e_desconhecida(tmp_path):
 
 
 def test_completar_acrescenta_sem_mudar_comportamento(tmp_path):
-    caminho = escrever(
-        tmp_path, "[qobuz]\nno_fallback = true\ndirectory = ~/Musica\n"
-    )
+    caminho = escrever(tmp_path, "[qobuz]\nno_fallback = true\ndirectory = ~/Musica\n")
     antes = ler_valores(ler_config(caminho), "qobuz")
     acrescentadas = completar(caminho, "qobuz")
     depois = ler_valores(ler_config(caminho), "qobuz")

@@ -21,9 +21,7 @@ from ultra_core.letras import binilyrics
 
 logger = logging.getLogger(__name__)
 
-USER_AGENT = (
-    f"ultra-core/{__version__} (https://github.com/kaduvercosa/ultra-core)"
-)
+USER_AGENT = f"ultra-core/{__version__} (https://github.com/kaduvercosa/ultra-core)"
 _LRC_STAMP = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
 _ISRC = re.compile(r"^[A-Z]{2}[A-Z0-9]{3}\d{7}$", re.I)
 
@@ -112,12 +110,8 @@ class ExtraLyricsProviders:
             return None
         if doc.timing == "plain":
             return None
-        use_words = doc.timing == "word" and bool(
-            getattr(self.settings, "lyrics_word_sync", False)
-        )
-        original = (
-            binilyrics.to_word_lrc(doc) if use_words else binilyrics.to_line_lrc(doc)
-        )
+        use_words = doc.timing == "word" and bool(getattr(self.settings, "lyrics_word_sync", False))
+        original = binilyrics.to_word_lrc(doc) if use_words else binilyrics.to_line_lrc(doc)
         if not original:
             return None
         target = getattr(self.settings, "lyrics_translation_lang", "pt") or ""
@@ -176,11 +170,7 @@ class ExtraLyricsProviders:
                 hit_duration = float(raw_duration) if raw_duration is not None else None
             except (TypeError, ValueError):
                 hit_duration = None
-            if (
-                duration
-                and hit_duration is not None
-                and abs(hit_duration - duration) > 3
-            ):
+            if duration and hit_duration is not None and abs(hit_duration - duration) > 3:
                 continue
             mapped.append(
                 {
@@ -321,9 +311,7 @@ class ExtraLyricsProviders:
                 line_text = "".join(visible).strip()
             if not line_text:
                 continue
-            use_words = (
-                bool(getattr(self.settings, "lyrics_word_sync", False)) and words
-            )
+            use_words = bool(getattr(self.settings, "lyrics_word_sync", False)) and words
             stamp = self._ms_stamp(start)
             lines.append(stamp + ("".join(words).rstrip() if use_words else line_text))
         return self._lrc_candidate("\n".join(lines), "LyricsPlus", query)
@@ -352,9 +340,7 @@ class ExtraLyricsProviders:
                 track_duration = float(item.get("duration") or 0)
             except (TypeError, ValueError):
                 track_duration = 0
-            distance = (
-                abs(track_duration - expected) if expected and track_duration else 0
-            )
+            distance = abs(track_duration - expected) if expected and track_duration else 0
             if expected and track_duration and distance > 10:
                 continue
             ranked.append((distance, item))
@@ -376,9 +362,7 @@ class ExtraLyricsProviders:
             params["duration"] = duration
         if query.album:
             params["album"] = query.album
-        response = self._get(
-            "https://unison.boidu.dev/lyrics", params=params, timeout=8
-        )
+        response = self._get("https://unison.boidu.dev/lyrics", params=params, timeout=8)
         payload = self._json(response)
         if not isinstance(payload, dict) or payload.get("success") is not True:
             return None
@@ -492,16 +476,10 @@ class ExtraLyricsProviders:
                 params["duration"] = duration * 1000
         else:
             return []
-        response = self._get(
-            "https://lyrics.kugou.com/search", params=params, timeout=8
-        )
+        response = self._get("https://lyrics.kugou.com/search", params=params, timeout=8)
         payload = self._json(response)
         items = payload.get("candidates", []) if isinstance(payload, dict) else []
-        return (
-            [item for item in items if isinstance(item, dict)]
-            if isinstance(items, list)
-            else []
-        )
+        return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
 
     def _kugou_download(self, item):
         if not item.get("id") or not item.get("accesskey"):
@@ -525,19 +503,13 @@ class ExtraLyricsProviders:
             text = base64.b64decode(payload["content"]).decode("utf-8", "replace")
         except (ValueError, TypeError):
             return ""
-        lines = [
-            line
-            for line in text.replace("\r", "").splitlines()
-            if _LRC_STAMP.search(line)
-        ]
+        lines = [line for line in text.replace("\r", "").splitlines() if _LRC_STAMP.search(line)]
         # Trim credits at either edge, following KuGou's public client behavior.
         head = 0
         while head < min(30, len(lines) - 1) and self._is_credit_line(lines[head]):
             head += 1
         tail = len(lines)
-        while tail - 1 >= max(head, len(lines) - 30) and self._is_credit_line(
-            lines[tail - 1]
-        ):
+        while tail - 1 >= max(head, len(lines) - 30) and self._is_credit_line(lines[tail - 1]):
             tail -= 1
         return "\n".join(lines[head:tail])
 
@@ -552,6 +524,4 @@ class ExtraLyricsProviders:
             for line in str(text or "").splitlines()
         ]
         visible = [line for line in visible if line]
-        return bool(visible) and all(
-            "纯音乐" in line and "欣赏" in line for line in visible
-        )
+        return bool(visible) and all("纯音乐" in line and "欣赏" in line for line in visible)

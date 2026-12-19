@@ -70,8 +70,6 @@ def test_terminal_injetavel_e_usado_nas_mensagens():
     eng = LyricsEngine(session=MagicMock(), terminal=terminal)
     assert eng.terminal is terminal
     candidata = SimpleNamespace(source="LRCLIB", bilingual=False)
-    tipo, mensagem = eng._delivery_message(
-        candidata, True, True, True, "Faixa", eng.terminal
-    )
+    tipo, mensagem = eng._delivery_message(candidata, True, True, True, "Faixa", eng.terminal)
     assert tipo == "ok"
     assert mensagem == " └─ Letras: Faixa sincronizadas · via LRCLIB"

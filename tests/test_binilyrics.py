@@ -57,9 +57,7 @@ def cand(isrc, name, album, dur, timing, artist="Emicida"):
     }
 
 
-STUDIO = cand(
-    "BRX6F1900014", "Amarelo (feat. Pabllo Vittar & Majur)", "AmarElo", 321, "word"
-)
+STUDIO = cand("BRX6F1900014", "Amarelo (feat. Pabllo Vittar & Majur)", "AmarElo", 321, "word")
 LIVE = cand(
     "BRX6F2100060",
     "AmarElo (Sample: Sujeito de Sorte - Belchior) [Ao Vivo]",
@@ -97,9 +95,7 @@ def test_format_timestamp_e_canonico():
 # ------------------------------------------------------------- seleção
 @pytest.mark.unit
 def test_isrc_exato_vence_mesmo_com_titulo_diferente():
-    r = bl.select_candidate(
-        [LIVE, STUDIO], isrc="brx6f1900014", title="Outro nome", artist="x", duration=1
-    )
+    r = bl.select_candidate([LIVE, STUDIO], isrc="brx6f1900014", title="Outro nome", artist="x", duration=1)
     assert r is STUDIO
 
 
@@ -118,16 +114,12 @@ def test_nao_usa_o_primeiro_resultado_estudio_vs_ao_vivo():
 
 @pytest.mark.unit
 def test_faixa_ao_vivo_nao_casa_com_a_de_estudio():
-    r = bl.select_candidate(
-        [STUDIO], title="AmarElo [Ao Vivo]", artist="Emicida", duration=338
-    )
+    r = bl.select_candidate([STUDIO], title="AmarElo [Ao Vivo]", artist="Emicida", duration=338)
     assert r is None
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize(
-    "dur_candidato,aceita", [(323, True), (325, True), (338, False)]
-)
+@pytest.mark.parametrize("dur_candidato,aceita", [(323, True), (325, True), (338, False)])
 def test_tolerancia_de_duracao(dur_candidato, aceita):
     c = cand("ISRC1", "Song", "Alb", dur_candidato, "line")
     r = bl.select_candidate([c], title="Song", artist="Emicida", duration=321)
@@ -139,18 +131,14 @@ def test_mesma_gravacao_prefere_word_depois_line_depois_plain():
     a = cand("A", "Song", "Alb", 200, "plain")
     b = cand("B", "Song", "Alb", 200, "line")
     c = cand("C", "Song", "Alb", 200, "word")
-    r = bl.select_candidate(
-        [a, b, c], title="Song", artist="Emicida", album="Alb", duration=200
-    )
+    r = bl.select_candidate([a, b, c], title="Song", artist="Emicida", album="Alb", duration=200)
     assert r is c
 
 
 @pytest.mark.unit
 def test_artista_diferente_e_rejeitado():
     c = cand("A", "Song", "Alb", 200, "word", artist="Outra Banda")
-    assert (
-        bl.select_candidate([c], title="Song", artist="Emicida", duration=200) is None
-    )
+    assert bl.select_candidate([c], title="Song", artist="Emicida", duration=200) is None
 
 
 @pytest.mark.unit

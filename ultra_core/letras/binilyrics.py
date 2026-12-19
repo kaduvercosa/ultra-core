@@ -196,8 +196,7 @@ def select_candidate(
             r
             for r in cands
             if wanted_upc
-            and str(r.get("upc") or r.get("barcode") or "").strip().lstrip("0")
-            == wanted_upc
+            and str(r.get("upc") or r.get("barcode") or "").strip().lstrip("0") == wanted_upc
             and _title_parts(r.get("track_name", "")) == (want_base, want_flags)
         ]
         if same_album:
@@ -364,14 +363,9 @@ def parse_ttml(data) -> TTMLDocument:
             if kind == "div":
                 walk(child, _attr(child, "song-part", "songPart") or section)
             elif kind == "p":
-                line_id = (
-                    _attr(child, "key") or child.get(xml_id) or f"L{len(lines) + 1}"
-                )
+                line_id = _attr(child, "key") or child.get(xml_id) or f"L{len(lines) + 1}"
                 for span in child.iter():
-                    if (
-                        _local(span) == "span"
-                        and _attr(span, "role") == "x-translation"
-                    ):
+                    if _local(span) == "span" and _attr(span, "role") == "x-translation":
                         idioma = span.get(xml_lang)
                         texto = _collapse(_texto_visivel(span))
                         if idioma and texto:
@@ -423,9 +417,7 @@ def to_plain(doc: TTMLDocument) -> str:
 
 
 def to_line_lrc(doc: TTMLDocument) -> str:
-    return "\n".join(
-        f"{format_timestamp(ln.begin or 0)}{ln.text}" for ln in _timed_lines(doc)
-    )
+    return "\n".join(f"{format_timestamp(ln.begin or 0)}{ln.text}" for ln in _timed_lines(doc))
 
 
 def to_word_lrc(doc: TTMLDocument) -> str:
@@ -483,9 +475,7 @@ def translation_lrc(doc: TTMLDocument, lang: str) -> str:
     """Traducao no MESMO timestamp da linha original a que esta associada."""
     texts = doc.translations.get(lang, {})
     rows = [
-        f"{format_timestamp(ln.begin or 0)}{texts[ln.id]}"
-        for ln in _timed_lines(doc)
-        if texts.get(ln.id)
+        f"{format_timestamp(ln.begin or 0)}{texts[ln.id]}" for ln in _timed_lines(doc) if texts.get(ln.id)
     ]
     return "\n".join(rows)
 

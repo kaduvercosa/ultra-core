@@ -65,9 +65,7 @@ def test_extrai_medidas_somente_do_resumo_final():
         ("", _RESUMO),
     ],
 )
-def test_analisar_replaygain_captura_resumo_de_ambos_os_canais(
-    tmp_path, monkeypatch, stdout, stderr
-):
+def test_analisar_replaygain_captura_resumo_de_ambos_os_canais(tmp_path, monkeypatch, stdout, stderr):
     arquivo = tmp_path / "faixa.flac"
     arquivo.write_bytes(b"audio de teste")
     chamadas = []

@@ -52,9 +52,21 @@ logger = logging.getLogger(__name__)
 DEDUP_SCHEMA_VERSION = 1
 
 COLUNAS = (
-    "id", "media_type", "quality", "file_format", "quality_met",
-    "bit_depth", "sampling_rate", "saved_path", "status", "url",
-    "artist", "album", "title", "release_date", "downloaded_at",
+    "id",
+    "media_type",
+    "quality",
+    "file_format",
+    "quality_met",
+    "bit_depth",
+    "sampling_rate",
+    "saved_path",
+    "status",
+    "url",
+    "artist",
+    "album",
+    "title",
+    "release_date",
+    "downloaded_at",
 )
 
 _DDL = """
@@ -86,9 +98,7 @@ _INDICES = (
 )
 
 
-def caminho_dedup(
-    diretorio: str | os.PathLike, vocabulario: "VocabularioBiblioteca"
-) -> str:
+def caminho_dedup(diretorio: str | os.PathLike, vocabulario: "VocabularioBiblioteca") -> str:
     """Caminho do banco de dedup do programa dentro de ``diretorio``."""
     return os.path.join(os.fspath(diretorio), vocabulario.nome_arquivo_dedup)
 
@@ -107,10 +117,13 @@ def _conn(path: str, *, readonly: bool = False) -> Iterator[sqlite3.Connection]:
         conn.execute("PRAGMA busy_timeout=5000")
         if not readonly:
             try:
-                if os.environ.get(
-                    "ULTRA_CORE_SQLITE_WAL",
-                    os.environ.get("QOBUZ_DL_SQLITE_WAL", "1"),
-                ) != "0":
+                if (
+                    os.environ.get(
+                        "ULTRA_CORE_SQLITE_WAL",
+                        os.environ.get("QOBUZ_DL_SQLITE_WAL", "1"),
+                    )
+                    != "0"
+                ):
                     conn.execute("PRAGMA journal_mode=WAL")
                     conn.execute("PRAGMA synchronous=NORMAL")
             except sqlite3.DatabaseError:
@@ -193,14 +206,12 @@ def init_db(
                     f"SELECT {', '.join(expressoes)} FROM downloads_old "
                     "WHERE id IS NOT NULL"
                 )
-                antigos = conn.execute(
-                    "SELECT COUNT(*) FROM downloads_old WHERE id IS NOT NULL"
-                ).fetchone()[0]
+                antigos = conn.execute("SELECT COUNT(*) FROM downloads_old WHERE id IS NOT NULL").fetchone()[
+                    0
+                ]
                 novos = conn.execute("SELECT COUNT(*) FROM downloads").fetchone()[0]
                 if antigos != novos:
-                    raise sqlite3.DatabaseError(
-                        "contagem divergente após migrar o banco de dedup"
-                    )
+                    raise sqlite3.DatabaseError("contagem divergente após migrar o banco de dedup")
                 conn.execute("DROP TABLE downloads_old")
             except sqlite3.Error:
                 conn.execute("ROLLBACK TO migrar_dedup")
@@ -351,9 +362,7 @@ def _nome_curto_do_caminho(caminho: Any, limite: int = 36) -> str:
     return nome[: limite - 1] + "…" if len(nome) > limite else nome
 
 
-def _consultar_exato(
-    path: str, item_id: Any, media_type: str, quality: int
-) -> Optional[tuple]:
+def _consultar_exato(path: str, item_id: Any, media_type: str, quality: int) -> Optional[tuple]:
     """Consulta do qobuz: qualidade EXATA + conferência do caminho.
 
     Devolve ``(id, saved_path, status, media_type)`` ou None. Registro
@@ -379,9 +388,7 @@ def _consultar_exato(
         existe = os.path.isdir(saved)
     if not existe:
         if rec.get("media_type") == "track":
-            logger.warning(
-                "Registro obsoleto removido: %s", _nome_curto_do_caminho(saved)
-            )
+            logger.warning("Registro obsoleto removido: %s", _nome_curto_do_caminho(saved))
         else:
             logger.debug(
                 "Registro de álbum obsoleto removido: %s",
@@ -441,9 +448,7 @@ async def handle_download_id(
             vocabulario=vocabulario,
         )
         return None
-    return await asyncio.to_thread(
-        _consultar_exato, db_path, item_id, media_type, int(quality or 0)
-    )
+    return await asyncio.to_thread(_consultar_exato, db_path, item_id, media_type, int(quality or 0))
 
 
 def purge(path: str) -> int:
@@ -464,12 +469,27 @@ def get_stats(path: str) -> dict:
     mesmo banco. Sem banco ou com erro, devolve o dicionário zerado.
     """
     vazio: dict[str, Any] = {
-        "total": 0, "albums": 0, "tracks": 0, "hires": 0, "flac": 0,
-        "mp3": 0, "quality_met": 0, "quality_not_met": 0,
-        "unique_artists": 0, "unique_albums": 0, "top_artists": [],
-        "formats": {}, "bit_depths": {}, "sample_rates": {},
-        "oldest": None, "newest": None, "artist_list": [],
-        "by_type": {}, "by_format": {}, "by_year": {}, "latest": [],
+        "total": 0,
+        "albums": 0,
+        "tracks": 0,
+        "hires": 0,
+        "flac": 0,
+        "mp3": 0,
+        "quality_met": 0,
+        "quality_not_met": 0,
+        "unique_artists": 0,
+        "unique_albums": 0,
+        "top_artists": [],
+        "formats": {},
+        "bit_depths": {},
+        "sample_rates": {},
+        "oldest": None,
+        "newest": None,
+        "artist_list": [],
+        "by_type": {},
+        "by_format": {},
+        "by_year": {},
+        "latest": [],
     }
     if not path or not os.path.isfile(path):
         return vazio
@@ -484,33 +504,25 @@ def get_stats(path: str) -> dict:
                 return c.execute(sql).fetchone()[0]
 
             def mapa(sql: str) -> dict:
-                return {(r[0] if r[0] not in (None, "") else "?"): r[1]
-                        for r in c.execute(sql)}
+                return {(r[0] if r[0] not in (None, "") else "?"): r[1] for r in c.execute(sql)}
 
             return {
                 "total": total,
                 "albums": um("SELECT COUNT(*) FROM downloads WHERE media_type='album'"),
                 "tracks": um("SELECT COUNT(*) FROM downloads WHERE media_type='track'"),
-                "hires": um(
-                    "SELECT COUNT(*) FROM downloads WHERE CAST(bit_depth AS INTEGER) >= 24"
-                ),
+                "hires": um("SELECT COUNT(*) FROM downloads WHERE CAST(bit_depth AS INTEGER) >= 24"),
                 "formats": mapa(
-                    "SELECT file_format, COUNT(*) FROM downloads "
-                    "GROUP BY file_format ORDER BY COUNT(*) DESC"
+                    "SELECT file_format, COUNT(*) FROM downloads GROUP BY file_format ORDER BY COUNT(*) DESC"
                 ),
                 "flac": um("SELECT COUNT(*) FROM downloads WHERE file_format='FLAC'"),
                 "mp3": um("SELECT COUNT(*) FROM downloads WHERE file_format='MP3'"),
                 "quality_met": um("SELECT COUNT(*) FROM downloads WHERE quality_met=1"),
-                "quality_not_met": um(
-                    "SELECT COUNT(*) FROM downloads WHERE quality_met=0"
-                ),
+                "quality_not_met": um("SELECT COUNT(*) FROM downloads WHERE quality_met=0"),
                 "unique_artists": um(
-                    "SELECT COUNT(DISTINCT artist) FROM downloads "
-                    "WHERE artist IS NOT NULL AND artist != ''"
+                    "SELECT COUNT(DISTINCT artist) FROM downloads WHERE artist IS NOT NULL AND artist != ''"
                 ),
                 "unique_albums": um(
-                    "SELECT COUNT(DISTINCT album) FROM downloads "
-                    "WHERE album IS NOT NULL AND album != ''"
+                    "SELECT COUNT(DISTINCT album) FROM downloads WHERE album IS NOT NULL AND album != ''"
                 ),
                 "top_artists": [
                     (r[0], r[1])
@@ -546,9 +558,7 @@ def get_stats(path: str) -> dict:
                         "ORDER BY artist COLLATE NOCASE ASC"
                     )
                 ],
-                "by_type": mapa(
-                    "SELECT media_type, COUNT(*) FROM downloads GROUP BY media_type"
-                ),
+                "by_type": mapa("SELECT media_type, COUNT(*) FROM downloads GROUP BY media_type"),
                 "by_format": mapa(
                     "SELECT file_format, COUNT(*) FROM downloads "
                     "WHERE media_type='track' GROUP BY file_format ORDER BY 2 DESC"
@@ -580,6 +590,4 @@ async def a_is_downloaded(
 
 
 async def a_mark_downloaded(path: str, item_id: Any, media_type: str, **kw: Any) -> None:
-    await asyncio.to_thread(
-        lambda: mark_downloaded(path, item_id, media_type, **kw)
-    )
+    await asyncio.to_thread(lambda: mark_downloaded(path, item_id, media_type, **kw))
