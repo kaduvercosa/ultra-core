@@ -577,6 +577,81 @@ def test_091_autocancelamento_do_produtor(caminho):
     asyncio.run(fluxo())
 
 
+def test_091_autocancelamento_worker_com_sentinela_na_fila(caminho):
+    async def fluxo():
+        iniciados = []
+        encerrados = []
+        segundo_comecou = asyncio.Event()
+
+        async def worker(indice, item):
+            iniciados.append(item)
+            if item == 0:
+                # Espera o outro worker começar, autocancela e retorna
+                # sem aguardar: com os 2 itens e as sentinelas já na
+                # fila, ele pega a sentinela sem suspender e o
+                # CancelledError nunca é entregue. Sem a checagem no
+                # fim da filha, o lote ficava esperando o outro worker
+                # terminar sozinho em vez de cancelá-lo.
+                await segundo_comecou.wait()
+                asyncio.current_task().cancel()
+                return item
+            segundo_comecou.set()
+            try:
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                encerrados.append(item)
+                raise
+            return item
+
+        with pytest.raises(asyncio.CancelledError):
+            await _com_timeout(
+                run_pool([0, 1], worker, workers=2, queue_size=4)
+            )
+        assert iniciados == [0, 1]
+        assert encerrados == [1]
+        _sem_orfas()
+
+    asyncio.run(fluxo())
+
+
+def test_091_autocancelamento_iterador_ao_esgotar_com_sentinela_na_fila(caminho):
+    async def fluxo():
+        iniciados = []
+        encerrados = []
+
+        def itens():
+            yield 0
+            yield 1
+            # O iterador se autocancela e se esgota: StopIteration com
+            # o cancelamento ainda pendente e as sentinelas cabendo na
+            # fila, então nenhum put suspende e o produtor retornaria
+            # sem registrar nada, deixando os workers rodando.
+            asyncio.current_task().cancel()
+
+        async def worker(indice, item):
+            iniciados.append(item)
+            try:
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                encerrados.append(item)
+                raise
+            return item
+
+        with pytest.raises(asyncio.CancelledError):
+            await _com_timeout(
+                run_pool(itens(), worker, workers=2, queue_size=4)
+            )
+        # O produtor nunca suspende (tudo cabe na fila), então o fatal
+        # é registrado antes de qualquer worker começar e item que
+        # estava na fila não começa; quem tiver começado é cancelado.
+        # Antes da correção o lote travava esperando os workers.
+        assert set(iniciados) <= {0, 1}
+        assert sorted(encerrados) == sorted(iniciados)
+        _sem_orfas()
+
+    asyncio.run(fluxo())
+
+
 def test_091_keyboard_interrupt_worker_propaga_como_ele_mesmo(caminho):
     async def fluxo():
         produzidos = []

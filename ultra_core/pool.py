@@ -306,6 +306,17 @@ async def run_pool(
         coro = fabrica()
         try:
             await coro
+            if not estado["encerrando"] and _autocancelamento_pendente():
+                # Autocancelamento no fim da fila: o worker retornou
+                # depois de cancelar a própria task e pegou a sentinela
+                # sem suspender (ou o iterador se autocancelou ao se
+                # esgotar e as sentinelas couberam na fila), então o
+                # CancelledError nunca foi entregue e a filha terminaria
+                # "cancelada" sem registrar nada, deixando os irmãos
+                # rodando até terminarem sozinhos. Levantar aqui faz o
+                # tratamento abaixo registrar o fatal e cancelar os
+                # demais uma vez, como nos outros autocancelamentos.
+                raise asyncio.CancelledError
         except asyncio.CancelledError as exc:
             if estado["encerrando"]:
                 return

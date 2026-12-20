@@ -1,6 +1,6 @@
 # Changelog
 
-## Em desenvolvimento
+## 0.9.1 - 2026-12-20
 
 - **Pool: contrato de erro fatal/cancelamento (`ultra_core.pool`,
   0.9.1):** corrige os defeitos do pool da 0.9.0 reproduzidos nos dois
@@ -9,7 +9,11 @@
   interno com a fila cheia, item novo puxado/começado após fatal ou
   cancelamento (inclusive travando na sentinela), limpeza assíncrona
   interrompida por segundo cancelamento, cancelamento externo perdido
-  na limpeza, autocancelamento do worker virando `KeyError` e
+  na limpeza, autocancelamento do worker virando `KeyError`,
+  autocancelamento no fim da fila (worker que retorna e pega a
+  sentinela sem suspender, ou iterador que se autocancela ao se
+  esgotar com as sentinelas cabendo na fila) deixando o lote rodando
+  até os outros workers terminarem sozinhos, e
   Ctrl+C/`KeyboardInterrupt` chegando como `CancelledError` genérico,
   derrubando a task principal ou deixando gravação continuar.
   Assinatura nova, compatível:
@@ -31,7 +35,7 @@
   Backpressure, ordem e limite de concorrência inalterados. Os
   programas consumidores podem remover as proteções locais de
   fail-fast/supervisão e passar o predicado de fatalidade deles em
-  `is_fatal`. Sem publicação nesta alteração.
+  `is_fatal`.
 
 ## 0.9.0 - 2026-12-20
 
