@@ -32,10 +32,12 @@ jobs:
       - name: Ruff
         run: ruff check .
 
-      - name: mypy (não bloqueia)
-        continue-on-error: true
+      # Bloqueante: erro novo derruba o job. A baseline conhecida
+      # (engine/provedores_extra/http_resiliente sem tipagem estrita)
+      # fica declarada no pyproject.toml ([tool.mypy.overrides]
+      # ignore_errors), não escondida atrás de continue-on-error.
+      - name: mypy
         run: mypy ultra_core
 
-      - name: Vulture (não bloqueia)
-        continue-on-error: true
+      - name: Vulture
         run: vulture ultra_core --min-confidence 80
