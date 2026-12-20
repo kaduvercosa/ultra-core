@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import stat
 from pathlib import Path
@@ -96,9 +97,6 @@ def test_valor_invalido_erro_claro(tmp_path):
     caminho = escrever(tmp_path, "[tidal]\nmax_workers = muitos\n")
     with pytest.raises(ErroConfig, match="max_workers"):
         ler_valores(ler_config(caminho), "tidal")
-    caminho = escrever(tmp_path, "[tidal]\naccent_color = azul\n")
-    with pytest.raises(ErroConfig, match="accent_color"):
-        ler_valores(ler_config(caminho), "tidal")
     caminho = escrever(tmp_path, "[tidal]\nmax_workers = 99\n")
     with pytest.raises(ErroConfig, match="máximo"):
         ler_valores(ler_config(caminho), "tidal")
@@ -155,3 +153,42 @@ def test_extras_do_programa(tmp_path):
     assert valores["video_quality"] == "low"
     with pytest.raises(ErroConfig, match="video_quality"):
         validar_valor("video_quality", "ultra", extras=extras)
+
+
+def test_accent_color_nomeado_normaliza_para_rgb(tmp_path):
+    # Regressão: accent_color = red barrava o login (ErroConfig na
+    # leitura). Nome válido em inglês ou pt-BR normaliza para R;G;B.
+    for bruto, esperado in [
+        ("red", "255;0;0"),
+        ("vermelho", "255;0;0"),
+        ("azul", "0;0;255"),
+        ("Azul-Marinho", "0;0;128"),
+        ("salmão", "250;128;114"),
+        ("95;168;211", "95;168;211"),  # R;G;B bem formado, idêntico
+        ("001;002;003", "001;002;003"),  # idem, zeros à esquerda inclusive
+        ("", ""),  # vazio segue vazio (a UI cai no padrão)
+    ]:
+        caminho = escrever(tmp_path, f"[amazon]\naccent_color = {bruto}\n")
+        valores = ler_valores(ler_config(caminho), "amazon")
+        assert valores["accent_color"] == esperado, bruto
+        assert validar_valor("accent_color", bruto) == esperado, bruto
+
+
+def test_accent_color_invalido_degrada_com_aviso_sem_bloquear(tmp_path, caplog):
+    # Cor é cosmética: inválido nunca levanta -- padrão + aviso no log.
+    for bruto in ["lixo", "300;0;0", "1;2", "red!"]:
+        caminho = escrever(tmp_path, f"[amazon]\naccent_color = {bruto}\n")
+        with caplog.at_level(logging.WARNING, logger="ultra_core.configuracao"):
+            valores = ler_valores(ler_config(caminho), "amazon")
+        assert valores["accent_color"] == "95;168;211", bruto
+        assert "accent_color inválido" in caplog.text
+        caplog.clear()
+        assert validar_valor("accent_color", bruto) == "95;168;211", bruto
+
+
+def test_set_accent_color_nomeado_grava_rgb_canonico(tmp_path):
+    caminho = escrever(tmp_path, "[amazon]\nmax_workers = 1\n")
+    definir(caminho, "amazon", "accent_color", "red")
+    assert "accent_color = 255;0;0" in Path(caminho).read_text(encoding="utf-8")
+    definir(caminho, "amazon", "accent_color", "95;168;211")
+    assert "accent_color = 95;168;211" in Path(caminho).read_text(encoding="utf-8")

@@ -18,7 +18,11 @@ Regras que não se quebram:
   (``no_fallback``, ``no_lrc_files``). As que já eram iguais nos dois
   (``no_database``) mantêm o nome histórico.
 - **Valor inválido é erro claro** (``ErroConfig`` com chave e valor), o
-  comportamento do tidal -- não o fallback silencioso do qobuz.
+  comportamento do tidal -- não o fallback silencioso do qobuz. Única
+  exceção: ``accent_color`` é cosmético e nunca bloqueia comando --
+  nome de cor válido (``red``/``vermelho``, ver
+  ``ultra_core.ui.cor.CORES_NOMEADAS``) normaliza para ``R;G;B`` e valor
+  inválido degrada para o padrão com aviso no log.
 - Credenciais não entram na tabela nem são aceitas no ``set`` genérico;
   cada programa injeta as suas chaves específicas (tags/hooks do qobuz,
   vídeo do tidal) como tabela extra, sem o núcleo conhecê-las.
@@ -28,6 +32,7 @@ from __future__ import annotations
 
 import configparser
 import contextlib
+import logging
 import os
 import re
 import tempfile
@@ -41,8 +46,10 @@ from ultra_core.biblioteca.nomes import (
     DEFAULT_TRACK,
     TEMPLATE_PASTA_PLAYLIST,
 )
-from ultra_core.ui.cor import ACCENT_PADRAO, analisar_rgb
+from ultra_core.ui.cor import ACCENT_PADRAO, analisar_rgb, formatar_rgb
 from ultra_core.ui.terminal import LAYOUTS_INTERATIVOS
+
+logger = logging.getLogger(__name__)
 
 TIPOS = ("bool", "int", "float", "texto", "escolha")
 
@@ -90,7 +97,12 @@ class ChaveConfig:
 # rico; cover_size do tidal migra para as duas).
 CHAVES_COMUNS: tuple[ChaveConfig, ...] = (
     # Identidade/visual
-    ChaveConfig("accent_color", "texto", ACCENT_PADRAO, descricao="cor de destaque R;G;B"),
+    ChaveConfig(
+        "accent_color",
+        "texto",
+        ACCENT_PADRAO,
+        descricao="cor de destaque R;G;B ou nome (ex.: red, vermelho)",
+    ),
     ChaveConfig(
         "interactive_layout",
         "escolha",
@@ -246,8 +258,26 @@ def tabela_completa(
 def _converter(chave: ChaveConfig, bruto: str) -> Any:
     """Texto do INI -> valor tipado, ou ``ErroConfig`` claro."""
     texto = str(bruto).strip()
-    if chave.nome == "accent_color" and texto and analisar_rgb(texto) is None:
-        raise ErroConfig(f"accent_color inválido: {bruto!r} (use R;G;B, ex.: {ACCENT_PADRAO})")
+    if chave.nome == "accent_color" and texto:
+        # Cor é cosmética: nome válido normaliza para o R;G;B canônico
+        # (R;G;B bem formado volta idêntico) e inválido degrada para o
+        # padrão com aviso -- nunca ErroConfig bloqueando o comando
+        # (um accent_color = red já barrou o login de um programa).
+        rgb = analisar_rgb(texto)
+        if rgb is not None:
+            # R;G;B já no formato do INI volta byte a byte (inclusive
+            # zeros à esquerda); nome/vírgula/espaço normaliza.
+            if re.fullmatch(r"(?:\d+;){2}\d+", texto):
+                return texto
+            return formatar_rgb(rgb)
+        logger.warning(
+            "accent_color inválido: %r (use R;G;B, ex.: %s, ou nome de cor, "
+            "ex.: red/vermelho); usando o padrão %s",
+            bruto,
+            ACCENT_PADRAO,
+            ACCENT_PADRAO,
+        )
+        return ACCENT_PADRAO
     if chave.tipo == "bool":
         valor_bool = _BOOLEANOS.get(texto.lower())
         if valor_bool is None:
@@ -352,7 +382,9 @@ def ler_valores(
     Chave sem default na tabela (``directory``/``quality``) usa
     ``padroes_programa`` quando dado; sem nenhum dos dois, fica fora do
     dict (quem chama sabe o próprio default). Valor inválido levanta
-    ``ErroConfig`` nomeando a chave -- nada de fallback silencioso.
+    ``ErroConfig`` nomeando a chave -- nada de fallback silencioso,
+    exceto ``accent_color`` (cosmético: nome normaliza para ``R;G;B`` e
+    inválido degrada para o padrão com aviso, sem bloquear o comando).
     """
     padroes = dict(padroes_programa or {})
     valores: dict[str, Any] = {}

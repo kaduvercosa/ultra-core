@@ -9,7 +9,7 @@ melhorias à mão de um para o outro.
 
 ## O que tem aqui (0.9.1)
 
-A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a **base de configuração unificada** (`ultra_core.configuracao`): o mesmo terminal nos dois programas -- caixas coloridas com `accent_color`, árvore de downloads paralelos com bloco atômico, home/help/doctor em painéis -- e uma tabela única de chaves de `config.ini` com migração das chaves antigas dos dois. O específico de cada serviço (nome do programa, comandos, qualidade, métricas, env de caixa) entra como parâmetro; o núcleo não lê env de programa nem ganha dependência nova (sem colorama/prompt_toolkit: ANSI à mão, tema do seletor como dict).
+A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a **base de configuração unificada** (`ultra_core.configuracao`): o mesmo terminal nos dois programas -- caixas coloridas com `accent_color` (`R;G;B` ou nome de cor, ex.: `red`/`vermelho`; inválido degrada para o padrão com aviso, sem bloquear comando), árvore de downloads paralelos com bloco atômico, home/help/doctor em painéis -- e uma tabela única de chaves de `config.ini` com migração das chaves antigas dos dois. O específico de cada serviço (nome do programa, comandos, qualidade, métricas, env de caixa) entra como parâmetro; o núcleo não lê env de programa nem ganha dependência nova (sem colorama/prompt_toolkit: ANSI à mão, tema do seletor como dict).
 
 ```python
 from ultra_core.configuracao import ler_config, ler_valores
@@ -26,7 +26,7 @@ ui.finish_track_view("Faixa", success=True)  # bloco Arquivo/Origem/Letras
 ui.reset_track_index(indice)
 ui.end_track_view(token)
 # no assistente de configuração (os dois programas):
-accent_color = escolher_accent()  # presets + RGB, preview escuro/claro
+accent_color = escolher_accent()  # presets + RGB/nome de cor, preview escuro/claro
 ```
 
 A **apresentação unificada** (`ultra_core.ui.apresentacao`, desde a 0.6.0): o desenho único de todos os modos dos dois programas --

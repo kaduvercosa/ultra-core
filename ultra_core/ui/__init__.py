@@ -53,6 +53,7 @@ from ultra_core.ui.apresentacao import (
 from ultra_core.ui.cor import (
     ACCENT_PADRAO,
     ACCENT_PRESETS,
+    CORES_NOMEADAS,
     PRESETS_ACCENT,
     Accent,
     PresetAccent,
@@ -139,6 +140,7 @@ __all__ = [  # noqa: RUF022 -- agrupado por seção, na ordem das fases
     # cor/accent
     "ACCENT_PADRAO",
     "ACCENT_PRESETS",
+    "CORES_NOMEADAS",
     "PRESETS_ACCENT",
     "Accent",
     "PresetAccent",
