@@ -154,3 +154,6 @@ source = ["ultra_core"]
 # (3.10--3.13): cair abaixo de 74% derruba a suíte. Subir o piso quando a
 # cobertura medida subir, nunca baixar para acomodar queda.
 fail_under = 74
+# Sem precision, o coverage arredonda para inteiro antes de comparar com
+# o piso (73,6% passaria como 74%); com 2 casas, o portão é o piso mesmo.
+precision = 2
