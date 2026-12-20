@@ -16,8 +16,12 @@ jobs:
     permissions:
       contents: write
       models: read
-    # Merge the reusable workflow in qobuz-dl-ultra before this PR.
-    uses: kaduvercosa/qobuz-dl-ultra/.github/workflows/changelog.yml@master
+    # Fixado por SHA (master do qobuz-dl-ultra em 2026-12-20): mudança
+    # no workflow reutilizável só entra aqui com bump deliberado deste
+    # pin, nunca sozinha via @master. Atenção: o reutilizável ainda
+    # faz checkout do gerador em `ref: master` lá no qobuz -- o pin
+    # completo depende de fixar também aquele ref no outro repo.
+    uses: kaduvercosa/qobuz-dl-ultra/.github/workflows/changelog.yml@7e2a821ddf3ef882d07d5f9a3251ddc745ce0deb
     with:
       tag: ${{ inputs.tag || github.ref_name }}
       projeto: ${{ github.repository }}
