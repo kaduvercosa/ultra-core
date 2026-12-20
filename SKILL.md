@@ -6,8 +6,8 @@
 
 ## 1. O que é
 
-Pacote `ultra-core` (versão `0.8.2` no código; a 0.6.0 foi publicada
-no PyPI em 2026-12-14 e a 0.7.0 ainda não saiu),
+Pacote `ultra-core` (versão `0.9.1` no código, ainda não publicada
+nesta alteração; a 0.9.0 foi publicada em 2026-12-20),
 núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra. Nasceu na
 Fase 1 do plano do núcleo compartilhado (2026-12-13), com a pilha de
 letras extraída do qobuz-dl-ultra; a Fase 2a (2026-12-13) acrescentou o
@@ -33,7 +33,11 @@ dois programas; adoção em cada programa é a fatia seguinte. A 0.8.2
 com FFmpeg/EBU R128 e cálculo puro das tags de faixa, sem dependência
 Python nova. A 0.9.0 (2026-12-20) acrescenta `ultra_core.pool`
 (`run_pool` com backpressure), para os dois programas pararem de criar
-task/coroutine por faixa; adoção em cada programa é a fatia seguinte.
+task/coroutine por faixa. A 0.9.1 (2026-12-20, não publicada nesta
+alteração) fecha o contrato de erro fatal/cancelamento do pool
+(`is_fatal` opcional), corrigindo travamento com fila cheia,
+autocancelamento virando `KeyError`, limpeza interrompida/perdida e
+Ctrl+C genérico, para os programas removerem as proteções locais.
 
 ## 2. Regras que não se quebram
 
@@ -129,23 +133,36 @@ task/coroutine por faixa; adoção em cada programa é a fatia seguinte.
   -18 LUFS por padrão e converte o pico dBFS para amplitude linear;
   `calcular_replaygain` oferece o mesmo cálculo sem executar FFmpeg.
   Sem executável, arquivo decodificável ou medidas úteis, retorna `None`.
-- Pool (`ultra_core.pool`, 0.9.0): `run_pool(items, worker, *,
-  workers=8, queue_size=None)` -- consumidores fixos sobre
+- Pool (`ultra_core.pool`, 0.9.0; contrato fatal/cancelamento 0.9.1):
+  `run_pool(items, worker, *, workers=8, queue_size=None,
+  is_fatal=None)` -- consumidores fixos sobre
   `asyncio.Queue(maxsize=queue_size or workers*2)`, produtor bloqueia
   com a fila cheia (backpressure, inclusive gerador preguiçoso), nunca
-  task/coroutine por item. Resultado na ordem original; exceção do
-  worker volta na posição do item sem cancelar o lote;
-  `CancelledError` nunca é resultado. Cancelamento externo e erro do
-  iterável cancelam produtor/consumidores uma única vez cada (segundo
-  cancel interrompe limpeza assíncrona do worker) e aguardam o fim
-  antes de propagar. Orquestração: `asyncio.TaskGroup` no Python
-  3.11+ (a-Shell 3.13 inclusive) e caminho manual equivalente (tasks +
-  `wait`/`gather`) só no 3.10, mesmo contrato -- no caminho TaskGroup,
-  erro do produtor volta desembrulhado do `ExceptionGroup`,
-  `CancelledError` espontâneo do worker/iterável é convertido para não
-  ser engolido pelo grupo e o cancelamento interno do grupo é desfeito
-  (`uncancel`) para não poluir quem chamou. Contrato fixo para os programas:
-  `worker(indice, item)`, sentinela de parada por worker.
+  task/coroutine por item, sentinela de parada por worker. Resultado
+  na ordem original; `Exception` comum do worker volta na posição do
+  item sem cancelar o lote. Fatal (encerra o lote e propaga como ele
+  mesmo, sem `ExceptionGroup`/`KeyError`/resultado parcial/órfã):
+  `KeyboardInterrupt`/`SystemExit`/outro `BaseException`, erro do
+  iterável, `CancelledError` espontâneo/autocancelamento e a
+  `Exception` de item que `is_fatal(excecao)` marcar (predicado que
+  levanta vira a fatal). Primeiro fatal manda: para de puxar do
+  iterável, item na fila não começa, em voo são cancelados uma única
+  vez cada e a limpeza assíncrona completa antes de propagar.
+  Cancelamento externo propaga `CancelledError` após a limpeza, mesmo
+  chegando durante a limpeza de um fatal; cancelamento repetido não é
+  repassado aos workers (não interrompe a limpeza) -- em troca a
+  propagação espera worker que ignora cancelamento, sem abandonar
+  órfã. Encerrar antes do fim fecha o iterador uma vez sem puxar novo.
+  Orquestração: `asyncio.TaskGroup` no Python 3.11+ (a-Shell 3.13
+  inclusive) e caminho manual equivalente (tasks + `gather`) só no
+  3.10, mesmo contrato nos dois -- nenhum erro de filho é entregue ao
+  orquestrador (estado compartilhado registra o primeiro fatal e
+  `run_pool` relança), e a supervisão roda sob `shield`, senão o
+  TaskGroup engole autocancelamento/derruba a principal com
+  `KeyboardInterrupt` de filho e o manual trava com fila cheia.
+  Contrato fixo para os programas: `worker(indice, item)`; não
+  capturar o `CancelledError` do pool como falha comum (relançar para
+  o `asyncio.run` virar Ctrl+C em `KeyboardInterrupt` no topo).
 - Código, comentários, mensagens, testes e commits em pt-BR.
 - Testes nunca tocam a rede real.
 - Variáveis de ambiente: `ULTRA_CORE_MXM_TRADUCAO`/`ULTRA_CORE_MXM_ISRC`,
@@ -176,8 +193,10 @@ task/coroutine por faixa; adoção em cada programa é a fatia seguinte.
   número/total. `ultra_core/tags/links.py`: URLs do COMMENT por
   vocabulário.
 - `ultra_core/pool.py`: `run_pool` (workers fixos + fila limitada com
-  backpressure, ordem preservada, exceção por item, cancelamento
-  propagado sem task órfã).
+  backpressure, ordem preservada, exceção comum por item, `is_fatal`
+  opcional, primeiro fatal/cancelamento externo encerra sem começar
+  item da fila, limpeza completa uma vez, sem task órfã; TaskGroup
+  3.11+/manual 3.10 com o mesmo contrato).
 - `ultra_core/replaygain.py`: `analisar_replaygain` (FFmpeg opcional,
   caminho injetável, -18 LUFS, sem escrita no áudio) e
   `calcular_replaygain` (cálculo puro); ambos devolvem `None` para
@@ -283,3 +302,5 @@ padrão dos programas) entrou no lote barato de 2026-12-14.
 | 2026-12-20 | **Pool com backpressure 0.9.0:** novo `ultra_core/pool.py` com `run_pool(items, worker, *, workers=8, queue_size=None)` -- consumidores fixos sobre `asyncio.Queue` limitada (`None` -> `workers*2`), produtor bloqueia com a fila cheia sem criar task/coroutine por item, sentinela de parada por worker, resultado na ordem original, exceção de item na posição dele sem cancelar o lote, `CancelledError` nunca vira resultado, cancelamento externo/erro do iterável cancelam (uma vez cada) e aguardam produtor/consumidores antes de propagar; sem `TaskGroup` (Python 3.10/a-Shell); `workers`/`queue_size` inválidos são `ValueError` em pt-BR; auditoria não achou `gather`/tarefa-por-item no núcleo para trocar (capa Apple é cascata com saída antecipada e prova de 2 imagens fixas, scan escreve no banco em ordem, MusicBrainz é 1 req/s, letras é cascata síncrona) -- adoção é nos programas; 21 testes novos; sem merge e sem publicação nesta alteração | `ultra_core/pool.py`, `tests/test_pool.py`, `ultra_core/__init__.py`, `pyproject.toml`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-20 | **Pool com TaskGroup (3.11+) e fallback manual (3.10):** `run_pool` orquestra produtor/consumidores com `asyncio.TaskGroup` onde ele existe (a-Shell 3.13 inclusive) e mantém a orquestração manual tasks + `wait`/`gather` só no Python 3.10, mesmo contrato nos dois; no caminho TaskGroup, erro do produtor volta desembrulhado do `ExceptionGroup`, `CancelledError` espontâneo do worker/iterável vira exceção interna para o grupo não engolir e volta como `CancelledError`, e o cancelamento interno do grupo na task pai é desfeito com `uncancel`; testes do contrato parametrizados forçando os dois caminhos (`pool._TaskGroup = None` simula o 3.10); sem merge e sem publicação nesta alteração | `ultra_core/pool.py`, `tests/test_pool.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-20 | **Fechamento da 0.9.0:** seção "Em desenvolvimento" do CHANGELOG fechada como 0.9.0 datada de 2026-12-20 (pool com backpressure/TaskGroup); itens que já tinham saído nas tags 0.8.4 (destinos de download) e 0.8.3 (letras bilíngues e ReplayGain) ganharam as seções datadas próprias de 2026-12-19, em vez de entrarem como novidade da 0.9.0; sem tag/release nesta alteração | `CHANGELOG.md`, `SKILL.md` |
+| 2026-12-20 | **Pool: contrato fatal/cancelamento 0.9.1 (não publicada):** corrige nos dois caminhos (TaskGroup 3.11+/a-Shell e manual forçado 3.10) os defeitos reproduzidos da 0.9.0 -- travamento após cancelamento interno com fila cheia, item novo puxado/começado após fatal/cancelamento e espera de sentinela, limpeza assíncrona interrompida por segundo cancelamento, cancelamento externo perdido na limpeza pós-fatal, autocancelamento virando `KeyError` e Ctrl+C/`KeyboardInterrupt` genérico, derrubando a principal ou com gravação continuando; assinatura compatível ganha `is_fatal=None` (predicado de `Exception` fatal de item; `BaseException`/erro do iterável/`CancelledError` espontâneo/autocancelamento sempre fatais, primeiro fatal manda, fila não começa, em voo cancelados uma vez, limpeza completa, propagação como o erro original, externo na limpeza propaga `CancelledError`, repetidos não interrompem limpeza, iterador fechado uma vez); nenhum erro de filho vai ao orquestrador e a supervisão roda sob `shield`; 17 testes de regressão novos parametrizados nos dois caminhos (34 casos) e testes de erro do produtor ajustados para item da fila não começar; programas podem remover proteções locais usando `is_fatal`; sem merge e sem publicação nesta alteração | `ultra_core/pool.py`, `tests/test_pool.py`, `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
+| 2026-12-20 | **Pool: autocancelamento no fim da fila + fechamento da 0.9.1:** apontamento do devin-ai no PR #20 reproduzido nos dois caminhos -- worker que se autocancela, retorna e pega a sentinela sem suspender (ou iterador que se autocancela ao se esgotar com as sentinelas cabendo na fila) terminava sem registrar o cancelamento e o lote esperava os outros workers terminarem sozinhos; `filha()` agora confere autocancelamento pendente logo após o retorno normal da coroutine interna (com o lote ainda não encerrando) e levanta `CancelledError` para o tratamento existente registrar o fatal e cancelar os irmãos uma vez; 2 testes de regressão novos parametrizados nos dois caminhos (4 casos); CHANGELOG fechado como 0.9.1 datado de 2026-12-20; sem merge e sem publicação nesta alteração | `ultra_core/pool.py`, `tests/test_pool.py`, `CHANGELOG.md`, `SKILL.md` |

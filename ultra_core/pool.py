@@ -14,30 +14,77 @@ Desenho (o mesmo para os dois programas ultra):
 - ``queue_size=None`` vira ``workers * 2``.
 - O resultado volta na ordem original dos itens, mesmo com tempos de
   execução variados: cada resultado é guardado pelo índice.
-- Exceção de um item (``Exception`` levantada pelo ``worker``) vira o
-  próprio item do resultado, sem cancelar o lote: quem chama decide o
-  que fazer com cada falha. ``asyncio.CancelledError`` nunca é
-  capturado como resultado.
-- Cancelamento externo propaga: produtor e consumidores são
-  cancelados e aguardados antes de o ``CancelledError`` subir, sem
-  deixar task órfã. Erro do produtor (o iterável levanta no meio)
-  cancela os consumidores, aguarda o encerramento deles e propaga o
-  erro original -- resultado parcial não é devolvido como se fosse o
-  lote inteiro.
-- Fim do lote: o produtor enfileira uma sentinela de parada por
-  worker, depois do último item.
+- Exceção comum de um item (``Exception`` levantada pelo ``worker``)
+  vira o próprio item do resultado, sem cancelar o lote: quem chama
+  decide o que fazer com cada falha.
+
+Contrato de erro fatal e cancelamento (0.9.1):
+
+- É **fatal** -- encerra o lote inteiro e propaga como ele mesmo, sem
+  virar resultado, sem ``ExceptionGroup`` e sem ``KeyError`` -- tudo
+  que não é ``Exception`` comum de item: ``KeyboardInterrupt`` (o
+  Ctrl+C que cai dentro de um worker ou do iterável),
+  ``SystemExit``, qualquer outro ``BaseException``, erro do iterável
+  produtor e ``CancelledError`` espontâneo ou de autocancelamento do
+  worker/produtor (``task.cancel()`` na própria task sem recuperação).
+  Uma ``Exception`` de item também é fatal quando o predicado
+  opcional ``is_fatal(excecao)`` devolve verdadeiro para ela; sem
+  predicado, nenhuma ``Exception`` de item é fatal. Se o predicado
+  levantar, a exceção dele é a fatal.
+- O **primeiro** erro fatal manda: ao registrá-lo, o pool para de
+  puxar itens novos do iterável, não começa item que ainda estava na
+  fila, cancela produtor e consumidores em voo **uma única vez cada**
+  e aguarda a limpeza assíncrona deles terminar antes de propagar.
+  Erros fatais seguintes, durante a limpeza, não substituem o
+  primeiro. Resultado parcial nunca é devolvido como lote inteiro.
+- **Cancelamento externo** (quem chamou é cancelado, inclusive o
+  Ctrl+C que o ``asyncio.run`` traduz em cancelamento da task
+  principal) propaga como ``CancelledError`` depois da mesma limpeza
+  -- e não se perde se chegar durante a limpeza de um erro fatal:
+  nesse caso o cancelamento externo é o que propaga. Cancelamentos
+  repetidos durante a limpeza **não** são repassados aos workers:
+  a limpeza assíncrona de cada um (``await`` em ``finally``/``except
+  CancelledError``) completa uma vez, sem segundo cancelamento
+  interrompendo no meio. Em troca, a propagação espera a limpeza
+  terminar: worker que ignora o cancelamento para sempre (ou bloqueia
+  de forma síncrona) segura o lote -- o pool não abandona task órfã
+  nem mata task à força. Quem grava arquivo deve tratar
+  ``CancelledError`` sem concluir a gravação e relançá-lo; engolir o
+  cancelamento e devolver valor não salva o lote (o resultado é
+  descartado) e ``asyncio.shield`` em volta da gravação a deixaria
+  rodando por fora do pool.
+- ``KeyboardInterrupt``/``SystemExit`` que caem em quem chamou
+  enquanto o pool limpa também só propagam depois da limpeza, como
+  eles mesmos -- nunca como ``CancelledError`` genérico. O Ctrl+C do
+  terminal sob ``asyncio.run`` chega a quem chamou como
+  ``CancelledError`` (é assim que o runner cancela a task principal)
+  e vira ``KeyboardInterrupt`` no topo do runner: quem chama não deve
+  capturar esse ``CancelledError`` como falha comum, e sim relançá-lo.
+  ``KeyboardInterrupt``/``SystemExit`` fatais são relançados na task
+  que chamou o pool; se ela for uma task filha, o próprio asyncio
+  relança essas exceções no loop ao encerrar a filha (semântica da
+  biblioteca padrão), então quem quer capturá-las roda o pool na task
+  principal.
+- Ao encerrar antes de esgotar o iterável, o pool fecha o iterador
+  (``close()``, se houver) uma vez, sem puxar item novo; erro dessa
+  limpeza síncrona é secundário e não substitui o erro do lote.
 
 Compatibilidade: só biblioteca padrão. Python 3.11+ (inclui o a-Shell,
 3.13) orquestra produtor/consumidores com ``asyncio.TaskGroup``;
 Python 3.10, que não tem ``TaskGroup``, cai para a orquestração manual
-(tasks + ``asyncio.wait``/``gather`` com cancelamento explícito e
-único: cancelar duas vezes interromperia a limpeza assíncrona --
-``await`` num ``finally``/``except CancelledError`` -- de um worker
-que já está encerrando). O contrato acima é o mesmo nos dois caminhos,
-inclusive os detalhes em que o ``TaskGroup`` sozinho divergiria: erro
-do produtor volta desembrulhado do ``ExceptionGroup`` e
-``CancelledError`` espontâneo do worker/iterável (que o ``TaskGroup``
-engoliria) propaga como cancelamento.
+(tasks + ``gather``). O contrato acima é o mesmo nos dois caminhos
+porque nenhum erro de filho é entregue ao orquestrador: produtor e
+consumidores registram o primeiro erro fatal num estado compartilhado,
+cancelam os irmãos uma vez e retornam; quem relança o erro original é
+``run_pool``, depois de todos encerrarem. Isso evita os desvios do
+``TaskGroup`` cru (engolir ``CancelledError`` espontâneo, transformar
+autocancelamento em resultado faltante, derrubar a task principal com
+``KeyboardInterrupt`` de filho e deixar órfãs) e os do caminho manual
+cru (``asyncio.wait(FIRST_EXCEPTION)`` não acordar com task cancelada
+e travar com a fila cheia esperando sentinela de consumidor morto).
+A supervisão roda numa task própria sob ``asyncio.shield`` para o
+cancelamento externo não interromper a limpeza nem ser repassado aos
+workers uma segunda vez.
 """
 
 from __future__ import annotations
@@ -61,103 +108,37 @@ _PARAR = object()
 _TaskGroup: Any = getattr(asyncio, "TaskGroup", None)
 
 
-class _CancelamentoEspontaneo(Exception):
-    """Worker/iterável levantou ``CancelledError`` sem cancelamento pedido.
+def _desfazer_cancelamento(tarefa: asyncio.Task | None) -> None:
+    """Desfaz um cancelamento já entregue à task (``Task.uncancel``).
 
-    Só existe no caminho ``TaskGroup``: lá, um ``CancelledError``
-    espontâneo de uma task filha é engolido pelo grupo, então ele é
-    convertido nesta exceção interna para o grupo encerrar os irmãos e
-    ``run_pool`` relançar ``CancelledError``, como no caminho manual.
+    Só existe do Python 3.11 em diante; no 3.10 a task que se
+    autocancelou simplesmente termina cancelada, o que o supervisor
+    também detecta. Usado quando o filho registra o próprio
+    autocancelamento como erro fatal e retorna de forma controlada,
+    para a task não ficar marcada como cancelada por fora.
     """
+    metodo = getattr(tarefa, "uncancel", None)
+    if metodo is not None:
+        metodo()
 
 
-def _cancelamentos_pedidos(tarefa: asyncio.Task | None) -> int:
-    """Quantos cancelamentos foram pedidos à task (``Task.cancelling``).
+def _autocancelamento_pendente() -> bool:
+    """A task atual pediu o próprio cancelamento e ele não caiu ainda.
 
-    O método só existe do Python 3.11 em diante -- justamente o caminho
-    ``TaskGroup`` --, então o acesso é via ``getattr`` para o módulo
-    continuar válido no 3.10.
+    Acontece quando o worker/iterável chama ``task.cancel()`` na
+    própria task e retorna sem aguardar nada: ``queue.get``/``put``
+    com espaço/item disponível não suspendem, então sem esta checagem
+    o pool começaria o próximo item antes de o ``CancelledError``
+    ser entregue. ``Task.cancelling`` é 3.11+; no 3.10 o sinal
+    equivalente é o atributo privado ``_must_cancel``.
     """
+    tarefa = asyncio.current_task()
+    if tarefa is None:
+        return False
     metodo = getattr(tarefa, "cancelling", None)
-    return int(metodo()) if metodo is not None else 0
-
-
-async def _rodar_com_taskgroup(
-    produtor: Callable[[], Awaitable[int]],
-    consumidor: Callable[[], Awaitable[None]],
-    workers: int,
-) -> int:
-    """Orquestra produtor/consumidores com ``asyncio.TaskGroup`` (3.11+).
-
-    Devolve o total de itens produzidos. Erro do produtor, cancelamento
-    externo e ``CancelledError`` espontâneo propagam com a mesma cara
-    do caminho manual do 3.10 (sem ``ExceptionGroup`` vazando).
-    """
-    cancelamentos_iniciais = _cancelamentos_pedidos(asyncio.current_task())
-
-    async def protegido(coro: Awaitable[Any]) -> Any:
-        try:
-            return await coro
-        except asyncio.CancelledError:
-            if _cancelamentos_pedidos(asyncio.current_task()) == 0:
-                # Ninguém pediu cancelamento: o worker/iterável levantou
-                # CancelledError por conta própria. Sem a conversão, o
-                # TaskGroup engoliria e o lote seguiria como se nada
-                # tivesse acontecido.
-                raise _CancelamentoEspontaneo from None
-            raise
-
-    tarefa_produtor: asyncio.Task | None = None
-    try:
-        async with _TaskGroup() as grupo:
-            tarefa_produtor = grupo.create_task(protegido(produtor()))
-            for _ in range(workers):
-                grupo.create_task(protegido(consumidor()))
-    except BaseException as erro:
-        if isinstance(erro, asyncio.CancelledError):
-            # Cancelamento externo sem outro erro dos filhos: o
-            # TaskGroup já encerrou todos e relança o cancelamento.
-            raise
-        excecoes = getattr(erro, "exceptions", None)
-        if not excecoes:
-            raise
-        # Quando um filho falha, o TaskGroup cancela a task pai para
-        # interromper o corpo do async with e deixa esse cancelamento
-        # registrado nela (cancelling() incrementado). Desfaz o
-        # registro ao converter o grupo no erro original, para não
-        # poluir quem chamou (um timeout externo, por exemplo, lê
-        # essa contagem). Cancelamento externo de verdade, se também
-        # tiver acontecido, continua registrado à parte.
-        atual = asyncio.current_task()
-        if _cancelamentos_pedidos(atual) > cancelamentos_iniciais:
-            desfazer = getattr(atual, "uncancel", None)
-            if desfazer is not None:
-                desfazer()
-        # ExceptionGroup do TaskGroup: desembrulha para o erro original.
-        # O do produtor manda (como no caminho manual); depois, o
-        # cancelamento espontâneo; um erro só volta como ele mesmo.
-        escolhida: BaseException | None = None
-        if (
-            tarefa_produtor is not None
-            and tarefa_produtor.done()
-            and not tarefa_produtor.cancelled()
-        ):
-            excecao_produtor = tarefa_produtor.exception()
-            if excecao_produtor is not None and not isinstance(
-                excecao_produtor, _CancelamentoEspontaneo
-            ):
-                escolhida = excecao_produtor
-        if escolhida is None and any(
-            isinstance(exc, _CancelamentoEspontaneo) for exc in excecoes
-        ):
-            raise asyncio.CancelledError from None
-        if escolhida is None and len(excecoes) == 1:
-            escolhida = excecoes[0]
-        if escolhida is not None:
-            raise escolhida from None
-        raise
-    assert tarefa_produtor is not None  # criado dentro do TaskGroup
-    return int(tarefa_produtor.result())
+    if metodo is not None:
+        return bool(metodo())
+    return bool(getattr(tarefa, "_must_cancel", False))
 
 
 async def run_pool(
@@ -166,6 +147,7 @@ async def run_pool(
     *,
     workers: int = 8,
     queue_size: int | None = None,
+    is_fatal: Callable[[BaseException], bool] | None = None,
 ) -> list[R | Exception]:
     """Executa ``worker(indice, item)`` com ``workers`` consumidores fixos.
 
@@ -175,9 +157,19 @@ async def run_pool(
     ``queue_size=None`` usa ``workers * 2``.
 
     Devolve a lista de resultados na ordem original; a posição de um
-    item que falhou traz a ``Exception`` levantada pelo ``worker``
-    (o lote não é cancelado por falha de item). Cancelamento externo
-    e erro do iterável propagam, cancelando produtor/consumidores.
+    item que falhou com ``Exception`` comum traz a exceção levantada
+    pelo ``worker`` (o lote não é cancelado por falha de item).
+    ``is_fatal(excecao)`` opcional marca quais ``Exception`` de item
+    são fatais para o lote (ex.: disco cheio, autenticação expirada):
+    a primeira fatal para de puxar/começar itens, cancela os em voo
+    uma vez, aguarda a limpeza e propaga como ela mesma.
+    ``KeyboardInterrupt``, ``SystemExit``, outro ``BaseException``,
+    erro do iterável e ``CancelledError`` espontâneo/autocancelamento
+    são sempre fatais, com ou sem predicado. Cancelamento externo
+    propaga como ``CancelledError`` após a limpeza, mesmo se chegar
+    durante a limpeza de um erro fatal; cancelamentos repetidos não
+    interrompem a limpeza assíncrona dos workers (ver o docstring do
+    módulo para o contrato completo).
     """
     if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
         raise ValueError(f"workers deve ser um inteiro >= 1, recebido: {workers!r}")
@@ -187,92 +179,254 @@ async def run_pool(
         raise ValueError(
             f"queue_size deve ser None ou um inteiro >= 1, recebido: {queue_size!r}"
         )
+    if is_fatal is not None and not callable(is_fatal):
+        raise TypeError(f"is_fatal deve ser None ou chamável, recebido: {is_fatal!r}")
     tamanho_fila = workers * 2 if queue_size is None else queue_size
 
     fila: asyncio.Queue[tuple[int, T] | object] = asyncio.Queue(maxsize=tamanho_fila)
     resultados: dict[int, R | Exception] = {}
+    filhas: list[asyncio.Task] = []
+    canceladas_pelo_pool: set[int] = set()
+    # Estado compartilhado do encerramento: `encerrando` fecha a porta
+    # para item novo (puxar do iterável ou começar da fila) no instante
+    # em que o primeiro erro fatal/cancelamento externo é registrado,
+    # antes de qualquer await -- é o que impede gravação nova começar
+    # enquanto o cancelamento dos irmãos ainda está a caminho.
+    estado: dict[str, Any] = {"encerrando": False, "erro_fatal": None, "total": 0}
 
-    async def produtor() -> int:
-        total = 0
-        for indice, item in enumerate(items):
-            await fila.put((indice, item))
-            total = indice + 1
-        for _ in range(workers):
-            await fila.put(_PARAR)
-        return total
+    def encerrar(exceto: asyncio.Task | None = None) -> None:
+        """Fecha o lote e cancela cada filha uma única vez.
+
+        Cancelar uma segunda vez interromperia a limpeza assíncrona de
+        quem já está encerrando, então cada task entra no conjunto e
+        nunca é cancelada de novo pelo pool, chegue quantos
+        cancelamentos externos chegarem durante a limpeza.
+        """
+        estado["encerrando"] = True
+        for tarefa in filhas:
+            if tarefa is exceto or tarefa.done() or id(tarefa) in canceladas_pelo_pool:
+                continue
+            canceladas_pelo_pool.add(id(tarefa))
+            tarefa.cancel()
+
+    def registrar_fatal(erro: BaseException) -> None:
+        """Registra o primeiro erro fatal e encerra o lote (síncrono)."""
+        if estado["erro_fatal"] is None:
+            estado["erro_fatal"] = erro
+        encerrar(exceto=asyncio.current_task())
+
+    def excecao_eh_fatal(erro: BaseException) -> bool:
+        if not isinstance(erro, Exception):
+            return True
+        if is_fatal is None:
+            return False
+        # Se o predicado levantar, a exceção dele sobe daqui e vira a
+        # fatal do lote: predicado quebrado não pode virar falha de
+        # item silenciosa nem travar o encerramento.
+        return bool(is_fatal(erro))
+
+    async def produtor() -> None:
+        iterador = iter(items)
+        esgotado = False
+        indice = 0
+        try:
+            while not estado["encerrando"]:
+                if _autocancelamento_pendente():
+                    raise asyncio.CancelledError
+                try:
+                    item = next(iterador)
+                except StopIteration:
+                    esgotado = True
+                    break
+                if _autocancelamento_pendente():
+                    raise asyncio.CancelledError
+                if estado["encerrando"]:
+                    # Cancelamento/fatal chegou enquanto o iterável
+                    # produzia este item de forma síncrona: ele não
+                    # entra na fila e nenhum outro é puxado.
+                    break
+                await fila.put((indice, item))
+                indice += 1
+                estado["total"] = indice
+            if esgotado and not estado["encerrando"]:
+                for _ in range(workers):
+                    if estado["encerrando"]:
+                        break
+                    await fila.put(_PARAR)
+        finally:
+            if not esgotado:
+                # Lote encerrado antes do fim: fecha o gerador uma vez
+                # (finally dele roda) sem puxar item novo. Erro dessa
+                # limpeza é secundário e não substitui o erro do lote.
+                fechar = getattr(iterador, "close", None)
+                if callable(fechar):
+                    try:
+                        fechar()
+                    except BaseException:
+                        pass
 
     async def consumidor() -> None:
-        while True:
+        while not estado["encerrando"]:
             entrada = await fila.get()
             try:
-                if entrada is _PARAR:
+                if entrada is _PARAR or estado["encerrando"]:
+                    # Sentinela, ou lote encerrando: item que estava
+                    # na fila não começa depois de fatal/cancelamento.
                     return
+                if _autocancelamento_pendente():
+                    raise asyncio.CancelledError
                 indice, item = entrada  # type: ignore[misc]
                 try:
                     resultados[indice] = await worker(indice, item)
                 except asyncio.CancelledError:
-                    # Cancelamento nunca vira resultado: propaga (externo
-                    # ou levantado pelo próprio worker).
+                    # Cancelamento nunca vira resultado: quem decide se
+                    # é encerramento do pool ou autocancelamento fatal
+                    # é a filha() que envolve esta coroutine.
                     raise
-                except Exception as exc:  # falha do item, não do lote
-                    resultados[indice] = exc
+                except BaseException as exc:
+                    if excecao_eh_fatal(exc):
+                        raise
+                    # Não fatal só pode ser Exception comum de item.
+                    assert isinstance(exc, Exception)
+                    resultados[indice] = exc  # falha do item, não do lote
             finally:
                 fila.task_done()
 
-    if _TaskGroup is not None:
-        # Python 3.11+ (a-Shell inclusive): TaskGroup orquestra e
-        # encerra produtor/consumidores em qualquer saída.
-        total = await _rodar_com_taskgroup(produtor, consumidor, workers)
-        return [resultados[indice] for indice in range(total)]
+    async def filha(fabrica: Callable[[], Awaitable[None]]) -> None:
+        """Envolve produtor/consumidor: nenhum erro escapa p/ o grupo.
 
-    # Python 3.10: sem TaskGroup, orquestração manual com o mesmo
-    # contrato (ver o docstring do módulo).
-    consumidores: list[asyncio.Task] = [
-        asyncio.create_task(consumidor()) for _ in range(workers)
-    ]
-    tarefa_produtor = asyncio.create_task(produtor())
-    tarefas = [tarefa_produtor, *consumidores]
+        Erro fatal é registrado (primeiro manda) e os irmãos são
+        cancelados uma vez; ``CancelledError`` com o lote já encerrando
+        é o cancelamento do próprio pool e só encerra esta filha;
+        ``CancelledError`` sem encerramento é espontâneo ou
+        autocancelamento e vira o erro fatal do lote.
+        """
+        # A coroutine interna só nasce aqui dentro: filha cancelada
+        # antes do primeiro passo não deixa coroutine não aguardada.
+        coro = fabrica()
+        try:
+            await coro
+            if not estado["encerrando"] and _autocancelamento_pendente():
+                # Autocancelamento no fim da fila: o worker retornou
+                # depois de cancelar a própria task e pegou a sentinela
+                # sem suspender (ou o iterador se autocancelou ao se
+                # esgotar e as sentinelas couberam na fila), então o
+                # CancelledError nunca foi entregue e a filha terminaria
+                # "cancelada" sem registrar nada, deixando os irmãos
+                # rodando até terminarem sozinhos. Levantar aqui faz o
+                # tratamento abaixo registrar o fatal e cancelar os
+                # demais uma vez, como nos outros autocancelamentos.
+                raise asyncio.CancelledError
+        except asyncio.CancelledError as exc:
+            if estado["encerrando"]:
+                return
+            _desfazer_cancelamento(asyncio.current_task())
+            registrar_fatal(exc)
+        except BaseException as exc:
+            registrar_fatal(exc)
+        finally:
+            # Filha cancelada antes do primeiro passo nunca aguardou a
+            # coroutine interna; fechá-la evita RuntimeWarning de
+            # coroutine não aguardada. Já encerrada, close() é inócuo.
+            fechar = getattr(coro, "close", None)
+            if callable(fechar):
+                fechar()
 
-    async def cancelar_e_aguardar() -> None:
-        # Cancelamento único por task: um segundo cancel() interromperia
-        # a limpeza assíncrona de quem já está encerrando. gather com
-        # return_exceptions só coleta o fim das tasks; o erro que sobe é
-        # sempre o original, relançado por quem chamou.
-        for tarefa in tarefas:
-            if not tarefa.done():
-                tarefa.cancel()
-        await asyncio.gather(*tarefas, return_exceptions=True)
+    def conferir_filhas() -> None:
+        """Detecta filha que terminou cancelada/com erro sem registrar.
 
-    try:
-        # wait (não gather): se esta coroutine for cancelada, os filhos
-        # NÃO são cancelados automaticamente -- quem cancela, uma vez
-        # cada, é o except abaixo. FIRST_EXCEPTION acorda no erro do
-        # produtor ou num BaseException/CancelledError de consumidor,
-        # sem esperar o resto do lote.
-        concluidas, _pendentes = await asyncio.wait(
-            tarefas, return_when=asyncio.FIRST_EXCEPTION
+        Cobre o autocancelamento sem await depois (a coroutine retorna
+        ou levanta antes de o cancelamento ser entregue e a filha()
+        nunca vê o ``CancelledError``) e qualquer erro inesperado do
+        orquestrador: sem isto, o lote devolveria resultado faltante
+        (``KeyError``) ou seguiria como se nada tivesse acontecido.
+        """
+        if estado["erro_fatal"] is not None or estado["encerrando"]:
+            return
+        for tarefa in filhas:
+            if tarefa.cancelled():
+                registrar_fatal(asyncio.CancelledError())
+                return
+            erro = tarefa.exception()
+            if erro is not None:
+                registrar_fatal(erro)
+                return
+
+    async def supervisionar() -> None:
+        """Cria produtor/consumidores e aguarda todos encerrarem.
+
+        Roda em task própria sob shield: cancelamento externo não
+        chega aqui dentro, então a limpeza dos workers nunca é
+        interrompida por um segundo cancelamento.
+        """
+        if _TaskGroup is not None:
+            # Python 3.11+ (a-Shell inclusive): TaskGroup orquestra.
+            # Como filha() não levanta, o grupo não engole cancelamento
+            # espontâneo, não derruba a task principal com
+            # KeyboardInterrupt de filho nem deixa ExceptionGroup.
+            try:
+                async with _TaskGroup() as grupo:
+                    filhas.append(grupo.create_task(filha(produtor)))
+                    for _ in range(workers):
+                        filhas.append(grupo.create_task(filha(consumidor)))
+            except BaseException as exc:
+                # Só erro inesperado do próprio orquestrador chega aqui
+                # (filha() captura os do lote); registra o primeiro.
+                excecoes = getattr(exc, "exceptions", None)
+                registrar_fatal(excecoes[0] if excecoes else exc)
+        else:
+            # Python 3.10: sem TaskGroup, tasks + gather com o mesmo
+            # contrato. gather(return_exceptions=True) só coleta o fim;
+            # quem decide o erro do lote é o estado compartilhado.
+            filhas.append(asyncio.create_task(filha(produtor)))
+            for _ in range(workers):
+                filhas.append(asyncio.create_task(filha(consumidor)))
+            await asyncio.gather(*filhas, return_exceptions=True)
+        conferir_filhas()
+
+    tarefa_supervisor = asyncio.create_task(supervisionar())
+    interrupcao_externa: BaseException | None = None
+    while True:
+        try:
+            await asyncio.shield(tarefa_supervisor)
+            break
+        except GeneratorExit:
+            # A coroutine de quem chamou está sendo fechada: não dá
+            # para aguardar limpeza. Encerra as filhas e propaga.
+            encerrar()
+            raise
+        except BaseException as exc:
+            if tarefa_supervisor.done() and not isinstance(
+                exc, (asyncio.CancelledError, KeyboardInterrupt, SystemExit)
+            ):
+                # Erro inesperado da própria supervisão, já encerrada.
+                raise
+            # Cancelamento externo ou Ctrl+C/SystemExit em quem chamou,
+            # inclusive durante a limpeza de um erro fatal: registra,
+            # encerra as filhas uma vez e continua aguardando a
+            # limpeza sob shield. Repetir o cancelamento não repassa
+            # nada aos workers; a interrupção propaga no fim, sem se
+            # perder e sem virar erro genérico.
+            if interrupcao_externa is None or isinstance(
+                exc, (KeyboardInterrupt, SystemExit)
+            ):
+                interrupcao_externa = exc
+            encerrar()
+            if tarefa_supervisor.done():
+                break
+
+    if interrupcao_externa is not None:
+        raise interrupcao_externa
+    if estado["erro_fatal"] is not None:
+        raise estado["erro_fatal"]
+    total = int(estado["total"])
+    if len(resultados) != total or any(
+        indice not in resultados for indice in range(total)
+    ):
+        # Defensivo: com o registro de erro fatal isto não acontece;
+        # se acontecer, é bug do pool, não KeyError para quem chamou.
+        raise RuntimeError(
+            "pool encerrou sem resultado para todos os itens "
+            f"({len(resultados)} de {total}); isto é um bug do ultra-core"
         )
-    except BaseException:
-        # Cancelamento externo (ou BaseException ao aguardar): encerra
-        # produtor e consumidores e só então propaga.
-        await cancelar_e_aguardar()
-        raise
-
-    erro: BaseException | None = None
-    for tarefa in tarefas:  # produtor primeiro: erro dele manda
-        if tarefa not in concluidas:
-            continue
-        if tarefa.cancelled():
-            # CancelledError espontâneo (worker/iterador): nunca vira
-            # resultado, propaga como cancelamento.
-            erro = asyncio.CancelledError()
-            break
-        excecao = tarefa.exception()
-        if excecao is not None:
-            erro = excecao
-            break
-    if erro is not None:
-        await cancelar_e_aguardar()
-        raise erro
-    total = tarefa_produtor.result()
     return [resultados[indice] for indice in range(total)]

@@ -8,7 +8,7 @@ Núcleo compartilhado do **qobuz-dl-ultra** e do **tidal-dl-ultra**: o código
 que os dois programas têm em comum, num pacote só, para parar de portar
 melhorias à mão de um para o outro.
 
-## O que tem aqui (0.9.0)
+## O que tem aqui (0.9.1)
 
 A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a **base de configuração unificada** (`ultra_core.configuracao`): o mesmo terminal nos dois programas -- caixas coloridas com `accent_color`, árvore de downloads paralelos com bloco atômico, home/help/doctor em painéis -- e uma tabela única de chaves de `config.ini` com migração das chaves antigas dos dois. O específico de cada serviço (nome do programa, comandos, qualidade, métricas, env de caixa) entra como parâmetro; o núcleo não lê env de programa nem ganha dependência nova (sem colorama/prompt_toolkit: ANSI à mão, tema do seletor como dict).
 
@@ -132,17 +132,30 @@ destino = prepare_download_directory(
 print(destino.path, destino.fallback_used, destino.reason)
 ```
 
-O **pool com backpressure** (`ultra_core.pool`, desde a 0.9.0):
-`run_pool(items, worker, workers=8, queue_size=None)` roda `workers`
-consumidores fixos sobre uma `asyncio.Queue` limitada (`queue_size=None`
-vira `workers * 2`); o produtor espera quando a fila enche, então um lote
-grande nunca vira uma task/coroutine por item -- entram os itens + a
-função `worker(indice, item)`, chamada sob demanda. O resultado volta na
-ordem original, a exceção de um item volta na posição dele sem cancelar o
-lote, e cancelamento externo/erro do iterável propagam encerrando
-produtor e consumidores. Só biblioteca padrão: Python 3.11+ (a-Shell
-inclusive) orquestra com `asyncio.TaskGroup` e o Python 3.10 cai para
-o caminho manual equivalente, com o mesmo contrato.
+O **pool com backpressure** (`ultra_core.pool`, desde a 0.9.0; contrato
+de erro fatal/cancelamento fechado na 0.9.1):
+`run_pool(items, worker, workers=8, queue_size=None, is_fatal=None)` roda
+`workers` consumidores fixos sobre uma `asyncio.Queue` limitada
+(`queue_size=None` vira `workers * 2`); o produtor espera quando a fila
+enche, então um lote grande nunca vira uma task/coroutine por item --
+entram os itens + a função `worker(indice, item)`, chamada sob demanda.
+O resultado volta na ordem original e a `Exception` comum de um item
+volta na posição dele sem cancelar o lote. É fatal -- encerra o lote,
+para de puxar/começar itens, cancela os em voo uma única vez, aguarda a
+limpeza assíncrona e propaga como ele mesmo, sem `ExceptionGroup` nem
+`KeyError` -- `KeyboardInterrupt`/`SystemExit`/outro `BaseException` do
+worker ou do iterável, erro do iterável, `CancelledError` espontâneo ou
+autocancelamento, e a `Exception` de item que o predicado opcional
+`is_fatal(excecao)` marcar (ex.: disco cheio, autenticação expirada).
+Cancelamento externo propaga como `CancelledError` depois da limpeza,
+mesmo se chegar durante a limpeza de um erro fatal, e cancelamentos
+repetidos não interrompem a limpeza dos workers; item que estava na
+fila não começa depois de fatal/cancelamento e nenhuma task fica órfã.
+Não capture o `CancelledError` do pool como falha comum: relance-o para
+o `asyncio.run` traduzir o Ctrl+C em `KeyboardInterrupt` no topo. Só
+biblioteca padrão: Python 3.11+ (a-Shell inclusive) orquestra com
+`asyncio.TaskGroup` e o Python 3.10 cai para o caminho manual
+equivalente, com o mesmo contrato nos dois.
 
 ```python
 from ultra_core.pool import run_pool
@@ -150,7 +163,12 @@ from ultra_core.pool import run_pool
 async def baixar(indice, faixa):
     ...
 
-resultados = await run_pool(faixas, baixar, workers=8)
+resultados = await run_pool(
+    faixas,
+    baixar,
+    workers=8,
+    is_fatal=lambda exc: isinstance(exc, (OSError, ErroDeAutenticacao)),
+)
 for faixa, resultado in zip(faixas, resultados):
     if isinstance(resultado, Exception):
         ...  # falha desta faixa; o lote seguiu
