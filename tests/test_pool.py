@@ -430,6 +430,33 @@ def test_taskgroup_e_usado_quando_disponivel(monkeypatch):
 # KeyError e Ctrl+C (KeyboardInterrupt) genérico/derrubando a principal.
 
 
+async def _com_timeout(aguardavel, timeout=5):
+    """Aguarda com teto, na task atual, sem usar wait_for.
+
+    O wait_for anterior ao Python 3.12 roda o pool numa task filha, e
+    KeyboardInterrupt/SystemExit levantado em task filha escapa pelo
+    callback do loop, fora do pytest.raises. Aqui o pool roda na task
+    do teste e um timer cancela só se travar, em todas as versões.
+    """
+    atual = asyncio.current_task()
+    estourou = False
+
+    def _estourar():
+        nonlocal estourou
+        estourou = True
+        atual.cancel()
+
+    timer = asyncio.get_running_loop().call_later(timeout, _estourar)
+    try:
+        return await aguardavel
+    except asyncio.CancelledError:
+        if estourou:
+            raise AssertionError(f"pool travou por mais de {timeout}s") from None
+        raise
+    finally:
+        timer.cancel()
+
+
 def _sem_orfas():
     pendentes = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
     assert pendentes == []
@@ -455,8 +482,8 @@ def test_091_autocancelamento_fila_cheia_nao_trava(caminho):
         # com task cancelada, produtor bloqueado no put) e o TaskGroup
         # também, sem consumidor para esvaziar a fila.
         with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(
-                run_pool(itens(), worker, workers=1, queue_size=1), timeout=5
+            await _com_timeout(
+                run_pool(itens(), worker, workers=1, queue_size=1)
             )
         assert iniciados == [0]
         # No máximo 1 em voo + 1 na fila + 1 na mão do produtor; nada
@@ -489,8 +516,8 @@ def test_091_autocancelamento_retornando_valor_nao_vira_keyerror(caminho):
             return item
 
         with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(
-                run_pool(range(6), worker, workers=2, queue_size=2), timeout=5
+            await _com_timeout(
+                run_pool(range(6), worker, workers=2, queue_size=2)
             )
         assert iniciados == [0, 1]
         assert encerrados == [1]
@@ -508,8 +535,8 @@ def test_091_cancelled_espontaneo_fila_cheia_nao_trava(caminho):
             raise asyncio.CancelledError
 
         with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(
-                run_pool(range(10), worker, workers=1, queue_size=1), timeout=5
+            await _com_timeout(
+                run_pool(range(10), worker, workers=1, queue_size=1)
             )
         assert iniciados == [0]
         _sem_orfas()
@@ -540,8 +567,8 @@ def test_091_autocancelamento_do_produtor(caminho):
             return item
 
         with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(
-                run_pool(itens(), worker, workers=1, queue_size=1), timeout=5
+            await _com_timeout(
+                run_pool(itens(), worker, workers=1, queue_size=1)
             )
         assert iniciados == ["a"]
         assert encerrados == ["a"]
@@ -578,8 +605,8 @@ def test_091_keyboard_interrupt_worker_propaga_como_ele_mesmo(caminho):
         # CancelledError genérico, ExceptionGroup ou task principal
         # derrubada com órfãs (o TaskGroup cru fazia isso).
         with pytest.raises(KeyboardInterrupt):
-            await asyncio.wait_for(
-                run_pool(itens(), worker, workers=2, queue_size=2), timeout=5
+            await _com_timeout(
+                run_pool(itens(), worker, workers=2, queue_size=2)
             )
         # Só os em voo começaram; fila não começou e produtor parou de
         # puxar (2 em voo + 2 na fila + 1 na mão do produtor).
@@ -611,8 +638,8 @@ def test_091_keyboard_interrupt_produtor_e_system_exit_worker(caminho):
             return item
 
         with pytest.raises(KeyboardInterrupt):
-            await asyncio.wait_for(
-                run_pool(itens(), worker, workers=1, queue_size=1), timeout=5
+            await _com_timeout(
+                run_pool(itens(), worker, workers=1, queue_size=1)
             )
         assert iniciados == ["a"]
         assert encerrados == ["a"]
@@ -624,8 +651,8 @@ def test_091_keyboard_interrupt_produtor_e_system_exit_worker(caminho):
             return item
 
         with pytest.raises(SystemExit) as excinfo:
-            await asyncio.wait_for(
-                run_pool(range(6), worker_saida, workers=2, queue_size=2), timeout=5
+            await _com_timeout(
+                run_pool(range(6), worker_saida, workers=2, queue_size=2)
             )
         assert excinfo.value.code == 3
         _sem_orfas()
@@ -646,8 +673,8 @@ def test_091_primeiro_fatal_manda(caminho):
             return item
 
         with pytest.raises(KeyboardInterrupt):
-            await asyncio.wait_for(
-                run_pool(range(6), worker, workers=2, queue_size=2), timeout=5
+            await _com_timeout(
+                run_pool(range(6), worker, workers=2, queue_size=2)
             )
         _sem_orfas()
 
@@ -675,7 +702,7 @@ def test_091_is_fatal_encerra_lote_e_sem_predicado_e_por_item(caminho):
             return item
 
         with pytest.raises(ErroDeDisco, match="disco cheio"):
-            await asyncio.wait_for(
+            await _com_timeout(
                 run_pool(
                     range(10),
                     worker,
@@ -720,7 +747,7 @@ def test_091_is_fatal_predicado_que_levanta_e_base_exception(caminho):
             raise RuntimeError("predicado quebrou")
 
         with pytest.raises(RuntimeError, match="predicado quebrou"):
-            await asyncio.wait_for(
+            await _com_timeout(
                 run_pool(range(6), worker, workers=2, is_fatal=predicado_quebrado),
                 timeout=5,
             )
@@ -730,7 +757,7 @@ def test_091_is_fatal_predicado_que_levanta_e_base_exception(caminho):
             raise KeyboardInterrupt
 
         with pytest.raises(KeyboardInterrupt):
-            await asyncio.wait_for(
+            await _com_timeout(
                 run_pool(
                     range(3),
                     worker_ctrl_c,
@@ -774,7 +801,7 @@ def test_091_segundo_cancelamento_nao_interrompe_limpeza(caminho):
         await asyncio.sleep(0.05)
         tarefa.cancel()  # segundo: não pode interromper a limpeza
         with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(tarefa, timeout=5)
+            await _com_timeout(tarefa)
         assert sorted(limpezas) == [0, 1]
         assert tarefa.cancelled()
         _sem_orfas()
@@ -806,7 +833,7 @@ def test_091_cancelamento_externo_na_limpeza_pos_fatal_nao_se_perde(caminho):
         await asyncio.sleep(0.08)
         tarefa.cancel()
         with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(tarefa, timeout=5)
+            await _com_timeout(tarefa)
         assert limpezas == [1]
         assert tarefa.cancelled()
         _sem_orfas()
@@ -841,7 +868,7 @@ def test_091_cancelamento_externo_fila_cheia_nao_comeca_fila(caminho):
         assert iniciados == [0, 1]
         tarefa.cancel()
         with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(tarefa, timeout=5)
+            await _com_timeout(tarefa)
         # Item da fila não começou após o cancelamento e o produtor
         # (bloqueado no put com a fila cheia) não puxou item novo.
         assert iniciados == [0, 1]
@@ -869,8 +896,8 @@ def test_091_worker_que_engole_cancelamento_nao_salva_o_lote(caminho):
             return item
 
         with pytest.raises(KeyboardInterrupt):
-            await asyncio.wait_for(
-                run_pool(range(10), worker, workers=2, queue_size=2), timeout=5
+            await _com_timeout(
+                run_pool(range(10), worker, workers=2, queue_size=2)
             )
         assert iniciados == [0, 1]
         _sem_orfas()
@@ -892,7 +919,7 @@ def test_091_fatal_na_limpeza_nao_substitui_o_primeiro(caminho):
             return item
 
         with pytest.raises(ValueError, match="fatal primeiro"):
-            await asyncio.wait_for(
+            await _com_timeout(
                 run_pool(
                     range(6),
                     worker,
@@ -924,8 +951,8 @@ def test_091_gerador_fechado_uma_vez_sem_puxar_novo(caminho):
             raise KeyboardInterrupt
 
         with pytest.raises(KeyboardInterrupt):
-            await asyncio.wait_for(
-                run_pool(itens(), worker_fatal, workers=1, queue_size=1), timeout=5
+            await _com_timeout(
+                run_pool(itens(), worker_fatal, workers=1, queue_size=1)
             )
         assert fechamentos == [1]
         assert len(produzidos) <= 2
@@ -943,7 +970,7 @@ def test_091_gerador_fechado_uma_vez_sem_puxar_novo(caminho):
         await asyncio.sleep(0.05)
         tarefa.cancel()
         with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(tarefa, timeout=5)
+            await _com_timeout(tarefa)
         assert fechamentos == [1]
         _sem_orfas()
 

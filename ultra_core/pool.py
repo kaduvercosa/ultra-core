@@ -60,6 +60,11 @@ Contrato de erro fatal e cancelamento (0.9.1):
   ``CancelledError`` (é assim que o runner cancela a task principal)
   e vira ``KeyboardInterrupt`` no topo do runner: quem chama não deve
   capturar esse ``CancelledError`` como falha comum, e sim relançá-lo.
+  ``KeyboardInterrupt``/``SystemExit`` fatais são relançados na task
+  que chamou o pool; se ela for uma task filha, o próprio asyncio
+  relança essas exceções no loop ao encerrar a filha (semântica da
+  biblioteca padrão), então quem quer capturá-las roda o pool na task
+  principal.
 - Ao encerrar antes de esgotar o iterável, o pool fecha o iterador
   (``close()``, se houver) uma vez, sem puxar item novo; erro dessa
   limpeza síncrona é secundário e não substitui o erro do lote.
