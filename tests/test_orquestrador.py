@@ -359,3 +359,37 @@ def test_ctrl_c_para_o_lote_e_ausente_nao_bloqueia(ambiente, monkeypatch):
 
     monkeypatch.setattr(cli, "_rodar", ausente_qobuz)
     assert main(["dl", "https://qobuz.com/album/a", "https://tidal.com/album/1"]) == 1
+
+
+def test_linux_em_venv_instala_no_mesmo_ambiente():
+    from ultra_core.orquestrador.programas import aviso_ausente, comandos_instalacao
+
+    comandos = comandos_instalacao(
+        "tidal", "linux", em_venv=True, interpretador="/home/x/.venv/bin/python"
+    )
+    assert comandos == ["/home/x/.venv/bin/python -m pip install -U tidal-dl-ultra"]
+    aviso = aviso_ausente("tidal", "linux", em_venv=True, interpretador="/home/x/.venv/bin/python")
+    assert "--user" not in aviso and "pipx" not in aviso
+    fora = comandos_instalacao("tidal", "linux", em_venv=False)
+    assert fora == ["python3 -m pip install --user -U tidal-dl-ultra"]
+
+
+def test_executavel_configurado_antigo_nao_manda_reinstalar(ambiente, capsys):
+    gravar("executavel_tidal", "/antigo/bin/tdl")
+    assert main(["rotear", "https://tidal.com/album/1"]) == 0
+    saida = capsys.readouterr().out
+    assert "executável configurado não encontrado" in saida
+    assert "/antigo/bin/tdl" in saida
+    assert main(["doctor"]) == 0
+    saida = capsys.readouterr().out
+    assert "/antigo/bin/tdl" in saida and "Corrija o caminho" in saida
+
+
+def test_aspa_sem_par_na_fila_nao_quebra_nem_duplica(ambiente, capsys):
+    gravar("executavel_tidal", "/home/ana/Joana's Music/tdl")
+    assert main(["fila", "adicionar", "https://tidal.com/album/1"]) == 0
+    capturado = capsys.readouterr()
+    assert "executável configurado" in capturado.err
+    assert main(["fila", "listar"]) == 0
+    saida = capsys.readouterr().out
+    assert saida.count("https://tidal.com/album/1") == 1

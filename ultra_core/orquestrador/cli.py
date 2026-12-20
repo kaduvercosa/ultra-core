@@ -134,7 +134,7 @@ def _rodar(config: Config, programa: str, args: list[str], *, simular: bool = Fa
     if comando is None:
         # Simular não executa nada: avisa a ausência com o comando de
         # instalação deste dispositivo e mostra o que rodaria.
-        print(f"[!] {programas.aviso_ausente(programa)}", file=sys.stderr)
+        print(f"[!] {programas.diagnostico_ausente(programa, config)}", file=sys.stderr)
         comandos = programas.info(programa)["comandos"]
         assert isinstance(comandos, tuple)
         comando = [str(comandos[0])]
@@ -253,7 +253,12 @@ def _doctor(config: Config, args: list[str]) -> int:
         nome = str(programas.info(programa)["nome"])
         comando = programas.resolver(programa, config)
         if comando is None:
-            pares.append((nome, "não instalado neste dispositivo"))
+            estado = (
+                "executável configurado não encontrado"
+                if programas.configurado(programa, config)
+                else "não instalado neste dispositivo"
+            )
+            pares.append((nome, estado))
             ausentes.append(programa)
             faltando += 1
         else:
@@ -266,7 +271,7 @@ def _doctor(config: Config, args: list[str]) -> int:
         blocos.append(
             ap.painel(
                 f"Instalar o {nome}",
-                linhas=programas.aviso_ausente(programa, dispositivo).splitlines(),
+                linhas=programas.diagnostico_ausente(programa, config, dispositivo).splitlines(),
             )
         )
     print(ap.juntar(*blocos))
@@ -334,12 +339,16 @@ def _fila(config: Config, args: list[str]) -> int:
             rotear(ref, em=em, isrc_padrao=config["isrc_padrao"], id_padrao=config["id_padrao"])
             for ref in refs
         ]
+        # Ausência avisa já na entrada, antes de gravar, sem barrar a
+        # fila nem o outro programa: o item espera a instalação.
+        ausentes = [
+            programa
+            for programa in dict.fromkeys(ref.programa for ref in referencias)
+            if programas.resolver(programa, config) is None
+        ]
         total = fila_mod.adicionar(refs, flags, em=em)
-        # Ausência avisa já na entrada, sem barrar a fila nem o outro
-        # programa: o item espera a instalação e roda depois.
-        for programa in dict.fromkeys(ref.programa for ref in referencias):
-            if programas.resolver(programa, config) is None:
-                print(f"[!] {programas.aviso_ausente(programa)}", file=sys.stderr)
+        for programa in ausentes:
+            print(f"[!] {programas.diagnostico_ausente(programa, config)}", file=sys.stderr)
         print(f"{len(refs)} item(ns) na fila unificada (total {total})")
         return 0
     if acao in ("listar", "list", "ls"):
@@ -469,9 +478,18 @@ def _rotear_mostrar(config: Config, args: list[str]) -> int:
         ("Tipo", referencia.tipo),
         ("Programa", nome),
         ("Repassa", referencia.valor),
-        ("Estado", "instalado" if instalado else "não instalado neste dispositivo"),
+        (
+            "Estado",
+            "instalado"
+            if instalado
+            else (
+                "executável configurado não encontrado"
+                if programas.configurado(referencia.programa, config)
+                else "não instalado neste dispositivo"
+            ),
+        ),
     ]
-    linhas = [] if instalado else programas.aviso_ausente(referencia.programa).splitlines()
+    linhas = [] if instalado else programas.diagnostico_ausente(referencia.programa, config).splitlines()
     print(ap.juntar(ap.painel("ROTEAMENTO", pares=pares, linhas=linhas)))
     return 0
 
@@ -505,7 +523,11 @@ def main(argv: list[str] | None = None) -> int:
                         nome,
                         "instalado"
                         if programas.resolver(programa, config)
-                        else "não instalado (udl doctor mostra como baixar)",
+                        else (
+                            "executável configurado não encontrado (udl doctor)"
+                            if programas.configurado(programa, config)
+                            else "não instalado (udl doctor mostra como baixar)"
+                        ),
                     )
                 )
             print(home_texto(config, estado))

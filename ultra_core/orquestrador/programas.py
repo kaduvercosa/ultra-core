@@ -93,14 +93,32 @@ def rotulo_dispositivo(dispositivo: str) -> str:
     return _ROTULOS_DISPOSITIVO.get(dispositivo, _ROTULOS_DISPOSITIVO["outro"])
 
 
-def comandos_instalacao(programa: str, dispositivo: str | None = None) -> list[str]:
-    """Comandos literais, um por linha, para instalar neste dispositivo."""
+def _em_venv() -> bool:
+    return sys.prefix != sys.base_prefix
+
+
+def comandos_instalacao(
+    programa: str,
+    dispositivo: str | None = None,
+    *,
+    em_venv: bool | None = None,
+    interpretador: str | None = None,
+) -> list[str]:
+    """Comandos literais, um por linha, para instalar neste dispositivo.
+
+    Dentro de um ambiente virtual, o pip recusa ``--user`` e o programa
+    precisa nascer no mesmo ambiente do orquestrador: o comando usa o
+    interpretador atual, sem ``--user``.
+    """
     pacote = str(_INFO[programa]["pacote"])
     aparelho = dispositivo or detectar_dispositivo()
     if aparelho == "ios":
         return [f"pip install -U {pacote}"]
     if aparelho == "termux":
         return ["pkg install python", f"pip install -U {pacote}"]
+    if _em_venv() if em_venv is None else em_venv:
+        python = shlex.quote(interpretador or sys.executable)
+        return [f"{python} -m pip install -U {pacote}"]
     if aparelho == "windows":
         return [f"py -m pip install -U {pacote}"]
     if aparelho == "macos":
@@ -110,16 +128,28 @@ def comandos_instalacao(programa: str, dispositivo: str | None = None) -> list[s
     return [f"python -m pip install -U {pacote}"]
 
 
-def aviso_ausente(programa: str, dispositivo: str | None = None) -> str:
+def aviso_ausente(
+    programa: str,
+    dispositivo: str | None = None,
+    *,
+    em_venv: bool | None = None,
+    interpretador: str | None = None,
+) -> str:
     """Aviso completo: o que falta, onde, e o comando exato para baixar."""
     dados = _INFO[programa]
     aparelho = dispositivo or detectar_dispositivo()
+    venv = _em_venv() if em_venv is None else em_venv
     linhas = [
         f"{dados['nome']} não está instalado neste dispositivo ({rotulo_dispositivo(aparelho)}).",
         "Para baixar e instalar, rode:",
-        *(f"  {comando}" for comando in comandos_instalacao(programa, aparelho)),
+        *(
+            f"  {comando}"
+            for comando in comandos_instalacao(
+                programa, aparelho, em_venv=venv, interpretador=interpretador
+            )
+        ),
     ]
-    if aparelho == "linux":
+    if aparelho == "linux" and not venv:
         linhas.append(f"Se a distribuição bloquear o pip, use: pipx install {dados['pacote']}")
     linhas.append("Depois confira com: udl doctor")
     linhas.append(
@@ -129,11 +159,44 @@ def aviso_ausente(programa: str, dispositivo: str | None = None) -> str:
     return "\n".join(linhas)
 
 
+def configurado(programa: str, config: Config) -> str:
+    """Executável explícito (config ou ambiente), vazio se não houver."""
+    dados = _INFO[programa]
+    return (config[f"executavel_{programa}"] or os.environ.get(str(dados["env"]), "")).strip()
+
+
+def diagnostico_ausente(
+    programa: str, config: Config, dispositivo: str | None = None
+) -> str:
+    """Ausência de verdade x caminho configurado que sumiu.
+
+    Com executável explícito configurado, o resolvedor só tenta ele:
+    reinstalar não conserta caminho antigo, então o aviso nomeia o
+    caminho e manda corrigir ou limpar a configuração antes.
+    """
+    explicito = configurado(programa, config)
+    aviso = aviso_ausente(programa, dispositivo)
+    if not explicito:
+        return aviso
+    dados = _INFO[programa]
+    return (
+        f"O executável configurado para o {dados['nome']} não foi "
+        f"encontrado: {explicito}\n"
+        f"Corrija o caminho ou limpe com: udl config set executavel_{programa} \"\"\n"
+        f"Se ele não estiver instalado, o caminho de instalação é:\n{aviso}"
+    )
+
+
 def resolver(programa: str, config: Config) -> list[str] | None:
     dados = _INFO[programa]
-    configurado = config[f"executavel_{programa}"] or os.environ.get(str(dados["env"]), "")
-    if configurado.strip():
-        partes = shlex.split(configurado)
+    explicito = configurado(programa, config)
+    if explicito:
+        try:
+            partes = shlex.split(explicito)
+        except ValueError:
+            # Aspa sem par no caminho configurado: ausência diagnosticável,
+            # nunca traceback (a fila já gravou o item quando avisa).
+            return None
         if partes and shutil.which(partes[0]):
             return partes
         if partes and os.path.isfile(os.path.expanduser(partes[0])):
@@ -153,15 +216,7 @@ def resolver(programa: str, config: Config) -> list[str] | None:
 def exigir(programa: str, config: Config) -> list[str]:
     comando = resolver(programa, config)
     if comando is None:
-        dados = _INFO[programa]
-        configurado = config[f"executavel_{programa}"] or os.environ.get(str(dados["env"]), "")
-        aviso = aviso_ausente(programa)
-        if configurado.strip():
-            aviso = (
-                f"O executável configurado para o {dados['nome']} não foi "
-                f"encontrado: {configurado.strip()}\n{aviso}"
-            )
-        raise ProgramaAusente(aviso)
+        raise ProgramaAusente(diagnostico_ausente(programa, config))
     return comando
 
 
