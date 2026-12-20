@@ -2,6 +2,13 @@
 
 ## Em desenvolvimento
 
+- **`python3 -m ultra_core` igual ao `udl`:** novo
+  `ultra_core/__main__.py` delegando ao orquestrador, para o comando
+  único funcionar mesmo sem o entry point no PATH (no a-Shell, antes
+  de reinstalar o pacote editável, `udl` ainda não existe e
+  `python3 -m ultra_core` falhava por falta de `__main__`). Mesmos
+  comandos, flags e códigos de saída. Sem bump de versão nesta fatia.
+
 - **Orquestrador `udl`/`ultra-dl` (comando único, entry point
   opcional):** novo subpacote `ultra_core.orquestrador` que reconhece
   pela URL (hosts Qobuz/Tidal e subdomínios, sufixo `/u`), por prefixo
