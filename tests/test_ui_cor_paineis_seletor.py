@@ -120,7 +120,7 @@ def test_home_snapshot_estreita():
 def test_home_larga_tabela_e_centralizada():
     texto = render_home("meu-dl", COMANDOS, largura=140)
     assert "COMANDO" in texto and "O QUE FAZ" in texto and "COMO USAR" in texto
-    linhas_caixa = [l for l in texto.splitlines() if "╭" in l]
+    linhas_caixa = [linha for linha in texto.splitlines() if "╭" in linha]
     assert linhas_caixa and linhas_caixa[0].startswith(" " * 15)  # (140-110)//2
     assert all(largura_celulas(linha) <= 140 for linha in texto.splitlines())
 

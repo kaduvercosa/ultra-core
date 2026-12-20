@@ -49,8 +49,9 @@ import os
 import re
 import sqlite3
 import unicodedata
+from collections.abc import Iterable, Iterator
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Iterable, Iterator, Optional
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from ultra_core.biblioteca.modelo import VocabularioBiblioteca
@@ -118,9 +119,9 @@ class LibraryDB:
     def __init__(
         self,
         path: str | os.PathLike,
-        vocabulario: Optional["VocabularioBiblioteca"] = None,
+        vocabulario: VocabularioBiblioteca | None = None,
         *,
-        usar_wal: Optional[bool] = None,
+        usar_wal: bool | None = None,
     ):
         self.path = os.fspath(path)
         self.vocabulario = vocabulario
@@ -338,7 +339,7 @@ class LibraryDB:
             )
             c.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
-    def _fonte(self, source: Optional[str]) -> str:
+    def _fonte(self, source: str | None) -> str:
         """``source`` explícito, ou o do vocabulário; erro se nenhum dos dois."""
         fonte = source or (self.vocabulario.source if self.vocabulario else None)
         if not fonte:
@@ -349,7 +350,7 @@ class LibraryDB:
 
     def upsert_album(
         self,
-        source: Optional[str],
+        source: str | None,
         source_album_id: Any,
         title: str,
         artist: str,
@@ -415,12 +416,12 @@ class LibraryDB:
             c.execute(f"UPDATE albums SET {', '.join(sets)} WHERE id=?", vals)
             return int(row["id"])
 
-    def get_album(self, album_id: int) -> Optional[dict]:
+    def get_album(self, album_id: int) -> dict | None:
         with self._conn() as c:
             row = c.execute("SELECT * FROM albums WHERE id=?", (album_id,)).fetchone()
         return dict(row) if row else None
 
-    def get_album_by_source_id(self, source: Optional[str], source_album_id: Any) -> Optional[dict]:
+    def get_album_by_source_id(self, source: str | None, source_album_id: Any) -> dict | None:
         with self._conn() as c:
             row = c.execute(
                 "SELECT * FROM albums WHERE source=? AND source_album_id=?",
@@ -430,11 +431,11 @@ class LibraryDB:
 
     def get_albums(
         self,
-        source: Optional[str] = None,
-        status: Optional[str] = None,
+        source: str | None = None,
+        status: str | None = None,
         *,
         include_removed: bool = True,
-        limit: Optional[int] = None,
+        limit: int | None = None,
     ) -> list[dict]:
         sql = "SELECT * FROM albums WHERE 1=1"
         args: list[Any] = []
@@ -453,13 +454,13 @@ class LibraryDB:
         with self._conn() as c:
             return [dict(r) for r in c.execute(sql, args).fetchall()]
 
-    def get_all_albums_for_index(self, source: Optional[str] = None) -> list[dict]:
+    def get_all_albums_for_index(self, source: str | None = None) -> list[dict]:
         """Linhas leves usadas para montar o índice de matching do ``scan``."""
         return self.get_albums(source, include_removed=True)
 
     # -- artistas seguidos e revisão de lançamentos ------------------------
 
-    def sync_followed_artists(self, source: Optional[str], artists: Iterable[dict]) -> int:
+    def sync_followed_artists(self, source: str | None, artists: Iterable[dict]) -> int:
         """Atualiza artistas seguidos; só deve ser chamado após paginação completa."""
         source = self._fonte(source)
         now = _now()
@@ -490,7 +491,7 @@ class LibraryDB:
                     )
         return len(parsed)
 
-    def record_artist_releases(self, source: Optional[str], artist_id: Any, releases: Iterable[dict]) -> int:
+    def record_artist_releases(self, source: str | None, artist_id: Any, releases: Iterable[dict]) -> int:
         """Registra lançamentos e retorna quantos novos entraram na fila de revisão."""
         source = self._fonte(source)
         artist_id = str(artist_id)
@@ -563,7 +564,7 @@ class LibraryDB:
             )
         return newly_pending
 
-    def get_followed_artists(self, source: Optional[str] = None) -> list[dict]:
+    def get_followed_artists(self, source: str | None = None) -> list[dict]:
         sql = (
             "SELECT a.*, (SELECT COUNT(*) FROM artist_releases r "
             "WHERE r.source=a.source AND r.source_artist_id=a.source_artist_id "
@@ -587,7 +588,7 @@ class LibraryDB:
         return sorted(artists, key=sort_key)
 
     def get_artist_releases(
-        self, source: Optional[str], artist_id: Any, *, pending_only: bool = False
+        self, source: str | None, artist_id: Any, *, pending_only: bool = False
     ) -> list[dict]:
         sql = "SELECT * FROM artist_releases WHERE source=? AND source_artist_id=?"
         args: list[Any] = [self._fonte(source), str(artist_id)]
@@ -597,7 +598,7 @@ class LibraryDB:
         with self._conn() as c:
             return [dict(row) for row in c.execute(sql, args).fetchall()]
 
-    def mark_artist_reviewed(self, source: Optional[str], artist_id: Any) -> bool:
+    def mark_artist_reviewed(self, source: str | None, artist_id: Any) -> bool:
         """Marca como conferidos os lançamentos pendentes encontrados até agora.
 
         Guarda o estado anterior (um nível) para ``unmark_artist_reviewed``
@@ -638,7 +639,7 @@ class LibraryDB:
             )
         return True
 
-    def unmark_artist_reviewed(self, source: Optional[str], artist_id: Any) -> bool:
+    def unmark_artist_reviewed(self, source: str | None, artist_id: Any) -> bool:
         """Desfaz a última conferência do artista (a playlist não é tocada).
 
         Restaura a data da conferência anterior e os lançamentos que estavam
@@ -685,7 +686,7 @@ class LibraryDB:
                 )
         return True
 
-    def set_artist_review_playlist(self, source: Optional[str], artist_id: Any, playlist_id: Any) -> bool:
+    def set_artist_review_playlist(self, source: str | None, artist_id: Any, playlist_id: Any) -> bool:
         """Guarda o id da playlist de controle do artista (None limpa)."""
         source = self._fonte(source)
         with self._conn() as c:
@@ -710,9 +711,9 @@ class LibraryDB:
         album_id: int,
         *,
         downloaded: bool,
-        downloaded_at: Optional[str] = None,
-        local_folder_path: Optional[str] = None,
-        status: Optional[str] = None,
+        downloaded_at: str | None = None,
+        local_folder_path: str | None = None,
+        status: str | None = None,
     ) -> dict:
         """Marca (ou desmarca) um álbum como baixado. Devolve a linha anterior.
 
@@ -742,12 +743,12 @@ class LibraryDB:
                 )
         return old
 
-    def set_local_folder(self, album_id: int, path: Optional[str]) -> None:
+    def set_local_folder(self, album_id: int, path: str | None) -> None:
         """Grava só o caminho local (sem mexer no status)."""
         with self._conn() as c:
             c.execute("UPDATE albums SET local_folder_path=? WHERE id=?", (path, album_id))
 
-    def reset_stuck(self, source: Optional[str] = None) -> int:
+    def reset_stuck(self, source: str | None = None) -> int:
         """Devolve ``queued``/``downloading`` a ``not_downloaded`` (artefato de reinício)."""
         sql = "UPDATE albums SET download_status=? WHERE download_status IN (?, ?)"
         args: list[Any] = [STATUS_NOT_DOWNLOADED, *IN_FLIGHT_STATUSES]
@@ -757,7 +758,7 @@ class LibraryDB:
         with self._conn() as c:
             return c.execute(sql, args).rowcount
 
-    def mark_removed(self, source: Optional[str], present_ids: Iterable[Any]) -> list[dict]:
+    def mark_removed(self, source: str | None, present_ids: Iterable[Any]) -> list[dict]:
         """Marca como ``removed_from_service`` tudo que não está em ``present_ids``.
 
         Devolve as linhas *recém* marcadas (as que estavam ativas antes).
@@ -808,7 +809,7 @@ class LibraryDB:
 
     # -- histórico de sync -------------------------------------------------
 
-    def create_sync_run(self, source: Optional[str] = None) -> int:
+    def create_sync_run(self, source: str | None = None) -> int:
         source = self._fonte(source)
         with self._conn() as c:
             cur = c.execute(
@@ -861,7 +862,7 @@ class LibraryDB:
     def interrupt_sync_run(self, run_id: int) -> None:
         self._finish_run(run_id, "interrupted")
 
-    def get_sync_history(self, source: Optional[str] = None, limit: int = 10) -> list[dict]:
+    def get_sync_history(self, source: str | None = None, limit: int = 10) -> list[dict]:
         sql = "SELECT * FROM sync_runs"
         args: list[Any] = []
         if source:

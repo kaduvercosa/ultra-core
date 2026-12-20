@@ -32,7 +32,7 @@ import json
 import os
 import sys
 import webbrowser
-from typing import Any, Optional
+from typing import Any
 
 REPORT_FILENAME = ".report.json"
 
@@ -69,7 +69,7 @@ _ESTADO_LABEL = {
 _TIPO_LABEL = {"album": "Álbum", "playlist": "Playlist", "faixa": "Faixa(s)"}
 
 
-def _fmt_dt(iso_str: Optional[str]) -> str:
+def _fmt_dt(iso_str: str | None) -> str:
     """'2026-09-02T07:50:37-03:00' -> '02.09.2026 -- 07:50'."""
     if not iso_str:
         return "-"
@@ -208,7 +208,7 @@ def renderizar_html(report: dict) -> str:
 
     total = resumo.get("total", len(faixas)) or 0
     concluidas = resumo.get("concluidas", 0)
-    pct = int(round((concluidas / total) * 100)) if total else 0
+    pct = round((concluidas / total) * 100) if total else 0
 
     linha_extra = []
     if extra.get("rotulo"):
@@ -249,7 +249,7 @@ def renderizar_html(report: dict) -> str:
     # Barra de progresso em segmentos (dots), no lugar de gradiente liso
     # -- mesma linguagem visual do glyph/dot-matrix da Nothing.
     total_segmentos = 20
-    segmentos_cheios = int(round((pct / 100) * total_segmentos)) if total else 0
+    segmentos_cheios = round((pct / 100) * total_segmentos) if total else 0
     barra_segmentos = "".join(
         f'<span class="seg {"on" if i < segmentos_cheios else ""}"></span>' for i in range(total_segmentos)
     )

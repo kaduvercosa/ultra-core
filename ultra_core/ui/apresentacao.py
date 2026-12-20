@@ -345,10 +345,7 @@ def juntar_blocos(*blocos: Any) -> str:
     for bloco in blocos:
         if bloco is None:
             continue
-        if isinstance(bloco, (list, tuple)):
-            texto = "\n".join(str(linha) for linha in bloco)
-        else:
-            texto = str(bloco)
+        texto = "\n".join(str(linha) for linha in bloco) if isinstance(bloco, (list, tuple)) else str(bloco)
         texto = texto.strip("\n")
         if texto.strip():
             partes.append(texto)
@@ -530,7 +527,7 @@ class Apresentacao:
         """
         lista_pares = [self._par(p) for p in pares]
         lista_linhas = list(linhas)
-        if not lista_pares and not any(l is not None and str(l).strip() for l in lista_linhas):
+        if not lista_pares and not any(linha is not None and str(linha).strip() for linha in lista_linhas):
             return []
         interno = self.largura - 4
         internas: list[Any] = []
@@ -827,7 +824,7 @@ class Apresentacao:
             segmentos = quebrar_com_prefixo(texto, interno, prefixo, prefixo)
             segmentos[0] = cabeca + " " + segmentos[0][len(prefixo) :]
             return segmentos
-        return [cabeca] + quebrar_com_prefixo(texto, interno, "   ", "   ")
+        return [cabeca, *quebrar_com_prefixo(texto, interno, "   ", "   ")]
 
     def resumo_download(
         self,

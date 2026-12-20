@@ -22,9 +22,10 @@ import errno
 import json
 import logging
 import os
+from collections.abc import Callable
 from contextvars import ContextVar
 from datetime import datetime
-from typing import Any, Callable
+from typing import Any
 
 from ultra_core.auxiliares.arquivos import atomic_write_json
 
@@ -103,7 +104,8 @@ def _try_acquire_process_lock(path: str) -> Any:
     lock_path = f"{path}.lock"
     try:
         os.makedirs(os.path.dirname(os.path.abspath(lock_path)), exist_ok=True)
-        handle = open(lock_path, "a+b")
+        # O handle é o lock: vive até _release_process_lock fechar.
+        handle = open(lock_path, "a+b")  # noqa: SIM115
     except OSError as exc:
         logger.debug(
             "Lock interprocesso indisponível em %s; usando lock local: %s",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import stat
+from pathlib import Path
 
 import pytest
 
@@ -113,7 +114,7 @@ def test_get_set_preserva_comentarios_e_0600(tmp_path):
     antigo = definir(caminho, "qobuz", "max_workers", "4")
     assert antigo == "3"
     definir(caminho, "qobuz", "accent_color", "255;100;100")  # cria sozinha
-    texto = open(caminho, encoding="utf-8").read()
+    texto = Path(caminho).read_text(encoding="utf-8")
     assert "# meu config" in texto and "# qualidade" in texto
     assert "max_workers = 4" in texto
     assert "accent_color = 255;100;100" in texto
@@ -123,7 +124,7 @@ def test_get_set_preserva_comentarios_e_0600(tmp_path):
 
 def test_set_valida_e_recusa_sensivel_e_desconhecida(tmp_path):
     caminho = escrever(tmp_path, "[tidal]\nmax_workers = 1\npassword = segredo\n")
-    with pytest.raises(ErroConfig, match="max_workers|inteiro"):
+    with pytest.raises(ErroConfig, match=r"max_workers|inteiro"):
         definir(caminho, "tidal", "max_workers", "dois")
     with pytest.raises(ErroConfig, match="credencial"):
         definir(caminho, "tidal", "password", "outro")

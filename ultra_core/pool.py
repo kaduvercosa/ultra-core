@@ -90,6 +90,7 @@ workers uma segunda vez.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import Awaitable, Callable, Iterable
 from typing import Any, TypeVar
 
@@ -260,10 +261,8 @@ async def run_pool(
                 # limpeza é secundário e não substitui o erro do lote.
                 fechar = getattr(iterador, "close", None)
                 if callable(fechar):
-                    try:
+                    with contextlib.suppress(BaseException):
                         fechar()
-                    except BaseException:
-                        pass
 
     async def consumidor() -> None:
         while not estado["encerrando"]:

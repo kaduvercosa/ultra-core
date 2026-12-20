@@ -288,14 +288,14 @@ def _rotas_estudio(url, kwargs):
 
 
 def _buscar(eng, **extra):
-    base = dict(
-        file_path="/m/a.flac",
-        artist="Emicida",
-        track="Amarelo (feat. Pabllo Vittar & Majur)",
-        album="AmarElo",
-        isrc="BRX6F1900014",
-        duration=321,
-    )
+    base = {
+        "file_path": "/m/a.flac",
+        "artist": "Emicida",
+        "track": "Amarelo (feat. Pabllo Vittar & Majur)",
+        "album": "AmarElo",
+        "isrc": "BRX6F1900014",
+        "duration": 321,
+    }
     base.update(extra)
     return eng.fetch_and_inject(**base)
 

@@ -20,7 +20,7 @@ import os
 import re
 import threading
 from dataclasses import dataclass
-from typing import Any, TypedDict
+from typing import Any, ClassVar, TypedDict
 
 from mutagen.flac import FLAC
 from mutagen.id3 import COMM, ID3, TXXX, USLT, ID3NoHeaderError
@@ -46,11 +46,13 @@ USER_AGENT_PADRAO = f"ultra-core/{__version__} (https://github.com/kaduvercosa/u
 # em fetch_and_inject): ate' quanto uma fonte pode esperar cooldown/retries antes
 # de ser pulada, e a maior pausa de cooldown (429) que vale a pena esperar.
 LYRICS_NETWORK_BUDGET = 15.0
-# `ULTRA_CORE_MXM_TRADUCAO=off` (o nome antigo `QOBUZ_DL_MXM_TRADUCAO` continua aceito) desliga a traducao do Musixmatch (a letra sincronizada
+# `ULTRA_CORE_MXM_TRADUCAO=off` (o nome antigo `QOBUZ_DL_MXM_TRADUCAO`
+# continua aceito) desliga a traducao do Musixmatch (a letra sincronizada
 # dele continua valendo, so' sem a traducao).
 ENV_MXM_TRADUCAO = "ULTRA_CORE_MXM_TRADUCAO"
 ENV_MXM_TRADUCAO_LEGADO = "QOBUZ_DL_MXM_TRADUCAO"
-# `ULTRA_CORE_MXM_ISRC=off` (ou o nome antigo `QOBUZ_DL_MXM_ISRC`) nao envia o ISRC ao Musixmatch (so nome, album e duracao).
+# `ULTRA_CORE_MXM_ISRC=off` (ou o nome antigo `QOBUZ_DL_MXM_ISRC`) nao envia
+# o ISRC ao Musixmatch (so nome, album e duracao).
 ENV_MXM_ISRC = "ULTRA_CORE_MXM_ISRC"
 ENV_MXM_ISRC_LEGADO = "QOBUZ_DL_MXM_ISRC"
 LYRICS_MAX_COOLDOWN_WAIT = 5.0
@@ -314,7 +316,7 @@ class LyricsEngine:
     )
     # Prioridade de cada fonte (a mesma ordem de PROVIDERS). Fonte nova sem
     # entrada aqui conta como a pior e fica de fora quando `better_than` e' usado.
-    PROVIDER_RANKS = {
+    PROVIDER_RANKS: ClassVar[dict[str, int]] = {
         "_provider_qobuz": RANK_QOBUZ_SYNCED,
         "_provider_lrcred": RANK_BINILYRICS,
         "_provider_betterlyrics": RANK_BINILYRICS,
@@ -362,7 +364,7 @@ class LyricsEngine:
     )
 
     # Nome mostrado ao usuario quando uma fonte e' pulada por limite de requisicoes.
-    PROVIDER_LABELS = {
+    PROVIDER_LABELS: ClassVar[dict[str, str]] = {
         "_provider_qobuz": "Qobuz",
         "_provider_lrcred": "LrcRed",
         "_provider_betterlyrics": "BetterLyrics",
@@ -700,7 +702,7 @@ class LyricsEngine:
                 if album:
                     params["q_album"] = album
                 if duration:
-                    params["q_duration"] = int(round(float(duration)))
+                    params["q_duration"] = round(float(duration))
                 if isrc:
                     params["track_isrc"] = isrc
                 params.update(self._mxm_part_param())
@@ -913,7 +915,7 @@ class LyricsEngine:
         UPC, quando existem, para achar a gravacao exata. Veja ultra_core/letras/binilyrics.py.
         """
         try:
-            duration = int(round(float(query.duration)))
+            duration = round(float(query.duration))
         except (TypeError, ValueError):
             return None
         if duration <= 0:
@@ -1057,7 +1059,7 @@ class LyricsEngine:
         url = "https://lrclib.net/api/get"
         headers = {"User-Agent": self.user_agent}
         try:
-            duration = int(round(float(query.duration)))
+            duration = round(float(query.duration))
         except (TypeError, ValueError):
             duration = None
         if duration is not None and duration <= 0:
@@ -1119,7 +1121,7 @@ class LyricsEngine:
 
     def _provider_genius(self, query: Any) -> None:
         """Genius so tem texto puro: desativado (nunca devolve letra)."""
-        return None
+        return
 
     # ------------------------------------------------------------------
     # Gravacao e mensagens (compartilhadas por todas as fontes)
@@ -1234,8 +1236,9 @@ class LyricsEngine:
         """
         Percorre as fontes de LyricsEngine.PROVIDERS e grava a primeira letra
         SINCRONIZADA encontrada,
-        respeitando as opcoes de saida. Letra plana e' sempre descartada. A traducao em portugues e priorizada quando estiver
-        disponivel. Se uma fonte falhar (rede, API), segue para a proxima.
+        respeitando as opcoes de saida. Letra plana e' sempre descartada. A
+        traducao em portugues e priorizada quando estiver disponivel. Se uma
+        fonte falhar (rede, API), segue para a proxima.
         Retorna dict com status da operacao para o chamador conferir.
 
         `track_number`, quando informado, prefixa toda linha impressa aqui

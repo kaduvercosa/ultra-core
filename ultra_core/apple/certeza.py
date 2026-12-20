@@ -27,7 +27,7 @@ import io
 import logging
 import os
 import re
-from typing import Any, Optional
+from typing import Any
 
 from ultra_core.apple import capa as _ac
 from ultra_core.apple.vocabulario import VocabularioApple, vocabulario_de
@@ -52,7 +52,7 @@ _IMAGEM_BYTES_MAX = 4 * 1024 * 1024
 _IMAGEM_LADO = 300
 
 
-def modo(vocabulario: Optional[VocabularioApple] = None) -> str:
+def modo(vocabulario: VocabularioApple | None = None) -> str:
     valor = os.environ.get(vocabulario_de(vocabulario).env_modo, "").strip().lower()
     if valor in ("normal", "off", "0", "false", "nao", "não", "desligado"):
         return MODO_NORMAL
@@ -60,8 +60,8 @@ def modo(vocabulario: Optional[VocabularioApple] = None) -> str:
 
 
 def estrito_ativo(
-    prova_identidade: Optional[bool] = None,
-    vocabulario: Optional[VocabularioApple] = None,
+    prova_identidade: bool | None = None,
+    vocabulario: VocabularioApple | None = None,
 ) -> bool:
     """`prova_identidade` explícito vence; sem ele vale o modo do ambiente."""
     if prova_identidade is not None:
@@ -139,7 +139,7 @@ def veto_titulo(
     candidato: str,
     album_pedido: str = "",
     album_candidato: str = "",
-) -> Optional[str]:
+) -> str | None:
     """Motivo da recusa se os títulos não são DA MESMA versão; None se conferem.
 
     Compara números e palavras entre parênteses. Para faixa, o título do álbum
@@ -195,8 +195,8 @@ def _mesmo_artista(a: str, b: str) -> bool:
 def veto_artista(
     pedido: str,
     candidato: str,
-    vocabulario: Optional[VocabularioApple] = None,
-) -> Optional[str]:
+    vocabulario: VocabularioApple | None = None,
+) -> str | None:
     """Motivo da recusa se os ARTISTAS não são os mesmos; None se conferem.
 
     `score_artista` (capa) pergunta se ALGUM artista de um lado parece
@@ -226,7 +226,7 @@ def veto_artista(
 # ---------------------------------------------------------------------------
 
 
-def _numero(valor: Any) -> Optional[float]:
+def _numero(valor: Any) -> float | None:
     try:
         numero = float(valor)
     except (TypeError, ValueError):
@@ -238,7 +238,7 @@ def duracao_confere(
     segundos_pedidos: Any,
     milissegundos_apple: Any,
     tolerancia: float = DURACAO_TOLERANCIA_S,
-) -> Optional[bool]:
+) -> bool | None:
     """True/False; None quando um dos lados não informa a duração."""
     pedida, apple = _numero(segundos_pedidos), _numero(milissegundos_apple)
     if pedida is None or apple is None:
@@ -246,7 +246,7 @@ def duracao_confere(
     return abs(pedida - apple / 1000.0) <= tolerancia
 
 
-def contagem_confere(servico: Any, apple: Any) -> Optional[bool]:
+def contagem_confere(servico: Any, apple: Any) -> bool | None:
     a, b = _numero(servico), _numero(apple)
     if a is None or b is None:
         return None
@@ -258,7 +258,7 @@ def posicao_confere(
     disco_pedido: Any,
     faixa_apple: Any,
     disco_apple: Any,
-) -> Optional[bool]:
+) -> bool | None:
     """Mesma posição (disco, faixa) no álbum; None sem dados para comparar."""
     fp, fa = _numero(faixa_pedida), _numero(faixa_apple)
     if fp is None or fa is None:
@@ -298,7 +298,7 @@ def _pixels(imagem):
     return metodo()
 
 
-def assinatura_imagem(dados: bytes) -> Optional[tuple]:
+def assinatura_imagem(dados: bytes) -> tuple | None:
     """(hash de 64 bits, cores 4x4) da imagem; None sem Pillow ou imagem ruim."""
     Image = _pillow()
     if Image is None or not dados:
@@ -323,7 +323,7 @@ def assinatura_imagem(dados: bytes) -> Optional[tuple]:
 def mesma_arte(a: tuple, b: tuple) -> tuple[bool, int, float]:
     """(é a mesma arte?, bits diferentes de 64, diferença média de cor)."""
     distancia = bin(a[0] ^ b[0]).count("1")
-    diferencas = [abs(x - y) for x, y in zip(a[1], b[1])]
+    diferencas = [abs(x - y) for x, y in zip(a[1], b[1], strict=False)]
     cor = sum(diferencas) / len(diferencas) if diferencas else 255.0
     igual = distancia <= IMAGEM_DISTANCIA_HASH_MAX and cor <= IMAGEM_DIFERENCA_COR_MAX
     return igual, distancia, cor
@@ -349,7 +349,7 @@ def url_pequena_apple(url: str) -> str:
     return re.sub(r"\d+x\d+(bb|cc|sr)", rf"{_IMAGEM_LADO}x{_IMAGEM_LADO}\1", url, count=1)
 
 
-async def _baixar(client: Any, url: str, headers: Optional[dict]) -> Optional[bytes]:
+async def _baixar(client: Any, url: str, headers: dict | None) -> bytes | None:
     try:
         resposta = await client.get(url, headers=headers, timeout=8, follow_redirects=True)
     except Exception as exc:
@@ -363,7 +363,7 @@ async def _baixar(client: Any, url: str, headers: Optional[dict]) -> Optional[by
     return conteudo
 
 
-async def _assinatura_de(client: Any, url: str, headers: Optional[dict]) -> Optional[tuple]:
+async def _assinatura_de(client: Any, url: str, headers: dict | None) -> tuple | None:
     if url in _cache_assinaturas:
         return _cache_assinaturas[url]
     dados = await _baixar(client, url, headers)
@@ -381,8 +381,8 @@ async def comparar_imagens(
     client: Any,
     url_referencia: str,
     url_apple: str,
-    headers: Optional[dict] = None,
-) -> tuple[Optional[bool], str]:
+    headers: dict | None = None,
+) -> tuple[bool | None, str]:
     """A arte da Apple é a mesma do serviço?
 
     Devolve (True|False|None, detalhe). None = não deu para verificar (sem

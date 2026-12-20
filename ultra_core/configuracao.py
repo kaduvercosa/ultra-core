@@ -27,6 +27,7 @@ Regras que não se quebram:
 from __future__ import annotations
 
 import configparser
+import contextlib
 import os
 import re
 import tempfile
@@ -468,10 +469,8 @@ def gravar_texto(caminho: str, texto: str) -> None:
         if os.name == "posix":
             os.chmod(caminho, 0o600)
     except BaseException:
-        try:
+        with contextlib.suppress(FileNotFoundError):
             os.unlink(temporario)
-        except FileNotFoundError:
-            pass
         raise
 
 

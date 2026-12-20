@@ -62,7 +62,7 @@ speed = [
 all = [
     "ultra-core[covers,speed]",
 ]
-dev = ["pytest>=8", "ruff>=0.6", "mypy", "vulture>=2.11"]
+dev = ["pytest>=8", "pytest-cov", "ruff>=0.6", "mypy", "vulture>=2.11"]
 
 [project.urls]
 Homepage = "https://github.com/kaduvercosa/ultra-core"
@@ -78,7 +78,10 @@ ultra_core = ["py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --strict-markers --tb=short"
+# Cobertura sempre medida (pytest-cov está no extra dev): o piso fica em
+# [tool.coverage.report] e derruba a suíte se a cobertura cair abaixo dele,
+# no CI e local, sem depender de flag no workflow.
+addopts = "-ra --strict-markers --tb=short --cov=ultra_core --cov-report=term"
 markers = [
     "unit: lógica pura, sem rede real",
 ]
@@ -88,7 +91,27 @@ line-length = 110
 target-version = "py310"
 
 [tool.ruff.lint]
-select = ["E9", "F"]
+# Degrau de 2026-12-20 (antes só E9,F): pycodestyle completo (E/W),
+# pyflakes (F), isort (I), bugbear (B), simplify (SIM), comprehensions
+# (C4), return (RET), pie (PIE), regras do próprio Ruff (RUF) e
+# pyupgrade (UP, alvo py310). Baseline zerado na mesma fatia.
+select = ["E", "W", "F", "I", "B", "SIM", "C4", "RET", "PIE", "RUF", "UP"]
+ignore = [
+    # Unicode ambíguo é o texto pt-BR intencional do núcleo (·, —, ✔, ↷...),
+    # não homoglyph disfarçado.
+    "RUF001",
+    "RUF002",
+    "RUF003",
+    # Lista de palavras via "a b c".split() é a forma legível das stopwords;
+    # o literal que o SIM905 gera vira linha de 600 colunas.
+    "SIM905",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# E501: a string longa É o conteúdo (HTML do report.html gerado e fixtures
+# TTML dos testes); quebrar mudaria o que é gerado/comparado.
+"ultra_core/auxiliares/report_viewer.py" = ["E501"]
+"tests/test_binilyrics.py" = ["E501"]
 
 [tool.mypy]
 python_version = "3.10"
@@ -104,6 +127,33 @@ module = [
 ]
 ignore_errors = true
 
+# Extras opcionais compilados (covers/speed): podem não estar instalados
+# onde o mypy roda (CI de qualidade não instala Pillow/rapidfuzz) e o
+# código já degrada sem eles; sem isto o mypy acusava import-not-found do
+# PIL e o job de qualidade nunca ficava verde de verdade.
+[[tool.mypy.overrides]]
+module = [
+    "PIL",
+    "PIL.*",
+    "rapidfuzz",
+    "rapidfuzz.*",
+]
+ignore_missing_imports = true
+
 [tool.vulture]
 paths = ["ultra_core"]
 min_confidence = 80
+
+[tool.coverage.run]
+source = ["ultra_core"]
+
+[tool.coverage.report]
+# Medido em 2026-12-20 (Python 3.12, suíte completa, já com o teste de
+# sincronia de versão): 75,63% de linhas (487 testes).
+# Piso logo abaixo, com margem para a variação entre Pythons da matriz
+# (3.10--3.13): cair abaixo de 74% derruba a suíte. Subir o piso quando a
+# cobertura medida subir, nunca baixar para acomodar queda.
+fail_under = 74
+# Sem precision, o coverage arredonda para inteiro antes de comparar com
+# o piso (73,6% passaria como 74%); com 2 casas, o portão é o piso mesmo.
+precision = 2

@@ -11,7 +11,8 @@ Usa a API pública do MusicBrainz (sem autenticação, sem custo) para
 enriquecer os metadados das faixas com MUSICBRAINZ_TRACKID,
 MUSICBRAINZ_ALBUMID e MUSICBRAINZ_ARTISTID.
 
-O ISRC é o identificador universal de gravação (já gravado na tag ISRC) é uma pista de busca, não uma garantia de edição, no catálogo do
+O ISRC é o identificador universal de gravação (já gravado na tag ISRC) é
+uma pista de busca, não uma garantia de edição, no catálogo do
 MusicBrainz. Isso ativa matching automático no Beets, MusicBrainz Picard,
 Navidrome e Plex sem qualquer intervenção manual.
 

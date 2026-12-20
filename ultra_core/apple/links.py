@@ -35,7 +35,7 @@ import contextvars
 import threading
 from collections import OrderedDict
 from collections.abc import Iterable
-from typing import Any, Optional
+from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from ultra_core.apple.vocabulario import VocabularioApple, vocabulario_de
@@ -52,7 +52,7 @@ _MAX_ALBUNS = 400
 # --------------------------------------------------------------------------
 # URLs e resultados da API da Apple (puro)
 # --------------------------------------------------------------------------
-def limpar_url(url: object) -> Optional[str]:
+def limpar_url(url: object) -> str | None:
     """URL canônica do Apple Music: https, music.apple.com, só o parâmetro ``i``.
 
     Tira o rastreio da API (``uo=4``...) e o fragmento. Devolve None se não for
@@ -75,7 +75,7 @@ def limpar_url(url: object) -> Optional[str]:
     return urlunsplit(("https", _HOST_FINAL, partes.path, urlencode(consulta), ""))
 
 
-def sem_faixa(url: Optional[str]) -> Optional[str]:
+def sem_faixa(url: str | None) -> str | None:
     """A mesma URL sem o parâmetro ``i`` (vira o link do álbum)."""
     if not url:
         return None
@@ -83,7 +83,7 @@ def sem_faixa(url: Optional[str]) -> Optional[str]:
     return urlunsplit((partes.scheme, partes.netloc, partes.path, "", ""))
 
 
-def pais_da_url(url: object) -> Optional[str]:
+def pais_da_url(url: object) -> str | None:
     """Loja da URL (``br`` em music.apple.com/br/album/...); None se não houver."""
     try:
         caminho = urlsplit(str(url or "")).path.strip("/").split("/")
@@ -145,8 +145,8 @@ def faixas_de_lookup(data: Any) -> list:
 def achar_faixa(
     faixas: Iterable[dict],
     item: Any,
-    vocabulario: Optional[VocabularioApple] = None,
-) -> Optional[str]:
+    vocabulario: VocabularioApple | None = None,
+) -> str | None:
     """Link da faixa Apple que é a mesma gravação de ``item`` (faixa do serviço).
 
     ``item`` é o dict neutro da faixa: ``id``/``title``/``version``/
@@ -200,23 +200,23 @@ def achar_faixa(
 # --------------------------------------------------------------------------
 # Captura (preenchida por get_apple_hq_cover) e registro em memória
 # --------------------------------------------------------------------------
-_DESTINO: contextvars.ContextVar[Optional[dict]] = contextvars.ContextVar("apple_links_destino", default=None)
+_DESTINO: contextvars.ContextVar[dict | None] = contextvars.ContextVar("apple_links_destino", default=None)
 _LOCK = threading.Lock()
-_ALBUNS: "OrderedDict[str, dict]" = OrderedDict()
+_ALBUNS: OrderedDict[str, dict] = OrderedDict()
 
 
-def destino_atual() -> Optional[dict]:
+def destino_atual() -> dict | None:
     """Dicionário que a busca da capa deve preencher (None = ninguém pediu)."""
     return _DESTINO.get()
 
 
-def iniciar_captura() -> "contextvars.Token[Optional[dict]]":
+def iniciar_captura() -> contextvars.Token[dict | None]:
     """Liga a captura para as buscas feitas a partir daqui (no mesmo contexto)."""
     return _DESTINO.set({})
 
 
 def finalizar_captura(
-    token: "contextvars.Token[Optional[dict]]",
+    token: contextvars.Token[dict | None],
     album_id: object,
     track_id: object = None,
 ) -> dict:
@@ -263,7 +263,7 @@ def limpar_registro() -> None:
 def obter(
     album_id: object,
     item: Any,
-    vocabulario: Optional[VocabularioApple] = None,
+    vocabulario: VocabularioApple | None = None,
 ) -> tuple:
     """(link da faixa, link do álbum) registrados; cada um None se desconhecido."""
     chave = str(album_id or "").strip()
@@ -284,7 +284,7 @@ def obter(
 # --------------------------------------------------------------------------
 # Linhas do COMMENT
 # --------------------------------------------------------------------------
-def montar_linhas(faixa_url: Optional[str], album_url: Optional[str]) -> list:
+def montar_linhas(faixa_url: str | None, album_url: str | None) -> list:
     """['Faixa Apple Music: ...', 'Álbum Apple Music: ...'] (só o que existir)."""
     linhas = []
     if faixa_url:
@@ -329,7 +329,7 @@ def linhas_para(
     album_id: object,
     item: Any,
     comentario_atual: Any = None,
-    vocabulario: Optional[VocabularioApple] = None,
+    vocabulario: VocabularioApple | None = None,
 ) -> list:
     """Linhas Apple Music do COMMENT desta faixa (registro + o que o arquivo já tinha)."""
     faixa_url, album_url = obter(album_id, item, vocabulario)

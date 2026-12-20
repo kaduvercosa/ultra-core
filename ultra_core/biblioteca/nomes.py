@@ -16,7 +16,8 @@ import os
 import re
 import string
 import unicodedata
-from typing import Any, Iterable, Optional
+from collections.abc import Iterable
+from typing import Any
 
 from ultra_core.qualidade import QualidadeReal
 
@@ -380,7 +381,7 @@ def limpar_nome(nome: Any, legacy_charmap: bool = False) -> str:
 clean_filename = limpar_nome
 
 
-def sanitizar_componente(valor: Any, *, legacy_charmap: bool = False, max_len: Optional[int] = None) -> str:
+def sanitizar_componente(valor: Any, *, legacy_charmap: bool = False, max_len: int | None = None) -> str:
     """Um componente de caminho seguro e nunca vazio (``"_"`` se sobrar nada)."""
     texto = limpar_nome(valor, legacy_charmap=legacy_charmap)
     texto = texto.rstrip(". ")
@@ -431,7 +432,7 @@ class _DictSeguro(dict):
         raise KeyError(chave)
 
 
-def renderizar_template(template: str, valores: dict, fallback: Optional[str] = None) -> str:
+def renderizar_template(template: str, valores: dict, fallback: str | None = None) -> str:
     """Formata ``template``; chave faltante usa ``fallback`` (ou levanta)."""
     try:
         return template.format_map(_DictSeguro(valores))
@@ -448,7 +449,7 @@ render_template = renderizar_template
 def renderizar_caminho(
     template: str,
     valores: dict,
-    fallback: Optional[str] = None,
+    fallback: str | None = None,
     *,
     legacy_charmap: bool = False,
 ) -> str:

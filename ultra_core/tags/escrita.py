@@ -351,9 +351,10 @@ def _gravar_id3(
         existentes = {}
     _fundir_pares(novas, existentes)
     # YEAR só vira TDRC quando não há DATE (novo ou preservado).
-    if "YEAR" in novas and novas["YEAR"]:
-        if not (novas.get("DATE") or ("DATE" not in novas and existentes.get("DATE"))):
-            novas.setdefault("DATE", novas["YEAR"])
+    if novas.get("YEAR") and not (
+        novas.get("DATE") or ("DATE" not in novas and existentes.get("DATE"))
+    ):
+        novas.setdefault("DATE", novas["YEAR"])
     for chave in opcoes.remover_chaves:
         if chave not in explicitas:
             _remover_chave_id3(audio, chave, vocabulario)
@@ -388,7 +389,7 @@ def _gravar_id3(
             audio[chave] = frame_cls(encoding=3, text=valores)
         else:
             audio.add(id3.TXXX(encoding=3, desc=chave, text=valores))
-    for (nome_numero, nome_total), fid in zip(_PARES_NUMERO, ("TRCK", "TPOS")):
+    for (nome_numero, nome_total), fid in zip(_PARES_NUMERO, ("TRCK", "TPOS"), strict=True):
         if nome_numero not in novas and nome_total not in novas:
             continue
         texto = numero_e_total(_primeiro(novas.get(nome_numero)), _primeiro(novas.get(nome_total)))
@@ -453,7 +454,7 @@ def _ler_m4a(audio: MP4) -> dict[str, list[str]]:
         # cpil volta como bool solto; o resto, como lista.
         valores = bruto if isinstance(bruto, list) else [bruto]
         if atomo in ("trkn", "disk"):
-            numero, total = (list(valores[0]) + [0, 0])[:2] if valores else (0, 0)
+            numero, total = ([*list(valores[0]), 0, 0])[:2] if valores else (0, 0)
             nomes = _PARES_NUMERO[0] if atomo == "trkn" else _PARES_NUMERO[1]
             if numero:
                 resultado[nomes[0]] = [str(numero)]
@@ -520,9 +521,10 @@ def _gravar_m4a(
             audio.add_tags()
         existentes = {}
     _fundir_pares(novas, existentes)
-    if "YEAR" in novas and novas["YEAR"]:
-        if not (novas.get("DATE") or ("DATE" not in novas and existentes.get("DATE"))):
-            novas.setdefault("DATE", novas["YEAR"])
+    if novas.get("YEAR") and not (
+        novas.get("DATE") or ("DATE" not in novas and existentes.get("DATE"))
+    ):
+        novas.setdefault("DATE", novas["YEAR"])
     for chave in opcoes.remover_chaves:
         if chave not in explicitas:
             audio.pop(_atomo_m4a(chave), None)
@@ -543,7 +545,7 @@ def _gravar_m4a(
             audio[atomo] = [MP4FreeForm(v.encode("utf-8")) for v in valores]
         else:
             audio[atomo] = valores
-    for (nome_numero, nome_total), atomo in zip(_PARES_NUMERO, ("trkn", "disk")):
+    for (nome_numero, nome_total), atomo in zip(_PARES_NUMERO, ("trkn", "disk"), strict=True):
         if nome_numero not in novas and nome_total not in novas:
             continue
         numero = _inteiro(_primeiro(novas.get(nome_numero)))

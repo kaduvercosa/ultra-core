@@ -52,7 +52,7 @@ class ExtraLyricsProviders:
     @staticmethod
     def _duration(query):
         try:
-            value = int(round(float(query.duration)))
+            value = round(float(query.duration))
             return value if value > 0 else None
         except (TypeError, ValueError):
             return None

@@ -393,9 +393,8 @@ def linhas_detalhe_compacto(
             partes.append(f"{meta['count']} faixas")
         if meta.get("duration") and meta["duration"] != "--:--":
             partes.append(duracao_curta(meta["duration"]))
-    elif item_category == "artist":
-        if meta.get("count") not in (None, ""):
-            partes.append(f"{meta['count']} lançamentos")
+    elif item_category == "artist" and meta.get("count") not in (None, ""):
+        partes.append(f"{meta['count']} lançamentos")
     dados = ""
     for parte in partes:
         candidato = f"{dados} · {parte}" if dados else parte

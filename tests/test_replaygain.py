@@ -83,7 +83,8 @@ def test_analisar_replaygain_captura_resumo_de_ambos_os_canais(tmp_path, monkeyp
     comando, kwargs = chamadas[0]
     assert comando[0] == "/usr/bin/ffmpeg"
     assert "ebur128=peak=true" in comando
-    assert kwargs["stdout"] == subprocess.PIPE
+    # capture_output captura stdout e stderr separados; o resumo é lido dos dois.
+    assert kwargs["capture_output"] is True
     assert kwargs["timeout"] == 300
     assert arquivo.read_bytes() == b"audio de teste"
 

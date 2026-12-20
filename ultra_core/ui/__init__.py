@@ -122,7 +122,7 @@ from ultra_core.ui.texto import (
     truncar,
 )
 
-__all__ = [
+__all__ = [  # noqa: RUF022 -- agrupado por seção, na ordem das fases
     # apresentação unificada (todos os modos)
     "LEGENDA_PADRAO",
     "LARGURA_APRESENTACAO",

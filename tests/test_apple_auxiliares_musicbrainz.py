@@ -7,6 +7,7 @@ que a busca usa: ``get``/``head`` -> status_code/headers/json/content).
 import asyncio
 import json
 import os
+from pathlib import Path
 
 import pytest
 
@@ -49,22 +50,22 @@ class _R:
 
 
 def _faixa_apple(**extra):
-    base = dict(
-        wrapperType="track",
-        kind="song",
-        artistName="Artist X",
-        collectionName="Debut Album",
-        trackName="Love Me",
-        artworkUrl100="https://is1.mzstatic.com/image/thumb/a/100x100bb.jpg",
-        collectionId=111,
-        trackId=222,
-        trackViewUrl="https://music.apple.com/br/album/debut/111?i=222&uo=4",
-        collectionViewUrl="https://music.apple.com/br/album/debut/111?uo=4",
-        trackNumber=1,
-        discNumber=1,
-        trackTimeMillis=180000,
-        trackCount=10,
-    )
+    base = {
+        "wrapperType": "track",
+        "kind": "song",
+        "artistName": "Artist X",
+        "collectionName": "Debut Album",
+        "trackName": "Love Me",
+        "artworkUrl100": "https://is1.mzstatic.com/image/thumb/a/100x100bb.jpg",
+        "collectionId": 111,
+        "trackId": 222,
+        "trackViewUrl": "https://music.apple.com/br/album/debut/111?i=222&uo=4",
+        "collectionViewUrl": "https://music.apple.com/br/album/debut/111?uo=4",
+        "trackNumber": 1,
+        "discNumber": 1,
+        "trackTimeMillis": 180000,
+        "trackCount": 10,
+    }
     base.update(extra)
     return base
 
@@ -88,14 +89,14 @@ class _AppleFake:
 
 
 def _buscar(apple, vocab, **kw):
-    pedido = dict(
-        artist="Artist X",
-        album="Debut Album",
-        track_title="Love Me",
-        release_kind="full",
-        strict_edition=True,
-        vocabulario=vocab,
-    )
+    pedido = {
+        "artist": "Artist X",
+        "album": "Debut Album",
+        "track_title": "Love Me",
+        "release_kind": "full",
+        "strict_edition": True,
+        "vocabulario": vocab,
+    }
     pedido.update(kw)
     return asyncio.run(capa.get_apple_hq_cover(session=apple, **pedido))
 
@@ -206,7 +207,7 @@ class TestAuxiliares:
         }
         caminho = tracklist.gerar_tracklist(str(tmp_path), album)
         assert os.path.basename(caminho) == "Debut Album - Tracklist.txt"
-        texto = open(caminho, encoding="utf-8").read()
+        texto = Path(caminho).read_text(encoding="utf-8")
         assert "ÁLBUM : Debut Album [E]" in texto
         assert "COMPOSITOR" not in texto
         assert "QUALIDADE : FLAC (24-Bit / 96 kHz)" in texto
@@ -254,12 +255,12 @@ class TestAuxiliares:
             await relatorio.finalize_report(pasta, completo=True)
 
         asyncio.run(fluxo())
-        dados = json.load(open(os.path.join(pasta, ".report.json"), encoding="utf-8"))
+        dados = json.loads(Path(pasta, ".report.json").read_text(encoding="utf-8"))
         assert dados["tipo"] == "album"
         assert dados["identificacao"]["id"] == "999"
         assert dados["progresso"]["resumo"]["concluidas"] == 1
         assert dados["faixas"][0]["download"]["situacao"] == "concluido"
-        html = open(os.path.join(pasta, "report.html"), encoding="utf-8").read()
+        html = Path(pasta, "report.html").read_text(encoding="utf-8")
         assert "Debut" in html and "Love Me" in html
 
         db = str(tmp_path / "tidal_dl.db")
@@ -275,7 +276,7 @@ class TestAuxiliares:
             "2020-01-02",
             "https://tidal.com/album/999",
         )
-        linha = json.loads(open(tmp_path / "collection_index.jsonl", encoding="utf-8").readline())
+        linha = json.loads((tmp_path / "collection_index.jsonl").read_text(encoding="utf-8").splitlines()[0])
         assert linha["album_id"] == "999" and linha["url"].endswith("/999")
         assert linha["caminho"] == os.path.abspath(pasta)
 
