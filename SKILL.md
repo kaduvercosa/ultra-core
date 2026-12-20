@@ -281,20 +281,43 @@ recebe o dicionário e os bytes da capa prontos.
 
 ## 4. Qualidade
 
-pytest, Ruff `E9,F`, mypy com baseline (`engine`, `provedores_extra`,
-`http_resiliente` fora até serem tipados) e Vulture `--min-confidence 80`,
-configurados no `pyproject.toml`. Workflows em `.github/workflows/`:
-`tests.yml` (matriz Python 3.10--3.13; sem 3.14 no CI, o classifier
-3.14 fica de fora até a matriz incluir; gera JUnit XML e sobe como
-artefato `junit-py<versão>`), `qualidade.yml`, `pypi.yml` (publica no
-PyPI ao sair uma release, via trusted publishing, environment `pypi`)
-e `changelog.yml` (changelog automático da release em tag, chamando o
-workflow reutilizável do qobuz-dl-ultra; entrou na 0.8.1). Nenhum
-workflow gera ou envia cobertura (sem `pytest-cov`/Codecov no
-`pyproject.toml` nem nos workflows), então o README não tem badge de
-cobertura -- badge sem cobertura real não volta. `.github/dependabot.yml`
-(pip + github-actions, semanal agrupado, mesmo padrão dos programas)
-entrou no lote barato de 2026-12-14.
+pytest com cobertura sempre medida (`pytest-cov` no extra `dev`,
+`--cov=ultra_core` no `addopts`, piso de 74% em
+`[tool.coverage.report]` logo abaixo dos 75,63% medidos em
+2026-12-20 -- cair abaixo derruba a suíte; subir o piso quando a
+cobertura subir, nunca baixar para acomodar queda), Ruff
+`E,W,F,I,B,SIM,C4,RET,PIE,RUF,UP` (fora só RUF001-003, unicode pt-BR
+intencional, SIM905 das stopwords e E501 por arquivo nas
+strings-conteúdo HTML/TTML; baseline zerado em 2026-12-20), mypy com
+baseline (`engine`, `provedores_extra`, `http_resiliente` fora até
+serem tipados; extras opcionais Pillow/rapidfuzz com
+`ignore_missing_imports`) e Vulture `--min-confidence 80`, tudo
+configurado no `pyproject.toml` e **bloqueante** no CI (sem
+`continue-on-error`). Teste de sincronia de versão
+(`tests/test_sincronia_versao.py`): `__version__` x título do README
+x última seção datada do CHANGELOG x §1 deste arquivo. Workflows em
+`.github/workflows/`: `tests.yml` (matriz Python 3.10--3.13; sem
+3.14 no CI, o classifier 3.14 fica de fora até a matriz incluir;
+gera JUnit XML e sobe como artefato `junit-py<versão>`; a cobertura
+roda nele via `addopts`+extra `dev`, sem flag no workflow),
+`qualidade.yml` (Ruff + mypy + Vulture bloqueantes), `pypi.yml`
+(publica no PyPI ao sair uma release, via trusted publishing,
+environment `pypi`; **falha antes do build se a tag não for
+`v<__version__>`**, e disparo manual sem tag também falha) e
+`changelog.yml` (changelog automático da release em tag, chamando o
+workflow reutilizável do qobuz-dl-ultra **fixado por SHA**, não
+`@master`; entrou na 0.8.1 -- o reutilizável ainda faz checkout do
+gerador em `ref: master` no qobuz, pin completo depende de lá).
+Cobertura é medida e tem piso, mas nada é enviado a serviço externo
+(sem Codecov), então o README não tem badge de cobertura -- badge
+sem cobertura real não volta. `.github/dependabot.yml` (pip +
+github-actions, semanal agrupado, mesmo padrão dos programas)
+entrou no lote barato de 2026-12-14; **não há auto-merge do
+Dependabot** (sem `dependabot-auto-merge.yml`): PR de dependência
+passa pelos mesmos portões e merge é manual. Merge só com tudo
+correto: CI verde, apontamentos de review (devin-ai inclusive)
+resolvidos ou provados sem defeito, nada pendente conhecido; notas
+de release são as do changelog automático, sem descrição manual.
 
 ## 5. Registro de alterações
 
@@ -318,3 +341,4 @@ entrou no lote barato de 2026-12-14.
 | 2026-12-20 | **Pool: contrato fatal/cancelamento 0.9.1 (não publicada):** corrige nos dois caminhos (TaskGroup 3.11+/a-Shell e manual forçado 3.10) os defeitos reproduzidos da 0.9.0 -- travamento após cancelamento interno com fila cheia, item novo puxado/começado após fatal/cancelamento e espera de sentinela, limpeza assíncrona interrompida por segundo cancelamento, cancelamento externo perdido na limpeza pós-fatal, autocancelamento virando `KeyError` e Ctrl+C/`KeyboardInterrupt` genérico, derrubando a principal ou com gravação continuando; assinatura compatível ganha `is_fatal=None` (predicado de `Exception` fatal de item; `BaseException`/erro do iterável/`CancelledError` espontâneo/autocancelamento sempre fatais, primeiro fatal manda, fila não começa, em voo cancelados uma vez, limpeza completa, propagação como o erro original, externo na limpeza propaga `CancelledError`, repetidos não interrompem limpeza, iterador fechado uma vez); nenhum erro de filho vai ao orquestrador e a supervisão roda sob `shield`; 17 testes de regressão novos parametrizados nos dois caminhos (34 casos) e testes de erro do produtor ajustados para item da fila não começar; programas podem remover proteções locais usando `is_fatal`; sem merge e sem publicação nesta alteração | `ultra_core/pool.py`, `tests/test_pool.py`, `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-20 | **Pool: autocancelamento no fim da fila + fechamento da 0.9.1:** apontamento do devin-ai no PR #20 reproduzido nos dois caminhos -- worker que se autocancela, retorna e pega a sentinela sem suspender (ou iterador que se autocancela ao se esgotar com as sentinelas cabendo na fila) terminava sem registrar o cancelamento e o lote esperava os outros workers terminarem sozinhos; `filha()` agora confere autocancelamento pendente logo após o retorno normal da coroutine interna (com o lote ainda não encerrando) e levanta `CancelledError` para o tratamento existente registrar o fatal e cancelar os irmãos uma vez; 2 testes de regressão novos parametrizados nos dois caminhos (4 casos); CHANGELOG fechado como 0.9.1 datado de 2026-12-20; sem merge e sem publicação nesta alteração | `ultra_core/pool.py`, `tests/test_pool.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-20 | **Docs alinhadas ao estado real (auditoria):** a 0.9.1 foi mergeada no PR #20 e publicada no PyPI em 2026-12-20 (release `v0.9.1`), então §1 não diz mais "não publicada" (as linhas antigas do registro e do CHANGELOG que dizem "sem publicar nesta alteração" são o estado da época daquela fatia); badge do Codecov removido do README porque nenhum workflow gera/envia cobertura (sem `pytest-cov`/Codecov) -- solução simples e honesta, sem exigir workflow novo; §4 passa a listar o `changelog.yml` (0.8.1) e o JUnit XML do `tests.yml`; §1 registra 0.8.1/0.8.3/0.8.4 e que a 0.7.0 não teve tag/PyPI (saiu na 0.8.0); CHANGELOG ganha a seção retroativa 0.8.1 (2026-12-16) e "Em desenvolvimento" para esta fatia; comentário do `dependabot.yml` cita o `changelog.yml`; sem mudança de código, sem merge e sem publicação nesta alteração | `README.md`, `SKILL.md`, `CHANGELOG.md`, `.github/dependabot.yml` |
+| 2026-12-20 | **Portões e qualidade bloqueantes (sem subir versão):** `qualidade.yml` sem `continue-on-error` em mypy/Vulture (baseline do mypy segue declarada no `pyproject.toml`: `engine`/`provedores_extra`/`http_resiliente` com `ignore_errors`; erro novo derruba o job -- e o não-bloqueio escondia um erro real, `import-not-found` do Pillow opcional, resolvido com `ignore_missing_imports` para PIL/rapidfuzz); cobertura medida em toda a suíte (`pytest-cov` no extra `dev`, `--cov` no `addopts`, piso 74% logo abaixo dos 75,63% medidos em Python 3.12 com 487 testes, sem Codecov/badge); Ruff de `E9,F` para `E,W,F,I,B,SIM,C4,RET,PIE,RUF,UP` com baseline corrigido (fora só RUF001-003 unicode pt-BR, SIM905 stopwords, E501 por arquivo em HTML/TTML; `Optional`->`X | None` e simplificações equivalentes, sem mudança de comportamento -- único ajuste de teste: fake do ReplayGain confere `capture_output`); teste novo de sincronia de versão (`__version__` x README x CHANGELOG x SKILL.md x fiação do `pyproject.toml`); `pypi.yml` falha antes do build se a tag não for `v<__version__>` (disparo manual sem tag idem, script testado local nos 4 cenários); `changelog.yml` fixa o reutilizável do qobuz por SHA `7e2a821` em vez de `@master` (o reutilizável ainda busca o gerador em `ref: master` no qobuz -- pin completo depende de lá); sem `dependabot-auto-merge.yml` neste repo, nada a desligar: PR do Dependabot segue os mesmos portões com merge manual; workflows alterados vão prontos para colar se a ferramenta não gravar `.github/workflows/`; sem merge e sem publicação nesta alteração | `pyproject.toml`, `ultra_core/`, `tests/test_sincronia_versao.py`, `tests/test_replaygain.py`, `.github/workflows/qualidade.yml`, `.github/workflows/pypi.yml`, `.github/workflows/changelog.yml`, `CHANGELOG.md`, `SKILL.md` |

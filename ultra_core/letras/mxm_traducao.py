@@ -269,9 +269,7 @@ def status_allows(entries: list[dict] | None, target: str) -> bool | None:
     if not match:
         return False
     percentuais = [f for e in match if (f := _as_fraction(e.get("perc"))) is not None]
-    if percentuais and max(percentuais) < 0.999:
-        return False
-    return True
+    return not (percentuais and max(percentuais) < 0.999)
 
 
 def _primeiro(d: dict, *chaves: str) -> str:

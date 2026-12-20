@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -42,8 +42,8 @@ class VocabularioApple:
     preposicao: str = "no"
     env_modo: str = "ULTRA_APPLE_COVER_MATCH"
     env_erros: str = "ULTRA_APPLE_COVER_ERROS"
-    pasta_config: Optional[Callable[[], Optional[str]]] = None
-    titulo_faixa: Optional[Callable[[dict[str, Any]], str]] = None
+    pasta_config: Callable[[], str | None] | None = None
+    titulo_faixa: Callable[[dict[str, Any]], str] | None = None
 
     @property
     def do_servico(self) -> str:
@@ -65,6 +65,6 @@ class VocabularioApple:
 VOCABULARIO_PADRAO = VocabularioApple()
 
 
-def vocabulario_de(vocabulario: Optional[VocabularioApple]) -> VocabularioApple:
+def vocabulario_de(vocabulario: VocabularioApple | None) -> VocabularioApple:
     """O vocabulário pedido, ou o neutro quando ninguém descreveu o serviço."""
     return vocabulario if vocabulario is not None else VOCABULARIO_PADRAO

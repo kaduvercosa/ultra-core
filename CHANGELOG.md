@@ -2,6 +2,26 @@
 
 ## Em desenvolvimento
 
+- **Portões de qualidade bloqueantes:** mypy e Vulture deixam de ser
+  `continue-on-error` no `qualidade.yml` (a baseline do mypy --
+  `engine`/`provedores_extra`/`http_resiliente` sem tipagem estrita --
+  continua declarada no `pyproject.toml`; erro novo derruba o job; o
+  `import-not-found` do Pillow opcional, que o não-bloqueio escondia,
+  foi resolvido com `ignore_missing_imports` para os extras
+  `covers`/`speed`). Cobertura medida em toda a suíte
+  (`pytest-cov` no extra `dev`, `--cov` no `addopts`) com piso de 74%
+  logo abaixo dos 75,63% medidos em 2026-12-20. Ruff sobe de `E9,F`
+  para `E,W,F,I,B,SIM,C4,RET,PIE,RUF,UP` com o baseline corrigido
+  (só ficam fora RUF001-003, unicode pt-BR intencional, SIM905 das
+  stopwords e E501 das strings-conteúdo HTML/TTML). Novo teste de
+  sincronia de versão (`__version__` x README x CHANGELOG x
+  `SKILL.md`). Release: o `pypi.yml` falha antes do build se a tag
+  não for `v<__version__>`; o `changelog.yml` fixa o workflow
+  reutilizável do qobuz-dl-ultra por SHA em vez de `@master`. Sem
+  auto-merge do Dependabot neste repo (não há
+  `dependabot-auto-merge.yml`): PR de dependência segue os mesmos
+  portões e merge manual. Sem mudança de comportamento do núcleo
+  (só modernização de anotações e simplificações equivalentes).
 - **Documentação alinhada ao estado real:** removido do README o badge
   do Codecov -- nenhum workflow gera ou envia cobertura (sem
   `pytest-cov`/Codecov no `pyproject.toml` nem em

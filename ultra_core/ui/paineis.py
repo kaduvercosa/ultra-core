@@ -147,7 +147,7 @@ def _painel_comandos_largo(
     term: TerminalUI, programa: str, cmds: list[ComandoInfo], largura: int, st: _Estilo
 ) -> list[str]:
     interno = largura - 4
-    w_cmd = max(largura_celulas(c.nome) for c in cmds + [ComandoInfo("COMANDO")]) + 1
+    w_cmd = max(largura_celulas(c.nome) for c in [*cmds, ComandoInfo("COMANDO")]) + 1
     w_desc = max(30, (interno - w_cmd) * 40 // 100)
     w_dir = interno - w_cmd - w_desc - 4
     cab = preencher("COMANDO", w_cmd) + "  " + preencher("O QUE FAZ", w_desc) + "  " + "COMO USAR"
@@ -174,7 +174,7 @@ def _painel_comandos_largo(
             col3 = direita[i] if i < len(direita) else ""
             bloco.append(f"{col1}  {texto_esq}{pad}  {col3}")
         blocos.append(bloco)
-    return _painel(term, "Comandos", [cab, BOX_RULE] + _com_separadores(blocos), largura, neutro=True)
+    return _painel(term, "Comandos", [cab, BOX_RULE, *_com_separadores(blocos)], largura, neutro=True)
 
 
 def _painel_comandos_estreito(

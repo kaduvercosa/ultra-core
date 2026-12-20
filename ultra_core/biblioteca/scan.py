@@ -11,7 +11,8 @@ pensadas para a realidade dos dois programas (o scan dos dois já
     ``<SERVIÇO>ALBUMID``/``BARCODE``. Se a tag existe, o match é *certo* (não
     depende de nome). O libsync só tinha match por nome.
   * **Match por UPC** (``BARCODE``) contra o catálogo.
-  * **Fuzzy de verdade** (rapidfuzz se houver, difflib se não -- ver ``_ratio``): candidatos "quase iguais" vão para *revisão*, nunca
+  * **Fuzzy de verdade** (rapidfuzz se houver, difflib se não -- ver
+    ``_ratio``): candidatos "quase iguais" vão para *revisão*, nunca
     são auto-marcados.
   * **Estados do downloader**: pastas ``[INCOMPLETE]``/``[IN PROGRESS]`` nunca
     viram "completas" -- viram status ``incomplete``.
@@ -44,9 +45,10 @@ import os
 import re
 import unicodedata
 from collections import defaultdict
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Optional
+from typing import Any
 
 from ultra_core.biblioteca.catalogo import STATUS_INCOMPLETE, LibraryDB
 from ultra_core.biblioteca.modelo import VocabularioBiblioteca
@@ -70,7 +72,7 @@ def _ratio(a: str, b: str) -> float:
     difflib do mesmo jeito.
     """
     try:
-        from rapidfuzz import fuzz  # type: ignore[import-not-found]
+        from rapidfuzz import fuzz
     except ImportError:
         import difflib
 
@@ -93,7 +95,7 @@ _STATE_PREFIX_RE = re.compile(r"^\s*\[(IN PROGRESS|INCOMPLETE)\]\s*", re.IGNOREC
 _DISC_DIR_RE = re.compile(r"^(?:cd|dis[ck]o?|dvd)[\s._-]*\d+\b", re.IGNORECASE)
 
 
-def normalize(value: Optional[str]) -> str:
+def normalize(value: str | None) -> str:
     """Dobra um nome de artista/álbum numa chave estável de comparação.
 
     casefold, remove marcador de estado do downloader, remove sufixos
@@ -138,13 +140,13 @@ class FolderMeta:
     folder: Path
     artist: str
     album: str
-    bit_depth: Optional[int]
-    sample_rate: Optional[float]
+    bit_depth: int | None
+    sample_rate: float | None
     track_count: int
     source: str  # "tags" | "folder_name"
     state: str = "ok"  # "ok" | "incomplete" | "in_progress"
-    service_album_id: Optional[str] = None  # ID do álbum no serviço (tag)
-    upc: Optional[str] = None  # BARCODE
+    service_album_id: str | None = None  # ID do álbum no serviço (tag)
+    upc: str | None = None  # BARCODE
 
 
 def _is_audio(p: Path) -> bool:
@@ -163,7 +165,7 @@ def audio_files(folder: Path) -> list[Path]:
     return out
 
 
-def _first(value: Any) -> Optional[str]:
+def _first(value: Any) -> str | None:
     if value is None:
         return None
     if isinstance(value, (list, tuple)):
@@ -233,7 +235,7 @@ def _read_tags(path: Path, chaves_id_album: tuple[str, ...] = CHAVES_ID_ALBUM_PA
 
             m = MP4(str(path))
 
-            def _freeform(chave: str) -> Optional[str]:
+            def _freeform(chave: str) -> str | None:
                 vals = m.tags.get(f"----:com.apple.iTunes:{chave}") if m.tags else None
                 return _first(bytes(vals[0]).decode("utf-8", "replace")) if vals else None
 
@@ -247,7 +249,7 @@ def _read_tags(path: Path, chaves_id_album: tuple[str, ...] = CHAVES_ID_ALBUM_PA
     return out
 
 
-def _parse_folder_name(name: str) -> tuple[Optional[str], str]:
+def _parse_folder_name(name: str) -> tuple[str | None, str]:
     """``"Artista - Álbum (2019) [FLAC 24]"`` → ``("Artista", "Álbum (2019) [FLAC 24]")``."""
     name = _STATE_PREFIX_RE.sub("", name).strip()
     if " - " in name:
@@ -258,8 +260,8 @@ def _parse_folder_name(name: str) -> tuple[Optional[str], str]:
 
 def read_folder_metadata(
     folder: Path,
-    vocabulario: Optional[VocabularioBiblioteca] = None,
-) -> Optional[FolderMeta]:
+    vocabulario: VocabularioBiblioteca | None = None,
+) -> FolderMeta | None:
     """Extrai metadados de uma pasta. None se não houver áudio.
 
     Com ``vocabulario``, só as chaves de ID daquele serviço são lidas.
@@ -312,7 +314,7 @@ class Candidate:
 @dataclass(frozen=True)
 class MatchResult:
     kind: str  # "auto_match" | "review" | "unmatched"
-    album_id: Optional[int] = None
+    album_id: int | None = None
     reason: str = ""
     candidates: tuple[Candidate, ...] = ()
 
@@ -344,14 +346,14 @@ def build_library_index(albums: list[dict]) -> LibraryIndex:
     return LibraryIndex(dict(full), dict(by_album), dict(by_artist), by_id, dict(by_upc))
 
 
-def _bit_depth_matches(local: Optional[int], library: Optional[int]) -> bool:
+def _bit_depth_matches(local: int | None, library: int | None) -> bool:
     """Desconhecido de um dos lados é tratado como 'compatível'."""
     if local is None or library is None:
         return True
     return local == library
 
 
-def _track_count_matches(local: Optional[int], library: Optional[int]) -> bool:
+def _track_count_matches(local: int | None, library: int | None) -> bool:
     """Contagem desconhecida (None/0) é 'compatível'.
 
     Pasta com número de faixas diferente do álbum quase sempre é download
@@ -418,10 +420,7 @@ def classify(
 
     # 3) Nome exato normalizado.
     na, nt = normalize(meta.artist), normalize(meta.album)
-    if na:
-        candidates = index.by_full_key.get((na, nt), [])
-    else:
-        candidates = index.by_album_only.get(nt, [])
+    candidates = index.by_full_key.get((na, nt), []) if na else index.by_album_only.get(nt, [])
 
     if candidates:
         compatible = [a for a in candidates if not _compat(meta, a)]
@@ -523,8 +522,8 @@ def mark_album_downloaded(
     *,
     folder: str | os.PathLike,
     sentinel_enabled: bool = True,
-    downloaded_at: Optional[str] = None,
-    tracks: Optional[list[dict]] = None,
+    downloaded_at: str | None = None,
+    tracks: list[dict] | None = None,
 ) -> dict:
     """Marca o álbum como completo no catálogo (+ sentinela best-effort).
 
@@ -597,17 +596,17 @@ async def run_scan(
     lib: LibraryDB,
     root: str | os.PathLike,
     *,
-    source: Optional[str] = None,
-    vocabulario: Optional[VocabularioBiblioteca] = None,
+    source: str | None = None,
+    vocabulario: VocabularioBiblioteca | None = None,
     apply: bool = True,
     sentinel_enabled: bool = True,
     adopt_unknown: bool = True,
     rescan: bool = False,
     max_depth: int = 4,
     fuzzy_threshold: float = 0.85,
-    dedup_writer: Optional[DedupWriter] = None,
-    progress: Optional[ProgressCb] = None,
-    stop_event: Optional[asyncio.Event] = None,
+    dedup_writer: DedupWriter | None = None,
+    progress: ProgressCb | None = None,
+    stop_event: asyncio.Event | None = None,
 ) -> dict:
     """Varre ``root``, classifica cada pasta e (se ``apply``) marca os matches certos.
 

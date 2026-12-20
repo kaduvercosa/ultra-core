@@ -39,8 +39,9 @@ import logging
 import os
 import shutil
 import sqlite3
+from collections.abc import Iterator
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Iterator, Optional
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from ultra_core.biblioteca.modelo import VocabularioBiblioteca
@@ -98,7 +99,7 @@ _INDICES = (
 )
 
 
-def caminho_dedup(diretorio: str | os.PathLike, vocabulario: "VocabularioBiblioteca") -> str:
+def caminho_dedup(diretorio: str | os.PathLike, vocabulario: VocabularioBiblioteca) -> str:
     """Caminho do banco de dedup do programa dentro de ``diretorio``."""
     return os.path.join(os.fspath(diretorio), vocabulario.nome_arquivo_dedup)
 
@@ -144,10 +145,9 @@ def _backup_antes_da_migracao(db_path: str) -> None:
         shutil.copy2(db_path, temporario)
         os.replace(temporario, backup)
     except OSError as exc:
-        try:
+        # limpeza best-effort: o arquivo pode já ter sumido
+        with contextlib.suppress(OSError):
             os.remove(temporario)
-        except OSError:
-            pass  # limpeza best-effort: o arquivo pode já ter sumido
         logger.warning("Backup pré-migração não criado: %s", exc)
 
 
@@ -161,7 +161,7 @@ def _esquema_atual(conn: sqlite3.Connection) -> tuple[list[str], list[str]]:
 
 def init_db(
     path: str | os.PathLike,
-    vocabulario: Optional["VocabularioBiblioteca"] = None,
+    vocabulario: VocabularioBiblioteca | None = None,
 ) -> str:
     """Cria o banco no esquema único ou migra o antigo sem perda.
 
@@ -235,9 +235,9 @@ def _agora() -> str:
 def get_record(
     path: str,
     item_id: Any,
-    media_type: Optional[str] = None,
-    quality: Optional[int] = None,
-) -> Optional[dict]:
+    media_type: str | None = None,
+    quality: int | None = None,
+) -> dict | None:
     """Registro do item; sem ``quality``, o de MAIOR qualidade gravada."""
     if not os.path.isfile(path):
         return None
@@ -258,8 +258,8 @@ def get_record(
 def remove_record(
     path: str,
     item_id: Any,
-    media_type: Optional[str] = None,
-    quality: Optional[int] = None,
+    media_type: str | None = None,
+    quality: int | None = None,
 ) -> int:
     """Remove registro(s) do item. Devolve quantos saíram."""
     if not os.path.isfile(path):
@@ -283,7 +283,7 @@ def is_downloaded(
     quality: int = 0,
     *,
     verificar_caminho: bool = True,
-) -> Optional[str]:
+) -> str | None:
     """``saved_path`` se já baixado em qualidade >= ``quality``, senão None.
 
     Registro cujo caminho sumiu do disco é descartado sozinho (o arquivo
@@ -307,19 +307,19 @@ def mark_downloaded(
     media_type: str = "album",
     *,
     quality: int = 0,
-    saved_path: Optional[str] = None,
-    file_format: Optional[str] = None,
-    quality_met: Optional[int] = None,
-    bit_depth: Optional[Any] = None,
-    sampling_rate: Optional[Any] = None,
-    status: Optional[str] = None,
-    url: Optional[str] = None,
-    artist: Optional[str] = None,
-    album: Optional[str] = None,
-    title: Optional[str] = None,
-    release_date: Optional[str] = None,
-    downloaded_at: Optional[str] = None,
-    vocabulario: Optional["VocabularioBiblioteca"] = None,
+    saved_path: str | None = None,
+    file_format: str | None = None,
+    quality_met: int | None = None,
+    bit_depth: Any | None = None,
+    sampling_rate: Any | None = None,
+    status: str | None = None,
+    url: str | None = None,
+    artist: str | None = None,
+    album: str | None = None,
+    title: str | None = None,
+    release_date: str | None = None,
+    downloaded_at: str | None = None,
+    vocabulario: VocabularioBiblioteca | None = None,
 ) -> None:
     """Grava/atualiza o registro ``(id, media_type, quality)``.
 
@@ -362,7 +362,7 @@ def _nome_curto_do_caminho(caminho: Any, limite: int = 36) -> str:
     return nome[: limite - 1] + "…" if len(nome) > limite else nome
 
 
-def _consultar_exato(path: str, item_id: Any, media_type: str, quality: int) -> Optional[tuple]:
+def _consultar_exato(path: str, item_id: Any, media_type: str, quality: int) -> tuple | None:
     """Consulta do qobuz: qualidade EXATA + conferência do caminho.
 
     Devolve ``(id, saved_path, status, media_type)`` ou None. Registro
@@ -410,13 +410,13 @@ async def handle_download_id(
     bit_depth: Any = None,
     sampling_rate: Any = None,
     saved_path: Any = None,
-    status: Optional[str] = None,
+    status: str | None = None,
     url: Any = None,
     release_date: Any = None,
     artist: Any = None,
     album: Any = None,
     title: Any = None,
-    vocabulario: Optional["VocabularioBiblioteca"] = None,
+    vocabulario: VocabularioBiblioteca | None = None,
 ) -> Any:
     """Compatível com o ``handle_download_id`` do qobuz, sem aiosqlite.
 
@@ -585,7 +585,7 @@ def get_stats(path: str) -> dict:
 
 async def a_is_downloaded(
     path: str, item_id: Any, media_type: str = "album", quality: int = 0
-) -> Optional[str]:
+) -> str | None:
     return await asyncio.to_thread(is_downloaded, path, item_id, media_type, quality)
 
 

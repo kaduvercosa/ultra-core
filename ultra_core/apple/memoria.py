@@ -23,7 +23,7 @@ import logging
 import os
 import threading
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
+from typing import Any
 
 from ultra_core.apple import capa as _ac
 from ultra_core.apple.vocabulario import VocabularioApple, vocabulario_de
@@ -41,7 +41,7 @@ FORMATO = 1
 _trava = threading.Lock()
 
 
-def caminho(vocabulario: Optional[VocabularioApple] = None) -> Optional[str]:
+def caminho(vocabulario: VocabularioApple | None = None) -> str | None:
     """Onde o diário mora; None quando está desligado."""
     vocab = vocabulario_de(vocabulario)
     valor = os.environ.get(vocab.env_erros)
@@ -118,7 +118,7 @@ def _vale(entrada: Any, regra_atual: int) -> bool:
     return _agora() - quando <= timedelta(days=VALIDADE_DIAS)
 
 
-def erros_do_pedido(chave_pedido: str, vocabulario: Optional[VocabularioApple] = None) -> dict[str, dict]:
+def erros_do_pedido(chave_pedido: str, vocabulario: VocabularioApple | None = None) -> dict[str, dict]:
     """Candidatos já recusados para este pedido: {id do candidato: entrada}."""
     from ultra_core.apple.certeza import REGRA_VERSAO
 
@@ -135,7 +135,7 @@ def erros_do_pedido(chave_pedido: str, vocabulario: Optional[VocabularioApple] =
         return {}
 
 
-def anotar(entradas: list[dict], vocabulario: Optional[VocabularioApple] = None) -> int:
+def anotar(entradas: list[dict], vocabulario: VocabularioApple | None = None) -> int:
     """Grava erros novos (ou soma `vezes` nos já anotados). Devolve quantos.
 
     Cada entrada: chave, candidato, tipo, motivo, pedido, achado.
@@ -196,7 +196,7 @@ def _aparar(erros: dict) -> None:
             erros.pop(pedido, None)
 
 
-def listar(vocabulario: Optional[VocabularioApple] = None) -> list[dict]:
+def listar(vocabulario: VocabularioApple | None = None) -> list[dict]:
     """Todas as anotações em lista plana (mais recentes primeiro), para ler/exibir."""
     arquivo = caminho(vocabulario)
     if not arquivo:

@@ -32,15 +32,15 @@ class _Response:
 
 
 def _query(**kwargs):
-    defaults = dict(
-        artist="Artista",
-        track="Faixa",
-        album="Álbum",
-        duration=120,
-        isrc=None,
-        upc=None,
-        video_id=None,
-    )
+    defaults = {
+        "artist": "Artista",
+        "track": "Faixa",
+        "album": "Álbum",
+        "duration": 120,
+        "isrc": None,
+        "upc": None,
+        "video_id": None,
+    }
     defaults.update(kwargs)
     return LyricsQuery(**defaults)
 

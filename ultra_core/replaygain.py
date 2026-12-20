@@ -9,6 +9,7 @@ Sem FFmpeg, sem resumo válido ou diante de um arquivo ilegível, devolve
 
 from __future__ import annotations
 
+import contextlib
 import math
 import re
 import shutil
@@ -95,10 +96,8 @@ def _notificar_erro(callback: Callable[[str], None] | None, motivo: str) -> None
     """Entrega o diagnóstico opcional sem deixar o callback interromper a análise."""
     if callback is None:
         return
-    try:
+    with contextlib.suppress(Exception):
         callback(motivo)
-    except Exception:
-        pass
 
 
 def _motivo_sem_medidas(saida: str) -> str:
@@ -180,8 +179,7 @@ def analisar_replaygain(
                 stdin=subprocess.DEVNULL,
                 # Algumas builds do FFmpeg (incluindo a do a-Shell) escrevem
                 # os logs do ebur128 em stdout em vez de stderr.
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                capture_output=True,
                 text=True,
                 errors="replace",
                 timeout=timeout,

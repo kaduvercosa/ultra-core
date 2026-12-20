@@ -14,7 +14,7 @@ import os
 import re
 import textwrap
 from collections.abc import Callable, Iterable
-from typing import Any, Optional
+from typing import Any
 
 from ultra_core.biblioteca.nomes import sanitizar_componente
 
@@ -47,7 +47,7 @@ def gerar_tracklist(
     album: dict[str, Any],
     *,
     sanitizar: Sanitizar = sanitizar_componente,
-) -> Optional[str]:
+) -> str | None:
     """Grava o Tracklist.txt do álbum; devolve o caminho, ou None se já existia.
 
     ``album`` (dict neutro): ``titulo``, ``artista``, ``compositor``

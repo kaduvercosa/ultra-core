@@ -7,3 +7,7 @@ dist/
 build/
 *.egg-info/
 .venv/
+
+# Cobertura medida em toda a suíte (pytest-cov no addopts)
+.coverage
+htmlcov/

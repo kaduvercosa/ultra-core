@@ -8,10 +8,10 @@ from ultra_core.letras.provedores import (
 )
 
 __all__ = [
+    "PROVEDORES_DE_LETRA",
+    "PROVEDORES_ROTULOS",
     "LyricsCandidate",
     "LyricsEngine",
     "LyricsQuery",
     "OpcoesLetra",
-    "PROVEDORES_DE_LETRA",
-    "PROVEDORES_ROTULOS",
 ]

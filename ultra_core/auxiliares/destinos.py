@@ -6,12 +6,12 @@ nomes padrão, não lê configurações e não conhece provedores ou plataformas
 
 from __future__ import annotations
 
+import contextlib
 import os
 import tempfile
 from dataclasses import dataclass
-from typing import Union
 
-PathLike = Union[str, os.PathLike[str]]
+PathLike = str | os.PathLike[str]
 
 
 @dataclass(frozen=True)
@@ -71,16 +71,12 @@ def ensure_writable_directory(path: PathLike) -> str:
             handle.flush()
     except BaseException:
         # fdopen fecha o descritor quando a exceção ocorre dentro do bloco.
-        try:
+        with contextlib.suppress(OSError):
             os.close(fd)
-        except OSError:
-            pass
         raise
     finally:
-        try:
+        with contextlib.suppress(FileNotFoundError):
             os.unlink(probe)
-        except FileNotFoundError:
-            pass
     return directory
 
 

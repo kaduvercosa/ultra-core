@@ -38,7 +38,7 @@ import shutil
 import sys
 import threading
 from collections.abc import Callable, Iterable, Iterator
-from typing import Any
+from typing import Any, ClassVar
 
 from ultra_core.ui.cor import (
     AMARELO,
@@ -172,7 +172,7 @@ def altura_bruta(fallback: tuple[int, int] = FALLBACK) -> int:
 class _VistaFaixa:
     """Estado de apresentação de UMA faixa (local à tarefa, via contextvars)."""
 
-    __slots__ = ("paralelo", "audio", "letras", "existente", "aberto", "erro", "ramos")
+    __slots__ = ("aberto", "audio", "erro", "existente", "letras", "paralelo", "ramos")
 
     def __init__(self, paralelo: bool) -> None:
         self.paralelo = bool(paralelo)
@@ -490,10 +490,9 @@ class TerminalUI:
         return self._indice.set(valor or "")
 
     def reset_track_index(self, token: contextvars.Token[str]) -> None:
-        try:
+        # token de outro contexto: nada a restaurar
+        with contextlib.suppress(ValueError):
             self._indice.reset(token)
-        except ValueError:
-            pass  # token de outro contexto: nada a restaurar
 
     def begin_track_view(self, parallel: bool = False) -> contextvars.Token[_VistaFaixa | None]:
         """Abre a vista da faixa nesta tarefa (estado via ``contextvars``)."""
@@ -929,10 +928,7 @@ class TerminalUI:
         tl, tr, bl, br, h, v, ml, mr = ESTILOS_CAIXA[self.nome_estilo_caixa()]
         total = max(BOX_MIN, int(largura_exata)) if largura_exata is not None else self.largura_caixa(cols)
         interno = total - 4
-        if neutro:
-            borda = ""
-        else:
-            borda = self.c(cor_borda) if cor_borda is not None else self.accent.escape
+        borda = "" if neutro else (self.c(cor_borda) if cor_borda is not None else self.accent.escape)
         reset = self.c(RESET)
         reset_borda = reset if borda else ""  # neutro: sem ANSI à toa nas bordas
         if titulo:
@@ -1037,7 +1033,12 @@ class TerminalUI:
 
     # Tom histórico das linhas (rows) -> tom do valor no desenho novo.
     # "info" não colore o valor: só status semântico leva cor.
-    _TOM_LINHA_RESUMO = {"ok": "verde", "warn": "amarelo", "err": "vermelho", "info": ""}
+    _TOM_LINHA_RESUMO: ClassVar[dict[str, str]] = {
+        "ok": "verde",
+        "warn": "amarelo",
+        "err": "vermelho",
+        "info": "",
+    }
 
     def summary(
         self,
@@ -1215,7 +1216,7 @@ class TerminalUI:
         secs = max(0.0, float(seconds))
         if secs < 59.95:
             return f"{secs:.1f} s".replace(".", ",")
-        total = int(round(secs))
+        total = round(secs)
         horas, resto = divmod(total, 3600)
         minutos, seg = divmod(resto, 60)
         if horas:
@@ -1246,7 +1247,7 @@ class TerminalUI:
     @staticmethod
     def format_clock(seconds: Any) -> str:
         try:
-            total = int(round(float(seconds)))
+            total = round(float(seconds))
         except (TypeError, ValueError):
             return ""
         if total <= 0:
@@ -1446,7 +1447,7 @@ class Painel:
 
                 recuo = " " * item[1]
                 partes = quebrar_linhas(item[2], interno - item[1])
-                cabeca, sep, cauda = item[2].partition(":")
+                cabeca, sep, _cauda = item[2].partition(":")
                 eh_comando = (
                     bool(sep) and parece_rotulo(cabeca) and (cabeca.strip().lower().startswith("comando"))
                 )

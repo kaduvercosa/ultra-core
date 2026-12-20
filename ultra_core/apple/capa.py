@@ -19,11 +19,11 @@
 # ------------------------------------------------------------------------
 
 import asyncio
+import contextlib
 import difflib
 import re
 import unicodedata
 import urllib.parse
-from typing import Optional
 
 from ultra_core.apple import links as apple_links
 from ultra_core.apple.vocabulario import VocabularioApple, vocabulario_de
@@ -92,9 +92,7 @@ def extrair_titulo_completo(texto: str) -> str:
     texto = re.sub(r"[^\w\s\\(\\)]", " ", texto)
     texto = re.sub(r"\s+", " ", texto).strip()
 
-    texto = re.sub(r"[-\s]*single\s*$", "", texto).strip()
-
-    return texto
+    return re.sub(r"[-\s]*single\s*$", "", texto).strip()
 
 
 _EDICOES_ALBUM = {
@@ -211,7 +209,7 @@ def apple_release_kind(collection_name: str) -> str:
 _APPLE_FALLBACK_COUNTRIES = ("gb", "ca", "au", "de", "fr", "es", "mx", "jp")
 
 
-def termo_de_busca(texto: Optional[str]) -> str:
+def termo_de_busca(texto: str | None) -> str:
     """Texto sem parênteses/colchetes e sem aspas, para usar como termo.
     ...
     """
@@ -368,27 +366,27 @@ def faixas_mesma_lista(pedidas: int, em_comum: int, na_apple: int) -> bool:
 
 async def get_apple_hq_cover(
     session=None,
-    upc: Optional[str] = None,
-    isrc: Optional[str] = None,
-    artist: Optional[str] = None,
-    album: Optional[str] = None,
-    track_title: Optional[str] = None,
-    trace: Optional[list] = None,
-    release_kind: Optional[str] = None,
+    upc: str | None = None,
+    isrc: str | None = None,
+    artist: str | None = None,
+    album: str | None = None,
+    track_title: str | None = None,
+    trace: list | None = None,
+    release_kind: str | None = None,
     deep_album_search: bool = False,
-    album_tracks: Optional[list] = None,
-    countries: Optional[tuple] = None,
+    album_tracks: list | None = None,
+    countries: tuple | None = None,
     fallback_countries: bool = False,
     strict_edition: bool = False,
-    duration: Optional[float] = None,
-    track_number: Optional[int] = None,
-    disc_number: Optional[int] = None,
-    album_track_count: Optional[int] = None,
-    reference_cover_url: Optional[str] = None,
-    prova_identidade: Optional[bool] = None,
-    vocabulario: Optional[VocabularioApple] = None,
+    duration: float | None = None,
+    track_number: int | None = None,
+    disc_number: int | None = None,
+    album_track_count: int | None = None,
+    reference_cover_url: str | None = None,
+    prova_identidade: bool | None = None,
+    vocabulario: VocabularioApple | None = None,
     fabrica_cliente=None,
-) -> tuple[Optional[str], Optional[str], Optional[str]]:
+) -> tuple[str | None, str | None, str | None]:
     """Busca uma capa Apple e devolve URL, fonte e motivo se não encontrar.
 
     trace: lista opcional que recebe TUDO o que foi consultado e decidido
@@ -566,7 +564,7 @@ async def get_apple_hq_cover(
         )
         return True
 
-    def identidade(result: dict, titulos: bool = True) -> tuple[Optional[str], set]:
+    def identidade(result: dict, titulos: bool = True) -> tuple[str | None, set]:
         # (motivo do veto | None, provas positivas). Só veta por CONTRADIÇÃO:
         # dado ausente não veta (a exigência de prova é feita em confirmar()).
         provas: set = set()
@@ -649,7 +647,7 @@ async def get_apple_hq_cover(
             return detail
         return "Apple retornou resultados, mas nenhum tinha capa em resolução acessível" + extras
 
-    async def artwork_url(client, artwork: str) -> tuple[Optional[str], Optional[str]]:
+    async def artwork_url(client, artwork: str) -> tuple[str | None, str | None]:
         if not artwork:
             return None, "resultado sem artworkUrl100"
         last_error = "nenhuma resolução foi verificada"
@@ -664,7 +662,7 @@ async def get_apple_hq_cover(
                 last_error = f"{type(exc).__name__} em {resolution}"
         return None, last_error
 
-    async def evaluate(data, client, exact: str = "", country: str = "") -> Optional[str]:
+    async def evaluate(data, client, exact: str = "", country: str = "") -> str | None:
         # exact: "" = busca textual (fuzzy), "upc" ou "isrc" = lookup exato.
         nonlocal search_had_results
         results = data.get("results", [])
@@ -1010,7 +1008,7 @@ async def get_apple_hq_cover(
 
     async def pick_best(
         client,
-    ) -> Optional[tuple[Optional[str], Optional[str], Optional[str]]]:
+    ) -> tuple[str | None, str | None, str | None] | None:
         # Maior rank; em empate vale o primeiro avaliado (a Apple já ordena
         # por relevância). Candidato que não passa na confirmação sai da lista
         # e vale o próximo.
@@ -1027,11 +1025,9 @@ async def get_apple_hq_cover(
         cache = getattr(client, "_apple_json_cache", None)
         if cache is None:
             cache = {}
-            try:
+            # Cliente sem atributo gravável: segue sem cache.
+            with contextlib.suppress(Exception):
                 client._apple_json_cache = cache
-            except Exception:
-                # Cliente sem atributo gravável: segue sem cache.
-                pass
         key = (url, tuple(sorted(params.items())))
         if key in cache:
             return cache[key]
@@ -1110,7 +1106,7 @@ async def get_apple_hq_cover(
             results.extend((data or {}).get("results", []))
         return results
 
-    async def accept_best(client, candidates: list) -> Optional[str]:
+    async def accept_best(client, candidates: list) -> str | None:
         # candidates: (rank, ordem, rótulo, proximidade, artwork, perfeito,
         # provas, info). Valida a imagem só do melhor colocado e registra o aceito.
         best_url = None
@@ -1322,7 +1318,7 @@ async def get_apple_hq_cover(
 
     async def run_group(
         client, group_countries
-    ) -> Optional[tuple[Optional[str], Optional[str], Optional[str]]]:
+    ) -> tuple[str | None, str | None, str | None] | None:
         # Primeiro lookup exato por UPC/ISRC.
         for code, kind in ((upc, "upc"), (isrc, "isrc")):
             if not code or str(code).strip().lower() in ("n/a", "none"):
@@ -1495,7 +1491,7 @@ async def get_apple_hq_cover(
                 return found
         return None
 
-    async def search(client) -> tuple[Optional[str], Optional[str], Optional[str]]:
+    async def search(client) -> tuple[str | None, str | None, str | None]:
         # Lojas principais primeiro; as extras só se nada foi aceito.
         for group in [countries] + ([fallback] if fallback else []):
             found = await run_group(client, group)
@@ -1503,7 +1499,7 @@ async def get_apple_hq_cover(
                 return found
         return None, None, final_reason()
 
-    async def preencher_links(client, url: Optional[str]) -> None:
+    async def preencher_links(client, url: str | None) -> None:
         # Links do Apple Music do candidato escolhido. Só age se alguém pediu a
         # captura (apple_links.iniciar_captura); sem ela, nenhuma consulta extra.
         # É um bônus: nunca derruba a busca da capa.
@@ -1532,7 +1528,7 @@ async def get_apple_hq_cover(
 
     async def search_e_anotar(
         client,
-    ) -> tuple[Optional[str], Optional[str], Optional[str]]:
+    ) -> tuple[str | None, str | None, str | None]:
         try:
             resultado = await search(client)
             await preencher_links(client, resultado[0])

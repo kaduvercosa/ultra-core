@@ -93,7 +93,7 @@ def normalizar_tags(
         nome = str(chave).strip()
         if not nome:
             continue
-        if not (nome.startswith(("©", "----:")) or nome.islower() and len(nome) == 4):
+        if not (nome.startswith(("©", "----:")) or (nome.islower() and len(nome) == 4)):
             nome = nome.upper()
         resultado[nome] = valores_para_campo(nome, valor, opcoes)
     return resultado

@@ -42,10 +42,11 @@ from __future__ import annotations
 import json
 import logging
 import os
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -115,7 +116,7 @@ def montar_qualidade(
     return qualidade
 
 
-def _normalizar_qualidade(quality: Any) -> Optional[dict]:
+def _normalizar_qualidade(quality: Any) -> dict | None:
     if not isinstance(quality, dict) or not quality:
         return None
     normalizada = montar_qualidade(
@@ -176,12 +177,12 @@ def build_payload(
     album_id: Any,
     title: str,
     artist: str,
-    tracks_count: Optional[int] = None,
-    tracks: Optional[Iterable[dict]] = None,
+    tracks_count: int | None = None,
+    tracks: Iterable[dict] | None = None,
     *,
-    release_date: Optional[str] = None,
-    quality: Optional[dict] = None,
-    downloaded_at: Optional[str] = None,
+    release_date: str | None = None,
+    quality: dict | None = None,
+    downloaded_at: str | None = None,
 ) -> dict:
     """Monta o payload da sentinela (mesmas chaves do libsync).
 
@@ -243,7 +244,7 @@ def write_sentinel(folder: str | os.PathLike, payload: dict) -> bool:
         return False
 
 
-def read_sentinel(folder: str | os.PathLike) -> Optional[dict]:
+def read_sentinel(folder: str | os.PathLike) -> dict | None:
     """Lê a sentinela de ``folder``, já normalizada (payloads antigos ok).
 
     None se ausente, ilegível ou não-objeto.
@@ -261,7 +262,7 @@ def has_sentinel(folder: str | os.PathLike) -> bool:
     return os.path.isfile(os.path.join(os.fspath(folder), SENTINEL_FILENAME))
 
 
-def remove_sentinel(folder: Optional[str | os.PathLike]) -> bool:
+def remove_sentinel(folder: str | os.PathLike | None) -> bool:
     """Remove a sentinela (idempotente). True se removeu algo."""
     if not folder:
         return False
@@ -283,7 +284,7 @@ def remove_sentinel(folder: Optional[str | os.PathLike]) -> bool:
 def sentinel_identity(
     payload: dict,
     *,
-    fontes_suportadas: Optional[Iterable[str]] = None,
+    fontes_suportadas: Iterable[str] | None = None,
     fonte_padrao: str = "qobuz",
 ) -> tuple[str, str]:
     """Valida e normaliza ``(source, album_id)`` de um payload.
@@ -454,7 +455,7 @@ def count_audio_files(folder: str | os.PathLike, *, max_depth: int = 2) -> int:
     return total
 
 
-def _positive_int(payload: dict, key: str) -> Optional[int]:
+def _positive_int(payload: dict, key: str) -> int | None:
     if key not in payload or payload[key] is None:
         return None
     raw = payload[key]
