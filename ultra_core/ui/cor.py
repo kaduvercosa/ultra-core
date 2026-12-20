@@ -1,7 +1,12 @@
 """Cor de destaque (``accent_color``) e detecção de cor do terminal.
 
 Extraído do ``color.py`` do qobuz-dl-ultra (mesmo formato ``R;G;B``, mesmos
-presets do assistente, mesmos derivados), sem as duas amarras do original:
+presets do assistente, mesmos derivados), sem as duas amarras do original.
+Além do ``R;G;B``, ``accent_color`` aceita nome de cor básico em inglês ou
+pt-BR (``red``/``vermelho``...): a tabela única é :data:`CORES_NOMEADAS` e
+quem resolve é :func:`analisar_rgb`, então UI, seletor e a validação da
+configuração compartilham a mesma regra -- cor é cosmética e nunca pode
+bloquear um comando do programa.
 
 - **sem colorama**: as sequências ANSI são escritas à mão (são constantes
   SGR simples); o núcleo não ganha dependência nova e nada compila no
@@ -22,6 +27,7 @@ from __future__ import annotations
 
 import os
 import sys
+import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
@@ -49,6 +55,73 @@ RGB = tuple[int, int, int]
 # Azul-aço: o padrão histórico dos dois programas.
 ACCENT_PADRAO_RGB: RGB = (95, 168, 211)
 ACCENT_PADRAO = "95;168;211"
+
+# Nomes básicos de cor aceitos em ``accent_color``, em inglês e pt-BR,
+# nos valores RGB usuais (CSS). As chaves já estão normalizadas (sem
+# acento, espaço, hífen ou sublinhado): ``azul-marinho``, ``azul marinho``
+# e ``AzulMarinho`` caem todos em ``azulmarinho``. ``azulaco``/``menta``/
+# ``lavanda`` apontam para os presets homônimos do assistente.
+CORES_NOMEADAS: dict[str, RGB] = {
+    "black": (0, 0, 0),
+    "preto": (0, 0, 0),
+    "white": (255, 255, 255),
+    "branco": (255, 255, 255),
+    "red": (255, 0, 0),
+    "vermelho": (255, 0, 0),
+    "green": (0, 128, 0),
+    "verde": (0, 128, 0),
+    "blue": (0, 0, 255),
+    "azul": (0, 0, 255),
+    "yellow": (255, 255, 0),
+    "amarelo": (255, 255, 0),
+    "orange": (255, 165, 0),
+    "laranja": (255, 165, 0),
+    "purple": (128, 0, 128),
+    "roxo": (128, 0, 128),
+    "pink": (255, 192, 203),
+    "rosa": (255, 192, 203),
+    "cyan": (0, 255, 255),
+    "ciano": (0, 255, 255),
+    "magenta": (255, 0, 255),
+    "gray": (128, 128, 128),
+    "grey": (128, 128, 128),
+    "cinza": (128, 128, 128),
+    "brown": (165, 42, 42),
+    "marrom": (165, 42, 42),
+    "lime": (0, 255, 0),
+    "verdelima": (0, 255, 0),
+    "teal": (0, 128, 128),
+    "verdeazulado": (0, 128, 128),
+    "navy": (0, 0, 128),
+    "azulmarinho": (0, 0, 128),
+    "maroon": (128, 0, 0),
+    "vinho": (128, 0, 0),
+    "olive": (128, 128, 0),
+    "oliva": (128, 128, 0),
+    "silver": (192, 192, 192),
+    "prata": (192, 192, 192),
+    "gold": (255, 215, 0),
+    "dourado": (255, 215, 0),
+    "coral": (255, 127, 80),
+    "salmon": (250, 128, 114),
+    "salmao": (250, 128, 114),
+    "violet": (238, 130, 238),
+    "violeta": (238, 130, 238),
+    "indigo": (75, 0, 130),
+    "turquoise": (64, 224, 208),
+    "turquesa": (64, 224, 208),
+    "beige": (245, 245, 220),
+    "bege": (245, 245, 220),
+    "azulaco": ACCENT_PADRAO_RGB,
+    "menta": (100, 220, 160),
+    "lavanda": (180, 140, 255),
+}
+
+
+def _normalizar_nome_cor(texto: str) -> str:
+    """``"Azul-Marinho"``/``"salmão"`` -> chave de :data:`CORES_NOMEADAS`."""
+    sem_acento = unicodedata.normalize("NFKD", texto.strip().lower())
+    return "".join(c for c in sem_acento if c.isalnum() and not unicodedata.combining(c))
 
 
 def detectar_cor(
@@ -91,9 +164,15 @@ def detectar_unicode(encoding: str | None = None) -> bool:
 def analisar_rgb(texto: object) -> RGB | None:
     """``"95;168;211"`` (também aceita vírgula/espaço) -> ``(95, 168, 211)``.
 
-    Devolve ``None`` para qualquer coisa inválida: quem chama decide entre
-    cair no padrão (boot) ou mostrar erro (``config set``).
+    Nome básico de cor em inglês ou pt-BR (``"red"``/``"vermelho"``, ver
+    :data:`CORES_NOMEADAS`) resolve para o RGB dele. Devolve ``None`` para
+    qualquer coisa inválida: quem chama decide entre cair no padrão
+    (boot/config) ou pedir outro valor (seletor do assistente).
     """
+    if isinstance(texto, str):
+        nomeada = CORES_NOMEADAS.get(_normalizar_nome_cor(texto))
+        if nomeada is not None:
+            return nomeada
     if isinstance(texto, (tuple, list)) and len(texto) == 3:
         partes = list(texto)
     else:
@@ -319,16 +398,17 @@ def escolher_accent(
         rgb_texto = escolhido.rgb
         nome = escolhido.nome
         if rgb_texto is None:
-            escrever("\n Digite os valores RGB separados por ponto e vírgula.")
-            escrever(" Exemplo: 255;100;50 (vermelho), 0;200;150 (teal)\n")
+            escrever("\n Digite os valores RGB separados por ponto e vírgula,")
+            escrever(" ou o nome da cor. Exemplo: 255;100;50, vermelho, teal\n")
             while rgb_texto is None:
-                bruto = ler(" Código RGB (R;G;B): ").strip()
+                bruto = ler(" Código RGB (R;G;B) ou nome da cor: ").strip()
                 rgb = analisar_rgb(bruto)
                 if rgb is not None:
                     rgb_texto = formatar_rgb(rgb)
                     nome = f"Personalizada ({rgb_texto})"
                 else:
-                    escrever(" Formato inválido. Use três números de 0 a 255, ex: 150;80;220")
+                    escrever(" Formato inválido. Use três números de 0 a 255 (ex: 150;80;220)")
+                    escrever(" ou um nome de cor (ex: vermelho, red, azul, teal).")
 
         escrever("\n Preview da sua cor:")
         escrever(preview_accent(rgb_texto, cor=cor, largura=largura))

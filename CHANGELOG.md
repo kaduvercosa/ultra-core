@@ -2,6 +2,19 @@
 
 ## Em desenvolvimento
 
+- **`accent_color` nomeado e inválido sem bloquear:** nome básico de cor
+  em inglês ou pt-BR (`red`/`vermelho`, `blue`/`azul`, `azul-marinho`,
+  `salmão`...; tabela única `ultra_core.ui.cor.CORES_NOMEADAS`, sem
+  distinção de caixa/acento/hífen) é aceito em todo lugar onde o
+  `R;G;B` era -- leitura/validação da configuração (normaliza para o
+  `R;G;B` canônico; `R;G;B` bem formado volta idêntico), `Accent`,
+  preview e a cor personalizada do seletor do assistente. Valor
+  inválido de `accent_color` não levanta mais `ErroConfig` (um
+  `accent_color = red` barrou o login de um programa): cor é cosmética,
+  então degrada para o padrão `95;168;211` com aviso no log. As demais
+  chaves seguem com erro claro em valor inválido. Sem bump de versão
+  nesta fatia (compatível com a faixa `>=0.9.1,<0.10` dos programas).
+
 - **Portões de qualidade bloqueantes:** mypy e Vulture deixam de ser
   `continue-on-error` no `qualidade.yml` (a baseline do mypy --
   `engine`/`provedores_extra`/`http_resiliente` sem tipagem estrita --

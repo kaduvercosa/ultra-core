@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from ultra_core.ui import (
+    CORES_NOMEADAS,
     PRESETS_ACCENT,
     Accent,
     ComandoInfo,
@@ -21,7 +22,7 @@ from ultra_core.ui import (
     tema_seletor,
     textos_linha_compacta,
 )
-from ultra_core.ui.cor import detectar_cor
+from ultra_core.ui.cor import analisar_rgb, detectar_cor
 from ultra_core.ui.texto import largura_celulas, sem_ansi
 
 pytestmark = pytest.mark.unit
@@ -38,6 +39,25 @@ def test_accent_padrao_e_derivados():
     assert Accent.de_texto("1;2;3", cor=False).escape == ""
     tons = accent.tons_qualidade()
     assert len(tons) == 4 and tons[1] == "#5fa8d3"
+
+
+def test_accent_nomeado_en_e_pt_br():
+    # Regressão: accent_color = red não pode cair no azul padrão nem
+    # bloquear -- nome básico resolve para o RGB dele.
+    assert analisar_rgb("red") == (255, 0, 0)
+    assert analisar_rgb("vermelho") == (255, 0, 0)
+    assert analisar_rgb(" BLUE ") == (0, 0, 255)
+    assert analisar_rgb("azul-marinho") == analisar_rgb("azul marinho") == (0, 0, 128)
+    assert analisar_rgb("salmão") == analisar_rgb("salmon")
+    assert analisar_rgb("azul-aço") == (95, 168, 211)
+    assert Accent.de_texto("red").texto == "255;0;0"
+    assert Accent.de_texto("verde").texto == "0;128;0"
+    # R;G;B continua idêntico e inválido continua None -> padrão.
+    assert analisar_rgb("95;168;211") == (95, 168, 211)
+    assert analisar_rgb("lixo") is None
+    assert analisar_rgb("300;0;0") is None
+    assert Accent.de_texto("lixo").texto == "95;168;211"
+    assert all(0 <= canal <= 255 for rgb in CORES_NOMEADAS.values() for canal in rgb)
 
 
 def test_presets_do_wizard():
@@ -75,6 +95,15 @@ def test_escolher_accent_preset_e_personalizado_sem_tty() -> None:
         largura=80,
     )
     assert escolhido == "95;168;211"  # recusou a personalizada, pegou o padrão
+
+    respostas = iter(["9", "vermelho", ""])
+    escolhido = escolher_accent(
+        ler=lambda prompt: next(respostas),
+        escrever=lambda linha: None,
+        cor=False,
+        largura=80,
+    )
+    assert escolhido == "255;0;0"  # personalizada aceita nome de cor
 
 
 def test_detectar_cor_injetavel():
