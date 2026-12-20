@@ -32,6 +32,7 @@ def ambiente(tmp_path, monkeypatch):
         script.write_text(
             "#!/usr/bin/env python3\n"
             "import json, os, sys\n"
+            "sys.exit(0) if '--version' in sys.argv else None\n"
             "with open(os.environ['UDL_REGISTRO'], 'a') as f:\n"
             f"    f.write(json.dumps(['{nome}', *sys.argv[1:]]) + '\\n')\n"
             "print('falso', sys.argv[1:])\n"
@@ -501,7 +502,7 @@ def test_optional_reexportado_para_shims():
 def test_falha_importacao_so_mostra_linha_do_erro(monkeypatch):
     from ultra_core.orquestrador import programas
 
-    programas._IMPORT_OK.discard("tidal")
+    programas._IMPORT_OK.clear()
     monkeypatch.setattr(
         programas.importlib.util, "find_spec", lambda nome: object()
     )
@@ -527,7 +528,7 @@ def test_programa_quebrado_nao_bloqueia_o_outro(ambiente, monkeypatch, capsys):
     monkeypatch.setattr(
         programas,
         "falha_importacao",
-        lambda programa: "ImportError: cannot import name 'Optional'"
+        lambda programa, comando=None: "ImportError: cannot import name 'Optional'"
         if programa == "tidal"
         else "",
     )
@@ -538,5 +539,5 @@ def test_programa_quebrado_nao_bloqueia_o_outro(ambiente, monkeypatch, capsys):
     assert chamadas(ambiente) == [["qdl", "dl", "https://qobuz.com/album/a"]]
     erro = capsys.readouterr().err
     assert "tidal-dl-ultra está instalado, mas falhou ao importar" in erro
-    assert "pip install -U tidal-dl-ultra ultra-core" in erro
+    assert "tidal-dl-ultra ultra-core" in erro
     assert "Traceback" not in erro

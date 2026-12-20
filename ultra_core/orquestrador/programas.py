@@ -16,6 +16,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Mapping
 
 from ultra_core.orquestrador.config import Config
@@ -244,53 +245,72 @@ def exigir(programa: str, config: Config) -> list[str]:
     return comando
 
 
-_IMPORT_OK: set[str] = set()
+_IMPORT_OK: set[tuple[str, ...]] = set()
 
 
-def falha_importacao(programa: str) -> str:
+def falha_importacao(programa: str, comando: list[str] | None = None) -> str:
     """Última linha do erro se o programa irmão não importa; "" se importa.
 
-    Pré-verificação em subprocesso capturado: sem ela, programa
+    Pré-verificação capturada do executável que será chamado de
+    verdade (``--version`` nele, não import pelo Python do
+    orquestrador, que pode ser outro ambiente): sem ela, programa
     dessincronizado do núcleo (editável ou não) despejava o traceback
-    cru no terminal. Só a linha do ImportError é mostrada. Resultado
-    bom fica em cache pelo processo (fila não repete a checagem).
+    cru no terminal. Roda fora da pasta atual e com PYTHONSAFEPATH,
+    para módulo plantado no cwd não executar. Só a linha do erro é
+    mostrada; resultado bom fica em cache pelo processo.
     """
-    if programa in _IMPORT_OK:
+    alvo = tuple(comando) if comando else (str(_INFO[programa]["modulo"]),)
+    if alvo in _IMPORT_OK:
         return ""
-    modulo = str(_INFO[programa]["modulo"])
-    if importlib.util.find_spec(modulo) is None:
-        return ""  # comando customizado/falso: nada para pré-verificar
+    if comando:
+        argv = [*comando, "--version"]
+    else:
+        modulo = str(_INFO[programa]["modulo"])
+        if importlib.util.find_spec(modulo) is None:
+            return ""
+        argv = [sys.executable, "-c", f"import {modulo}.cli"]
+    ambiente = {**os.environ, "PYTHONSAFEPATH": "1"}
     try:
         resultado = subprocess.run(
-            [sys.executable, "-c", f"import {modulo}.cli"],
+            argv,
             capture_output=True,
             text=True,
             timeout=30,
             check=False,
+            cwd=tempfile.gettempdir(),
+            env=ambiente,
         )
     except (OSError, subprocess.TimeoutExpired):
         return ""
-    if resultado.returncode == 0:
-        _IMPORT_OK.add(programa)
+    if resultado.returncode == 0 and "Traceback" not in (resultado.stderr or ""):
+        _IMPORT_OK.add(alvo)
         return ""
     linhas = [linha.strip() for linha in (resultado.stderr or "").splitlines() if linha.strip()]
     for linha in reversed(linhas):
         if "Error" in linha:
             return linha
-    return linhas[-1] if linhas else "erro de importação desconhecido"
+    return linhas[-1] if linhas else ""
 
 
 def _aviso_quebrado(programa: str, detalhe: str) -> str:
     dados = _INFO[programa]
-    return (
-        f"{dados['nome']} está instalado, mas falhou ao importar: {detalhe}\n"
+    pacote = str(dados["pacote"])
+    # Reparo no mesmo ambiente/dispositivo do aviso de instalação,
+    # atualizando programa e núcleo juntos.
+    reparo = [
+        comando.replace(pacote, f"{pacote} ultra-core")
+        for comando in comandos_instalacao(programa)
+    ]
+    linhas = [
+        f"{dados['nome']} está instalado, mas falhou ao importar: {detalhe}",
         "Provável dessincronia entre o programa e o ultra-core "
-        "(editável ou não). Atualize os dois juntos:\n"
-        f"  pip install -U {dados['pacote']} ultra-core\n"
+        "(editável ou não). Atualize os dois juntos:",
+        *(f"  {comando}" for comando in reparo),
         "Em modo editável: git pull nos dois clones e "
-        "pip install -e . --no-deps em cada um.\n"
-        "Depois confira com: udl doctor"
-    )
+        "pip install -e . --no-deps em cada um.",
+        "Depois confira com: udl doctor",
+    ]
+    return "\n".join(linhas)
 
 
 def executar(comando: list[str], programa: str = "") -> int:
@@ -300,7 +320,7 @@ def executar(comando: list[str], programa: str = "") -> int:
     claro (ProgramaQuebrado), nunca traceback cru do irmão.
     """
     if programa:
-        detalhe = falha_importacao(programa)
+        detalhe = falha_importacao(programa, comando)
         if detalhe:
             raise ProgramaQuebrado(_aviso_quebrado(programa, detalhe))
     try:

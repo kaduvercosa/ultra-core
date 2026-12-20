@@ -263,7 +263,7 @@ def _doctor(config: Config, args: list[str]) -> int:
             faltando += 1
         else:
             comandos[programa] = comando
-            detalhe = programas.falha_importacao(programa)
+            detalhe = programas.falha_importacao(programa, comando)
             if detalhe:
                 pares.append((nome, f"instalado, mas falha ao importar: {detalhe}"))
                 faltando += 1
