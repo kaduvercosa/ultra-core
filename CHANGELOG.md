@@ -1,5 +1,38 @@
 # Changelog
 
+## Em desenvolvimento
+
+- **Pool: contrato de erro fatal/cancelamento (`ultra_core.pool`,
+  0.9.1):** corrige os defeitos do pool da 0.9.0 reproduzidos nos dois
+  caminhos de orquestração (`asyncio.TaskGroup` no Python 3.11+,
+  a-Shell inclusive, e manual no 3.10): lote travado após cancelamento
+  interno com a fila cheia, item novo puxado/começado após fatal ou
+  cancelamento (inclusive travando na sentinela), limpeza assíncrona
+  interrompida por segundo cancelamento, cancelamento externo perdido
+  na limpeza, autocancelamento do worker virando `KeyError` e
+  Ctrl+C/`KeyboardInterrupt` chegando como `CancelledError` genérico,
+  derrubando a task principal ou deixando gravação continuar.
+  Assinatura nova, compatível:
+  `run_pool(items, worker, *, workers=8, queue_size=None, is_fatal=None)`.
+  `Exception` comum de item continua voltando na posição dele, na
+  ordem original, sem cancelar o lote; `is_fatal(excecao)` opcional
+  marca quais `Exception` de item são fatais para o lote (se o
+  predicado levantar, a exceção dele é a fatal).
+  `KeyboardInterrupt`/`SystemExit`/outro `BaseException`, erro do
+  iterável e `CancelledError` espontâneo/autocancelamento são sempre
+  fatais. O primeiro erro fatal manda: para de puxar do iterável, item
+  na fila não começa, produtor/consumidores em voo são cancelados uma
+  única vez, a limpeza assíncrona completa e o erro propaga como ele
+  mesmo (sem `ExceptionGroup`, sem `KeyError`, sem resultado parcial,
+  sem task órfã). Cancelamento externo propaga como `CancelledError`
+  após a limpeza, mesmo chegando durante a limpeza de um erro fatal;
+  cancelamentos repetidos não são repassados aos workers. Ao encerrar
+  antes do fim, o iterador é fechado uma vez sem puxar item novo.
+  Backpressure, ordem e limite de concorrência inalterados. Os
+  programas consumidores podem remover as proteções locais de
+  fail-fast/supervisão e passar o predicado de fatalidade deles em
+  `is_fatal`. Sem publicação nesta alteração.
+
 ## 0.9.0 - 2026-12-20
 
 - **Pool com backpressure (`ultra_core.pool`, 0.9.0):**
