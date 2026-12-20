@@ -117,8 +117,15 @@ def comandos_instalacao(
     if aparelho == "termux":
         return ["pkg install python", f"pip install -U {pacote}"]
     if _em_venv() if em_venv is None else em_venv:
-        python = shlex.quote(interpretador or sys.executable)
-        return [f"{python} -m pip install -U {pacote}"]
+        executavel = interpretador or sys.executable
+        if aparelho == "windows":
+            # Aspa simples é POSIX: no CMD não executa e no PowerShell
+            # falta o operador de chamada. Um comando para cada shell.
+            return [
+                f'CMD: "{executavel}" -m pip install -U {pacote}',
+                f'PowerShell: & "{executavel}" -m pip install -U {pacote}',
+            ]
+        return [f"{shlex.quote(executavel)} -m pip install -U {pacote}"]
     if aparelho == "windows":
         return [f"py -m pip install -U {pacote}"]
     if aparelho == "macos":
@@ -179,10 +186,22 @@ def diagnostico_ausente(
     if not explicito:
         return aviso
     dados = _INFO[programa]
+    if config[f"executavel_{programa}"].strip():
+        # A instrução mira a seção que vale: com perfil selecionado,
+        # limpar nele sobrescreve o valor herdado do geral.
+        perfil = f" --perfil {config.perfil}" if config.perfil else ""
+        correcao = (
+            f"Corrija o caminho ou limpe com: "
+            f"udl config set{perfil} executavel_{programa} \"\""
+        )
+    else:
+        correcao = (
+            f"Corrija ou remova a variável {dados['env']} do ambiente, "
+            "que é de onde esse caminho vem."
+        )
     return (
         f"O executável configurado para o {dados['nome']} não foi "
-        f"encontrado: {explicito}\n"
-        f"Corrija o caminho ou limpe com: udl config set executavel_{programa} \"\"\n"
+        f"encontrado: {explicito}\n{correcao}\n"
         f"Se ele não estiver instalado, o caminho de instalação é:\n{aviso}"
     )
 

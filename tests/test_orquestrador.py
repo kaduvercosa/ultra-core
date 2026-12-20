@@ -393,3 +393,46 @@ def test_aspa_sem_par_na_fila_nao_quebra_nem_duplica(ambiente, capsys):
     assert main(["fila", "listar"]) == 0
     saida = capsys.readouterr().out
     assert saida.count("https://tidal.com/album/1") == 1
+
+
+def test_windows_em_venv_comando_por_shell():
+    from ultra_core.orquestrador.programas import comandos_instalacao
+
+    comandos = comandos_instalacao(
+        "tidal",
+        "windows",
+        em_venv=True,
+        interpretador="C:\\Users\\Ana Silva\\projeto\\.venv\\Scripts\\python.exe",
+    )
+    assert comandos == [
+        'CMD: "C:\\Users\\Ana Silva\\projeto\\.venv\\Scripts\\python.exe"'
+        " -m pip install -U tidal-dl-ultra",
+        'PowerShell: & "C:\\Users\\Ana Silva\\projeto\\.venv\\Scripts\\python.exe"'
+        " -m pip install -U tidal-dl-ultra",
+    ]
+
+
+def test_correcao_mira_origem_do_caminho(ambiente, monkeypatch, capsys):
+    gravar("executavel_tidal", "/antigo/bin/tdl", perfil="casa")
+    assert main(["--perfil", "casa", "rotear", "https://tidal.com/album/1"]) == 0
+    saida = capsys.readouterr().out
+    assert 'udl config set --perfil casa executavel_tidal ""' in saida
+
+    monkeypatch.setenv("ULTRA_DL_QOBUZ_CMD", "/antigo/bin/qdl")
+    assert main(["rotear", "https://qobuz.com/album/a"]) == 0
+    saida = capsys.readouterr().out
+    assert "ULTRA_DL_QOBUZ_CMD" in saida
+    assert "config set executavel_qobuz" not in saida.split("Corrija ou remova")[1].split("\n")[0]
+
+
+def test_comando_longo_sai_sem_quebra_no_rotear(ambiente, monkeypatch, capsys):
+    import ultra_core.orquestrador.programas as programas
+
+    monkeypatch.setattr(programas, "resolver", lambda programa, config: None)
+    monkeypatch.setattr(programas, "detectar_dispositivo", lambda: "linux")
+    monkeypatch.setattr(programas, "_em_venv", lambda: True)
+    longo = "/home/ana/projetos/musica/ambiente-virtual-longo/.venv/bin/python"
+    monkeypatch.setattr(programas.sys, "executable", longo)
+    assert main(["rotear", "https://tidal.com/album/1"]) == 0
+    saida = capsys.readouterr().out
+    assert f"  {longo} -m pip install -U tidal-dl-ultra" in saida.splitlines()

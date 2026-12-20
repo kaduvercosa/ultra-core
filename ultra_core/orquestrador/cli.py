@@ -265,16 +265,11 @@ def _doctor(config: Config, args: list[str]) -> int:
             comandos[programa] = comando
             versao = programas.versao(comando)
             pares.append((nome, versao or shlex.join(comando)))
-    blocos = [ap.painel("DOCTOR — orquestrador ultra", pares=pares)]
+    print(ap.juntar(ap.painel("DOCTOR — orquestrador ultra", pares=pares)))
+    # Aviso fora do painel: comando de instalação precisa sair numa
+    # linha só, copiável, sem a quebra de largura da caixa.
     for programa in ausentes:
-        nome = str(programas.info(programa)["nome"])
-        blocos.append(
-            ap.painel(
-                f"Instalar o {nome}",
-                linhas=programas.diagnostico_ausente(programa, config, dispositivo).splitlines(),
-            )
-        )
-    print(ap.juntar(*blocos))
+        print(f"\n[!] {programas.diagnostico_ausente(programa, config, dispositivo)}")
     codigo = 1 if faltando == len(PROGRAMAS) else 0
     if completo:
         for programa, comando in comandos.items():
@@ -489,8 +484,10 @@ def _rotear_mostrar(config: Config, args: list[str]) -> int:
             ),
         ),
     ]
-    linhas = [] if instalado else programas.diagnostico_ausente(referencia.programa, config).splitlines()
-    print(ap.juntar(ap.painel("ROTEAMENTO", pares=pares, linhas=linhas)))
+    print(ap.juntar(ap.painel("ROTEAMENTO", pares=pares)))
+    if not instalado:
+        # Fora do painel, para o comando sair numa linha só, copiável.
+        print(f"\n[!] {programas.diagnostico_ausente(referencia.programa, config)}")
     return 0
 
 
