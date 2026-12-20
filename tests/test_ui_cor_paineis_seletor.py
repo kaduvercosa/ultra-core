@@ -54,6 +54,7 @@ def test_accent_nomeado_en_e_pt_br():
     assert Accent.de_texto("verde").texto == "0;128;0"
     # R;G;B continua idêntico e inválido continua None -> padrão.
     assert analisar_rgb("95;168;211") == (95, 168, 211)
+    assert analisar_rgb("red!") is None  # pontuação não some na normalização
     assert analisar_rgb("lixo") is None
     assert analisar_rgb("300;0;0") is None
     assert Accent.de_texto("lixo").texto == "95;168;211"

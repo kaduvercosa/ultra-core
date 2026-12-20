@@ -165,6 +165,7 @@ def test_accent_color_nomeado_normaliza_para_rgb(tmp_path):
         ("Azul-Marinho", "0;0;128"),
         ("salmão", "250;128;114"),
         ("95;168;211", "95;168;211"),  # R;G;B bem formado, idêntico
+        ("001;002;003", "001;002;003"),  # idem, zeros à esquerda inclusive
         ("", ""),  # vazio segue vazio (a UI cai no padrão)
     ]:
         caminho = escrever(tmp_path, f"[amazon]\naccent_color = {bruto}\n")
@@ -175,7 +176,7 @@ def test_accent_color_nomeado_normaliza_para_rgb(tmp_path):
 
 def test_accent_color_invalido_degrada_com_aviso_sem_bloquear(tmp_path, caplog):
     # Cor é cosmética: inválido nunca levanta -- padrão + aviso no log.
-    for bruto in ["lixo", "300;0;0", "1;2"]:
+    for bruto in ["lixo", "300;0;0", "1;2", "red!"]:
         caminho = escrever(tmp_path, f"[amazon]\naccent_color = {bruto}\n")
         with caplog.at_level(logging.WARNING, logger="ultra_core.configuracao"):
             valores = ler_valores(ler_config(caminho), "amazon")

@@ -265,6 +265,10 @@ def _converter(chave: ChaveConfig, bruto: str) -> Any:
         # (um accent_color = red já barrou o login de um programa).
         rgb = analisar_rgb(texto)
         if rgb is not None:
+            # R;G;B já no formato do INI volta byte a byte (inclusive
+            # zeros à esquerda); nome/vírgula/espaço normaliza.
+            if re.fullmatch(r"(?:\d+;){2}\d+", texto):
+                return texto
             return formatar_rgb(rgb)
         logger.warning(
             "accent_color inválido: %r (use R;G;B, ex.: %s, ou nome de cor, "

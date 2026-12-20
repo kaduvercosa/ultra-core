@@ -121,7 +121,11 @@ CORES_NOMEADAS: dict[str, RGB] = {
 def _normalizar_nome_cor(texto: str) -> str:
     """``"Azul-Marinho"``/``"salmão"`` -> chave de :data:`CORES_NOMEADAS`."""
     sem_acento = unicodedata.normalize("NFKD", texto.strip().lower())
-    return "".join(c for c in sem_acento if c.isalnum() and not unicodedata.combining(c))
+    # Só espaço/hífen/sublinhado somem: pontuação fica e faz a busca
+    # falhar ("red!" é inválido, não vermelho silencioso).
+    return "".join(
+        c for c in sem_acento if not (c.isspace() or c in "-_" or unicodedata.combining(c))
+    )
 
 
 def detectar_cor(
