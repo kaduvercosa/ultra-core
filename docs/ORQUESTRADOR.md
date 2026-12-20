@@ -9,7 +9,10 @@ próprios.
 O comando mora no ultra-core como entry point opcional
 (`udl`/`ultra-dl`): os dois programas já dependem do núcleo, então o
 comando chega junto, sem repositório nem pacote novo. Importar a
-biblioteca (`import ultra_core`) não carrega a CLI.
+biblioteca (`import ultra_core`) não carrega a CLI. Sem o entry
+point no PATH (por exemplo, no a-Shell antes de reinstalar o pacote
+editável), `python3 -m ultra_core` abre a mesma CLI, com os mesmos
+comandos, flags e códigos de saída do `udl`.
 
 ## Uso
 

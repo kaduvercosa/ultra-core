@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+import subprocess
 import sys
 
 import pytest
@@ -443,3 +444,42 @@ def test_perfil_com_espacos_no_comando_de_limpeza(ambiente, capsys):
     assert main(["--perfil", "sala de música", "rotear", "https://tidal.com/album/1"]) == 0
     saida = capsys.readouterr().out
     assert "udl config set --perfil 'sala de música' executavel_tidal \"\"" in saida
+
+
+def test_python_m_ultra_core_igual_ao_udl(ambiente):
+    rotear = subprocess.run(
+        [sys.executable, "-m", "ultra_core", "rotear", "https://tidal.com/album/1"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert rotear.returncode == 0
+    assert "tidal" in rotear.stdout.lower()
+
+    versao = subprocess.run(
+        [sys.executable, "-m", "ultra_core", "--version"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert versao.returncode == 0
+    assert versao.stdout.startswith("udl (ultra-core ")
+
+    erro = subprocess.run(
+        [sys.executable, "-m", "ultra_core", "--perfil"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert erro.returncode == 2
+
+
+def test_main_do_pacote_propaga_codigo_de_saida(monkeypatch):
+    import runpy
+
+    import ultra_core.orquestrador.cli as cli
+
+    monkeypatch.setattr(cli, "main", lambda argv=None: 7)
+    with pytest.raises(SystemExit) as excinfo:
+        runpy.run_module("ultra_core", run_name="__main__")
+    assert excinfo.value.code == 7

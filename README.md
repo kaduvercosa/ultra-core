@@ -274,6 +274,7 @@ udl https://www.qobuz.com/album/...   # qobuz-dl-ultra
 udl https://tidal.com/album/.../u     # tidal-dl-ultra
 udl dl <url-qobuz> <url-tidal>        # lote misto agrupado
 udl comparar artista álbum            # busca nos dois catálogos
+python3 -m ultra_core doctor          # mesma CLI, sem entry point no PATH
 ```
 
 ## Uso
