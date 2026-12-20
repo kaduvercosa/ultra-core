@@ -1,6 +1,6 @@
 # Changelog
 
-## Em desenvolvimento
+## 0.9.0 - 2026-12-20
 
 - **Pool com backpressure (`ultra_core.pool`, 0.9.0):**
   `run_pool(items, worker, *, workers=8, queue_size=None)` com
@@ -20,11 +20,17 @@
   trocar (capa Apple é cascata com saída antecipada, scan escreve no
   banco em ordem, MusicBrainz é 1 req/s por desenho) -- adoção é nos
   programas consumidores.
+
+## 0.8.4 - 2026-12-19
+
 - **Destinos de download (`ultra_core.auxiliares.destinos`):**
   `ensure_writable_directory` cria e testa gravação/remover no destino;
   `prepare_download_directory` tenta o caminho preferido e, se falhar, o
   fallback resolvido pelo consumidor. O core retorna o caminho efetivo,
   a causa e o indicador de fallback, sem decidir defaults, plataforma ou iCloud.
+
+## 0.8.3 - 2026-12-19
+
 - **Letras bilíngues:** omite a linha traduzida quando o texto completo já
   aparece na letra original, mesmo com pequena diferença no timestamp. Linhas
   apenas parcialmente iguais continuam visíveis.
