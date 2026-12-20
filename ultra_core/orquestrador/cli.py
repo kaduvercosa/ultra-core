@@ -142,7 +142,7 @@ def _rodar(config: Config, programa: str, args: list[str], *, simular: bool = Fa
     if simular:
         print(shlex.join(completo))
         return 0
-    return programas.executar(completo)
+    return programas.executar(completo, programa)
 
 
 def _baixar(config: Config, args: list[str]) -> int:
@@ -263,8 +263,13 @@ def _doctor(config: Config, args: list[str]) -> int:
             faltando += 1
         else:
             comandos[programa] = comando
-            versao = programas.versao(comando)
-            pares.append((nome, versao or shlex.join(comando)))
+            detalhe = programas.falha_importacao(programa)
+            if detalhe:
+                pares.append((nome, f"instalado, mas falha ao importar: {detalhe}"))
+                faltando += 1
+            else:
+                versao = programas.versao(comando)
+                pares.append((nome, versao or shlex.join(comando)))
     print(ap.juntar(ap.painel("DOCTOR — orquestrador ultra", pares=pares)))
     # Aviso fora do painel: comando de instalação precisa sair numa
     # linha só, copiável, sem a quebra de largura da caixa.
@@ -275,7 +280,13 @@ def _doctor(config: Config, args: list[str]) -> int:
         for programa, comando in comandos.items():
             nome = str(programas.info(programa)["nome"])
             print(ap.juntar(ap.painel(f"Doctor do {nome}")))
-            resultado = programas.executar([*comando, "doctor", *config.flags(programa)])
+            try:
+                resultado = programas.executar(
+                    [*comando, "doctor", *config.flags(programa)], programa
+                )
+            except ProgramaAusente as erro:
+                print(f"[!] {erro}", file=sys.stderr)
+                resultado = 1
             if resultado and not codigo:
                 codigo = resultado
     return codigo

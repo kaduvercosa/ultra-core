@@ -2,6 +2,19 @@
 
 ## Em desenvolvimento
 
+- **Compatibilidade dos shims e orquestrador sem traceback cru:**
+  `Optional` volta a ser reexportado de `ultra_core.apple.capa`,
+  `ultra_core.apple.links` e `ultra_core.auxiliares.report_viewer`
+  (os shims do qobuz/tidal importam esse nome; a limpeza de imports
+  o tinha removido e os dois programas quebravam ao importar, em
+  modo editável ou não). Auditoria de todos os imports
+  `ultra_core.*` dos dois programas contra o núcleo: era o único
+  nome ausente. O orquestrador pré-verifica a importação do
+  programa chamado e, em falha, avisa claro nomeando o erro e como
+  atualizar os dois juntos, sem despejar traceback e sem bloquear
+  o outro programa no lote misto; o doctor mostra o estado
+  quebrado. Sem bump de versão nesta fatia.
+
 - **`python3 -m ultra_core` igual ao `udl`:** novo
   `ultra_core/__main__.py` delegando ao orquestrador, para o comando
   único funcionar mesmo sem o entry point no PATH (no a-Shell, antes

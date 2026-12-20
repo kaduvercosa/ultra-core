@@ -19,7 +19,7 @@ import sys
 from collections.abc import Mapping
 
 from ultra_core.orquestrador.config import Config
-from ultra_core.orquestrador.exceptions import ProgramaAusente
+from ultra_core.orquestrador.exceptions import ProgramaAusente, ProgramaQuebrado
 from ultra_core.orquestrador.referencia import QOBUZ, TIDAL
 
 _INFO: dict[str, dict[str, str | tuple[str, ...]]] = {
@@ -244,8 +244,65 @@ def exigir(programa: str, config: Config) -> list[str]:
     return comando
 
 
-def executar(comando: list[str]) -> int:
-    """Roda herdando o terminal; Ctrl+C vira 130, como nos irmãos."""
+_IMPORT_OK: set[str] = set()
+
+
+def falha_importacao(programa: str) -> str:
+    """Última linha do erro se o programa irmão não importa; "" se importa.
+
+    Pré-verificação em subprocesso capturado: sem ela, programa
+    dessincronizado do núcleo (editável ou não) despejava o traceback
+    cru no terminal. Só a linha do ImportError é mostrada. Resultado
+    bom fica em cache pelo processo (fila não repete a checagem).
+    """
+    if programa in _IMPORT_OK:
+        return ""
+    modulo = str(_INFO[programa]["modulo"])
+    if importlib.util.find_spec(modulo) is None:
+        return ""  # comando customizado/falso: nada para pré-verificar
+    try:
+        resultado = subprocess.run(
+            [sys.executable, "-c", f"import {modulo}.cli"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if resultado.returncode == 0:
+        _IMPORT_OK.add(programa)
+        return ""
+    linhas = [linha.strip() for linha in (resultado.stderr or "").splitlines() if linha.strip()]
+    for linha in reversed(linhas):
+        if "Error" in linha:
+            return linha
+    return linhas[-1] if linhas else "erro de importação desconhecido"
+
+
+def _aviso_quebrado(programa: str, detalhe: str) -> str:
+    dados = _INFO[programa]
+    return (
+        f"{dados['nome']} está instalado, mas falhou ao importar: {detalhe}\n"
+        "Provável dessincronia entre o programa e o ultra-core "
+        "(editável ou não). Atualize os dois juntos:\n"
+        f"  pip install -U {dados['pacote']} ultra-core\n"
+        "Em modo editável: git pull nos dois clones e "
+        "pip install -e . --no-deps em cada um.\n"
+        "Depois confira com: udl doctor"
+    )
+
+
+def executar(comando: list[str], programa: str = "") -> int:
+    """Roda herdando o terminal; Ctrl+C vira 130, como nos irmãos.
+
+    Com ``programa``, pré-verifica a importação: falha vira aviso
+    claro (ProgramaQuebrado), nunca traceback cru do irmão.
+    """
+    if programa:
+        detalhe = falha_importacao(programa)
+        if detalhe:
+            raise ProgramaQuebrado(_aviso_quebrado(programa, detalhe))
     try:
         return subprocess.run(comando, check=False).returncode
     except KeyboardInterrupt:
@@ -265,5 +322,7 @@ def versao(comando: list[str]) -> str:
         )
     except (OSError, subprocess.TimeoutExpired):
         return ""
-    saida = (resultado.stdout or resultado.stderr).strip().splitlines()
+    if resultado.returncode != 0 or "Traceback" in (resultado.stderr or ""):
+        return ""
+    saida = (resultado.stdout or "").strip().splitlines()
     return saida[0].strip() if saida else ""

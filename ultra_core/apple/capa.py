@@ -24,6 +24,7 @@ import difflib
 import re
 import unicodedata
 import urllib.parse
+from typing import Optional as Optional  # reexport p/ shims dos programas
 
 from ultra_core.apple import links as apple_links
 from ultra_core.apple.vocabulario import VocabularioApple, vocabulario_de

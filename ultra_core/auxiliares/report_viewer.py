@@ -33,6 +33,7 @@ import os
 import sys
 import webbrowser
 from typing import Any
+from typing import Optional as Optional  # reexport p/ shims dos programas
 
 REPORT_FILENAME = ".report.json"
 
