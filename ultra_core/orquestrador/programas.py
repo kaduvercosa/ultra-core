@@ -189,7 +189,12 @@ def diagnostico_ausente(
     if config[f"executavel_{programa}"].strip():
         # A instrução mira a seção que vale: com perfil selecionado,
         # limpar nele sobrescreve o valor herdado do geral.
-        perfil = f" --perfil {config.perfil}" if config.perfil else ""
+        nome_perfil = config.perfil
+        if nome_perfil and (dispositivo or detectar_dispositivo()) == "windows":
+            nome_perfil = f'"{nome_perfil}"'
+        elif nome_perfil:
+            nome_perfil = shlex.quote(nome_perfil)
+        perfil = f" --perfil {nome_perfil}" if config.perfil else ""
         correcao = (
             f"Corrija o caminho ou limpe com: "
             f"udl config set{perfil} executavel_{programa} \"\""

@@ -436,3 +436,10 @@ def test_comando_longo_sai_sem_quebra_no_rotear(ambiente, monkeypatch, capsys):
     assert main(["rotear", "https://tidal.com/album/1"]) == 0
     saida = capsys.readouterr().out
     assert f"  {longo} -m pip install -U tidal-dl-ultra" in saida.splitlines()
+
+
+def test_perfil_com_espacos_no_comando_de_limpeza(ambiente, capsys):
+    gravar("executavel_tidal", "/antigo/bin/tdl", perfil="sala de música")
+    assert main(["--perfil", "sala de música", "rotear", "https://tidal.com/album/1"]) == 0
+    saida = capsys.readouterr().out
+    assert "udl config set --perfil 'sala de música' executavel_tidal \"\"" in saida
