@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import uuid
 
 from ultra_core.orquestrador.config import caminho_fila
 from ultra_core.orquestrador.exceptions import ErroUso
@@ -32,11 +33,24 @@ def _gravar(itens: list[dict[str, object]], caminho: str) -> None:
     os.replace(temporario, caminho)
 
 
-def adicionar(referencias: list[str], flags: list[str], caminho: str | None = None) -> int:
+def adicionar(
+    referencias: list[str],
+    flags: list[str],
+    caminho: str | None = None,
+    *,
+    em: str = "",
+) -> int:
     caminho = caminho or caminho_fila()
     itens = ler(caminho)
     for referencia in referencias:
-        itens.append({"referencia": referencia, "flags": list(flags)})
+        item: dict[str, object] = {
+            "id": uuid.uuid4().hex,
+            "referencia": referencia,
+            "flags": list(flags),
+        }
+        if em:
+            item["em"] = em
+        itens.append(item)
     _gravar(itens, caminho)
     return len(itens)
 
@@ -58,5 +72,29 @@ def limpar(caminho: str | None = None) -> int:
     return total
 
 
-def substituir(itens: list[dict[str, object]], caminho: str | None = None) -> None:
-    _gravar(itens, caminho or caminho_fila())
+def concluir(concluidos: list[dict[str, object]], caminho: str | None = None) -> None:
+    """Remove só os concluídos da fila atual.
+
+    Item adicionado por outra sessão durante o download não está na
+    leitura inicial e sobrevive: a remoção é por ID estável (ou pelo
+    conteúdo exato, para itens antigos sem ID), nunca sobrescrevendo
+    a fila inteira com a leitura velha.
+    """
+    caminho = caminho or caminho_fila()
+    atuais = ler(caminho)
+    pendentes = list(concluidos)
+    restantes: list[dict[str, object]] = []
+    for item in atuais:
+        achado = None
+        for candidato in pendentes:
+            if item.get("id") and item.get("id") == candidato.get("id"):
+                achado = candidato
+                break
+            if not item.get("id") and item == candidato:
+                achado = candidato
+                break
+        if achado is None:
+            restantes.append(item)
+        else:
+            pendentes.remove(achado)
+    _gravar(restantes, caminho)

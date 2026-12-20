@@ -154,7 +154,13 @@ def _baixar(config: Config, args: list[str]) -> int:
     ]
     codigo = 0
     for programa, valores in agrupar(referencias):
-        resultado = _rodar(config, programa, ["dl", *valores, *flags], simular=simular)
+        try:
+            resultado = _rodar(config, programa, ["dl", *valores, *flags], simular=simular)
+        except ProgramaAusente as erro:
+            print(f"[!] {erro}", file=sys.stderr)
+            resultado = 1
+        if resultado == 130:
+            return 130
         if resultado and not codigo:
             codigo = resultado
     return codigo
@@ -176,6 +182,8 @@ def _buscar(config: Config, args: list[str], *, comparar: bool) -> int:
         except ProgramaAusente as erro:
             print(f"[!] {erro}", file=sys.stderr)
             resultado = 1
+        if resultado == 130:
+            return 130
         if resultado and not codigo:
             codigo = resultado
     return codigo
@@ -191,6 +199,8 @@ def _compartilhado(config: Config, comando: str, args: list[str]) -> int:
             except ProgramaAusente as erro:
                 print(f"[!] {erro}", file=sys.stderr)
                 resultado = 1
+            if resultado == 130:
+                return 130
             if resultado and not codigo:
                 codigo = resultado
         return codigo
@@ -301,7 +311,7 @@ def _fila(config: Config, args: list[str]) -> int:
         # Valida o roteamento já na entrada: fila não guarda link órfão.
         for ref in refs:
             rotear(ref, em=em, isrc_padrao=config["isrc_padrao"], id_padrao=config["id_padrao"])
-        total = fila_mod.adicionar(refs, flags)
+        total = fila_mod.adicionar(refs, flags, em=em)
         print(f"{len(refs)} item(ns) na fila unificada (total {total})")
         return 0
     if acao in ("listar", "list", "ls"):
@@ -310,6 +320,7 @@ def _fila(config: Config, args: list[str]) -> int:
         for i, item in enumerate(itens, 1):
             referencia = rotear(
                 str(item["referencia"]),
+                em=str(item.get("em") or ""),
                 isrc_padrao=config["isrc_padrao"],
                 id_padrao=config["id_padrao"],
             )
@@ -327,21 +338,34 @@ def _fila(config: Config, args: list[str]) -> int:
         )
         return 0
     if acao in ("rodar", "run"):
+        _em, simular, _resto = _extrair_orquestrador(resto)
         itens = fila_mod.ler()
         if not itens:
             print("Fila vazia: nada para rodar.")
             return 0
-        restantes: list[dict[str, object]] = []
+        concluidos: list[dict[str, object]] = []
         codigo = 0
         for item in itens:
             brutas = item.get("flags")
             flags = [str(f) for f in brutas] if isinstance(brutas, list) else []
-            resultado = _baixar(config, [str(item["referencia"]), *flags])
+            em_item = str(item.get("em") or "")
+            args_item = [str(item["referencia"]), *flags]
+            if em_item:
+                args_item = ["--em", em_item, *args_item]
+            if simular:
+                args_item = ["--simular", *args_item]
+            resultado = _baixar(config, args_item)
+            if resultado == 130:
+                if not simular:
+                    fila_mod.concluir(concluidos)
+                return 130
             if resultado:
-                restantes.append(item)
                 if not codigo:
                     codigo = resultado
-        fila_mod.substituir(restantes)
+            elif not simular:
+                concluidos.append(item)
+        if not simular:
+            fila_mod.concluir(concluidos)
         return codigo
     if acao in ("remover", "remove", "rm"):
         if len(resto) != 1 or not resto[0].isdigit():

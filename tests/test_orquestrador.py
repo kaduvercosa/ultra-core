@@ -224,3 +224,43 @@ def test_update_offline_degrada(ambiente, monkeypatch, capsys):
     monkeypatch.setattr(cli, "_versao_pypi", sem_rede)
     assert main(["update", "--check"]) == 0
     assert "não consegui verificar" in capsys.readouterr().out
+
+
+def test_fila_guarda_em_do_isrc_e_simular_nao_executa(ambiente, capsys):
+    assert main(["fila", "adicionar", "BRXXX2600001", "--em", "tidal"]) == 0
+    assert main(["fila", "listar"]) == 0
+    assert "tidal:" in capsys.readouterr().out
+    assert main(["fila", "rodar", "--simular"]) == 0
+    assert chamadas(ambiente) == []
+    assert main(["fila", "rodar"]) == 0
+    assert chamadas(ambiente) == [["tdl", "dl", "BRXXX2600001"]]
+
+
+def test_fila_concluir_preserva_adicao_concorrente(ambiente):
+    from ultra_core.orquestrador import fila as fila_mod
+
+    fila_mod.adicionar(["https://qobuz.com/album/a"], [])
+    itens = fila_mod.ler()
+    # Outra sessão adiciona durante o download:
+    fila_mod.adicionar(["https://tidal.com/album/1"], [])
+    fila_mod.concluir(itens)
+    restantes = fila_mod.ler()
+    assert [i["referencia"] for i in restantes] == ["https://tidal.com/album/1"]
+
+
+def test_ctrl_c_para_o_lote_e_ausente_nao_bloqueia(ambiente, monkeypatch):
+    import ultra_core.orquestrador.cli as cli
+
+    codigos = iter([130, 0])
+    monkeypatch.setattr(cli, "_rodar", lambda *a, **k: next(codigos))
+    assert main(["dl", "https://qobuz.com/album/a", "https://tidal.com/album/1"]) == 130
+
+    def ausente_qobuz(config, programa, args, *, simular=False):
+        if programa == "qobuz":
+            from ultra_core.orquestrador.exceptions import ProgramaAusente
+
+            raise ProgramaAusente("sem qobuz")
+        return 0
+
+    monkeypatch.setattr(cli, "_rodar", ausente_qobuz)
+    assert main(["dl", "https://qobuz.com/album/a", "https://tidal.com/album/1"]) == 1
