@@ -128,7 +128,16 @@ def _separar_refs_flags(args: list[str]) -> tuple[list[str], list[str]]:
 
 
 def _rodar(config: Config, programa: str, args: list[str], *, simular: bool = False) -> int:
-    comando = programas.exigir(programa, config)
+    comando = programas.resolver(programa, config)
+    if comando is None and not simular:
+        comando = programas.exigir(programa, config)  # levanta com o aviso
+    if comando is None:
+        # Simular não executa nada: avisa a ausência com o comando de
+        # instalação deste dispositivo e mostra o que rodaria.
+        print(f"[!] {programas.diagnostico_ausente(programa, config)}", file=sys.stderr)
+        comandos = programas.info(programa)["comandos"]
+        assert isinstance(comandos, tuple)
+        comando = [str(comandos[0])]
     completo = [*comando, *args, *config.flags(programa)]
     if simular:
         print(shlex.join(completo))
@@ -229,26 +238,38 @@ def _compartilhado(config: Config, comando: str, args: list[str]) -> int:
 def _doctor(config: Config, args: list[str]) -> int:
     completo = "--completo" in args
     ap = apresentacao(config)
+    dispositivo = programas.detectar_dispositivo()
     pares: list[tuple[str, str]] = [
         ("Orquestrador", f"udl (ultra-core {__version__})"),
+        ("Dispositivo", programas.rotulo_dispositivo(dispositivo)),
         ("Config", config.caminho),
     ]
     if config.perfil:
         pares.append(("Perfil", config.perfil))
     faltando = 0
     comandos: dict[str, list[str]] = {}
+    ausentes: list[str] = []
     for programa in PROGRAMAS:
         nome = str(programas.info(programa)["nome"])
         comando = programas.resolver(programa, config)
         if comando is None:
-            pacote = str(programas.info(programa)["pacote"])
-            pares.append((nome, f"não encontrado (pip install {pacote})"))
+            estado = (
+                "executável configurado não encontrado"
+                if programas.configurado(programa, config)
+                else "não instalado neste dispositivo"
+            )
+            pares.append((nome, estado))
+            ausentes.append(programa)
             faltando += 1
         else:
             comandos[programa] = comando
             versao = programas.versao(comando)
             pares.append((nome, versao or shlex.join(comando)))
     print(ap.juntar(ap.painel("DOCTOR — orquestrador ultra", pares=pares)))
+    # Aviso fora do painel: comando de instalação precisa sair numa
+    # linha só, copiável, sem a quebra de largura da caixa.
+    for programa in ausentes:
+        print(f"\n[!] {programas.diagnostico_ausente(programa, config, dispositivo)}")
     codigo = 1 if faltando == len(PROGRAMAS) else 0
     if completo:
         for programa, comando in comandos.items():
@@ -309,9 +330,20 @@ def _fila(config: Config, args: list[str]) -> int:
         if not refs:
             raise ErroUso("uso: udl fila adicionar <url> [url...] [flags]")
         # Valida o roteamento já na entrada: fila não guarda link órfão.
-        for ref in refs:
+        referencias = [
             rotear(ref, em=em, isrc_padrao=config["isrc_padrao"], id_padrao=config["id_padrao"])
+            for ref in refs
+        ]
+        # Ausência avisa já na entrada, antes de gravar, sem barrar a
+        # fila nem o outro programa: o item espera a instalação.
+        ausentes = [
+            programa
+            for programa in dict.fromkeys(ref.programa for ref in referencias)
+            if programas.resolver(programa, config) is None
+        ]
         total = fila_mod.adicionar(refs, flags, em=em)
+        for programa in ausentes:
+            print(f"[!] {programas.diagnostico_ausente(programa, config)}", file=sys.stderr)
         print(f"{len(refs)} item(ns) na fila unificada (total {total})")
         return 0
     if acao in ("listar", "list", "ls"):
@@ -435,19 +467,27 @@ def _rotear_mostrar(config: Config, args: list[str]) -> int:
     )
     ap = apresentacao(config)
     nome = str(programas.info(referencia.programa)["nome"])
-    print(
-        ap.juntar(
-            ap.painel(
-                "ROTEAMENTO",
-                pares=[
-                    ("Referência", referencia.original),
-                    ("Tipo", referencia.tipo),
-                    ("Programa", nome),
-                    ("Repassa", referencia.valor),
-                ],
-            )
-        )
-    )
+    instalado = programas.resolver(referencia.programa, config) is not None
+    pares = [
+        ("Referência", referencia.original),
+        ("Tipo", referencia.tipo),
+        ("Programa", nome),
+        ("Repassa", referencia.valor),
+        (
+            "Estado",
+            "instalado"
+            if instalado
+            else (
+                "executável configurado não encontrado"
+                if programas.configurado(referencia.programa, config)
+                else "não instalado neste dispositivo"
+            ),
+        ),
+    ]
+    print(ap.juntar(ap.painel("ROTEAMENTO", pares=pares)))
+    if not instalado:
+        # Fora do painel, para o comando sair numa linha só, copiável.
+        print(f"\n[!] {programas.diagnostico_ausente(referencia.programa, config)}")
     return 0
 
 
@@ -476,7 +516,16 @@ def main(argv: list[str] | None = None) -> int:
             for programa in PROGRAMAS:
                 nome = str(programas.info(programa)["nome"])
                 estado.append(
-                    (nome, "instalado" if programas.resolver(programa, config) else "não encontrado")
+                    (
+                        nome,
+                        "instalado"
+                        if programas.resolver(programa, config)
+                        else (
+                            "executável configurado não encontrado (udl doctor)"
+                            if programas.configurado(programa, config)
+                            else "não instalado (udl doctor mostra como baixar)"
+                        ),
+                    )
                 )
             print(home_texto(config, estado))
             return 0

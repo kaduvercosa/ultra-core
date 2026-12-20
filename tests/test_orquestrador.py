@@ -211,8 +211,103 @@ def test_programa_ausente_erro_claro(tmp_path, monkeypatch, capsys):
     import ultra_core.orquestrador.programas as programas
 
     monkeypatch.setattr(programas.importlib.util, "find_spec", lambda nome: None)
+    monkeypatch.setattr(programas, "detectar_dispositivo", lambda: "ios")
     assert main(["https://qobuz.com/album/a"]) == 1
-    assert "pip install qobuz-dl-ultra" in capsys.readouterr().err
+    erro = capsys.readouterr().err
+    assert "qobuz-dl-ultra não está instalado" in erro
+    assert "iOS/a-Shell" in erro
+    assert "pip install -U qobuz-dl-ultra" in erro
+
+
+@pytest.mark.parametrize(
+    ("env", "sistema", "casa", "esperado"),
+    [
+        ({}, "ios", "/var/mobile", "ios"),
+        ({}, "darwin", "/private/var/mobile/Containers/Data/Application/ABC", "ios"),
+        ({"TERMUX_VERSION": "0.118"}, "linux", "/data/data/com.termux/files/home", "termux"),
+        ({"PREFIX": "/data/data/com.termux/files/usr"}, "linux", "/home/x", "termux"),
+        ({}, "android", "/home/x", "termux"),
+        ({}, "win32", "C:\\Users\\x", "windows"),
+        ({}, "darwin", "/Users/x", "macos"),
+        ({}, "linux", "/home/x", "linux"),
+        ({}, "freebsd14", "/home/x", "outro"),
+    ],
+)
+def test_detectar_dispositivo_simulado(env, sistema, casa, esperado):
+    from ultra_core.orquestrador.programas import detectar_dispositivo
+
+    assert detectar_dispositivo(env, sistema, casa) == esperado
+
+
+@pytest.mark.parametrize(
+    ("dispositivo", "trechos"),
+    [
+        ("ios", ["iOS/a-Shell", "pip install -U tidal-dl-ultra"]),
+        ("termux", ["Android/Termux", "pkg install python", "pip install -U tidal-dl-ultra"]),
+        ("windows", ["Windows", "py -m pip install -U tidal-dl-ultra"]),
+        ("macos", ["macOS", "python3 -m pip install -U tidal-dl-ultra"]),
+        ("linux", ["Linux", "python3 -m pip install --user -U tidal-dl-ultra", "pipx install"]),
+        ("outro", ["python -m pip install -U tidal-dl-ultra"]),
+    ],
+)
+def test_aviso_ausente_por_dispositivo(dispositivo, trechos):
+    from ultra_core.orquestrador.programas import aviso_ausente, comandos_instalacao
+
+    aviso = aviso_ausente("tidal", dispositivo)
+    assert "tidal-dl-ultra não está instalado" in aviso
+    for trecho in trechos:
+        assert trecho in aviso
+    assert comandos_instalacao("tidal", dispositivo)[-1].endswith("tidal-dl-ultra")
+
+
+def test_doctor_avisa_ausente_sem_bloquear_o_outro(ambiente, monkeypatch, capsys):
+    import ultra_core.orquestrador.cli as cli
+    import ultra_core.orquestrador.programas as programas
+
+    resolver_real = programas.resolver
+    monkeypatch.setattr(
+        programas,
+        "resolver",
+        lambda programa, config: None if programa == "tidal" else resolver_real(programa, config),
+    )
+    monkeypatch.setattr(programas, "detectar_dispositivo", lambda: "windows")
+    assert cli.main(["doctor"]) == 0
+    saida = capsys.readouterr().out
+    assert "Windows" in saida
+    assert "tidal-dl-ultra" in saida and "não instalado" in saida
+    assert "py -m pip install -U tidal-dl-ultra" in saida
+
+
+def test_rotear_e_simular_avisam_ausente(ambiente, monkeypatch, capsys):
+    import ultra_core.orquestrador.programas as programas
+
+    monkeypatch.setattr(programas, "resolver", lambda programa, config: None)
+    monkeypatch.setattr(programas, "detectar_dispositivo", lambda: "termux")
+    assert main(["rotear", "https://tidal.com/album/1"]) == 0
+    saida = capsys.readouterr().out
+    assert "não instalado" in saida and "pkg install python" in saida
+    assert main(["dl", "https://qobuz.com/album/a", "--simular"]) == 0
+    capturado = capsys.readouterr()
+    assert "qdl dl https://qobuz.com/album/a" in capturado.out
+    assert "pip install -U qobuz-dl-ultra" in capturado.err
+    assert chamadas(ambiente) == []
+
+
+def test_ausente_nao_bloqueia_o_outro_no_lote(ambiente, monkeypatch, capsys):
+    import ultra_core.orquestrador.programas as programas
+
+    resolver_real = programas.resolver
+    monkeypatch.setattr(
+        programas,
+        "resolver",
+        lambda programa, config: None if programa == "qobuz" else resolver_real(programa, config),
+    )
+    monkeypatch.setattr(programas, "detectar_dispositivo", lambda: "macos")
+    codigo = main(["dl", "https://qobuz.com/album/a", "https://tidal.com/album/1"])
+    assert codigo == 1
+    assert [c[0] for c in chamadas(ambiente)] == ["tdl"]
+    erro = capsys.readouterr().err
+    assert "python3 -m pip install -U qobuz-dl-ultra" in erro
 
 
 def test_update_offline_degrada(ambiente, monkeypatch, capsys):
@@ -264,3 +359,87 @@ def test_ctrl_c_para_o_lote_e_ausente_nao_bloqueia(ambiente, monkeypatch):
 
     monkeypatch.setattr(cli, "_rodar", ausente_qobuz)
     assert main(["dl", "https://qobuz.com/album/a", "https://tidal.com/album/1"]) == 1
+
+
+def test_linux_em_venv_instala_no_mesmo_ambiente():
+    from ultra_core.orquestrador.programas import aviso_ausente, comandos_instalacao
+
+    comandos = comandos_instalacao(
+        "tidal", "linux", em_venv=True, interpretador="/home/x/.venv/bin/python"
+    )
+    assert comandos == ["/home/x/.venv/bin/python -m pip install -U tidal-dl-ultra"]
+    aviso = aviso_ausente("tidal", "linux", em_venv=True, interpretador="/home/x/.venv/bin/python")
+    assert "--user" not in aviso and "pipx" not in aviso
+    fora = comandos_instalacao("tidal", "linux", em_venv=False)
+    assert fora == ["python3 -m pip install --user -U tidal-dl-ultra"]
+
+
+def test_executavel_configurado_antigo_nao_manda_reinstalar(ambiente, capsys):
+    gravar("executavel_tidal", "/antigo/bin/tdl")
+    assert main(["rotear", "https://tidal.com/album/1"]) == 0
+    saida = capsys.readouterr().out
+    assert "executável configurado não encontrado" in saida
+    assert "/antigo/bin/tdl" in saida
+    assert main(["doctor"]) == 0
+    saida = capsys.readouterr().out
+    assert "/antigo/bin/tdl" in saida and "Corrija o caminho" in saida
+
+
+def test_aspa_sem_par_na_fila_nao_quebra_nem_duplica(ambiente, capsys):
+    gravar("executavel_tidal", "/home/ana/Joana's Music/tdl")
+    assert main(["fila", "adicionar", "https://tidal.com/album/1"]) == 0
+    capturado = capsys.readouterr()
+    assert "executável configurado" in capturado.err
+    assert main(["fila", "listar"]) == 0
+    saida = capsys.readouterr().out
+    assert saida.count("https://tidal.com/album/1") == 1
+
+
+def test_windows_em_venv_comando_por_shell():
+    from ultra_core.orquestrador.programas import comandos_instalacao
+
+    comandos = comandos_instalacao(
+        "tidal",
+        "windows",
+        em_venv=True,
+        interpretador="C:\\Users\\Ana Silva\\projeto\\.venv\\Scripts\\python.exe",
+    )
+    assert comandos == [
+        'CMD: "C:\\Users\\Ana Silva\\projeto\\.venv\\Scripts\\python.exe"'
+        " -m pip install -U tidal-dl-ultra",
+        'PowerShell: & "C:\\Users\\Ana Silva\\projeto\\.venv\\Scripts\\python.exe"'
+        " -m pip install -U tidal-dl-ultra",
+    ]
+
+
+def test_correcao_mira_origem_do_caminho(ambiente, monkeypatch, capsys):
+    gravar("executavel_tidal", "/antigo/bin/tdl", perfil="casa")
+    assert main(["--perfil", "casa", "rotear", "https://tidal.com/album/1"]) == 0
+    saida = capsys.readouterr().out
+    assert 'udl config set --perfil casa executavel_tidal ""' in saida
+
+    monkeypatch.setenv("ULTRA_DL_QOBUZ_CMD", "/antigo/bin/qdl")
+    assert main(["rotear", "https://qobuz.com/album/a"]) == 0
+    saida = capsys.readouterr().out
+    assert "ULTRA_DL_QOBUZ_CMD" in saida
+    assert "config set executavel_qobuz" not in saida.split("Corrija ou remova")[1].split("\n")[0]
+
+
+def test_comando_longo_sai_sem_quebra_no_rotear(ambiente, monkeypatch, capsys):
+    import ultra_core.orquestrador.programas as programas
+
+    monkeypatch.setattr(programas, "resolver", lambda programa, config: None)
+    monkeypatch.setattr(programas, "detectar_dispositivo", lambda: "linux")
+    monkeypatch.setattr(programas, "_em_venv", lambda: True)
+    longo = "/home/ana/projetos/musica/ambiente-virtual-longo/.venv/bin/python"
+    monkeypatch.setattr(programas.sys, "executable", longo)
+    assert main(["rotear", "https://tidal.com/album/1"]) == 0
+    saida = capsys.readouterr().out
+    assert f"  {longo} -m pip install -U tidal-dl-ultra" in saida.splitlines()
+
+
+def test_perfil_com_espacos_no_comando_de_limpeza(ambiente, capsys):
+    gravar("executavel_tidal", "/antigo/bin/tdl", perfil="sala de música")
+    assert main(["--perfil", "sala de música", "rotear", "https://tidal.com/album/1"]) == 0
+    saida = capsys.readouterr().out
+    assert "udl config set --perfil 'sala de música' executavel_tidal \"\"" in saida

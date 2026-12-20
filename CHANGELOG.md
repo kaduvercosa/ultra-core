@@ -16,7 +16,12 @@
   Exceção estreita à regra "núcleo não conhece Qobuz/Tidal": só este
   subpacote conhece hosts/nomes de comando, só para rotear; sem API,
   sem credencial, sem lógica de download, sem dependência nova e sem
-  carregar no `import ultra_core`. Sem bump de versão nesta fatia.
+  carregar no `import ultra_core`. Programa irmão ausente avisa
+  nomeando o dispositivo detectado (iOS/a-Shell, Android/Termux,
+  Windows, macOS ou Linux) com o comando literal de instalação por
+  pip daquele aparelho, no download, na busca, no roteamento, no
+  doctor, na home e na fila, sem bloquear o outro programa. Sem bump
+  de versão nesta fatia.
 
 - **`accent_color` nomeado e inválido sem bloquear:** nome básico de cor
   em inglês ou pt-BR (`red`/`vermelho`, `blue`/`azul`, `azul-marinho`,

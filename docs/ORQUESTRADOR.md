@@ -81,6 +81,29 @@ Chaves: `accent_color`, `programa_padrao`, `isrc_padrao`,
 4. módulo Python instalado (`python -m qobuz_dl`/`tidal_dl`), caminho
    do a-Shell quando o script de entrada não está no PATH.
 
+## Programa não instalado
+
+Se o programa do link não estiver instalado, o `udl` avisa nomeando o
+programa e o dispositivo detectado, e mostra o comando literal para
+baixar naquele aparelho. O aviso aparece no download, na busca, no
+`udl rotear`, no `udl doctor` (com o dispositivo detectado e um painel
+de instalação por programa faltante), na home e ao adicionar à fila.
+Um programa ausente nunca bloqueia o outro: num lote misto, o grupo
+instalado baixa e só o grupo ausente falha, com o aviso.
+
+| Dispositivo | Instalar (exemplo qobuz) |
+| :--- | :--- |
+| iOS/a-Shell | `pip install -U qobuz-dl-ultra` |
+| Android/Termux | `pkg install python`, depois `pip install -U qobuz-dl-ultra` |
+| Windows | `py -m pip install -U qobuz-dl-ultra` |
+| macOS | `python3 -m pip install -U qobuz-dl-ultra` |
+| Linux | `python3 -m pip install --user -U qobuz-dl-ultra` (ou `pipx install qobuz-dl-ultra`) |
+
+Para o tidal, troque o pacote por `tidal-dl-ultra`. Depois de
+instalar, confira com `udl doctor`. Se o programa já estiver
+instalado fora do PATH, aponte com
+`udl config set executavel_qobuz <caminho>` (ou `executavel_tidal`).
+
 ## Novidades sugeridas (não implementadas)
 
 - `udl sync-favorites --em ambos` já funciona pelo repasse; falta

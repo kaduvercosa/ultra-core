@@ -262,7 +262,10 @@ Entry point opcional do pacote: `udl`/`ultra-dl` reconhece pela URL
 qual programa usar e repassa comandos/flags fiéis ao qobuz-dl-ultra ou
 ao tidal-dl-ultra instalado, sem duplicar lógica de download. Busca e
 comparação nos dois, fila unificada, doctor dos dois, config/perfis e
-completion. Chega junto porque os dois programas já dependem do
+completion. Programa ausente avisa com o dispositivo detectado
+(iOS/a-Shell, Android/Termux, Windows, macOS ou Linux) e o comando
+literal para baixar naquele aparelho, sem bloquear o outro programa.
+Chega junto porque os dois programas já dependem do
 núcleo; `import ultra_core` não carrega a CLI. Detalhes em
 [`docs/ORQUESTRADOR.md`](docs/ORQUESTRADOR.md).
 
