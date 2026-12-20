@@ -1,0 +1,266 @@
+"""Orquestrador udl: roteamento, repasse fiel, fila, doctor e config.
+
+Programas irmãos são scripts falsos que ecoam os argumentos: nenhum
+teste toca rede nem baixa nada.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+import sys
+
+import pytest
+
+from ultra_core.orquestrador import agrupar, eh_isrc, rotear
+from ultra_core.orquestrador.cli import main
+from ultra_core.orquestrador.config import gravar, ler_config, perfis_disponiveis
+from ultra_core.orquestrador.exceptions import ErroRoteamento
+
+
+@pytest.fixture()
+def ambiente(tmp_path, monkeypatch):
+    """Config isolada + qdl/tdl falsos no PATH que gravam a chamada."""
+    config_dir = tmp_path / "config"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    registro = tmp_path / "chamadas.jsonl"
+    for nome in ("qdl", "tdl"):
+        script = bin_dir / nome
+        script.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys\n"
+            "with open(os.environ['UDL_REGISTRO'], 'a') as f:\n"
+            f"    f.write(json.dumps(['{nome}', *sys.argv[1:]]) + '\\n')\n"
+            "print('falso', sys.argv[1:])\n"
+            "sys.exit(3 if '--falhar' in sys.argv else 0)\n",
+            encoding="utf-8",
+        )
+        script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(config_dir))
+    monkeypatch.setenv("UDL_REGISTRO", str(registro))
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("NO_COLOR", "1")
+    return registro
+
+
+def chamadas(registro):
+    if not registro.exists():
+        return []
+    return [json.loads(linha) for linha in registro.read_text().splitlines()]
+
+
+# --- roteamento -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("url", "programa"),
+    [
+        ("https://www.qobuz.com/br-pt/album/x/abc123", "qobuz"),
+        ("https://play.qobuz.com/track/123", "qobuz"),
+        ("open.qobuz.com/album/abc", "qobuz"),
+        ("qobuz.com/artist/1", "qobuz"),
+        ("https://tidal.com/album/417186058/u", "tidal"),
+        ("https://listen.tidal.com/playlist/uuid", "tidal"),
+        ("tidal.com/browse/track/9", "tidal"),
+    ],
+)
+def test_url_roteia_pelo_host(url, programa):
+    ref = rotear(url)
+    assert ref.programa == programa
+    assert ref.tipo == "url"
+    assert ref.valor.startswith("https://")
+
+
+def test_prefixo_explicito_tira_o_prefixo():
+    assert rotear("qobuz:abc123").valor == "abc123"
+    assert rotear("tidal:417186058").programa == "tidal"
+
+
+def test_isrc_so_com_escolha():
+    assert eh_isrc("BR-XXX-26-00001")
+    with pytest.raises(ErroRoteamento, match="dois catálogos"):
+        rotear("BRXXX2600001")
+    assert rotear("BR-XXX-26-00001", em="tidal").valor == "BRXXX2600001"
+    assert rotear("isrc:brxxx2600001", isrc_padrao="qobuz").programa == "qobuz"
+
+
+def test_id_pelado_e_url_estranha_nao_chutam():
+    with pytest.raises(ErroRoteamento, match="ID pelado"):
+        rotear("417186058")
+    assert rotear("417186058", id_padrao="tidal").programa == "tidal"
+    with pytest.raises(ErroRoteamento, match="não é do Qobuz nem do Tidal"):
+        rotear("https://open.spotify.com/track/x")
+    with pytest.raises(ErroRoteamento, match="--em pediu"):
+        rotear("https://tidal.com/album/1", em="qobuz")
+
+
+def test_agrupar_preserva_ordem():
+    refs = [
+        rotear("https://tidal.com/album/1"),
+        rotear("https://qobuz.com/album/a"),
+        rotear("https://tidal.com/album/2"),
+    ]
+    grupos = agrupar(refs)
+    assert [g[0] for g in grupos] == ["tidal", "qobuz"]
+    assert len(grupos[0][1]) == 2
+
+
+# --- CLI com programas falsos ----------------------------------------
+
+
+def test_dl_implicito_e_repasse_fiel(ambiente):
+    assert main(["https://tidal.com/album/1/u", "--multi-tags"]) == 0
+    assert chamadas(ambiente) == [["tdl", "dl", "https://tidal.com/album/1/u", "--multi-tags"]]
+
+
+def test_lote_misto_agrupa_e_agrega_erro(ambiente):
+    codigo = main(
+        [
+            "dl",
+            "https://qobuz.com/album/a",
+            "https://tidal.com/album/1",
+            "https://qobuz.com/album/b",
+            "--falhar",
+        ]
+    )
+    assert codigo == 3
+    feitas = chamadas(ambiente)
+    assert feitas[0][0] == "qdl" and len(feitas[0]) == 5  # dl + 2 urls + flag
+    assert feitas[1][0] == "tdl"
+
+
+def test_simular_nao_executa(ambiente, capsys):
+    assert main(["dl", "https://qobuz.com/album/a", "--simular"]) == 0
+    assert chamadas(ambiente) == []
+    assert "dl https://qobuz.com/album/a" in capsys.readouterr().out
+
+
+def test_repasse_direto_e_compartilhado(ambiente, capsys):
+    assert main(["qobuz", "config", "show"]) == 0
+    assert main(["tags", "pasta", "--em", "tidal"]) == 0
+    assert main(["sync-playlist", "https://tidal.com/playlist/x"]) == 0
+    assert main(["tags", "pasta"]) == 2  # sem --em não chuta
+    assert [c[0] for c in chamadas(ambiente)] == ["qdl", "tdl", "tdl"]
+
+
+def test_busca_nos_dois_e_comparar(ambiente, capsys):
+    assert main(["search", "artista"]) == 0
+    assert main(["comparar", "artista", "--em", "qobuz"]) == 0
+    assert [c[0] for c in chamadas(ambiente)] == ["qdl", "tdl", "qdl"]
+    assert "Comparando" in capsys.readouterr().out
+
+
+def test_lista_arquivo(ambiente, tmp_path):
+    lista = tmp_path / "lista.txt"
+    lista.write_text("# comentário\nhttps://qobuz.com/album/a\n\nhttps://tidal.com/album/1\n")
+    assert main(["dl", f"@{lista}"]) == 0
+    assert [c[0] for c in chamadas(ambiente)] == ["qdl", "tdl"]
+
+
+def test_home_doctor_rotear_completion(ambiente, capsys):
+    assert main([]) == 0
+    saida = capsys.readouterr().out
+    assert "udl <url>" in saida and "qobuz-dl-ultra" in saida
+    assert main(["doctor"]) == 0
+    assert "DOCTOR" in capsys.readouterr().out
+    assert main(["rotear", "https://tidal.com/album/1"]) == 0
+    assert "tidal-dl-ultra" in capsys.readouterr().out
+    for shell in ("bash", "zsh", "fish"):
+        assert main(["completion", shell]) == 0
+        assert "udl" in capsys.readouterr().out
+    assert main(["completion", "powershell"]) == 2
+    assert main(["--version"]) == 0
+
+
+def test_config_e_perfis(ambiente, capsys):
+    assert main(["config", "set", "isrc_padrao", "tidal"]) == 0
+    assert main(["config", "get", "isrc_padrao"]) == 0
+    assert capsys.readouterr().out.strip().endswith("tidal")
+    assert main(["config", "set", "isrc_padrao", "spotify"]) == 2
+    assert main(["config", "set", "--perfil", "casa", "programa_padrao", "qobuz"]) == 0
+    assert perfis_disponiveis() == ["casa"]
+    assert ler_config("casa")["programa_padrao"] == "qobuz"
+    assert ler_config("casa")["isrc_padrao"] == "tidal"  # herda do geral
+    assert main(["--perfil", "casa", "tags", "pasta"]) == 0
+    assert chamadas(ambiente)[-1][0] == "qdl"
+    gravar("flags_tidal", "--multi-tags")
+    assert main(["https://tidal.com/album/1"]) == 0
+    assert chamadas(ambiente)[-1][-1] == "--multi-tags"
+
+
+def test_fila_unificada(ambiente, capsys):
+    assert main(["fila", "adicionar", "https://qobuz.com/album/a", "https://tidal.com/album/1"]) == 0
+    assert main(["fila", "listar"]) == 0
+    saida = capsys.readouterr().out
+    assert "qobuz:" in saida and "tidal:" in saida
+    assert main(["fila", "adicionar", "https://exemplo.com/x"]) == 2
+    assert main(["fila", "remover", "1"]) == 0
+    assert main(["fila", "rodar"]) == 0
+    assert [c[0] for c in chamadas(ambiente)] == ["tdl"]
+    assert main(["fila", "listar"]) == 0
+    assert "vazia" in capsys.readouterr().out
+
+
+def test_programa_ausente_erro_claro(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setitem(sys.modules, "qobuz_dl", None)
+    # find_spec com None em sys.modules levanta; simula ausência total:
+    import ultra_core.orquestrador.programas as programas
+
+    monkeypatch.setattr(programas.importlib.util, "find_spec", lambda nome: None)
+    assert main(["https://qobuz.com/album/a"]) == 1
+    assert "pip install qobuz-dl-ultra" in capsys.readouterr().err
+
+
+def test_update_offline_degrada(ambiente, monkeypatch, capsys):
+    import ultra_core.orquestrador.cli as cli
+
+    def sem_rede(pacote):
+        raise OSError("sem rede")
+
+    monkeypatch.setattr(cli, "_versao_pypi", sem_rede)
+    assert main(["update", "--check"]) == 0
+    assert "não consegui verificar" in capsys.readouterr().out
+
+
+def test_fila_guarda_em_do_isrc_e_simular_nao_executa(ambiente, capsys):
+    assert main(["fila", "adicionar", "BRXXX2600001", "--em", "tidal"]) == 0
+    assert main(["fila", "listar"]) == 0
+    assert "tidal:" in capsys.readouterr().out
+    assert main(["fila", "rodar", "--simular"]) == 0
+    assert chamadas(ambiente) == []
+    assert main(["fila", "rodar"]) == 0
+    assert chamadas(ambiente) == [["tdl", "dl", "BRXXX2600001"]]
+
+
+def test_fila_concluir_preserva_adicao_concorrente(ambiente):
+    from ultra_core.orquestrador import fila as fila_mod
+
+    fila_mod.adicionar(["https://qobuz.com/album/a"], [])
+    itens = fila_mod.ler()
+    # Outra sessão adiciona durante o download:
+    fila_mod.adicionar(["https://tidal.com/album/1"], [])
+    fila_mod.concluir(itens)
+    restantes = fila_mod.ler()
+    assert [i["referencia"] for i in restantes] == ["https://tidal.com/album/1"]
+
+
+def test_ctrl_c_para_o_lote_e_ausente_nao_bloqueia(ambiente, monkeypatch):
+    import ultra_core.orquestrador.cli as cli
+
+    codigos = iter([130, 0])
+    monkeypatch.setattr(cli, "_rodar", lambda *a, **k: next(codigos))
+    assert main(["dl", "https://qobuz.com/album/a", "https://tidal.com/album/1"]) == 130
+
+    def ausente_qobuz(config, programa, args, *, simular=False):
+        if programa == "qobuz":
+            from ultra_core.orquestrador.exceptions import ProgramaAusente
+
+            raise ProgramaAusente("sem qobuz")
+        return 0
+
+    monkeypatch.setattr(cli, "_rodar", ausente_qobuz)
+    assert main(["dl", "https://qobuz.com/album/a", "https://tidal.com/album/1"]) == 1

@@ -2,6 +2,22 @@
 
 ## Em desenvolvimento
 
+- **Orquestrador `udl`/`ultra-dl` (comando único, entry point
+  opcional):** novo subpacote `ultra_core.orquestrador` que reconhece
+  pela URL (hosts Qobuz/Tidal e subdomínios, sufixo `/u`), por prefixo
+  `qobuz:<id>`/`tidal:<id>` e por ISRC/ID pelado só com escolha
+  explícita (`--em`/`isrc_padrao`/`id_padrao`, nunca chute) qual
+  programa irmão usar, chamando o qobuz-dl-ultra/tidal-dl-ultra
+  instalado como subprocesso com repasse fiel de comandos e flags
+  (lote misto agrupado, `@lista.txt`, `--simular`). Busca/comparação
+  nos dois, modos compartilhados com `--em`/URL/`programa_padrao`,
+  fila unificada em JSON, doctor dos dois, config/perfis próprios
+  (`Documents/.ultra-dl` no a-Shell), completion e `update --check`.
+  Exceção estreita à regra "núcleo não conhece Qobuz/Tidal": só este
+  subpacote conhece hosts/nomes de comando, só para rotear; sem API,
+  sem credencial, sem lógica de download, sem dependência nova e sem
+  carregar no `import ultra_core`. Sem bump de versão nesta fatia.
+
 - **`accent_color` nomeado e inválido sem bloquear:** nome básico de cor
   em inglês ou pt-BR (`red`/`vermelho`, `blue`/`azul`, `azul-marinho`,
   `salmão`...; tabela única `ultra_core.ui.cor.CORES_NOMEADAS`, sem

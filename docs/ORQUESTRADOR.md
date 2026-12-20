@@ -1,0 +1,91 @@
+# udl — orquestrador único (qobuz-dl-ultra + tidal-dl-ultra)
+
+Um comando só para os dois programas. O `udl` reconhece pela URL qual
+programa usar e repassa comandos e flags fiéis ao programa instalado.
+Ele não baixa nada por conta própria: quem baixa continua sendo o
+qobuz-dl-ultra ou o tidal-dl-ultra, com login, config e biblioteca
+próprios.
+
+O comando mora no ultra-core como entry point opcional
+(`udl`/`ultra-dl`): os dois programas já dependem do núcleo, então o
+comando chega junto, sem repositório nem pacote novo. Importar a
+biblioteca (`import ultra_core`) não carrega a CLI.
+
+## Uso
+
+```text
+udl https://www.qobuz.com/album/...        # baixa pelo qobuz-dl-ultra
+udl https://tidal.com/album/.../u          # baixa pelo tidal-dl-ultra
+udl dl <url-qobuz> <url-tidal> --multi-tags
+udl dl @lista.txt                          # um link por linha
+udl search artista álbum                   # busca nos dois catálogos
+udl comparar artista álbum                 # mesma busca nos dois
+udl qobuz config show                      # repasse fiel ao qdl
+udl tidal doctor                           # repasse fiel ao tdl
+udl tags pasta --em tidal                  # modo compartilhado escolhido
+udl doctor                                 # diagnóstico dos dois
+udl rotear <url|id|isrc>                   # só mostra para onde iria
+```
+
+Flags depois das URLs são do programa do link e vão repassadas sem
+interpretação. Flags do orquestrador: `--em qobuz|tidal|ambos`,
+`--simular` (imprime o comando que rodaria, sem executar) e
+`--perfil NOME` antes do comando. Depois de `--`, tudo é do programa.
+
+## Roteamento: só o inequívoco vai sozinho
+
+| Referência | Rota |
+| :--- | :--- |
+| URL `qobuz.com`/`play.`/`open.`/`www.` | qobuz-dl-ultra |
+| URL `tidal.com`/`listen.`/`www.` (inclusive sufixo `/u`) | tidal-dl-ultra |
+| `qobuz:<id>` / `tidal:<id>` | programa do prefixo, ID repassado pelado |
+| ISRC | existe nos dois: pede `--em` ou `isrc_padrao` no config |
+| ID pelado | pode ser dos dois: pede prefixo, `--em` ou `id_padrao` |
+
+Nada de chute: referência ambígua é erro claro pedindo a escolha.
+
+## Fila unificada
+
+```text
+udl fila adicionar <url> [url...] [flags]
+udl fila listar
+udl fila rodar        # item que falha continua na fila
+udl fila remover 2
+udl fila limpar
+```
+
+## Configuração e perfis
+
+`Documents/.ultra-dl/config.ini` no iOS/a-Shell,
+`~/.config/ultra-dl/config.ini` fora dele. Só preferências de
+roteamento, nunca credencial.
+
+```text
+udl config show
+udl config set isrc_padrao tidal
+udl config set programa_padrao qobuz
+udl config set flags_tidal --multi-tags
+udl config set --perfil casa programa_padrao tidal
+udl --perfil casa tags pasta
+```
+
+Chaves: `accent_color`, `programa_padrao`, `isrc_padrao`,
+`id_padrao`, `executavel_qobuz`, `executavel_tidal`, `flags_qobuz`,
+`flags_tidal` (flags extras anexadas a toda chamada daquele programa).
+
+## Como o programa irmão é encontrado
+
+1. `executavel_qobuz`/`executavel_tidal` do config;
+2. `ULTRA_DL_QOBUZ_CMD`/`ULTRA_DL_TIDAL_CMD` do ambiente;
+3. `qdl`/`qobuz-dl` ou `tdl`/`tidal-dl` no PATH;
+4. módulo Python instalado (`python -m qobuz_dl`/`tidal_dl`), caminho
+   do a-Shell quando o script de entrada não está no PATH.
+
+## Novidades sugeridas (não implementadas)
+
+- `udl sync-favorites --em ambos` já funciona pelo repasse; falta
+  deduplicar entre catálogos por ISRC na biblioteca comum.
+- Comparação de qualidade real do mesmo álbum nos dois antes de
+  baixar (exige os programas exporem inspeção em JSON).
+- Histórico unificado de downloads a partir dos `.report.json` dos
+  dois, que já têm o mesmo formato.
