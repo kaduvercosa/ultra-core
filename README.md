@@ -8,7 +8,7 @@ Núcleo compartilhado do **qobuz-dl-ultra** e do **tidal-dl-ultra**: o código
 que os dois programas têm em comum, num pacote só, para parar de portar
 melhorias à mão de um para o outro.
 
-## O que tem aqui (0.8.4)
+## O que tem aqui (0.9.0)
 
 A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a **base de configuração unificada** (`ultra_core.configuracao`): o mesmo terminal nos dois programas -- caixas coloridas com `accent_color`, árvore de downloads paralelos com bloco atômico, home/help/doctor em painéis -- e uma tabela única de chaves de `config.ini` com migração das chaves antigas dos dois. O específico de cada serviço (nome do programa, comandos, qualidade, métricas, env de caixa) entra como parâmetro; o núcleo não lê env de programa nem ganha dependência nova (sem colorama/prompt_toolkit: ANSI à mão, tema do seletor como dict).
 
@@ -130,6 +130,29 @@ destino = prepare_download_directory(
     fallback=default_do_programa_para_este_runtime,
 )
 print(destino.path, destino.fallback_used, destino.reason)
+```
+
+O **pool com backpressure** (`ultra_core.pool`, desde a 0.9.0):
+`run_pool(items, worker, workers=8, queue_size=None)` roda `workers`
+consumidores fixos sobre uma `asyncio.Queue` limitada (`queue_size=None`
+vira `workers * 2`); o produtor espera quando a fila enche, então um lote
+grande nunca vira uma task/coroutine por item -- entram os itens + a
+função `worker(indice, item)`, chamada sob demanda. O resultado volta na
+ordem original, a exceção de um item volta na posição dele sem cancelar o
+lote, e cancelamento externo/erro do iterável propagam encerrando
+produtor e consumidores. Só biblioteca padrão, sem `TaskGroup` (Python
+3.10 e a-Shell ok).
+
+```python
+from ultra_core.pool import run_pool
+
+async def baixar(indice, faixa):
+    ...
+
+resultados = await run_pool(faixas, baixar, workers=8)
+for faixa, resultado in zip(faixas, resultados):
+    if isinstance(resultado, Exception):
+        ...  # falha desta faixa; o lote seguiu
 ```
 
 As **tags/metadados genéricos** (`ultra_core.tags`, desde a 0.2.0):

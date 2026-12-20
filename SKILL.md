@@ -31,7 +31,9 @@ em 2026-12-13 e adotadas pelos dois programas. A 0.8.0
 dois programas; adoção em cada programa é a fatia seguinte. A 0.8.2
 (2026-12-17) acrescenta `ultra_core.replaygain`, medição local opcional
 com FFmpeg/EBU R128 e cálculo puro das tags de faixa, sem dependência
-Python nova.
+Python nova. A 0.9.0 (2026-12-20) acrescenta `ultra_core.pool`
+(`run_pool` com backpressure), para os dois programas pararem de criar
+task/coroutine por faixa; adoção em cada programa é a fatia seguinte.
 
 ## 2. Regras que não se quebram
 
@@ -127,6 +129,18 @@ Python nova.
   -18 LUFS por padrão e converte o pico dBFS para amplitude linear;
   `calcular_replaygain` oferece o mesmo cálculo sem executar FFmpeg.
   Sem executável, arquivo decodificável ou medidas úteis, retorna `None`.
+- Pool (`ultra_core.pool`, 0.9.0): `run_pool(items, worker, *,
+  workers=8, queue_size=None)` -- consumidores fixos sobre
+  `asyncio.Queue(maxsize=queue_size or workers*2)`, produtor bloqueia
+  com a fila cheia (backpressure, inclusive gerador preguiçoso), nunca
+  task/coroutine por item. Resultado na ordem original; exceção do
+  worker volta na posição do item sem cancelar o lote;
+  `CancelledError` nunca é resultado. Cancelamento externo e erro do
+  iterável cancelam produtor/consumidores uma única vez cada (segundo
+  cancel interrompe limpeza assíncrona do worker) e aguardam o fim
+  antes de propagar. Sem `TaskGroup` (3.11+): tasks + `wait`/
+  `gather`, Python 3.10/a-Shell ok. Contrato fixo para os programas:
+  `worker(indice, item)`, sentinela de parada por worker.
 - Código, comentários, mensagens, testes e commits em pt-BR.
 - Testes nunca tocam a rede real.
 - Variáveis de ambiente: `ULTRA_CORE_MXM_TRADUCAO`/`ULTRA_CORE_MXM_ISRC`,
@@ -156,6 +170,9 @@ Python nova.
 - `ultra_core/tags/valores.py`: quebra multivalorada protegida,
   número/total. `ultra_core/tags/links.py`: URLs do COMMENT por
   vocabulário.
+- `ultra_core/pool.py`: `run_pool` (workers fixos + fila limitada com
+  backpressure, ordem preservada, exceção por item, cancelamento
+  propagado sem task órfã).
 - `ultra_core/replaygain.py`: `analisar_replaygain` (FFmpeg opcional,
   caminho injetável, -18 LUFS, sem escrita no áudio) e
   `calcular_replaygain` (cálculo puro); ambos devolvem `None` para
@@ -258,3 +275,4 @@ padrão dos programas) entrou no lote barato de 2026-12-14.
 | 2026-12-15 | **Resumo estruturado + preservação UNSYNCEDLYRICS 0.7.0:** resumo final de download sai da caixa antiga de 48 colunas com `notes` cinza para o desenho único (`Apresentacao.resumo_download`/`ItemResumo`: painel até 72, pares `rótulo: valor` com rótulo em accent, itens resumidos 5 + `… e mais N` com falhas/puladas sempre todas, qualidade/diagnóstico em frase única empilhados no estreito, respiro entre seções, decimais com vírgula também em `stats_text`/`format_*`); `summary_downloads`/`summary` ganham as seções por palavra-chave mantendo a assinatura posicional (`notes` vira compatibilidade na cor padrão); gravar letra no MP3 preserva o frame `UNSYNCEDLYRICS`; bônus: `Painel.detail` com rótulo/comando em accent sem cinza inteiro, painéis home/ajuda/doctor em `terminal - 1`, resumo explicado empilha no estreito; 11 testes novos (snapshots 40/80 do resumo) | `ultra_core/ui/apresentacao.py`, `ultra_core/ui/terminal.py`, `ultra_core/ui/paineis.py`, `ultra_core/ui/__init__.py`, `ultra_core/letras/engine.py`, `tests/test_ui_*.py`, `tests/test_lyrics_engine_unit.py`, `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-15 | **Qualidade real 0.8.0 (fatia "qualidade real em tudo", só o núcleo):** novo `ultra_core/qualidade.py` com `QualidadeReal` (forma canônica, `conhecida`, `rotulo_curto`/`rotulo_longo`/`rotulo_pasta`, ordenação sem perda por bits>taxa, depois Atmos, depois com perda por bitrate), `agregar_qualidades`/`AgregadoQualidade` (distintas/grupos com desconhecida por último, `uniforme` só sem desconhecida, `tag_pasta` `[FLAC 24/96 · 16/44.1]` até 3 distintas e `[FLAC misto]`/`[misto]` acima, `quality_tag` sem colchetes p/ template, resumo agrupado com codec/plural, bits/taxa uniformes só quando uniforme) e `sondar_qualidade` (probe mutagen FLAC bits/taxa, MP3 bitrate, MP4/M4A codec real AAC/ALAC/EAC3; ilegível `None` sem exceção; nunca deduz Atmos/AAC do contêiner/extensão -- limitação do mutagen documentada); `sufixo_qualidade` delega p/ `rotulo_pasta` mantendo o histórico + `taxa_hz=`/`bitrate_kbps=`; 41 testes novos com arquivos sintéticos; sem publicar e sem consumidores ainda -- adoção tidal/qobuz é as fatias seguintes | `ultra_core/qualidade.py`, `ultra_core/biblioteca/nomes.py`, `tests/test_qualidade_real.py`, `ultra_core/__init__.py`, `pyproject.toml`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-17 | **ReplayGain local opcional 0.8.2:** `ultra_core.replaygain` mede loudness/pico com FFmpeg/EBU R128, calcula ganho a -18 LUFS e pico linear sem alterar áudio; FFmpeg continua opcional, não adiciona dependência Python; arquivo ilegível, silêncio, timeout ou medida inválida retornam `None`; 10 testes offline; sem publicação nesta alteração | `ultra_core/replaygain.py`, `tests/test_replaygain.py`, `ultra_core/__init__.py`, `pyproject.toml`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
+| 2026-12-20 | **Pool com backpressure 0.9.0:** novo `ultra_core/pool.py` com `run_pool(items, worker, *, workers=8, queue_size=None)` -- consumidores fixos sobre `asyncio.Queue` limitada (`None` -> `workers*2`), produtor bloqueia com a fila cheia sem criar task/coroutine por item, sentinela de parada por worker, resultado na ordem original, exceção de item na posição dele sem cancelar o lote, `CancelledError` nunca vira resultado, cancelamento externo/erro do iterável cancelam (uma vez cada) e aguardam produtor/consumidores antes de propagar; sem `TaskGroup` (Python 3.10/a-Shell); `workers`/`queue_size` inválidos são `ValueError` em pt-BR; auditoria não achou `gather`/tarefa-por-item no núcleo para trocar (capa Apple é cascata com saída antecipada e prova de 2 imagens fixas, scan escreve no banco em ordem, MusicBrainz é 1 req/s, letras é cascata síncrona) -- adoção é nos programas; 21 testes novos; sem merge e sem publicação nesta alteração | `ultra_core/pool.py`, `tests/test_pool.py`, `ultra_core/__init__.py`, `pyproject.toml`, `README.md`, `CHANGELOG.md`, `SKILL.md` |

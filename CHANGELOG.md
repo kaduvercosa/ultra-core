@@ -2,6 +2,21 @@
 
 ## Em desenvolvimento
 
+- **Pool com backpressure (`ultra_core.pool`, 0.9.0):**
+  `run_pool(items, worker, *, workers=8, queue_size=None)` com
+  consumidores fixos sobre `asyncio.Queue(maxsize=...)`
+  (`queue_size=None` -> `workers * 2`): o produtor bloqueia com a fila
+  cheia, sem criar task/coroutine por item (entram itens + função
+  `worker(indice, item)`). Resultado na ordem original; exceção de item
+  volta na posição dele sem cancelar o lote (`CancelledError` nunca
+  vira resultado); cancelamento externo e erro do iterável propagam
+  cancelando e aguardando produtor/consumidores, sem task órfã.
+  `workers`/`queue_size` inválidos levantam `ValueError`. Só biblioteca
+  padrão, sem `asyncio.TaskGroup` (Python 3.10/a-Shell). Auditoria do
+  núcleo: nenhum `gather`/tarefa-por-item sobre faixas existia para
+  trocar (capa Apple é cascata com saída antecipada, scan escreve no
+  banco em ordem, MusicBrainz é 1 req/s por desenho) -- adoção é nos
+  programas consumidores.
 - **Destinos de download (`ultra_core.auxiliares.destinos`):**
   `ensure_writable_directory` cria e testa gravação/remover no destino;
   `prepare_download_directory` tenta o caminho preferido e, se falhar, o
