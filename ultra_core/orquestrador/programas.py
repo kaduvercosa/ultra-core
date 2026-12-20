@@ -16,6 +16,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+from collections.abc import Mapping
 
 from ultra_core.orquestrador.config import Config
 from ultra_core.orquestrador.exceptions import ProgramaAusente
@@ -43,6 +44,91 @@ def info(programa: str) -> dict[str, str | tuple[str, ...]]:
     return _INFO[programa]
 
 
+_ROTULOS_DISPOSITIVO = {
+    "ios": "iOS/a-Shell",
+    "termux": "Android/Termux",
+    "windows": "Windows",
+    "macos": "macOS",
+    "linux": "Linux",
+    "outro": "este dispositivo",
+}
+
+
+def detectar_dispositivo(
+    env: Mapping[str, str] | None = None,
+    sistema: str | None = None,
+    casa: str | None = None,
+) -> str:
+    """Dispositivo em uso, para o aviso de instalação falar a língua dele.
+
+    Sinais, nesta ordem: iOS/a-Shell (plataforma ``ios`` ou o container
+    do app no ``HOME``, mesmo sinal do ``eh_ios``), Android/Termux
+    (``TERMUX_VERSION``/``PREFIX`` do Termux ou plataforma ``android``),
+    Windows, macOS e Linux pelo ``sys.platform``. Parâmetros existem
+    para teste com plataforma simulada; sem eles, lê o ambiente real.
+    """
+    ambiente = os.environ if env is None else env
+    plataforma = sys.platform if sistema is None else sistema
+    lar = os.path.expanduser("~") if casa is None else casa
+    if plataforma == "ios" or (plataforma == "darwin" and "/Containers/Data/Application/" in lar):
+        return "ios"
+    prefixo = ambiente.get("PREFIX", "")
+    if (
+        plataforma == "android"
+        or ambiente.get("TERMUX_VERSION")
+        or "com.termux" in prefixo
+        or "com.termux" in lar
+    ):
+        return "termux"
+    if plataforma.startswith("win"):
+        return "windows"
+    if plataforma == "darwin":
+        return "macos"
+    if plataforma.startswith("linux"):
+        return "linux"
+    return "outro"
+
+
+def rotulo_dispositivo(dispositivo: str) -> str:
+    return _ROTULOS_DISPOSITIVO.get(dispositivo, _ROTULOS_DISPOSITIVO["outro"])
+
+
+def comandos_instalacao(programa: str, dispositivo: str | None = None) -> list[str]:
+    """Comandos literais, um por linha, para instalar neste dispositivo."""
+    pacote = str(_INFO[programa]["pacote"])
+    aparelho = dispositivo or detectar_dispositivo()
+    if aparelho == "ios":
+        return [f"pip install -U {pacote}"]
+    if aparelho == "termux":
+        return ["pkg install python", f"pip install -U {pacote}"]
+    if aparelho == "windows":
+        return [f"py -m pip install -U {pacote}"]
+    if aparelho == "macos":
+        return [f"python3 -m pip install -U {pacote}"]
+    if aparelho == "linux":
+        return [f"python3 -m pip install --user -U {pacote}"]
+    return [f"python -m pip install -U {pacote}"]
+
+
+def aviso_ausente(programa: str, dispositivo: str | None = None) -> str:
+    """Aviso completo: o que falta, onde, e o comando exato para baixar."""
+    dados = _INFO[programa]
+    aparelho = dispositivo or detectar_dispositivo()
+    linhas = [
+        f"{dados['nome']} não está instalado neste dispositivo ({rotulo_dispositivo(aparelho)}).",
+        "Para baixar e instalar, rode:",
+        *(f"  {comando}" for comando in comandos_instalacao(programa, aparelho)),
+    ]
+    if aparelho == "linux":
+        linhas.append(f"Se a distribuição bloquear o pip, use: pipx install {dados['pacote']}")
+    linhas.append("Depois confira com: udl doctor")
+    linhas.append(
+        f"Se ele já estiver instalado fora do PATH, aponte com: "
+        f"udl config set executavel_{programa} <caminho>"
+    )
+    return "\n".join(linhas)
+
+
 def resolver(programa: str, config: Config) -> list[str] | None:
     dados = _INFO[programa]
     configurado = config[f"executavel_{programa}"] or os.environ.get(str(dados["env"]), "")
@@ -68,11 +154,14 @@ def exigir(programa: str, config: Config) -> list[str]:
     comando = resolver(programa, config)
     if comando is None:
         dados = _INFO[programa]
-        raise ProgramaAusente(
-            f"{dados['nome']} não encontrado: instale com "
-            f"`pip install {dados['pacote']}` ou aponte o executável com "
-            f"`udl config set executavel_{programa} <caminho>`"
-        )
+        configurado = config[f"executavel_{programa}"] or os.environ.get(str(dados["env"]), "")
+        aviso = aviso_ausente(programa)
+        if configurado.strip():
+            aviso = (
+                f"O executável configurado para o {dados['nome']} não foi "
+                f"encontrado: {configurado.strip()}\n{aviso}"
+            )
+        raise ProgramaAusente(aviso)
     return comando
 
 

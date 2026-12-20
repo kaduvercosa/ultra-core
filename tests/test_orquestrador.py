@@ -211,8 +211,103 @@ def test_programa_ausente_erro_claro(tmp_path, monkeypatch, capsys):
     import ultra_core.orquestrador.programas as programas
 
     monkeypatch.setattr(programas.importlib.util, "find_spec", lambda nome: None)
+    monkeypatch.setattr(programas, "detectar_dispositivo", lambda: "ios")
     assert main(["https://qobuz.com/album/a"]) == 1
-    assert "pip install qobuz-dl-ultra" in capsys.readouterr().err
+    erro = capsys.readouterr().err
+    assert "qobuz-dl-ultra não está instalado" in erro
+    assert "iOS/a-Shell" in erro
+    assert "pip install -U qobuz-dl-ultra" in erro
+
+
+@pytest.mark.parametrize(
+    ("env", "sistema", "casa", "esperado"),
+    [
+        ({}, "ios", "/var/mobile", "ios"),
+        ({}, "darwin", "/private/var/mobile/Containers/Data/Application/ABC", "ios"),
+        ({"TERMUX_VERSION": "0.118"}, "linux", "/data/data/com.termux/files/home", "termux"),
+        ({"PREFIX": "/data/data/com.termux/files/usr"}, "linux", "/home/x", "termux"),
+        ({}, "android", "/home/x", "termux"),
+        ({}, "win32", "C:\\Users\\x", "windows"),
+        ({}, "darwin", "/Users/x", "macos"),
+        ({}, "linux", "/home/x", "linux"),
+        ({}, "freebsd14", "/home/x", "outro"),
+    ],
+)
+def test_detectar_dispositivo_simulado(env, sistema, casa, esperado):
+    from ultra_core.orquestrador.programas import detectar_dispositivo
+
+    assert detectar_dispositivo(env, sistema, casa) == esperado
+
+
+@pytest.mark.parametrize(
+    ("dispositivo", "trechos"),
+    [
+        ("ios", ["iOS/a-Shell", "pip install -U tidal-dl-ultra"]),
+        ("termux", ["Android/Termux", "pkg install python", "pip install -U tidal-dl-ultra"]),
+        ("windows", ["Windows", "py -m pip install -U tidal-dl-ultra"]),
+        ("macos", ["macOS", "python3 -m pip install -U tidal-dl-ultra"]),
+        ("linux", ["Linux", "python3 -m pip install --user -U tidal-dl-ultra", "pipx install"]),
+        ("outro", ["python -m pip install -U tidal-dl-ultra"]),
+    ],
+)
+def test_aviso_ausente_por_dispositivo(dispositivo, trechos):
+    from ultra_core.orquestrador.programas import aviso_ausente, comandos_instalacao
+
+    aviso = aviso_ausente("tidal", dispositivo)
+    assert "tidal-dl-ultra não está instalado" in aviso
+    for trecho in trechos:
+        assert trecho in aviso
+    assert comandos_instalacao("tidal", dispositivo)[-1].endswith("tidal-dl-ultra")
+
+
+def test_doctor_avisa_ausente_sem_bloquear_o_outro(ambiente, monkeypatch, capsys):
+    import ultra_core.orquestrador.cli as cli
+    import ultra_core.orquestrador.programas as programas
+
+    resolver_real = programas.resolver
+    monkeypatch.setattr(
+        programas,
+        "resolver",
+        lambda programa, config: None if programa == "tidal" else resolver_real(programa, config),
+    )
+    monkeypatch.setattr(programas, "detectar_dispositivo", lambda: "windows")
+    assert cli.main(["doctor"]) == 0
+    saida = capsys.readouterr().out
+    assert "Windows" in saida
+    assert "tidal-dl-ultra" in saida and "não instalado" in saida
+    assert "py -m pip install -U tidal-dl-ultra" in saida
+
+
+def test_rotear_e_simular_avisam_ausente(ambiente, monkeypatch, capsys):
+    import ultra_core.orquestrador.programas as programas
+
+    monkeypatch.setattr(programas, "resolver", lambda programa, config: None)
+    monkeypatch.setattr(programas, "detectar_dispositivo", lambda: "termux")
+    assert main(["rotear", "https://tidal.com/album/1"]) == 0
+    saida = capsys.readouterr().out
+    assert "não instalado" in saida and "pkg install python" in saida
+    assert main(["dl", "https://qobuz.com/album/a", "--simular"]) == 0
+    capturado = capsys.readouterr()
+    assert "qdl dl https://qobuz.com/album/a" in capturado.out
+    assert "pip install -U qobuz-dl-ultra" in capturado.err
+    assert chamadas(ambiente) == []
+
+
+def test_ausente_nao_bloqueia_o_outro_no_lote(ambiente, monkeypatch, capsys):
+    import ultra_core.orquestrador.programas as programas
+
+    resolver_real = programas.resolver
+    monkeypatch.setattr(
+        programas,
+        "resolver",
+        lambda programa, config: None if programa == "qobuz" else resolver_real(programa, config),
+    )
+    monkeypatch.setattr(programas, "detectar_dispositivo", lambda: "macos")
+    codigo = main(["dl", "https://qobuz.com/album/a", "https://tidal.com/album/1"])
+    assert codigo == 1
+    assert [c[0] for c in chamadas(ambiente)] == ["tdl"]
+    erro = capsys.readouterr().err
+    assert "python3 -m pip install -U qobuz-dl-ultra" in erro
 
 
 def test_update_offline_degrada(ambiente, monkeypatch, capsys):
