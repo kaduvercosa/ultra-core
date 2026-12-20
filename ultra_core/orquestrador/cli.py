@@ -1,0 +1,501 @@
+"""CLI do ``udl``/``ultra-dl``: roteia pela URL e repassa fielmente.
+
+Parsing manual de propósito: flag que o orquestrador não conhece é
+do programa irmão e vai repassada sem interpretação. Só três flags
+são do orquestrador (``--em``, ``--simular`` e o ``--perfil`` global
+antes do comando); depois de ``--`` tudo é do programa.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shlex
+import sys
+import urllib.request
+
+from ultra_core import __version__
+from ultra_core.orquestrador import fila as fila_mod
+from ultra_core.orquestrador import programas
+from ultra_core.orquestrador.config import CHAVES, Config, gravar, ler_config, perfis_disponiveis
+from ultra_core.orquestrador.exceptions import ErroUltra, ErroUso, ProgramaAusente
+from ultra_core.orquestrador.home import apresentacao, home_texto
+from ultra_core.orquestrador.referencia import PROGRAMAS, Referencia, agrupar, rotear
+
+_ALIASES_PROGRAMA = {"qobuz": "qobuz", "qdl": "qobuz", "tidal": "tidal", "tdl": "tidal"}
+
+# Modos que existem nos dois programas: com URL roteia sozinho; sem
+# URL pede --em (ou programa_padrao), nunca chuta.
+_COMPARTILHADOS = {
+    "sync-playlist",
+    "import-playlist",
+    "export-playlist",
+    "artists",
+    "watch",
+    "retry",
+    "tags",
+    "lyrics",
+    "duplicates",
+    "cleanup",
+    "organize",
+    "library",
+    "stats",
+    "scan",
+    "inspect",
+    "sync-db",
+    "sync-favorites",
+    "login",
+    "logout",
+    "auth",
+    "atalho",
+    "lucky",
+}
+
+_COMANDOS = (
+    "dl",
+    "search",
+    "comparar",
+    "rotear",
+    "qobuz",
+    "tidal",
+    "doctor",
+    "config",
+    "perfil",
+    "perfis",
+    "fila",
+    "completion",
+    "update",
+    *sorted(_COMPARTILHADOS),
+)
+
+
+def _extrair_orquestrador(args: list[str]) -> tuple[str, bool, list[str]]:
+    """Tira ``--em``/``--simular`` (antes de ``--``) e devolve o resto."""
+    em, simular, resto = "", False, []
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--":
+            resto.extend(args[i + 1 :])
+            break
+        if arg == "--simular":
+            simular = True
+        elif arg == "--em" and i + 1 < len(args):
+            em = args[i + 1]
+            i += 1
+        elif arg.startswith("--em="):
+            em = arg.split("=", 1)[1]
+        else:
+            resto.append(arg)
+        i += 1
+    if em and em.lower() not in (*PROGRAMAS, "ambos"):
+        raise ErroUso(f"--em inválido: {em!r} (use qobuz, tidal ou ambos)")
+    return em.lower(), simular, resto
+
+
+def _expandir_listas(args: list[str]) -> list[str]:
+    saida: list[str] = []
+    for arg in args:
+        if arg.startswith("@") and len(arg) > 1:
+            caminho = os.path.expanduser(arg[1:])
+            try:
+                with open(caminho, encoding="utf-8") as arquivo:
+                    linhas = arquivo.read().splitlines()
+            except OSError as erro:
+                raise ErroUso(f"não consegui ler a lista {caminho!r}: {erro}") from erro
+            saida.extend(
+                linha.strip()
+                for linha in linhas
+                if linha.strip() and not linha.strip().startswith("#")
+            )
+        else:
+            saida.append(arg)
+    return saida
+
+
+def _separar_refs_flags(args: list[str]) -> tuple[list[str], list[str]]:
+    """Referências são os posicionais antes da primeira flag do irmão.
+
+    Depois da primeira flag, tudo é repasse (flag pode ter valor que
+    parece URL/ID e não pode virar referência).
+    """
+    refs: list[str] = []
+    for i, arg in enumerate(args):
+        if arg.startswith("-") and arg != "-":
+            return refs, args[i:]
+        refs.append(arg)
+    return refs, []
+
+
+def _rodar(config: Config, programa: str, args: list[str], *, simular: bool = False) -> int:
+    comando = programas.exigir(programa, config)
+    completo = [*comando, *args, *config.flags(programa)]
+    if simular:
+        print(shlex.join(completo))
+        return 0
+    return programas.executar(completo)
+
+
+def _baixar(config: Config, args: list[str]) -> int:
+    em, simular, resto = _extrair_orquestrador(args)
+    if em == "ambos":
+        raise ErroUso("--em ambos não vale para baixar: cada URL vai para o seu programa")
+    refs_brutas, flags = _separar_refs_flags(_expandir_listas(resto))
+    if not refs_brutas:
+        raise ErroUso("informe ao menos uma URL do Qobuz ou do Tidal (ex.: udl dl <url>)")
+    referencias = [
+        rotear(
+            ref,
+            em=em,
+            isrc_padrao=config["isrc_padrao"],
+            id_padrao=config["id_padrao"],
+        )
+        for ref in refs_brutas
+    ]
+    codigo = 0
+    for programa, valores in agrupar(referencias):
+        resultado = _rodar(config, programa, ["dl", *valores, *flags], simular=simular)
+        if resultado and not codigo:
+            codigo = resultado
+    return codigo
+
+
+def _buscar(config: Config, args: list[str], *, comparar: bool) -> int:
+    em, simular, resto = _extrair_orquestrador(args)
+    if not resto:
+        raise ErroUso("informe o termo da busca (ex.: udl search artista álbum)")
+    alvos = list(PROGRAMAS) if em in ("", "ambos") else [em]
+    ap = apresentacao(config)
+    codigo = 0
+    for programa in alvos:
+        nome = str(programas.info(programa)["nome"])
+        titulo = f"Comparando no {nome}" if comparar else f"Buscando no {nome}"
+        print(ap.juntar(ap.painel(titulo, pares=[("Termo", " ".join(resto))])))
+        try:
+            resultado = _rodar(config, programa, ["search", *resto], simular=simular)
+        except ProgramaAusente as erro:
+            print(f"[!] {erro}", file=sys.stderr)
+            resultado = 1
+        if resultado and not codigo:
+            codigo = resultado
+    return codigo
+
+
+def _compartilhado(config: Config, comando: str, args: list[str]) -> int:
+    em, simular, resto = _extrair_orquestrador(args)
+    if em == "ambos":
+        codigo = 0
+        for programa in PROGRAMAS:
+            try:
+                resultado = _rodar(config, programa, [comando, *resto], simular=simular)
+            except ProgramaAusente as erro:
+                print(f"[!] {erro}", file=sys.stderr)
+                resultado = 1
+            if resultado and not codigo:
+                codigo = resultado
+        return codigo
+    if em:
+        return _rodar(config, em, [comando, *resto], simular=simular)
+    # URL entre os argumentos decide sozinha.
+    for arg in resto:
+        if arg.startswith("-"):
+            continue
+        try:
+            referencia = rotear(arg)
+        except ErroUso:
+            continue
+        if referencia.tipo == "url":
+            return _rodar(config, referencia.programa, [comando, *resto], simular=simular)
+    padrao = config["programa_padrao"].lower()
+    if padrao in PROGRAMAS:
+        return _rodar(config, padrao, [comando, *resto], simular=simular)
+    raise ErroUso(
+        f"`udl {comando}` existe nos dois programas: escolha com "
+        f"--em qobuz, --em tidal ou --em ambos "
+        "(ou grave programa_padrao no config)"
+    )
+
+
+def _doctor(config: Config, args: list[str]) -> int:
+    completo = "--completo" in args
+    ap = apresentacao(config)
+    pares: list[tuple[str, str]] = [
+        ("Orquestrador", f"udl (ultra-core {__version__})"),
+        ("Config", config.caminho),
+    ]
+    if config.perfil:
+        pares.append(("Perfil", config.perfil))
+    faltando = 0
+    comandos: dict[str, list[str]] = {}
+    for programa in PROGRAMAS:
+        nome = str(programas.info(programa)["nome"])
+        comando = programas.resolver(programa, config)
+        if comando is None:
+            pacote = str(programas.info(programa)["pacote"])
+            pares.append((nome, f"não encontrado (pip install {pacote})"))
+            faltando += 1
+        else:
+            comandos[programa] = comando
+            versao = programas.versao(comando)
+            pares.append((nome, versao or shlex.join(comando)))
+    print(ap.juntar(ap.painel("DOCTOR — orquestrador ultra", pares=pares)))
+    codigo = 1 if faltando == len(PROGRAMAS) else 0
+    if completo:
+        for programa, comando in comandos.items():
+            nome = str(programas.info(programa)["nome"])
+            print(ap.juntar(ap.painel(f"Doctor do {nome}")))
+            resultado = programas.executar([*comando, "doctor", *config.flags(programa)])
+            if resultado and not codigo:
+                codigo = resultado
+    return codigo
+
+
+def _config(config: Config, args: list[str]) -> int:
+    acao = args[0] if args else "show"
+    resto = args[1:]
+    perfil = config.perfil
+    if "--perfil" in resto:
+        i = resto.index("--perfil")
+        if i + 1 >= len(resto):
+            raise ErroUso("--perfil pede um nome")
+        perfil = resto[i + 1]
+        resto = resto[:i] + resto[i + 2 :]
+    ap = apresentacao(config)
+    if acao in ("show", "mostrar"):
+        alvo = ler_config(perfil) if perfil != config.perfil else config
+        pares = [(chave, alvo[chave] or "(vazio)") for chave in CHAVES]
+        print(ap.juntar(ap.painel("CONFIG — orquestrador ultra", pares=pares)))
+        return 0
+    if acao == "path":
+        print(config.caminho)
+        return 0
+    if acao == "get":
+        if len(resto) != 1 or resto[0] not in CHAVES:
+            raise ErroUso(f"uso: udl config get <chave> (válidas: {', '.join(CHAVES)})")
+        alvo = ler_config(perfil) if perfil != config.perfil else config
+        print(alvo[resto[0]])
+        return 0
+    if acao == "set":
+        if len(resto) < 2:
+            raise ErroUso("uso: udl config set [--perfil NOME] <chave> <valor>")
+        caminho = gravar(resto[0], " ".join(resto[1:]), perfil=perfil)
+        print(f"{resto[0]} gravado em {caminho}")
+        return 0
+    if acao in ("perfis", "perfil"):
+        nomes = perfis_disponiveis()
+        linhas = [f"{nome}: perfil" for nome in nomes] or ["nenhum: crie com config set --perfil"]
+        print(ap.juntar(ap.painel("PERFIS — orquestrador ultra", linhas=linhas)))
+        return 0
+    raise ErroUso(f"ação de config desconhecida: {acao!r} (show, get, set, path, perfis)")
+
+
+def _fila(config: Config, args: list[str]) -> int:
+    acao = args[0] if args else "listar"
+    resto = args[1:]
+    ap = apresentacao(config)
+    if acao in ("adicionar", "add"):
+        em, _simular, limpos = _extrair_orquestrador(resto)
+        refs, flags = _separar_refs_flags(_expandir_listas(limpos))
+        if not refs:
+            raise ErroUso("uso: udl fila adicionar <url> [url...] [flags]")
+        # Valida o roteamento já na entrada: fila não guarda link órfão.
+        for ref in refs:
+            rotear(ref, em=em, isrc_padrao=config["isrc_padrao"], id_padrao=config["id_padrao"])
+        total = fila_mod.adicionar(refs, flags)
+        print(f"{len(refs)} item(ns) na fila unificada (total {total})")
+        return 0
+    if acao in ("listar", "list", "ls"):
+        itens = fila_mod.ler()
+        linhas = []
+        for i, item in enumerate(itens, 1):
+            referencia = rotear(
+                str(item["referencia"]),
+                isrc_padrao=config["isrc_padrao"],
+                id_padrao=config["id_padrao"],
+            )
+            brutas = item.get("flags")
+            flags = [str(f) for f in brutas] if isinstance(brutas, list) else []
+            sufixo = f" {' '.join(flags)}" if flags else ""
+            linhas.append(f"[{i:02d}] {referencia.programa}: {item['referencia']}{sufixo}")
+        print(
+            ap.juntar(
+                ap.painel(
+                    "FILA UNIFICADA",
+                    linhas=linhas or ["vazia: adicione com udl fila adicionar <url>"],
+                )
+            )
+        )
+        return 0
+    if acao in ("rodar", "run"):
+        itens = fila_mod.ler()
+        if not itens:
+            print("Fila vazia: nada para rodar.")
+            return 0
+        restantes: list[dict[str, object]] = []
+        codigo = 0
+        for item in itens:
+            brutas = item.get("flags")
+            flags = [str(f) for f in brutas] if isinstance(brutas, list) else []
+            resultado = _baixar(config, [str(item["referencia"]), *flags])
+            if resultado:
+                restantes.append(item)
+                if not codigo:
+                    codigo = resultado
+        fila_mod.substituir(restantes)
+        return codigo
+    if acao in ("remover", "remove", "rm"):
+        if len(resto) != 1 or not resto[0].isdigit():
+            raise ErroUso("uso: udl fila remover <número>")
+        removido = fila_mod.remover(int(resto[0]))
+        print(f"Removido da fila: {removido['referencia']}")
+        return 0
+    if acao in ("limpar", "clear"):
+        print(f"Fila limpa ({fila_mod.limpar()} item(ns) removidos).")
+        return 0
+    raise ErroUso(f"ação de fila desconhecida: {acao!r} (adicionar, listar, rodar, remover, limpar)")
+
+
+def _completion(shell: str) -> int:
+    comandos = " ".join(_COMANDOS)
+    if shell == "bash":
+        print(f'complete -W "{comandos} --em --simular --perfil --help --version" udl ultra-dl')
+    elif shell == "zsh":
+        print(f"#compdef udl ultra-dl\n_arguments '1:comando:({comandos})' '*::arg:_files'")
+    elif shell == "fish":
+        for comando in _COMANDOS:
+            print(f"complete -c udl -n __fish_use_subcommand -a {comando}")
+            print(f"complete -c ultra-dl -n __fish_use_subcommand -a {comando}")
+    else:
+        raise ErroUso(f"shell desconhecido: {shell!r} (bash, zsh ou fish)")
+    return 0
+
+
+def _versao_pypi(pacote: str) -> str:
+    pedido = urllib.request.Request(
+        f"https://pypi.org/pypi/{pacote}/json",
+        headers={"User-Agent": f"ultra-core-udl/{__version__}"},
+    )
+    with urllib.request.urlopen(pedido, timeout=10) as resposta:  # URL fixa do PyPI
+        dados = json.load(resposta)
+    return str(dados["info"]["version"])
+
+
+def _update(config: Config, args: list[str]) -> int:
+    if args and args != ["--check"]:
+        raise ErroUso("uso: udl update --check")
+    ap = apresentacao(config)
+    pares: list[tuple[str, str]] = []
+    for pacote, local in (
+        ("ultra-core", __version__),
+        ("qobuz-dl-ultra", ""),
+        ("tidal-dl-ultra", ""),
+    ):
+        try:
+            remota = _versao_pypi(pacote)
+        except Exception:  # rede fora: degrada, nunca traceback
+            remota = "não consegui verificar (sem rede?)"
+        pares.append((pacote, f"PyPI {remota}" + (f" · local {local}" if local else "")))
+    print(ap.juntar(ap.painel("UPDATE — pacotes ultra", pares=pares)))
+    return 0
+
+
+def _rotear_mostrar(config: Config, args: list[str]) -> int:
+    em, _simular, resto = _extrair_orquestrador(args)
+    if len(resto) != 1:
+        raise ErroUso("uso: udl rotear <url|qobuz:id|tidal:id|isrc>")
+    referencia: Referencia = rotear(
+        resto[0],
+        em="" if em == "ambos" else em,
+        isrc_padrao=config["isrc_padrao"],
+        id_padrao=config["id_padrao"],
+    )
+    ap = apresentacao(config)
+    nome = str(programas.info(referencia.programa)["nome"])
+    print(
+        ap.juntar(
+            ap.painel(
+                "ROTEAMENTO",
+                pares=[
+                    ("Referência", referencia.original),
+                    ("Tipo", referencia.tipo),
+                    ("Programa", nome),
+                    ("Repassa", referencia.valor),
+                ],
+            )
+        )
+    )
+    return 0
+
+
+def _parece_referencia(arg: str) -> bool:
+    if arg.startswith("@"):
+        return True
+    try:
+        rotear(arg)
+    except ErroUso:
+        return False
+    return True
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    perfil = ""
+    while args[:1] == ["--perfil"]:
+        if len(args) < 2:
+            print("[!] --perfil pede um nome", file=sys.stderr)
+            return 2
+        perfil, args = args[1], args[2:]
+    try:
+        config = ler_config(perfil)
+        if not args or args[0] in ("home", "ajuda", "--help", "-h", "help"):
+            estado = []
+            for programa in PROGRAMAS:
+                nome = str(programas.info(programa)["nome"])
+                estado.append(
+                    (nome, "instalado" if programas.resolver(programa, config) else "não encontrado")
+                )
+            print(home_texto(config, estado))
+            return 0
+        if args[0] in ("--version", "-V", "version"):
+            print(f"udl (ultra-core {__version__})")
+            return 0
+        comando, resto = args[0].lower(), args[1:]
+        if comando in ("dl", "download", "baixar"):
+            return _baixar(config, resto)
+        if comando in ("search", "buscar"):
+            return _buscar(config, resto, comparar=False)
+        if comando in ("comparar", "compare"):
+            return _buscar(config, resto, comparar=True)
+        if comando == "rotear":
+            return _rotear_mostrar(config, resto)
+        if comando in _ALIASES_PROGRAMA:
+            return _rodar(config, _ALIASES_PROGRAMA[comando], resto)
+        if comando == "doctor":
+            return _doctor(config, resto)
+        if comando == "config":
+            return _config(config, resto)
+        if comando in ("perfil", "perfis"):
+            return _config(config, ["perfis", *resto])
+        if comando in ("fila", "queue"):
+            return _fila(config, resto)
+        if comando == "completion":
+            if len(resto) != 1:
+                raise ErroUso("uso: udl completion bash|zsh|fish")
+            return _completion(resto[0].lower())
+        if comando == "update":
+            return _update(config, resto)
+        if comando in _COMPARTILHADOS:
+            return _compartilhado(config, comando, resto)
+        if _parece_referencia(args[0]):
+            return _baixar(config, args)
+        raise ErroUso(
+            f"comando desconhecido: {args[0]!r} (rode `udl` para ver a home, "
+            "ou `udl qobuz ...` / `udl tidal ...` para repasse direto)"
+        )
+    except ErroUltra as erro:
+        print(f"[!] {erro}", file=sys.stderr)
+        return erro.codigo
+    except KeyboardInterrupt:
+        return 130
+    except BrokenPipeError:
+        return 0

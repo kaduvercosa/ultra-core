@@ -64,6 +64,15 @@ all = [
 ]
 dev = ["pytest>=8", "pytest-cov", "ruff>=0.6", "mypy", "vulture>=2.11"]
 
+# Entry point OPCIONAL do orquestrador: a biblioteca continua
+# biblioteca (import ultra_core não carrega a CLI); o comando único
+# udl/ultra-dl chega junto porque qobuz/tidal já dependem do núcleo.
+# Só ultra_core.orquestrador conhece hosts/comandos dos dois, e só
+# para rotear pela URL chamando o programa instalado.
+[project.scripts]
+udl = "ultra_core.orquestrador.cli:main"
+ultra-dl = "ultra_core.orquestrador.cli:main"
+
 [project.urls]
 Homepage = "https://github.com/kaduvercosa/ultra-core"
 

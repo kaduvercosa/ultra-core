@@ -256,6 +256,23 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
   arquivo `.lrc`, com pausas instrumentais `♪ ♪ ♪`.
 - HTTP resiliente (cooldown de 429, orçamento de espera por fonte).
 
+## Orquestrador `udl` (comando único)
+
+Entry point opcional do pacote: `udl`/`ultra-dl` reconhece pela URL
+qual programa usar e repassa comandos/flags fiéis ao qobuz-dl-ultra ou
+ao tidal-dl-ultra instalado, sem duplicar lógica de download. Busca e
+comparação nos dois, fila unificada, doctor dos dois, config/perfis e
+completion. Chega junto porque os dois programas já dependem do
+núcleo; `import ultra_core` não carrega a CLI. Detalhes em
+[`docs/ORQUESTRADOR.md`](docs/ORQUESTRADOR.md).
+
+```text
+udl https://www.qobuz.com/album/...   # qobuz-dl-ultra
+udl https://tidal.com/album/.../u     # tidal-dl-ultra
+udl dl <url-qobuz> <url-tidal>        # lote misto agrupado
+udl comparar artista álbum            # busca nos dois catálogos
+```
+
 ## Uso
 
 ```python
@@ -269,7 +286,7 @@ engine = LyricsEngine(
 )
 ```
 
-O núcleo não conhece nenhum serviço de streaming: quem chama traduz suas
+Fora o orquestrador (só roteamento por host/comando, sem API nem download), o núcleo não conhece nenhum serviço de streaming: quem chama traduz suas
 faixas, resolve a própria configuração e entrega `OpcoesLetra` prontas
 (qualquer objeto com `lyrics_providers`, `lyrics_word_sync` e
 `lyrics_translation_lang` serve).
