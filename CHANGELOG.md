@@ -12,7 +12,10 @@
   vira resultado); cancelamento externo e erro do iterável propagam
   cancelando e aguardando produtor/consumidores, sem task órfã.
   `workers`/`queue_size` inválidos levantam `ValueError`. Só biblioteca
-  padrão, sem `asyncio.TaskGroup` (Python 3.10/a-Shell). Auditoria do
+  padrão: Python 3.11+ (a-Shell, 3.13, inclusive) orquestra com
+  `asyncio.TaskGroup` e o Python 3.10 usa o caminho manual equivalente,
+  com o mesmo contrato (erro do iterável desembrulhado do
+  `ExceptionGroup`, `CancelledError` espontâneo propagando). Auditoria do
   núcleo: nenhum `gather`/tarefa-por-item sobre faixas existia para
   trocar (capa Apple é cascata com saída antecipada, scan escreve no
   banco em ordem, MusicBrainz é 1 req/s por desenho) -- adoção é nos

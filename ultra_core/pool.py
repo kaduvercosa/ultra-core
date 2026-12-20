@@ -27,19 +27,24 @@ Desenho (o mesmo para os dois programas ultra):
 - Fim do lote: o produtor enfileira uma sentinela de parada por
   worker, depois do último item.
 
-Compatibilidade: só biblioteca padrão e nada de ``asyncio.TaskGroup``
-(3.11+) -- os programas suportam Python 3.10 e o a-Shell. A
-orquestração é tasks + ``asyncio.wait``/``gather`` com cancelamento
-explícito e único: cancelar duas vezes interromperia a limpeza
-assíncrona (``await`` num ``finally``/``except CancelledError``) de um
-worker que já está encerrando.
+Compatibilidade: só biblioteca padrão. Python 3.11+ (inclui o a-Shell,
+3.13) orquestra produtor/consumidores com ``asyncio.TaskGroup``;
+Python 3.10, que não tem ``TaskGroup``, cai para a orquestração manual
+(tasks + ``asyncio.wait``/``gather`` com cancelamento explícito e
+único: cancelar duas vezes interromperia a limpeza assíncrona --
+``await`` num ``finally``/``except CancelledError`` -- de um worker
+que já está encerrando). O contrato acima é o mesmo nos dois caminhos,
+inclusive os detalhes em que o ``TaskGroup`` sozinho divergiria: erro
+do produtor volta desembrulhado do ``ExceptionGroup`` e
+``CancelledError`` espontâneo do worker/iterável (que o ``TaskGroup``
+engoliria) propaga como cancelamento.
 """
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Iterable
-from typing import TypeVar
+from typing import Any, TypeVar
 
 __all__ = ["run_pool"]
 
@@ -48,6 +53,111 @@ R = TypeVar("R")
 
 # Sentinela de parada: um por worker, enfileirado após o último item.
 _PARAR = object()
+
+# asyncio.TaskGroup existe do Python 3.11 em diante. getattr (em vez de
+# acesso direto) mantém o módulo importável e tipável no 3.10, onde o
+# atributo não existe; None seleciona o caminho manual. Os testes
+# forçam o fallback trocando este nome por None.
+_TaskGroup: Any = getattr(asyncio, "TaskGroup", None)
+
+
+class _CancelamentoEspontaneo(Exception):
+    """Worker/iterável levantou ``CancelledError`` sem cancelamento pedido.
+
+    Só existe no caminho ``TaskGroup``: lá, um ``CancelledError``
+    espontâneo de uma task filha é engolido pelo grupo, então ele é
+    convertido nesta exceção interna para o grupo encerrar os irmãos e
+    ``run_pool`` relançar ``CancelledError``, como no caminho manual.
+    """
+
+
+def _cancelamentos_pedidos(tarefa: asyncio.Task | None) -> int:
+    """Quantos cancelamentos foram pedidos à task (``Task.cancelling``).
+
+    O método só existe do Python 3.11 em diante -- justamente o caminho
+    ``TaskGroup`` --, então o acesso é via ``getattr`` para o módulo
+    continuar válido no 3.10.
+    """
+    metodo = getattr(tarefa, "cancelling", None)
+    return int(metodo()) if metodo is not None else 0
+
+
+async def _rodar_com_taskgroup(
+    produtor: Callable[[], Awaitable[int]],
+    consumidor: Callable[[], Awaitable[None]],
+    workers: int,
+) -> int:
+    """Orquestra produtor/consumidores com ``asyncio.TaskGroup`` (3.11+).
+
+    Devolve o total de itens produzidos. Erro do produtor, cancelamento
+    externo e ``CancelledError`` espontâneo propagam com a mesma cara
+    do caminho manual do 3.10 (sem ``ExceptionGroup`` vazando).
+    """
+    cancelamentos_iniciais = _cancelamentos_pedidos(asyncio.current_task())
+
+    async def protegido(coro: Awaitable[Any]) -> Any:
+        try:
+            return await coro
+        except asyncio.CancelledError:
+            if _cancelamentos_pedidos(asyncio.current_task()) == 0:
+                # Ninguém pediu cancelamento: o worker/iterável levantou
+                # CancelledError por conta própria. Sem a conversão, o
+                # TaskGroup engoliria e o lote seguiria como se nada
+                # tivesse acontecido.
+                raise _CancelamentoEspontaneo from None
+            raise
+
+    tarefa_produtor: asyncio.Task | None = None
+    try:
+        async with _TaskGroup() as grupo:
+            tarefa_produtor = grupo.create_task(protegido(produtor()))
+            for _ in range(workers):
+                grupo.create_task(protegido(consumidor()))
+    except BaseException as erro:
+        if isinstance(erro, asyncio.CancelledError):
+            # Cancelamento externo sem outro erro dos filhos: o
+            # TaskGroup já encerrou todos e relança o cancelamento.
+            raise
+        excecoes = getattr(erro, "exceptions", None)
+        if not excecoes:
+            raise
+        # Quando um filho falha, o TaskGroup cancela a task pai para
+        # interromper o corpo do async with e deixa esse cancelamento
+        # registrado nela (cancelling() incrementado). Desfaz o
+        # registro ao converter o grupo no erro original, para não
+        # poluir quem chamou (um timeout externo, por exemplo, lê
+        # essa contagem). Cancelamento externo de verdade, se também
+        # tiver acontecido, continua registrado à parte.
+        atual = asyncio.current_task()
+        if _cancelamentos_pedidos(atual) > cancelamentos_iniciais:
+            desfazer = getattr(atual, "uncancel", None)
+            if desfazer is not None:
+                desfazer()
+        # ExceptionGroup do TaskGroup: desembrulha para o erro original.
+        # O do produtor manda (como no caminho manual); depois, o
+        # cancelamento espontâneo; um erro só volta como ele mesmo.
+        escolhida: BaseException | None = None
+        if (
+            tarefa_produtor is not None
+            and tarefa_produtor.done()
+            and not tarefa_produtor.cancelled()
+        ):
+            excecao_produtor = tarefa_produtor.exception()
+            if excecao_produtor is not None and not isinstance(
+                excecao_produtor, _CancelamentoEspontaneo
+            ):
+                escolhida = excecao_produtor
+        if escolhida is None and any(
+            isinstance(exc, _CancelamentoEspontaneo) for exc in excecoes
+        ):
+            raise asyncio.CancelledError from None
+        if escolhida is None and len(excecoes) == 1:
+            escolhida = excecoes[0]
+        if escolhida is not None:
+            raise escolhida from None
+        raise
+    assert tarefa_produtor is not None  # criado dentro do TaskGroup
+    return int(tarefa_produtor.result())
 
 
 async def run_pool(
@@ -109,6 +219,14 @@ async def run_pool(
             finally:
                 fila.task_done()
 
+    if _TaskGroup is not None:
+        # Python 3.11+ (a-Shell inclusive): TaskGroup orquestra e
+        # encerra produtor/consumidores em qualquer saída.
+        total = await _rodar_com_taskgroup(produtor, consumidor, workers)
+        return [resultados[indice] for indice in range(total)]
+
+    # Python 3.10: sem TaskGroup, orquestração manual com o mesmo
+    # contrato (ver o docstring do módulo).
     consumidores: list[asyncio.Task] = [
         asyncio.create_task(consumidor()) for _ in range(workers)
     ]

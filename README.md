@@ -140,8 +140,9 @@ grande nunca vira uma task/coroutine por item -- entram os itens + a
 função `worker(indice, item)`, chamada sob demanda. O resultado volta na
 ordem original, a exceção de um item volta na posição dele sem cancelar o
 lote, e cancelamento externo/erro do iterável propagam encerrando
-produtor e consumidores. Só biblioteca padrão, sem `TaskGroup` (Python
-3.10 e a-Shell ok).
+produtor e consumidores. Só biblioteca padrão: Python 3.11+ (a-Shell
+inclusive) orquestra com `asyncio.TaskGroup` e o Python 3.10 cai para
+o caminho manual equivalente, com o mesmo contrato.
 
 ```python
 from ultra_core.pool import run_pool
