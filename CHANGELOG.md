@@ -1,5 +1,17 @@
 # Changelog
 
+## Em desenvolvimento
+
+- **Documentação alinhada ao estado real:** removido do README o badge
+  do Codecov -- nenhum workflow gera ou envia cobertura (sem
+  `pytest-cov`/Codecov no `pyproject.toml` nem em
+  `.github/workflows/`), então o badge não tinha cobertura real para
+  mostrar. `SKILL.md` passa a registrar a 0.9.1 como mergeada (PR #20)
+  e publicada no PyPI em 2026-12-20, lista o `changelog.yml` e o
+  relatório JUnit XML do `tests.yml`, e a seção 0.8.1 abaixo foi
+  acrescentada retroativamente (a versão saiu sem seção no CHANGELOG).
+  Sem mudança de código nem de comportamento.
+
 ## 0.9.1 - 2026-12-20
 
 - **Pool: contrato de erro fatal/cancelamento (`ultra_core.pool`,
@@ -94,6 +106,16 @@
   referencia_lufs=-18.0)` expõe o cálculo puro para outros analisadores.
   Inclui testes offline; a integração em cada downloader permanece no
   programa consumidor.
+
+## 0.8.1 - 2026-12-16
+
+- **Changelog automático da release:** novo
+  `.github/workflows/changelog.yml`, que em tag chama o workflow
+  reutilizável do qobuz-dl-ultra para gerar as notas da release.
+  Anotações de tipo nas tuplas de provedores do engine de letras
+  (`PROVIDERS`/`TRANSLATING_PROVIDERS`/`TRANSLATION_SEEKERS`). Sem
+  mudança de comportamento. (Seção acrescentada retroativamente: a
+  0.8.1 foi publicada sem seção neste CHANGELOG.)
 
 ## 0.8.0 - 2026-12-15
 

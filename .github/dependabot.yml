@@ -1,6 +1,7 @@
 # Mantém automaticamente atualizadas as versões das GitHub Actions
-# usadas em pypi.yml, tests.yml e qualidade.yml (actions/checkout,
-# actions/setup-python, pypa/gh-action-pypi-publish, etc.), no mesmo
+# usadas em pypi.yml, tests.yml, qualidade.yml e changelog.yml
+# (actions/checkout, actions/setup-python,
+# pypa/gh-action-pypi-publish, etc.), no mesmo
 # padrão do qobuz-dl-ultra e do tidal-dl-ultra.
 #
 # O Dependabot varre todos os arquivos dentro de .github/workflows/

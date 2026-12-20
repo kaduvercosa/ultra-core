@@ -6,8 +6,9 @@
 
 ## 1. O que é
 
-Pacote `ultra-core` (versão `0.9.1` no código, ainda não publicada
-nesta alteração; a 0.9.0 foi publicada em 2026-12-20),
+Pacote `ultra-core` (versão `0.9.1` no código, mergeada no PR #20 e
+publicada no PyPI em 2026-12-20, release `v0.9.1`; a 0.9.0 também foi
+publicada em 2026-12-20),
 núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra. Nasceu na
 Fase 1 do plano do núcleo compartilhado (2026-12-13), com a pilha de
 letras extraída do qobuz-dl-ultra; a Fase 2a (2026-12-13) acrescentou o
@@ -28,14 +29,21 @@ em 2026-12-13 e adotadas pelos dois programas. A 0.8.0
 (2026-12-15, fatia "qualidade real em tudo", só o núcleo) acrescentou
 `ultra_core.qualidade`: `QualidadeReal`/`agregar_qualidades`/
 `sondar_qualidade` como base única de terminal/tags/resumo/pasta dos
-dois programas; adoção em cada programa é a fatia seguinte. A 0.8.2
-(2026-12-17) acrescenta `ultra_core.replaygain`, medição local opcional
-com FFmpeg/EBU R128 e cálculo puro das tags de faixa, sem dependência
-Python nova. A 0.9.0 (2026-12-20) acrescenta `ultra_core.pool`
-(`run_pool` com backpressure), para os dois programas pararem de criar
-task/coroutine por faixa. A 0.9.1 (2026-12-20, não publicada nesta
-alteração) fecha o contrato de erro fatal/cancelamento do pool
-(`is_fatal` opcional), corrigindo travamento com fila cheia,
+dois programas; adoção em cada programa é a fatia seguinte (a 0.7.0 do
+resumo estruturado não teve tag nem PyPI: saiu junto da 0.8.0). A 0.8.1
+(2026-12-16) trouxe o workflow de changelog automático da release e
+anotações de tipo no engine de letras, sem mudança de comportamento.
+A 0.8.2 (2026-12-17) acrescenta `ultra_core.replaygain`, medição local
+opcional com FFmpeg/EBU R128 e cálculo puro das tags de faixa, sem
+dependência Python nova. A 0.8.3 (2026-12-19) ajusta letras bilíngues
+e a captura/diagnóstico do ReplayGain; a 0.8.4 (2026-12-19) acrescenta
+`ultra_core.auxiliares.destinos` (preflight de diretório de download
+com fallback do consumidor). A 0.9.0 (2026-12-20) acrescenta
+`ultra_core.pool` (`run_pool` com backpressure), para os dois
+programas pararem de criar task/coroutine por faixa. A 0.9.1
+(2026-12-20, mergeada no PR #20 e publicada no PyPI) fecha o contrato
+de erro fatal/cancelamento do pool (`is_fatal` opcional), corrigindo
+travamento com fila cheia,
 autocancelamento virando `KeyError`, limpeza interrompida/perdida e
 Ctrl+C genérico, para os programas removerem as proteções locais.
 
@@ -275,13 +283,18 @@ recebe o dicionário e os bytes da capa prontos.
 
 pytest, Ruff `E9,F`, mypy com baseline (`engine`, `provedores_extra`,
 `http_resiliente` fora até serem tipados) e Vulture `--min-confidence 80`,
-configurados no `pyproject.toml`. Workflows criados manualmente pelo
-Eduardo em 2026-12-13: `.github/workflows/tests.yml` (matriz Python
-3.10--3.13; sem 3.14 no CI, o classifier 3.14 fica de fora até a matriz
-incluir), `qualidade.yml` e `pypi.yml` (publica no PyPI ao sair uma
-release, via trusted publishing, environment `pypi`).
-`.github/dependabot.yml` (pip + github-actions, semanal agrupado, mesmo
-padrão dos programas) entrou no lote barato de 2026-12-14.
+configurados no `pyproject.toml`. Workflows em `.github/workflows/`:
+`tests.yml` (matriz Python 3.10--3.13; sem 3.14 no CI, o classifier
+3.14 fica de fora até a matriz incluir; gera JUnit XML e sobe como
+artefato `junit-py<versão>`), `qualidade.yml`, `pypi.yml` (publica no
+PyPI ao sair uma release, via trusted publishing, environment `pypi`)
+e `changelog.yml` (changelog automático da release em tag, chamando o
+workflow reutilizável do qobuz-dl-ultra; entrou na 0.8.1). Nenhum
+workflow gera ou envia cobertura (sem `pytest-cov`/Codecov no
+`pyproject.toml` nem nos workflows), então o README não tem badge de
+cobertura -- badge sem cobertura real não volta. `.github/dependabot.yml`
+(pip + github-actions, semanal agrupado, mesmo padrão dos programas)
+entrou no lote barato de 2026-12-14.
 
 ## 5. Registro de alterações
 
@@ -304,3 +317,4 @@ padrão dos programas) entrou no lote barato de 2026-12-14.
 | 2026-12-20 | **Fechamento da 0.9.0:** seção "Em desenvolvimento" do CHANGELOG fechada como 0.9.0 datada de 2026-12-20 (pool com backpressure/TaskGroup); itens que já tinham saído nas tags 0.8.4 (destinos de download) e 0.8.3 (letras bilíngues e ReplayGain) ganharam as seções datadas próprias de 2026-12-19, em vez de entrarem como novidade da 0.9.0; sem tag/release nesta alteração | `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-20 | **Pool: contrato fatal/cancelamento 0.9.1 (não publicada):** corrige nos dois caminhos (TaskGroup 3.11+/a-Shell e manual forçado 3.10) os defeitos reproduzidos da 0.9.0 -- travamento após cancelamento interno com fila cheia, item novo puxado/começado após fatal/cancelamento e espera de sentinela, limpeza assíncrona interrompida por segundo cancelamento, cancelamento externo perdido na limpeza pós-fatal, autocancelamento virando `KeyError` e Ctrl+C/`KeyboardInterrupt` genérico, derrubando a principal ou com gravação continuando; assinatura compatível ganha `is_fatal=None` (predicado de `Exception` fatal de item; `BaseException`/erro do iterável/`CancelledError` espontâneo/autocancelamento sempre fatais, primeiro fatal manda, fila não começa, em voo cancelados uma vez, limpeza completa, propagação como o erro original, externo na limpeza propaga `CancelledError`, repetidos não interrompem limpeza, iterador fechado uma vez); nenhum erro de filho vai ao orquestrador e a supervisão roda sob `shield`; 17 testes de regressão novos parametrizados nos dois caminhos (34 casos) e testes de erro do produtor ajustados para item da fila não começar; programas podem remover proteções locais usando `is_fatal`; sem merge e sem publicação nesta alteração | `ultra_core/pool.py`, `tests/test_pool.py`, `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-20 | **Pool: autocancelamento no fim da fila + fechamento da 0.9.1:** apontamento do devin-ai no PR #20 reproduzido nos dois caminhos -- worker que se autocancela, retorna e pega a sentinela sem suspender (ou iterador que se autocancela ao se esgotar com as sentinelas cabendo na fila) terminava sem registrar o cancelamento e o lote esperava os outros workers terminarem sozinhos; `filha()` agora confere autocancelamento pendente logo após o retorno normal da coroutine interna (com o lote ainda não encerrando) e levanta `CancelledError` para o tratamento existente registrar o fatal e cancelar os irmãos uma vez; 2 testes de regressão novos parametrizados nos dois caminhos (4 casos); CHANGELOG fechado como 0.9.1 datado de 2026-12-20; sem merge e sem publicação nesta alteração | `ultra_core/pool.py`, `tests/test_pool.py`, `CHANGELOG.md`, `SKILL.md` |
+| 2026-12-20 | **Docs alinhadas ao estado real (auditoria):** a 0.9.1 foi mergeada no PR #20 e publicada no PyPI em 2026-12-20 (release `v0.9.1`), então §1 não diz mais "não publicada" (as linhas antigas do registro e do CHANGELOG que dizem "sem publicar nesta alteração" são o estado da época daquela fatia); badge do Codecov removido do README porque nenhum workflow gera/envia cobertura (sem `pytest-cov`/Codecov) -- solução simples e honesta, sem exigir workflow novo; §4 passa a listar o `changelog.yml` (0.8.1) e o JUnit XML do `tests.yml`; §1 registra 0.8.1/0.8.3/0.8.4 e que a 0.7.0 não teve tag/PyPI (saiu na 0.8.0); CHANGELOG ganha a seção retroativa 0.8.1 (2026-12-16) e "Em desenvolvimento" para esta fatia; comentário do `dependabot.yml` cita o `changelog.yml`; sem mudança de código, sem merge e sem publicação nesta alteração | `README.md`, `SKILL.md`, `CHANGELOG.md`, `.github/dependabot.yml` |

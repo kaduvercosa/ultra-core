@@ -1,8 +1,7 @@
 # ULTRA-CORE
 
 [![Versão PyPI](https://img.shields.io/pypi/v/ultra-core.svg)](https://pypi.org/project/ultra-core/) 
-[![Downloads PyPI](https://static.pepy.tech/personalized-badge/ultra-core?period=total&units=INTERNATIONAL_SYSTEM&left_color=BLACK&right_color=BLUE&left_text=downloads)](https://pepy.tech/projects/ultra-core) 
-[![codecov](https://codecov.io/gh/kaduvercosa/ultra-core/branch/main/graph/badge.svg)](https://codecov.io/gh/kaduvercosa/ultra-core)
+[![Downloads PyPI](https://static.pepy.tech/personalized-badge/ultra-core?period=total&units=INTERNATIONAL_SYSTEM&left_color=BLACK&right_color=BLUE&left_text=downloads)](https://pepy.tech/projects/ultra-core)
 
 Núcleo compartilhado do **qobuz-dl-ultra** e do **tidal-dl-ultra**: o código
 que os dois programas têm em comum, num pacote só, para parar de portar
