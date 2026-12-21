@@ -96,6 +96,18 @@ ESTILOS_CAIXA: dict[str, tuple[str, ...]] = {
 # Item de `linhas` que vira divisória horizontal dentro da caixa.
 BOX_RULE = None
 
+
+class LinhaLogica(str):
+    """Linha que a caixa NÃO parte: sai como uma linha lógica só.
+
+    Para conteúdo que não pode ganhar quebra nem espaço inserido (a
+    URL clicável via OSC 8 do painel LINKS): se passar da largura
+    interna, a caixa não a fatia em linhas físicas -- quem quebra é o
+    terminal, só visualmente (soft wrap), e a borda direita fecha
+    depois do conteúdo, na mesma linha lógica. Linha comum continua
+    quebrada por ``quebrar_linhas`` como sempre.
+    """
+
 # Tons dos resumos/painéis: (glifo bonito, glifo ASCII, cor). Verde = ok,
 # amarelo = pulou, vermelho = falhou, accent = informação.
 _TAIL_GAP = "   "  # respiro entre o nome da faixa e as métricas
@@ -919,6 +931,9 @@ class TerminalUI:
 
         Título embutido na borda de cima (negrito + accent), bordas no
         accent, ``BOX_RULE`` vira divisória, preenchimento por células.
+        Linha :class:`LinhaLogica` nunca é partida (URL do painel
+        LINKS): passa da largura interna como uma linha lógica só e
+        o terminal quebra só visualmente.
         ``largura_exata`` fixa a largura total (painéis de home/doctor, até
         110); sem ele vale o teto compacto. ``cor_borda`` troca a cor das
         bordas (doctor usa cinza com título accent). ``neutro=True``
@@ -947,7 +962,10 @@ class TerminalUI:
                 saida.append(f"{borda}{ml}{h * (total - 2)}{mr}{reset_borda}")
                 continue
             texto = str(linha)
-            partes = quebrar_linhas(texto, interno) if largura_celulas(texto) > interno else [texto]
+            if isinstance(linha, LinhaLogica) or largura_celulas(texto) <= interno:
+                partes = [texto]
+            else:
+                partes = quebrar_linhas(texto, interno)
             for parte in partes:
                 pad = " " * max(0, interno - largura_celulas(parte))
                 saida.append(f"{borda}{v}{reset_borda} {parte}{reset}{pad} {borda}{v}{reset_borda}")
