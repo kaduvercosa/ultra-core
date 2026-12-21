@@ -509,18 +509,13 @@ URL_LONGA = (
 
 
 def test_painel_links_snapshot_40_colunas_sem_cor():
+    # Sem clique não há retângulo: texto puro e URL íntegra copiável.
     linhas = _ap(largura=40).painel_links([("Álbum", "https://exemplo.invalid/a/1")])
-    assert linhas == [
-        "╭─ LINKS " + "─" * 29 + "╮",
-        "│ Álbum:" + " " * 30 + "│",
-        "│    https://exemplo.invalid/a/1" + " " * 6 + "│",
-        "╰" + "─" * 37 + "╯",
-    ]
-    assert all(largura_celulas(linha) == 39 for linha in linhas)
+    assert linhas == ["Álbum:", "https://exemplo.invalid/a/1"]
 
 
 def test_painel_links_80_colunas_teto_72_e_descricao():
-    linhas = _ap(largura=80).painel_links(
+    linhas = _ap(cor=True, largura=80).painel_links(
         [
             LinkPainel("Álbum", "https://exemplo.invalid/album/123", "página do álbum"),
             ("Artista", "https://exemplo.invalid/artista/456"),
@@ -529,13 +524,13 @@ def test_painel_links_80_colunas_teto_72_e_descricao():
     # Terminal de 80, painel no teto único de 72; URL curta cabe e a
     # caixa fecha alinhada em todas as linhas.
     assert all(largura_celulas(linha) == 72 for linha in linhas)
-    texto = "\n".join(linhas)
+    texto = "\n".join(sem_ansi(linha) for linha in linhas)
     assert "│ Álbum: página do álbum" in texto
     assert "│    https://exemplo.invalid/album/123" in texto
     assert "│ Artista:" in texto
     assert "│    https://exemplo.invalid/artista/456" in texto
     # Respiro de uma linha entre os links.
-    assert "│" + " " * 70 + "│" in linhas
+    assert "│" + " " * 70 + "│" in [sem_ansi(linha) for linha in linhas]
 
 
 def test_painel_links_url_longa_segmentos_osc8_url_inteira_40_72_80():
@@ -566,11 +561,12 @@ def test_painel_links_url_longa_segmentos_osc8_url_inteira_40_72_80():
 
 
 def test_painel_links_espelho_e_esquema_nao_web_sem_osc8():
-    # Espelho do Atalho: sem OSC 8, URL íntegra numa linha lógica só.
+    # Espelho do Atalho: sem ANSI nenhum, sem retângulo e URL íntegra
+    # numa linha só, pronta para copiar.
     ui = TerminalUI(accent="255;128;0", cor=True, unicode=True, largura=40, espelho=lambda _t: None)
     linhas = Apresentacao(ui).painel_links([("Álbum", URL_LONGA)])
-    assert "\x1b]8" not in "\n".join(linhas)
-    assert [sem_ansi(linha) for linha in linhas if URL_LONGA in linha] == [f"│    {URL_LONGA} │"]
+    assert linhas == ["Álbum:", URL_LONGA]
+    assert "\x1b" not in "\n".join(linhas)
     # Esquema não-web de tag alheia nunca vira clique, mas não some.
     linhas = _ap(cor=True, largura=40).painel_links(
         [("Arquivo", "file:///tmp/uma/faixa/muito/comprida/para/caber.flac")]
@@ -584,7 +580,7 @@ def test_painel_links_sem_cor_url_integra_sem_ansi():
     linhas = _ap(cor=False, largura=40).painel_links([("Álbum", URL_LONGA)])
     texto = "\n".join(linhas)
     assert "\x1b" not in texto
-    assert [linha for linha in linhas if URL_LONGA in linha] == [f"│    {URL_LONGA} │"]
+    assert linhas == ["Álbum:", URL_LONGA]
 
 
 def test_painel_links_no_color_e_sem_tty_degradam_sem_ansi(monkeypatch):
@@ -604,7 +600,7 @@ def test_painel_links_no_color_e_sem_tty_degradam_sem_ansi(monkeypatch):
 
 
 def test_painel_links_entradas_e_vazios():
-    ap = _ap(largura=80)
+    ap = _ap(cor=True, largura=80)
     assert ap.painel_links([]) == []
     assert ap.painel_links([("Álbum", ""), "  ", ("", None)]) == []
     linhas = ap.painel_links(
@@ -613,14 +609,14 @@ def test_painel_links_entradas_e_vazios():
             "https://exemplo.invalid/solta/2",
         ]
     )
-    texto = "\n".join(linhas)
+    texto = "\n".join(sem_ansi(linha) for linha in linhas)
     assert "│ Álbum:" in texto
     assert "│    https://exemplo.invalid/a/1" in texto
     assert "│    https://exemplo.invalid/solta/2" in texto
 
 
 def test_painel_links_descricao_empilha_no_estreito():
-    linhas = _ap(largura=40).painel_links(
+    linhas = _ap(cor=True, largura=40).painel_links(
         [("Álbum", "https://exemplo.invalid/a/1", "página do álbum na loja oficial")]
     )
     assert sem_ansi(linhas[1]).startswith("│ Álbum:")
@@ -697,7 +693,7 @@ def test_painel_opcao_alterada_preserva_espacos_do_valor():
 
 
 def test_painel_links_rotulo_longo_e_descricao_sem_rotulo():
-    linhas = _ap(largura=40).painel_links(
+    linhas = _ap(cor=True, largura=40).painel_links(
         [
             ("Um rótulo bem comprido para a caixa estreita", "https://exemplo.invalid/a/1"),
             LinkPainel("", "https://exemplo.invalid/b/2", "só a descrição"),

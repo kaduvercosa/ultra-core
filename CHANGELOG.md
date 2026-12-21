@@ -15,10 +15,11 @@
   retângulo):
   tocar qualquer trecho, inclusive a continuação no iPhone estreito,
   abre o endereço completo, e concatenar os trechos devolve a URL
-  exata. Sem clique (`NO_COLOR`/sem TTY/`--no-color`/espelho) não sai
-  ANSI nenhum e a URL vai pura e íntegra numa linha lógica só,
-  copiável; esquema não-web nunca vira clique. E o COMMENT técnico
-  não sai mais agarrado numa massa em OUTRAS TAGS: novo parser
+  exata. Sem clique (`NO_COLOR`/sem TTY/`--no-color`/espelho) não há
+  retângulo nem ANSI nenhum e a URL vai pura e íntegra numa linha só,
+  fora da caixa, copiável; esquema não-web nunca vira clique. E o
+  COMMENT técnico não sai mais agarrado numa massa em OUTRAS TAGS:
+  novo parser
   `partes_comentario` (linhas `Rótulo: valor`, lista multi-valor,
   massa juntada com ` / ` e separador legado ` | ` do MP3 antigo, sem
   partir o ` / `/` | ` de dentro de um valor)

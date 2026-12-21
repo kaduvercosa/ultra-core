@@ -50,9 +50,9 @@ cleanup, organize, scan, library, stats, inspect, sync, config...):
   só, sem vazar da borda; tocar qualquer
   trecho abre o endereço completo, e concatenar os trechos devolve a
   URL exata, sem espaço nem borda dentro dela. Sem clique
-  (``NO_COLOR``/sem TTY/``--no-color``/espelho do Atalho) não sai
-  ANSI nenhum e a URL vai pura e íntegra numa linha lógica só
-  (:class:`LinhaLogica`), pronta para copiar.
+  (``NO_COLOR``/sem TTY/``--no-color``/espelho do Atalho) não há
+  retângulo nem ANSI nenhum: a URL vai pura e íntegra numa linha só,
+  fora da caixa, pronta para copiar.
 - **COMMENT destrinchado** (:func:`partes_comentario` +
   :meth:`Apresentacao.linhas_comentario`): o COMMENT técnico
   (``Fonte:``/``Qualidade:``/links/``Letra:``...) nunca sai como uma
@@ -936,9 +936,11 @@ class Apresentacao:
         completo é o que o a-Shell/SwiftTerm resolve pelo OSC 8
         explícito, antes da detecção implícita do texto visível.)
         Sem clique (``NO_COLOR``/sem TTY/``--no-color``/espelho) não
-        sai ANSI nenhum e a URL vai pura e íntegra numa
-        :class:`LinhaLogica` só, pronta para copiar. Esquema não-web
-        nunca vira clique (texto segmentado). A ``descricao``
+        há retângulo nem ANSI nenhum: rótulo/descrição em texto puro e
+        a URL pura e íntegra numa linha só, fora da caixa, pronta para
+        copiar (segmentar sem clique só colocaria borda no meio da
+        cópia). Esquema não-web nunca vira clique (com clique, texto
+        segmentado dentro da caixa). A ``descricao``
         opcional vai depois do
         rótulo, na cor padrão (empilhada recuada no estreito, como
         qualidade/diagnóstico do resumo). Aceita :class:`LinkPainel`,
@@ -948,6 +950,21 @@ class Apresentacao:
         lista = [link for link in (self._link(item) for item in links) if _url_limpa(link.url)]
         if not lista:
             return []
+        if not self._pode_clicar():
+            simples: list[str] = []
+            for i, link in enumerate(lista):
+                if i:
+                    simples.append("")
+                rotulo = _RE_ESCAPE.sub("", str(link.rotulo or "")).strip().rstrip(":")
+                descricao = _RE_ESCAPE.sub("", str(link.descricao or "")).strip()
+                if rotulo and descricao:
+                    simples.append(f"{rotulo}: {descricao}")
+                elif rotulo:
+                    simples.append(f"{rotulo}:")
+                elif descricao:
+                    simples.append(descricao)
+                simples.append(_url_limpa(link.url))
+            return simples
         interno = self.largura - 4
         internas: list[Any] = []
         for i, link in enumerate(lista):
