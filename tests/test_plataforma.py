@@ -515,3 +515,11 @@ def test_link_arquivo_prefixo_estendido_windows():
     assert "file:///C:/Musica/01.flac" in local
     unc = link_arquivo(r"\\?\UNC\servidor\musica\01.flac", terminal=ui)
     assert "file://servidor/musica/01.flac" in unc
+
+
+def test_link_arquivo_percentual_literal():
+    ui = TerminalUI(cor=True)
+    assert "file:///C:/Musica/100%2520.flac" in link_arquivo(r"C:\Musica\100%20.flac", terminal=ui)
+    assert "file://servidor/musica/100%2520.flac" in link_arquivo(
+        r"\\servidor\musica\100%20.flac", terminal=ui
+    )

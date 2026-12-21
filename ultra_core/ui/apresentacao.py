@@ -481,7 +481,7 @@ def link_arquivo(
         # UNC \\servidor\musica\01.flac -> file://servidor/musica/01.flac
         # (achatar as barras apontaria para arquivo local homônimo).
         servidor, resto = unc.group(1), unc.group(2).replace("\\", "/")
-        uri = f"file://{servidor}/" + urllib.parse.quote(resto, safe="/:@%")
+        uri = f"file://{servidor}/" + urllib.parse.quote(resto, safe="/:@")
         return hiperlink(
             uri,
             texto if texto is not None else bruto,
@@ -493,7 +493,7 @@ def link_arquivo(
         # C:\Musica\01.flac -> file:///C:/Musica/01.flac
         caminho_uri = "/" + bruto.replace("\\", "/")
         return hiperlink(
-            "file://" + urllib.parse.quote(caminho_uri, safe="/:@%"),
+            "file://" + urllib.parse.quote(caminho_uri, safe="/:@"),
             texto if texto is not None else str(caminho),
             terminal,
             identificador=identificador,
