@@ -476,9 +476,9 @@ _RE_PARTE_COMENTARIO = re.compile(rf"^({_ROTULO_COMENTARIO}):(?:\s+(.*))?$")
 _RE_MASSA_COMENTARIO = re.compile(rf"\s+/\s+(?={_ROTULO_COMENTARIO}:\s)")
 _ROTULOS_LEGADO = (
     r"(?:Fonte|Qualidade|Máx\. no (?:Qobuz|Tidal)|Hi-res|Duração|Tipo|"
-    r"Lançamento|Trk ID|Faixa [^:]{0,24}?|Álbum [^:]{0,24}?|"
-    r"Artista [^:]{0,24}?|Capa(?: embutida)?|Letra|Cover[^:]{0,16}?|"
-    r"Track [^:]{0,24}?|Album [^:]{0,24}?|Artist [^:]{0,24}?)"
+    r"Lançamento|Trk ID|Faixa [^:|/]{0,24}?|Álbum [^:|/]{0,24}?|"
+    r"Artista [^:|/]{0,24}?|Capa(?: embutida)?|Letra|Cover[^:|/]{0,16}?|"
+    r"Track [^:|/]{0,24}?|Album [^:|/]{0,24}?|Artist [^:|/]{0,24}?)"
 )
 _RE_LEGADO_COMENTARIO = re.compile(
     rf"\s+(?:/\s+(?={_ROTULO_COMENTARIO}:\s)|\|\s+(?={_ROTULOS_LEGADO}:\s))"
@@ -522,7 +522,22 @@ def partes_comentario(valor: Any) -> list[Par]:
                     and rotulo.lower() not in ("http", "https")
                     and largura_celulas(rotulo) <= 32
                 ):
-                    partes.append(Par(rotulo=rotulo, valor=(casamento.group(2) or "").strip()))
+                    valor_parte = (casamento.group(2) or "").strip()
+                    # Campo de link legado seguido de nota ("Faixa
+                    # Qobuz: https://... | Nota: ..."): a URL isolada
+                    # fecha o campo e a nota vira parte própria, sem
+                    # engolir o link; pipe literal em nota comum fica.
+                    url_nota = re.match(
+                        rf"^(https?://\S+)\s+\|\s+({_ROTULO_COMENTARIO}):\s+(.*)$",
+                        valor_parte,
+                    )
+                    if url_nota:
+                        partes.append(Par(rotulo=rotulo, valor=url_nota.group(1)))
+                        partes.append(
+                            Par(rotulo=url_nota.group(2).strip(), valor=url_nota.group(3).strip())
+                        )
+                    else:
+                        partes.append(Par(rotulo=rotulo, valor=valor_parte))
                 else:
                     partes.append(Par(rotulo="", valor=trecho))
     return partes

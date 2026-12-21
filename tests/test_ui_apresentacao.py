@@ -964,3 +964,24 @@ def test_comment_nota_com_pipe_literal_em_lista_nao_vira_campo():
     assert [(p.rotulo, p.valor) for p in partes_comentario(
         "Fonte: Qobuz | Capa: Qobuz | Letra: Genius"
     )] == [("Fonte", "Qobuz"), ("Capa", "Qobuz"), ("Letra", "Genius")]
+
+
+def test_comment_legado_nota_apos_link_e_pipe_literal():
+    # Nota depois do campo de link não engole a URL (devin-ai).
+    legado = (
+        "Fonte: Qobuz | Faixa Qobuz: https://open.qobuz.com/track/555"
+        " | Nota: remasterização"
+    )
+    assert [(p.rotulo, p.valor) for p in partes_comentario(legado)] == [
+        ("Fonte", "Qobuz"),
+        ("Faixa Qobuz", "https://open.qobuz.com/track/555"),
+        ("Nota", "remasterização"),
+    ]
+    linhas = _ap(cor=True, largura=40).painel("OUTRAS TAGS (1)", pares=[("COMMENT", legado)])
+    assert ";https://open.qobuz.com/track/555\x1b\\" in "\n".join(linhas)
+    # Pipe literal dentro da nota não some nem vira campo (devin-ai).
+    nota = "Nota: edição remasterizada | Faixa bônus | Capa: Qobuz"
+    assert [(p.rotulo, p.valor) for p in partes_comentario(nota)] == [
+        ("Nota", "edição remasterizada | Faixa bônus"),
+        ("Capa", "Qobuz"),
+    ]
