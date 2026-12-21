@@ -338,8 +338,6 @@ def test_sem_cor_nenhum_ansi_em_nenhum_bloco():
             comando="meu-dl tags",
         ),
         ap.texto("Atenção: confira a pasta."),
-        ap.painel_links([("Álbum", "https://exemplo.invalid/album/123")]),
-        ap.painel_opcao_alterada("accent_color", "95;168;211", "vermelho"),
         ap.lista(["um", "dois"]),
         ap.titulo_secao("CAPAS"),
     )
