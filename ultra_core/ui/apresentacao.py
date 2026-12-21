@@ -106,6 +106,7 @@ a adoção nos programas não virar cerimônia.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
@@ -438,7 +439,7 @@ def _segmentos_url(url: str, largura: int) -> list[str]:
     visualmente dentro do retângulo, com cada segmento clicável para
     o destino completo.
     """
-    limite = max(8, int(largura))
+    limite = max(1, int(largura))
     segmentos: list[str] = []
     atual = ""
     for char in url:
@@ -755,9 +756,11 @@ class Apresentacao:
         Com clique e URL ``http(s)``, a URL é cortada/quebrada para a
         linha de baixo POR CAUSA do retângulo: cada segmento visual
         que cabe na largura interna fecha/reabre o OSC 8 (ST) com a
-        URI INTEIRA e o MESMO ``id`` (``identificador``) -- um link
-        só, clicável em qualquer pedaço, sem vazar da borda e sem
-        aumentar o painel. Sem clique (``NO_COLOR``/sem TTY/espelho),
+        URI INTEIRA e o MESMO ``id`` -- um link só, clicável em
+        qualquer pedaço, sem vazar da borda e sem aumentar o painel.
+        O ``id`` leva um resumo da URL: outro painel/comando na mesma
+        sessão não reaproveita o mesmo ``id`` para um endereço
+        diferente. Sem clique (``NO_COLOR``/sem TTY/espelho),
         a URL vai íntegra numa :class:`LinhaLogica` só, copiável.
         Esquema não-web nunca vira clique: sai como texto segmentado
         dentro do retângulo, sem perder o conteúdo.
@@ -768,9 +771,13 @@ class Apresentacao:
             return [LinhaLogica(recuo + limpa)]
         largura_segmento = largura_linha - largura_celulas(recuo)
         if _eh_url_web(limpa):
+            resumo = hashlib.sha256(limpa.encode("utf-8")).hexdigest()[:12]
+            identificador_url = f"{identificador}-{resumo}"
             return [
                 recuo
-                + hiperlink(limpa, segmento, terminal=self.terminal, identificador=identificador)
+                + hiperlink(
+                    limpa, segmento, terminal=self.terminal, identificador=identificador_url
+                )
                 for segmento in _segmentos_url(limpa, largura_segmento)
             ]
         return [recuo + segmento for segmento in _segmentos_url(limpa, largura_segmento)]

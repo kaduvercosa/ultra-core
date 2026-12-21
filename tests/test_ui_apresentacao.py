@@ -553,8 +553,11 @@ def test_painel_links_url_longa_segmentos_osc8_url_inteira_40_72_80():
         assert len(segmentos) >= 2
         # Alvo de todos os segmentos: a URL inteira, nunca o pedaço.
         assert {alvo for _id, alvo, _visivel in segmentos} == {URL_LONGA}
-        # Mesmo id em todos os segmentos: um link só.
-        assert {ident for ident, _alvo, _visivel in segmentos} == {"ultra-links-1"}
+        # Mesmo id em todos os segmentos: um link só. O id leva um
+        # resumo da URL para não ser reaproveitado por outro endereço.
+        ids = {ident for ident, _alvo, _visivel in segmentos}
+        assert len(ids) == 1
+        assert next(iter(ids)).startswith("ultra-links-1-")
         # Concatenar os trechos visíveis devolve a URL exata.
         assert "".join(visivel for _id, _alvo, visivel in segmentos) == URL_LONGA
         # Nenhum terminador BEL (divergência da ponte do tidal) e
@@ -846,7 +849,11 @@ def test_comment_legado_mp3_e_lista_de_valores_nos_paineis():
         ("Capa embutida", "Apple | 3000x3000")
     ]
     linhas = _ap(cor=True, largura=40).painel("OUTRAS TAGS (1)", pares=[("COMMENT", legado)])
-    assert "\x1b]8;id=ultra-comentario-2;https://open.qobuz.com/track/555\x1b\\" in "\n".join(linhas)
+    assert re.search(
+        r"\x1b\]8;id=ultra-comentario-2-[0-9a-f]{12};"
+        r"https://open\.qobuz\.com/track/555\x1b\\",
+        "\n".join(linhas),
+    )
     # Lista de valores (ler_tags) nos dois painéis, inclusive um único
     # valor multi-linha: sem colchetes/aspas, com link clicável.
     valores = [COMMENT_TECNICO]
@@ -901,8 +908,38 @@ def test_painel_links_ids_distintos_e_sem_vazar_do_retangulo():
     ids_por_url = {}
     for ident, alvo, _visivel in segmentos:
         ids_por_url.setdefault(alvo, set()).add(ident)
-    assert ids_por_url[URL_LONGA] == {"ultra-links-1"}
-    assert ids_por_url["https://exemplo.invalid/artista/muito-longo/456"] == {"ultra-links-2"}
+    assert len(ids_por_url[URL_LONGA]) == 1
+    assert next(iter(ids_por_url[URL_LONGA])).startswith("ultra-links-1-")
+    outro = ids_por_url["https://exemplo.invalid/artista/muito-longo/456"]
+    assert len(outro) == 1
+    assert next(iter(outro)).startswith("ultra-links-2-")
+    # Outro painel na mesma sessão, também na posição 1: URL diferente
+    # não reaproveita o id; a mesma URL mantém o id dela.
+    def _ids(url):
+        painel = _ap(cor=True, largura=40).painel_links([("Álbum", url)])
+        return {
+            ident
+            for ident, _alvo, _visivel in re.findall(
+                r"\x1b\]8;id=([^;]*);([^\x1b]*)\x1b\\([^\x1b]*)\x1b\]8;;\x1b\\",
+                "\n".join(painel),
+            )
+        }
+
+    assert _ids(URL_LONGA) == ids_por_url[URL_LONGA]
+    assert _ids("https://exemplo.invalid/outro-album/muito-longo/789") != ids_por_url[URL_LONGA]
+    # Mesmo numa largura explícita mínima, o segmento da URL respeita
+    # o espaço que sobra depois do recuo do diff.
+    ui = TerminalUI(accent="255;128;0", cor=True, unicode=True, largura=40)
+    linhas = Apresentacao(ui, largura=20).bloco_item(
+        "a.flac",
+        status="alterado",
+        diffs=[DiffCampo("COMMENT", antigos="Fonte: Qobuz", novos=f"Faixa: {URL_LONGA}")],
+    )
+    segmentos = [
+        linha for linha in linhas if "\x1b]8;id=ultra-diff-" in linha
+    ]
+    assert segmentos
+    assert all(largura_celulas(linha) <= 20 for linha in segmentos)
 
 
 def test_comment_multilinha_pipe_no_valor_e_diff_multivalor():

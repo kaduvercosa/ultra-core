@@ -11,7 +11,8 @@
   (não alarga), a borda fecha em toda linha e, com clique (cor/TTY,
   fora do espelho do Atalho), cada segmento visual da URL fecha/
   reabre o OSC 8 com terminador ST, a URI INTEIRA e o mesmo
-  `id` (um link só, bordas intactas, sem vazar do retângulo):
+  `id` derivado da URL (um link só, bordas intactas, sem vazar do
+  retângulo):
   tocar qualquer trecho, inclusive a continuação no iPhone estreito,
   abre o endereço completo, e concatenar os trechos devolve a URL
   exata. Sem clique (`NO_COLOR`/sem TTY/`--no-color`/espelho) não sai
