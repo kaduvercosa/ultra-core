@@ -273,7 +273,12 @@ def _buscar(config: Config, args: list[str], *, comparar: bool) -> int:
         alvos = list(PROGRAMAS)
     elif em:
         alvos = [em]
-    elif comparar or ajuda or simular or not sys.stdin.isatty():
+    elif ajuda:
+        # Ajuda sem --em: só quem está instalado (ausente não vira
+        # erro se o outro imprimiu a ajuda); nenhum instalado cai no
+        # diagnóstico de ausência do laço.
+        alvos = [prog for prog in PROGRAMAS if programas.resolver(prog, config)] or list(PROGRAMAS)
+    elif comparar or simular or not sys.stdin.isatty():
         alvos = list(PROGRAMAS)
     else:
         alvos = _perguntar_plataforma_busca(config, termo)
