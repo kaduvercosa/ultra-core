@@ -127,6 +127,43 @@ def test_relatorio_cancelamento_registra_faixa_e_propaga(tmp_path, monkeypatch):
     assert all(faixa["download"]["situacao"] == "concluido" for faixa in dados["faixas"])
 
 
+def test_relatorio_falha_apos_cancelamento_nao_encobre_cancelado(tmp_path, monkeypatch):
+    pasta = str(tmp_path / "album")
+    Path(pasta).mkdir()
+    import threading
+    import time
+
+    comecou = threading.Event()
+
+    def falhando(*args, **kwargs):
+        comecou.set()
+        time.sleep(0.05)
+        raise OSError("disco cheio")
+
+    monkeypatch.setattr(relatorio, "_atualizar_faixa_sync", falhando)
+
+    async def fluxo():
+        await relatorio.init_report(pasta, tipo="album", titulo="Debut", artista="Artist X")
+        tarefa = asyncio.create_task(
+            relatorio.update_track_status(
+                pasta, numero=1, item_id=1, titulo="Love Me", status="concluido", artista="Artist X"
+            )
+        )
+        await asyncio.to_thread(comecou.wait)
+        tarefa.cancel()
+        # O cancelamento já recebido manda: a falha de disco posterior
+        # não o substitui por OSError.
+        with pytest.raises(asyncio.CancelledError):
+            await tarefa
+        # Sem cancelamento, a falha de gravação propaga como ela mesma.
+        with pytest.raises(OSError, match="disco cheio"):
+            await relatorio.update_track_status(
+                pasta, numero=1, item_id=1, titulo="Love Me", status="concluido", artista="Artist X"
+            )
+
+    asyncio.run(fluxo())
+
+
 def test_scan_ler_pasta_sentinela_curto_circuita(tmp_path, monkeypatch):
     pasta = tmp_path / "album"
     pasta.mkdir()

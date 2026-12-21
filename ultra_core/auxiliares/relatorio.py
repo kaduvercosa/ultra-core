@@ -217,15 +217,25 @@ async def _aguardar_inteiro(coro: Any) -> Any:
         except GeneratorExit:
             raise
         except BaseException as exc:
-            if tarefa.done() and not isinstance(
-                exc, (asyncio.CancelledError, KeyboardInterrupt, SystemExit)
-            ):
-                raise
-            if interrupcao is None or isinstance(exc, (KeyboardInterrupt, SystemExit)):
-                interrupcao = exc
             if tarefa.done():
+                if interrupcao is None:
+                    # Sem interrupção externa, o erro do trabalho (ou o
+                    # cancelamento que chegou junto com o fim dele)
+                    # propaga como ele mesmo.
+                    raise
+                # Já havia interrupção externa registrada: ela manda.
+                # O erro posterior do trabalho é consumido sem
+                # encobri-la (cancelar e depois falhar o disco não
+                # vira OSError para quem chamou), salvo interrupção
+                # nova mais forte (Ctrl+C/SystemExit) que não seja o
+                # próprio erro da tarefa.
+                erro_tarefa = None if tarefa.cancelled() else tarefa.exception()
+                if isinstance(exc, (KeyboardInterrupt, SystemExit)) and exc is not erro_tarefa:
+                    interrupcao = exc
                 resultado = None
                 break
+            if interrupcao is None or isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                interrupcao = exc
     if interrupcao is not None:
         raise interrupcao
     return resultado
