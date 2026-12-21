@@ -142,7 +142,7 @@ def _rodar(config: Config, programa: str, args: list[str], *, simular: bool = Fa
     if simular:
         print(shlex.join(completo))
         return 0
-    return programas.executar(completo, programa)
+    return programas.executar(completo, programa, base=comando)
 
 
 def _baixar(config: Config, args: list[str]) -> int:
@@ -282,7 +282,7 @@ def _doctor(config: Config, args: list[str]) -> int:
             print(ap.juntar(ap.painel(f"Doctor do {nome}")))
             try:
                 resultado = programas.executar(
-                    [*comando, "doctor", *config.flags(programa)], programa
+                    [*comando, "doctor", *config.flags(programa)], programa, base=comando
                 )
             except ProgramaAusente as erro:
                 print(f"[!] {erro}", file=sys.stderr)

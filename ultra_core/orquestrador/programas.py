@@ -269,17 +269,26 @@ def falha_importacao(programa: str, comando: list[str] | None = None) -> str:
         if importlib.util.find_spec(modulo) is None:
             return ""
         argv = [sys.executable, "-c", f"import {modulo}.cli"]
+    # Caminhos relativos do comando valem na pasta atual: absolutiza
+    # antes de sondar fora dela. A sonda roda num diretório privado
+    # recém-criado (nunca o /tmp compartilhado, onde outro usuário
+    # poderia plantar módulo no Python 3.10, sem PYTHONSAFEPATH).
+    argv = [
+        os.path.abspath(arg) if os.path.sep in arg and os.path.exists(arg) else arg
+        for arg in argv
+    ]
     ambiente = {**os.environ, "PYTHONSAFEPATH": "1"}
     try:
-        resultado = subprocess.run(
-            argv,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-            cwd=tempfile.gettempdir(),
-            env=ambiente,
-        )
+        with tempfile.TemporaryDirectory(prefix="udl-sonda-") as sonda:
+            resultado = subprocess.run(
+                argv,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+                cwd=sonda,
+                env=ambiente,
+            )
     except (OSError, subprocess.TimeoutExpired):
         return ""
     if resultado.returncode == 0 and "Traceback" not in (resultado.stderr or ""):
@@ -313,14 +322,14 @@ def _aviso_quebrado(programa: str, detalhe: str) -> str:
     return "\n".join(linhas)
 
 
-def executar(comando: list[str], programa: str = "") -> int:
+def executar(comando: list[str], programa: str = "", base: list[str] | None = None) -> int:
     """Roda herdando o terminal; Ctrl+C vira 130, como nos irmãos.
 
     Com ``programa``, pré-verifica a importação: falha vira aviso
     claro (ProgramaQuebrado), nunca traceback cru do irmão.
     """
     if programa:
-        detalhe = falha_importacao(programa, comando)
+        detalhe = falha_importacao(programa, base or comando)
         if detalhe:
             raise ProgramaQuebrado(_aviso_quebrado(programa, detalhe))
     try:
