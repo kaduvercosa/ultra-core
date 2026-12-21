@@ -125,12 +125,23 @@ Ctrl+C genérico, para os programas removerem as proteções locais.
   explicado empilha o par no estreito quando a coluna do valor
   espremeria a explicação. Painel LINKS
   (`Apresentacao.painel_links`/`LinkPainel`/`hiperlink`): rótulo
-  legível em accent e URL abaixo como UMA linha lógica clicável via
-  OSC 8 (`LinhaLogica` em `terminal.py`: a caixa nunca parte a linha
-  nem insere espaço na URL; o terminal quebra só visualmente);
-  `NO_COLOR`/sem TTY degrada sem ANSI nenhum, URL pura e íntegra na
-  mesma linha lógica; escape/controle vindo da plataforma é removido
-  da URL e espaço cru vira `%20`. Painel OPÇÃO ALTERADA
+  legível em accent e URL abaixo dentro do retângulo, na largura
+  única do painel (nunca alargado); com clique (cor/TTY, fora do
+  espelho do Atalho) cada segmento visual da URL fecha/reabre o
+  OSC 8 com terminador ST, a URI INTEIRA e o mesmo `id` derivado
+  da URL (um link só, sem vazar da borda; tocar qualquer trecho abre
+  o endereço completo; concatenar os trechos devolve a URL
+  exata) e a borda fecha em toda linha; `NO_COLOR`/sem TTY/espelho
+  degrada sem retângulo nem ANSI nenhum, URL pura e íntegra numa
+  linha só fora da caixa e copiável; esquema não-web nunca vira
+  clique; escape/controle vindo da plataforma é removido da URL e
+  espaço cru vira `%20`.
+  COMMENT destrinchado (`partes_comentario` +
+  `Apresentacao.linhas_comentario`): cada parte do COMMENT técnico
+  na própria linha, rótulo em accent, no painel de pares, no
+  `Painel.kv` (OUTRAS TAGS do inspect) e no diff -- nunca a massa
+  agarrada; link do COMMENT segue a regra de segmentos. Painel
+  OPÇÃO ALTERADA
   (`painel_opcao_alterada`): `Opção`/`Antes`/`Agora`, vazio como
   `(vazio)`.
   Config: nome/polaridade/default únicos na tabela `CHAVES_COMUNS`,
@@ -269,14 +280,16 @@ Ctrl+C genérico, para os programas removerem as proteções locais.
   via contextvars, logging) + fachada de módulo (`terminal as ui`,
   `configure`, `estado_temporario`) com os nomes históricos do qobuz.
 - `ultra_core/ui/apresentacao.py`: `Apresentacao` (painel com
-  conteúdo, painel LINKS `painel_links` com URL em linha lógica
-  única clicável via OSC 8, painel OPÇÃO ALTERADA
+  conteúdo, painel LINKS `painel_links` com URL segmentada dentro do
+  retângulo e OSC 8 por segmento para a URL inteira, COMMENT
+  destrinchado `linhas_comentario`, painel OPÇÃO ALTERADA
   `painel_opcao_alterada`, pares, legenda de cores, bloco por item,
   resumo explicado, resumo de download estruturado
   `resumo_download`, conclusão, comando sugerido, texto/lista,
   `emitir`/`juntar`),
   `Par`/`LinhaResumo`/`BlocoItem`/`DiffCampo`/`ItemResumo`/
-  `LinkPainel`, `hiperlink` (OSC 8; sem cor, texto puro),
+  `LinkPainel`, `hiperlink` (OSC 8 ST; sem cor/espelho, texto puro),
+  `partes_comentario` (parser do COMMENT técnico),
   `LinhaLogica` (em `terminal.py`, a caixa não parte a linha),
   `juntar_blocos`, `colorir_rotulo`/`parece_rotulo`,
   `LARGURA_APRESENTACAO=72`; `TerminalUI.apresentacao()` liga ao
@@ -382,3 +395,4 @@ de release são as do changelog automático, sem descrição manual.
 | 2026-12-20 | **Compatibilidade Optional + orquestrador sem traceback:** `Optional` reexportado de `apple.capa`, `apple.links` e `auxiliares.report_viewer` (shims dos programas importam; auditoria de imports dos dois contra o núcleo, único nome ausente); orquestrador pré-verifica importação do irmão e avisa claro sem traceback nem bloquear o outro; doctor mostra quebrado; sem merge e sem publicação nesta alteração | `ultra_core/apple/capa.py`, `ultra_core/apple/links.py`, `ultra_core/auxiliares/report_viewer.py`, `ultra_core/orquestrador/`, `tests/test_orquestrador.py`, `docs/ORQUESTRADOR.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-20 | **Painel LINKS + OPÇÃO ALTERADA (paridade visual, sem bump):** primitiva compartilhada em `Apresentacao.painel_links`/`LinkPainel`/`hiperlink` -- rótulo legível em accent, cada URL como UMA linha lógica clicável via OSC 8, sem quebra nem espaço inserido na URL (nova `LinhaLogica` em `terminal.py`: a caixa não parte a linha; o terminal quebra só visualmente conforme a largura), `NO_COLOR`/sem TTY sem ANSI nenhum com a URL pura e íntegra na mesma linha lógica, escape/controle da plataforma removido da URL e espaço cru como `%20`; `painel_opcao_alterada` (`Opção`/`Antes`/`Agora`, vazio como `(vazio)`); testes em 40 e 80/72 colunas (snapshot, OSC 8, degradação, entradas, sanitização) | `ultra_core/ui/apresentacao.py`, `ultra_core/ui/terminal.py`, `ultra_core/ui/texto.py`, `ultra_core/ui/__init__.py`, `tests/test_ui_apresentacao.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-20 | **Desempenho assíncrono medido (sem bump):** pool troca `asyncio.Queue` por fila limitada interna (deque + futures, mesmos pontos de suspensão/cancelamento e contrato fatal da 0.9.1; lote `list`/`tuple`/`range` vazio sem task e consumidores limitados ao nº de itens; estado em variáveis de closure, autocancelamento sem `current_task()`/`getattr` por item) -- 10 mil triviais workers=8: 38,8→22,0 ms, álbum de 12 x200: 27,4→20,9 ms, fallback manual idem; `.report.json` oculto compacto (encoder C do `json`, mesmos dados, arquivo -39% em 500 faixas; legado indentado segue legível) + `update_track_status` inteiro numa thread sob o lock (um hop, mutação fora do loop, cancelamento durante o trabalho aguarda o fim e propaga sem liberar o lock com gravação em andamento) -- 500 faixas: 8,75→4,46 s; scan com sentinela+metadados num hop só e resolução de rapidfuzz/Pillow cacheada (sem o extra, import falho por chamada era o custo: `_ratio` x20000 1361→363 ms); scan paralelo medido e descartado (GIL do mutagen, sem ganho); benchmark reproduzível em `benchmarks/bench_assincrono.py`; classifiers Python 3.14/3.15 e matriz do CI 3.10--3.15 (workflow pronto para colar se a ferramenta não gravar); 6 testes novos; sem publicação nesta alteração | `ultra_core/pool.py`, `ultra_core/auxiliares/relatorio.py`, `ultra_core/auxiliares/arquivos.py`, `ultra_core/biblioteca/scan.py`, `ultra_core/apple/certeza.py`, `benchmarks/bench_assincrono.py`, `tests/test_perf_assincrono.py`, `pyproject.toml`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
+| 2026-12-21 | **Painel LINKS clicável no a-Shell + COMMENT destrinchado (sem bump):** foto do inspect no iPad (clique abria link cortado; COMMENT agarrado numa massa em OUTRAS TAGS) -- `painel_links` mantém a largura única e o retângulo fechado em toda linha, cada segmento visual da URL fecha/reabre OSC 8 (ST) com a URI inteira e o mesmo `id` derivado da URL, sem vazar do retângulo (sem clique/`NO_COLOR`/sem TTY/espelho: sem retângulo nem ANSI, URL íntegra copiável numa linha só fora da caixa; esquema não-web sem clique); novo `partes_comentario`/`Apresentacao.linhas_comentario` destrincha o COMMENT (linhas, lista e massa ` / `) com cada parte na própria linha e rótulo em accent no painel de pares, no `Painel.kv` e no diff, link do COMMENT segmentado igual ao painel LINKS; matriz 40/72/80; confirmação do clique no aparelho pendente do uso real; sem publicação nesta fatia | `ultra_core/ui/apresentacao.py`, `ultra_core/ui/terminal.py`, `ultra_core/ui/__init__.py`, `tests/test_ui_apresentacao.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
