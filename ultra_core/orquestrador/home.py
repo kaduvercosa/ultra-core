@@ -257,6 +257,10 @@ def home_texto(
         texto_versao=_centrado(f"ultra-core v{__version__}", caixa),
         logo=logo_texto(caixa, unicode_ligado=term.unicode_ligado),
         flags=FLAGS,
+        # Sem ajuda por comando no udl: anunciar só a ajuda geral
+        # (nos comandos próprios, --help abre esta home; nos demais,
+        # a flag é do programa irmão e vai repassada).
+        descricao_ajuda="mostra esta home (ajuda geral)",
         inicio_rapido=INICIO_RAPIDO,
         dicas=dicas,
         largura=total,

@@ -305,6 +305,7 @@ def render_home(
     texto_versao: str = "",
     logo: str = "",
     flags: Any = (),
+    descricao_ajuda: str = "mostra a ajuda geral (ou de um comando)",
     inicio_rapido: Any = (),
     dicas: Any = (),
     largura: int | None = None,
@@ -316,7 +317,9 @@ def render_home(
     ``comandos`` aceita :class:`ComandoInfo`, dicts ou tuplas; ``flags`` e
     ``dicas`` são pares ``(texto, descrição)``; ``inicio_rapido`` são
     triplas ``(número, comando, nota)``. A flag ``-h, --help`` é
-    acrescentada ao painel de flags, como no qobuz.
+    acrescentada ao painel de flags, como no qobuz; quem não tem
+    ajuda por comando troca o texto com ``descricao_ajuda`` para não
+    anunciar o que não existe.
 
     Cor: só os comandos (nome/aliases, uso/exemplo, flags, dicas), o
     logo e os rótulos curtos antes de ``:`` (``Uso:``, ``Escolha:``...)
@@ -350,7 +353,7 @@ def render_home(
         else:
             paineis.append(_painel_comandos_estreito(term, programa, cmds, caixa, st))
     todas_flags = [(str(f), str(d)) for f, d in flags]
-    todas_flags.append(("-h, --help", "mostra a ajuda geral (ou de um comando)"))
+    todas_flags.append(("-h, --help", descricao_ajuda))
     paineis.append(_painel_flags(term, todas_flags, caixa, st))
     lista_dicas = [(str(c), str(d)) for c, d in dicas]
     if lista_dicas:

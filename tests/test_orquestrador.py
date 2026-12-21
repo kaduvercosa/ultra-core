@@ -295,6 +295,38 @@ def test_home_logo_degrada_no_muito_estreito_e_sem_unicode():
     assert all(largura_celulas(linha) <= 39 for linha in texto.splitlines())
 
 
+def test_ajuda_em_comando_proprio_nao_executa_acao(ambiente, capsys, monkeypatch):
+    # Regressão (devin-ai): a home anuncia -h/--help; pedir ajuda em
+    # comando próprio abre a home e nunca executa a ação -- em
+    # especial, `fila limpar --help` não apaga a fila.
+    monkeypatch.setenv("COLUMNS", "80")
+    assert main(["fila", "adicionar", "https://tidal.com/album/1"]) == 0
+    capsys.readouterr()
+    for args in (
+        ["fila", "limpar", "--help"],
+        ["fila", "-h"],
+        ["doctor", "--help"],
+        ["config", "--help"],
+        ["rotear", "--help"],
+        ["update", "--help"],
+    ):
+        assert main(args) == 0, args
+        saida = capsys.readouterr().out
+        assert "Uso: udl" in saida and "mostra esta home (ajuda geral)" in saida, args
+    assert main(["fila", "listar"]) == 0
+    assert "tidal.com/album/1" in capsys.readouterr().out  # fila intacta
+    # Argumento inesperado também não apaga: erro de uso, fila intacta.
+    assert main(["fila", "limpar", "agora"]) == 2
+    assert main(["fila", "listar", "extra"]) == 2
+    assert main(["fila", "rodar", "extra"]) == 2
+    capsys.readouterr()
+    assert main(["fila", "listar"]) == 0
+    assert "tidal.com/album/1" in capsys.readouterr().out
+    # No repasse, --help continua sendo do programa irmão.
+    assert main(["tidal", "--help"]) == 0
+    assert chamadas(ambiente)[-1] == ["tdl", "--help"]
+
+
 def test_config_e_perfis(ambiente, capsys):
     assert main(["config", "set", "isrc_padrao", "tidal"]) == 0
     assert main(["config", "get", "isrc_padrao"]) == 0

@@ -33,7 +33,12 @@ marca); explicações, bordas e títulos ficam na cor padrão do
 terminal. Com `NO_COLOR` ou saída sem TTY não sai ANSI nenhum e o
 texto continua legível. Em terminal estreito (40 colunas inclusive)
 o logo em bloco ainda cabe e os painéis quebram dentro da largura;
-abaixo disso o logo degrada para o texto `ULTRA-CORE`.
+abaixo disso o logo degrada para o texto `ULTRA-CORE`. Nos comandos
+próprios do orquestrador (`rotear`, `doctor`, `config`, `fila`,
+`completion`, `update`), `-h`/`--help` também abre esta home em vez
+de executar a ação — pedir ajuda nunca apaga a fila; argumento
+inesperado em `fila listar|rodar|limpar` é erro de uso. Nos comandos
+de repasse/compartilhados, `--help` é do programa irmão e vai fiel.
 
 ## Uso
 

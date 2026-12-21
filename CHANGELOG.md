@@ -19,8 +19,14 @@
   degrada para o texto `ULTRA-CORE`; sem Unicode, `#` no lugar de
   `█`). Na primitiva, a versão da home passa a sair em cinza e
   `render_home` aceita `texto_versao` (linha pronta) para logo com
-  outro nome que o do uso. Roteamento, flags e códigos de saída
-  intactos. Sem bump de versão nesta fatia.
+  outro nome que o do uso, e `descricao_ajuda` para não anunciar
+  ajuda por comando onde ela não existe. Nos comandos próprios do
+  orquestrador, `-h`/`--help` abre a home em vez de executar a ação
+  (pedir ajuda nunca apaga a fila: `udl fila limpar --help` mostra a
+  home; argumento inesperado em `fila listar|rodar|limpar` é erro de
+  uso, sem gravar nada); no repasse, a flag continua do programa
+  irmão. Roteamento e demais flags/códigos intactos. Sem bump de
+  versão nesta fatia.
 
 - **Painel LINKS clicável no a-Shell e COMMENT destrinchado:** a foto
   do inspect no iPad mostrou o clique abrindo link cortado -- a URL
