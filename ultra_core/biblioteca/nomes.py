@@ -19,6 +19,7 @@ import unicodedata
 from collections.abc import Iterable
 from typing import Any
 
+from ultra_core.plataforma import ajustar_caminho_total, truncar_componente_bytes
 from ultra_core.qualidade import QualidadeReal
 
 # ---------------------------------------------------------------------------
@@ -409,8 +410,12 @@ def truncar_meio(nome: str, limite: int, inicio: int, fim: int) -> str:
 
 
 def truncar_componente_pasta(nome: str, limite: int = LIMITE_COMPONENTE_PASTA) -> str:
-    """Componente de pasta >120 vira ``60...50`` (regra do qobuz)."""
-    return truncar_meio(nome, limite, 60, 50)
+    """Componente de pasta >120 vira ``60...50`` (regra do qobuz).
+
+    E nunca passa de 255 **bytes** UTF-8: 120 caracteres fullwidth/
+    emoji estouram o limite do sistema de arquivos contando caractere.
+    """
+    return truncar_componente_bytes(truncar_meio(nome, limite, 60, 50))
 
 
 def truncar_nome_faixa(nome: str, limite: int = LIMITE_NOME_FAIXA, extensao: str = "") -> str:
@@ -419,7 +424,12 @@ def truncar_nome_faixa(nome: str, limite: int = LIMITE_NOME_FAIXA, extensao: str
     ``extensao`` (com ou sem ponto) conta no limite quando informada.
     """
     ext = extensao if extensao.startswith(".") or not extensao else f".{extensao}"
-    return truncar_meio(nome, max(8, limite - len(ext)), 110, 60)
+    truncado = truncar_meio(nome, max(8, limite - len(ext)), 110, 60)
+    # 180 caracteres com emoji/fullwidth passam de 255 bytes: o teto
+    # do sistema de arquivos é em bytes, extensão incluída.
+    if ext:
+        return truncar_componente_bytes(truncado + ext)[: -len(ext)]
+    return truncar_componente_bytes(truncado)
 
 
 # ---------------------------------------------------------------------------
@@ -580,3 +590,20 @@ def nome_faixa_playlist(
     bruto = renderizar_template(template, preparados, "{artist} - {track_title}")
     nome = sanitizar_componente(bruto, legacy_charmap=legacy_charmap)
     return truncar_nome_faixa(nome, extensao=extensao)
+
+
+def caminho_final(
+    base: str,
+    relativo: str,
+    *,
+    sistema: str | None = None,
+    limite_total: int | None = None,
+) -> str:
+    """``base/relativo`` dentro do orçamento do sistema (260 no Windows).
+
+    Componente em 255 bytes e, no Windows, caminho total em 260
+    caracteres truncando o componente mais longo -- base longa de
+    ``C:\\Users\\...\\Music`` + álbum + faixa não estoura mais só na
+    hora de gravar. Ver :func:`ultra_core.plataforma.ajustar_caminho_total`.
+    """
+    return ajustar_caminho_total(base, relativo, sistema=sistema, limite_total=limite_total)

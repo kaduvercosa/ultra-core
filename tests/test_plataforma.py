@@ -1,0 +1,525 @@
+"""Cross-platform: Windows/macOS/Linux/iOS/Termux simulados no Linux."""
+
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import signal
+import stat
+import unicodedata
+
+import pytest
+
+from ultra_core import plataforma
+from ultra_core.cache import CacheCompartilhado
+from ultra_core.configuracao import backup_sem_segredos, caminho_config_nativo, texto_sem_segredos
+from ultra_core.orquestrador import fila as fila_mod
+from ultra_core.orquestrador.cli import main
+from ultra_core.orquestrador.config import Config, ler_config
+from ultra_core.plataforma import (
+    ajustar_caminho_total,
+    aplicar_permissao_privada,
+    chave_colisao,
+    citar_argumento,
+    comando_notificacao,
+    detectar_dispositivo,
+    dividir_comando,
+    estado_terminal,
+    exemplos_hooks,
+    expandir_caminho,
+    juntar_comando,
+    migrar_arquivo_sem_perda,
+    notificar,
+    pasta_cache_nativa,
+    pasta_config_nativa,
+    pasta_dados_nativa,
+    pasta_downloads_padrao,
+    preparar_terminal,
+    resolver_colisao,
+    resolver_executavel,
+    sinais_encerramento,
+    truncar_componente_bytes,
+)
+from ultra_core.ui import TerminalUI, extrair_links, hiperlink, link_arquivo, remover_osc8
+
+# --- comando em texto: shlex Windows ------------------------------------
+
+
+def test_dividir_comando_windows_preserva_barras_e_aspas():
+    assert dividir_comando(r"C:\Users\Eduardo\qdl.exe dl", windows=True) == [
+        r"C:\Users\Eduardo\qdl.exe",
+        "dl",
+    ]
+    assert dividir_comando(r'"C:\Program Files\qdl.exe" --pasta "D:\Música Nova"', windows=True) == [
+        r"C:\Program Files\qdl.exe",
+        "--pasta",
+        r"D:\Música Nova",
+    ]
+    # Barra antes de aspa escapa a aspa; barra comum fica.
+    assert dividir_comando(r'prog "a\"b" c\\d', windows=True) == ["prog", 'a"b', r"c\\d"]
+    assert dividir_comando("", windows=True) == []
+    assert dividir_comando("prog 'a b'", windows=False) == ["prog", "a b"]
+
+
+def test_juntar_e_citar_por_sistema():
+    partes = [r"C:\Program Files\qdl.exe", "--pasta", "D:\\Música Nova"]
+    linha = juntar_comando(partes, windows=True)
+    assert "'" not in linha
+    assert dividir_comando(linha, windows=True) == partes
+    assert citar_argumento("sem-espaco", windows=True) == "sem-espaco"
+    assert citar_argumento("com espaco", windows=True) == '"com espaco"'
+    assert juntar_comando(["qdl", "a b"], windows=False) == "qdl 'a b'"
+
+
+def test_expandir_caminho_variaveis_e_til():
+    env = {"USERPROFILE": r"C:\Users\Eduardo", "HOME": "/home/edu"}
+    assert expandir_caminho(r"%USERPROFILE%\Music", env=env) == r"C:\Users\Eduardo\Music"
+    assert expandir_caminho("$HOME/Music", env=env) == "/home/edu/Music"
+    assert expandir_caminho("${HOME}/Music", env=env) == "/home/edu/Music"
+    assert expandir_caminho("~/Music", env=env, casa="/home/edu") == "/home/edu/Music"
+    # Variável desconhecida não apaga meio caminho.
+    assert expandir_caminho("%NAO_EXISTE%\\Music", env=env) == "%NAO_EXISTE%\\Music"
+
+
+def test_resolver_executavel_pathext_e_caminho(tmp_path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for nome in ("qdl.exe", "tdl.bat"):
+        (bin_dir / nome).write_text("x", encoding="utf-8")
+    env = {"PATH": str(bin_dir), "PATHEXT": ".EXE;.BAT;.CMD"}
+    assert resolver_executavel("qdl", env=env, windows=True) == str(bin_dir / "qdl.exe")
+    assert resolver_executavel("tdl", env=env, windows=True) == str(bin_dir / "tdl.bat")
+    assert resolver_executavel("nada", env=env, windows=True) is None
+    assert resolver_executavel(str(bin_dir / "qdl"), env=env, windows=True) == str(bin_dir / "qdl.exe")
+    assert resolver_executavel("", env=env, windows=True) is None
+
+
+def test_flags_config_regra_do_sistema(monkeypatch):
+    config = Config(valores={"flags_qobuz": r'--pasta "D:\Música Nova"'})
+    monkeypatch.setattr(plataforma.sys, "platform", "win32")
+    assert config.flags("qobuz") == ["--pasta", r"D:\Música Nova"]
+
+
+# --- pastas nativas, migração, downloads ---------------------------------
+
+
+@pytest.mark.parametrize(
+    ("dispositivo", "env", "esperado"),
+    [
+        ("windows", {"APPDATA": r"C:\Users\E\AppData\Roaming"}, r"C:\Users\E\AppData\Roaming/ultra-dl"),
+        ("macos", {}, "/home/e/Library/Application Support/ultra-dl"),
+        ("linux", {"XDG_CONFIG_HOME": "/xdg/config"}, "/xdg/config/ultra-dl"),
+        ("linux", {}, "/home/e/.config/ultra-dl"),
+        ("termux", {}, "/home/e/.config/ultra-dl"),
+        ("ios", {}, "/home/e/Documents/.ultra-dl"),
+    ],
+)
+def test_pasta_config_nativa(dispositivo, env, esperado):
+    caminho = pasta_config_nativa("ultra-dl", env=env, casa="/home/e", dispositivo=dispositivo)
+    assert caminho.replace("\\", "/") == esperado.replace("\\", "/")
+
+
+def test_pastas_cache_dados_e_downloads(tmp_path):
+    assert pasta_cache_nativa(
+        "ultra-dl", env={"LOCALAPPDATA": r"C:\Local"}, casa="/h", dispositivo="windows"
+    ).replace("\\", "/") == "C:/Local/ultra-dl/Cache"
+    assert pasta_cache_nativa("ultra-dl", env={}, casa="/h", dispositivo="macos") == (
+        "/h/Library/Caches/ultra-dl"
+    )
+    assert pasta_dados_nativa("ultra-dl", env={}, casa="/h", dispositivo="linux") == (
+        "/h/.local/share/ultra-dl"
+    )
+    assert pasta_downloads_padrao(env={}, casa="/h", dispositivo="ios") == "/h/Documents"
+    assert pasta_downloads_padrao(env={}, casa=str(tmp_path), dispositivo="termux") == str(
+        tmp_path / "Downloads"
+    )
+    (tmp_path / "storage").mkdir()
+    assert pasta_downloads_padrao(env={}, casa=str(tmp_path), dispositivo="termux") == str(
+        tmp_path / "storage" / "shared" / "Download"
+    )
+    assert (
+        pasta_downloads_padrao(env={"XDG_DOWNLOAD_DIR": "/midia"}, casa="/h", dispositivo="linux")
+        == "/midia"
+    )
+
+
+def test_detectar_termux_e_outros():
+    assert detectar_dispositivo({"TERMUX_VERSION": "0.118"}, "linux", "/h") == "termux"
+    assert detectar_dispositivo({"PREFIX": "/data/data/com.termux/files/usr"}, "linux", "/h") == "termux"
+    assert detectar_dispositivo({}, "android", "/h") == "termux"
+    assert detectar_dispositivo({}, "win32", "/h") == "windows"
+    assert detectar_dispositivo({}, "darwin", "/Users/e") == "macos"
+    assert detectar_dispositivo({}, "freebsd", "/h") == "outro"
+
+
+def test_migrar_sem_perda(tmp_path):
+    origem = tmp_path / "legado" / "config.ini"
+    origem.parent.mkdir()
+    origem.write_text("[geral]\naccent_color = red\n", encoding="utf-8")
+    destino = tmp_path / "nativo" / "config.ini"
+    assert migrar_arquivo_sem_perda(str(origem), str(destino)) is True
+    assert destino.read_text(encoding="utf-8") == origem.read_text(encoding="utf-8")
+    assert origem.exists()  # origem fica
+    if os.name == "posix":
+        assert stat.S_IMODE(destino.stat().st_mode) == 0o600
+    # Destino existente manda; segunda migração não sobrescreve.
+    destino.write_text("novo\n", encoding="utf-8")
+    assert migrar_arquivo_sem_perda(str(origem), str(destino)) is False
+    assert destino.read_text(encoding="utf-8") == "novo\n"
+    assert migrar_arquivo_sem_perda(str(tmp_path / "nada.ini"), str(tmp_path / "x.ini")) is False
+
+
+def test_config_nativa_e_backup_sem_segredos(tmp_path):
+    caminho = caminho_config_nativo(
+        "qobuz-dl-ultra", env={"APPDATA": r"C:\Roaming"}, casa="/h", dispositivo="windows"
+    )
+    assert caminho.replace("\\", "/") == "C:/Roaming/qobuz-dl-ultra/config.ini"
+    texto = (
+        "[qobuz]\nemail = e@x\npassword = segredo\n\tcontinuacao-secreta\n"
+        "user_token = abc\naccent_color = red\n"
+    )
+    limpo = texto_sem_segredos(texto)
+    assert "segredo" not in limpo and "continuacao" not in limpo
+    assert "abc" not in limpo and "e@x" not in limpo
+    assert "accent_color = red" in limpo
+    config = tmp_path / "config.ini"
+    config.write_text(texto, encoding="utf-8")
+    destino = backup_sem_segredos(str(config))
+    assert os.path.isfile(destino)
+    assert "segredo" not in pathlib.Path(destino).read_text(encoding="utf-8")
+    outro = backup_sem_segredos(str(config))
+    assert outro != destino  # nunca sobrescreve backup anterior
+
+
+def test_permissao_privada_posix_e_acl_windows(tmp_path):
+    arquivo = tmp_path / "config.ini"
+    arquivo.write_text("x", encoding="utf-8")
+    if os.name == "posix":
+        assert aplicar_permissao_privada(str(arquivo)) is True
+        assert stat.S_IMODE(arquivo.stat().st_mode) == 0o600
+    chamadas = []
+
+    class Resultado:
+        returncode = 0
+
+    def runner(comando, **kwargs):
+        chamadas.append(comando)
+        return Resultado()
+
+    assert aplicar_permissao_privada(
+        str(arquivo), sistema="win32", env={"USERNAME": "Eduardo"}, runner=runner
+    ) is True
+    assert chamadas[0][0] == "icacls" and "Eduardo:F" in chamadas[0]
+    assert aplicar_permissao_privada(str(arquivo), sistema="win32", env={}, runner=runner) is False
+
+
+# --- orçamento de caminho e colisão ---------------------------------------
+
+
+def test_truncar_componente_bytes_preserva_extensao():
+    nome = "Ｍ" * 100 + ".flac"  # fullwidth: 3 bytes cada
+    truncado = truncar_componente_bytes(nome)
+    assert len(truncado.encode("utf-8")) <= 255
+    assert truncado.endswith(".flac") and "..." in truncado
+    assert truncar_componente_bytes("curto.flac") == "curto.flac"
+
+
+def test_ajustar_caminho_total_windows_260():
+    base = r"C:\Users\Eduardo\Music"
+    relativo = (
+        "Album/Artista - " + "Álbum Longo " * 20 + "[FLAC 24/96]/01. " + "Faixa " * 30 + ".flac"
+    )
+    final = ajustar_caminho_total(base, relativo, sistema="win32")
+    assert len(final) <= 260
+    assert final.endswith(".flac")
+    assert final.startswith(base)
+    with pytest.raises(ValueError, match="base longa demais"):
+        ajustar_caminho_total("C:\\" + "pasta\\" * 60, "a.flac", sistema="win32")
+    # Fora do Windows, só o componente limita.
+    assert ajustar_caminho_total("/home/e/Music", "Album/01. Faixa.flac", sistema="linux") == (
+        "/home/e/Music/Album/01. Faixa.flac"
+    )
+
+
+def test_colisao_case_insensitive_nfc_nfd(tmp_path):
+    nfc = unicodedata.normalize("NFC", "Álbum.flac")
+    nfd = unicodedata.normalize("NFD", "Álbum.flac")
+    assert chave_colisao(nfc) == chave_colisao(nfd) == chave_colisao("álbum.FLAC")
+    assert resolver_colisao(nfd, existentes=[nfc]) == "Álbum (2).flac"
+    assert resolver_colisao("Outro.flac", existentes=[nfc]) == "Outro.flac"
+    (tmp_path / nfc).write_text("x", encoding="utf-8")
+    resolvido = resolver_colisao(str(tmp_path / "álbum.flac"))
+    assert resolvido.endswith("álbum (2).flac")
+
+
+# --- terminal, notificação, sinais, hooks ---------------------------------
+
+
+def test_preparar_terminal_utf8_e_vt_simulado():
+    class Fluxo:
+        def __init__(self):
+            self.chamadas = []
+
+        def reconfigure(self, **kwargs):
+            self.chamadas.append(kwargs)
+
+    fluxo = Fluxo()
+    estado = preparar_terminal(sistema="win32", fluxos=[fluxo], habilitar_vt=lambda: True)
+    assert estado == {"windows": True, "vt": True, "utf8": True}
+    assert fluxo.chamadas == [{"encoding": "utf-8", "errors": "replace"}]
+    estado = estado_terminal(env={"NO_COLOR": "1", "WT_SESSION": "x"}, sistema="win32")
+    assert estado["no_color"] is True and estado["vt"] is True
+
+
+def test_notificacao_so_opt_in():
+    chamadas = []
+
+    class Resultado:
+        returncode = 0
+
+    def runner(comando, **kwargs):
+        chamadas.append(comando)
+        return Resultado()
+
+    assert notificar("t", "m", habilitado=False, dispositivo="linux", runner=runner) is False
+    assert chamadas == []
+    assert notificar("t", "m", habilitado=True, dispositivo="termux", runner=runner) is True
+    assert chamadas[0][0] == "termux-notification"
+    assert comando_notificacao("t", "m", dispositivo="windows")[0] == "powershell"
+    assert comando_notificacao("t", "m", dispositivo="ios") is None
+
+
+def test_sinais_encerramento_e_hooks():
+    recebidos = []
+    with sinais_encerramento(recebidos.append, sinais=[signal.SIGTERM]):
+        os.kill(os.getpid(), signal.SIGTERM)
+    assert recebidos == [signal.SIGTERM]
+    exemplos = exemplos_hooks()
+    assert "PowerShell" in exemplos and "Termux" in exemplos and "ULTRA_CAMINHO" in exemplos
+
+
+# --- OSC 8 completo ---------------------------------------------------------
+
+
+def test_osc8_esquemas_arquivo_e_parser():
+    ui = TerminalUI(cor=True)
+    assert hiperlink("javascript:alert(1)", "clique", terminal=ui) == "clique"
+    assert hiperlink("https://exemplo.com/a b", terminal=ui).startswith("\x1b]8;;https://exemplo.com/a%20b")
+    bel = hiperlink("https://exemplo.com", "x", terminal=ui, terminador="bel")
+    assert "\x07" in bel
+    arquivo = link_arquivo("/home/e/Música Nova/01.flac", terminal=ui)
+    assert "file:///home/e/M%C3%BAsica%20Nova/01.flac" in arquivo
+    links = extrair_links(hiperlink("https://exemplo.com", "x", terminal=ui, identificador="a1"))
+    assert links == [("https://exemplo.com", "a1")]
+    assert remover_osc8(arquivo) == "/home/e/Música Nova/01.flac"
+
+
+# --- cache compartilhado ----------------------------------------------------
+
+
+def test_cache_compartilhado_ttl_e_segredo(tmp_path):
+    cache = CacheCompartilhado(str(tmp_path / "cache"))
+    cache.gravar("capa:album-1", {"url": "https://x"}, ttl_segundos=60, agora=1000)
+    assert cache.obter("capa:album-1", agora=1030) == {"url": "https://x"}
+    assert cache.obter("capa:album-1", agora=2000) is None
+    assert cache.obter("ausente") is None
+    with pytest.raises(ValueError, match="credencial"):
+        cache.gravar("user_token", "abc")
+    cache.gravar("velho", 1, ttl_segundos=1, agora=1000)
+    assert cache.limpar_expirados(agora=2000) == 1
+    assert cache.apagar("velho") is False
+
+
+# --- udl: doctor --json, completion, hooks, backup, fila retry -------------
+
+
+@pytest.fixture()
+def ambiente_udl(tmp_path, monkeypatch):
+    config_dir = tmp_path / "config"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for nome in ("qdl", "tdl"):
+        script = bin_dir / nome
+        script.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            "print('falso 1.0') if '--version' in sys.argv else None\n"
+            "sys.exit(0 if '--version' in sys.argv or 'doctor' in sys.argv else 3)\n",
+            encoding="utf-8",
+        )
+        script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(config_dir))
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("NO_COLOR", "1")
+    return config_dir
+
+
+def test_doctor_json_expandido(ambiente_udl, capsys):
+    assert main(["doctor", "--json"]) == 0
+    dados = json.loads(capsys.readouterr().out)
+    assert dados["ok"] is True
+    assert dados["sistema"]["python"]
+    assert dados["pastas"]["downloads_padrao"]
+    assert dados["pastas"]["cache"]
+    assert dados["terminal"]["no_color"] is True
+    assert dados["programas"]["qobuz"]["estado"] == "instalado"
+    assert dados["programas"]["tidal"]["versao"]
+    assert main(["doctor", "--json", "--completo"]) == 0
+    dados = json.loads(capsys.readouterr().out)
+    assert dados["programas"]["qobuz"]["doctor"]["codigo"] == 0
+    assert main(["doctor", "--inventado"]) == 2
+
+
+def test_completion_powershell_hooks_e_backup(ambiente_udl, capsys):
+    assert main(["completion", "powershell"]) == 0
+    saida = capsys.readouterr().out
+    assert "Register-ArgumentCompleter" in saida and "doctor" in saida
+    assert main(["hooks", "exemplos"]) == 0
+    assert "PowerShell" in capsys.readouterr().out
+    assert main(["config", "set", "notificar", "true"]) == 0
+    capsys.readouterr()
+    assert ler_config().notificar is True
+    assert main(["config", "backup"]) == 0
+    assert "Backup sem segredos" in capsys.readouterr().out
+
+
+def test_fila_retry_registra_tentativas(ambiente_udl, capsys, monkeypatch):
+    assert main(["fila", "adicionar", "https://tidal.com/album/1"]) == 0
+    capsys.readouterr()
+    # Programa falso sai 3 fora de --version/doctor: retry esgota e o
+    # item fica na fila com tentativas/erro registrados.
+    monkeypatch.setattr("ultra_core.orquestrador.cli.time.sleep", lambda _s: None)
+    assert main(["fila", "rodar", "--tentativas", "2", "--espera", "0"]) == 3
+    itens = fila_mod.ler()
+    assert len(itens) == 1
+    assert itens[0]["tentativas"] == 2
+    assert itens[0]["ultimo_erro"] == 3
+    assert main(["fila", "listar"]) == 0
+    assert "tentativas: 2" in capsys.readouterr().out
+
+
+def test_workflow_colavel_existe_e_nao_finge_ci():
+    raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    caminho = os.path.join(raiz, "docs", "ci-colavel", "tests-crossplatform.yml")
+    texto = pathlib.Path(caminho).read_text(encoding="utf-8")
+    for trecho in ("windows-latest", "macos-14", '"3.10"', '"3.13"'):
+        assert trecho in texto
+    assert "NÃO roda" in texto  # enquanto não colado, não é CI
+    assert not os.path.exists(
+        os.path.join(raiz, ".github", "workflows", "tests-crossplatform.yml")
+    )
+
+
+# --- regressões do devin-ai no PR #34 ---------------------------------------
+
+
+def test_migracao_leva_fila_junto(tmp_path, monkeypatch):
+    from ultra_core.orquestrador import config as config_mod
+
+    legado = tmp_path / "legado"
+    legado.mkdir()
+    (legado / "fila.json").write_text('[{"referencia": "https://tidal.com/album/1"}]', encoding="utf-8")
+    nativo = tmp_path / "nativo"
+    monkeypatch.delenv("ULTRA_DL_CONFIG_DIR", raising=False)
+    monkeypatch.setattr(config_mod, "pasta_config", lambda: str(nativo))
+    monkeypatch.setattr(config_mod, "pasta_config_legada", lambda: str(legado))
+    assert config_mod.migrar_config_legada() is True
+    assert (nativo / "fila.json").exists() and (legado / "fila.json").exists()
+
+
+def test_backup_destino_explicito_nao_sobrescreve(tmp_path):
+    config = tmp_path / "config.ini"
+    config.write_text("[geral]\naccent_color = red\n", encoding="utf-8")
+    with pytest.raises(FileExistsError):
+        backup_sem_segredos(str(config), str(config))
+    destino = tmp_path / "backup.ini"
+    destino.write_text("anterior\n", encoding="utf-8")
+    with pytest.raises(FileExistsError):
+        backup_sem_segredos(str(config), str(destino))
+    assert destino.read_text(encoding="utf-8") == "anterior\n"
+
+
+def test_lote_para_em_143_sem_chamar_o_segundo(ambiente_udl, monkeypatch):
+    from ultra_core.orquestrador import cli as cli_mod
+
+    chamadas = []
+
+    def falso_rodar(config, programa, args, *, simular=False):
+        chamadas.append(programa)
+        return 143
+
+    monkeypatch.setattr(cli_mod, "_rodar", falso_rodar)
+    codigo = main(["dl", "https://tidal.com/album/1", "https://qobuz.com/album/a"])
+    assert codigo == 143
+    assert chamadas == ["tidal"]
+
+
+def test_batch_windows_linha_unica_e_url_citada():
+    from ultra_core.orquestrador.programas import _argv_executavel
+
+    linha = _argv_executavel([r"C:\Program Files\qdl.bat", "dl", "a b"], windows=True)
+    assert linha == 'cmd.exe /d /s /c ""C:\\Program Files\\qdl.bat" dl "a b""'
+    simulado = juntar_comando(
+        ["qdl", "dl", "https://tidal.com/album/1?a=1&b=2"], windows=True
+    )
+    assert simulado == 'qdl dl "https://tidal.com/album/1?a=1&b=2"'
+    assert dividir_comando(simulado, windows=True)[2].endswith("b=2")
+
+
+def test_capturado_tolera_bytes_invalidos():
+    import sys as _sys
+
+    from ultra_core.orquestrador.programas import executar_capturado
+
+    codigo, saida, _erro = executar_capturado(
+        [_sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'\\xff\\xfe ok')"]
+    )
+    assert codigo == 0 and "ok" in saida
+
+
+def test_migracao_nao_sobrescreve_destino_nascido_no_meio(tmp_path, monkeypatch):
+    origem = tmp_path / "fila.json"
+    origem.write_text('[{"referencia": "A"}]', encoding="utf-8")
+    destino = tmp_path / "novo" / "fila.json"
+    link_real = os.link
+
+    def link_com_corrida(tmp, dest):
+        # Outra sessão publica e atualiza a fila antes da publicação.
+        pathlib.Path(dest).parent.mkdir(parents=True, exist_ok=True)
+        pathlib.Path(dest).write_text('[{"referencia": "A"}, {"referencia": "B"}]', encoding="utf-8")
+        return link_real(tmp, dest)
+
+    monkeypatch.setattr(plataforma.os, "link", link_com_corrida)
+    assert migrar_arquivo_sem_perda(str(origem), str(destino)) is False
+    assert '"B"' in destino.read_text(encoding="utf-8")
+
+
+def test_citar_windows_barra_final_e_unc():
+    linha = juntar_comando(["qdl", "tags", "C:\\Minha Música\\", "--flag"], windows=True)
+    assert dividir_comando(linha, windows=True) == ["qdl", "tags", "C:\\Minha Música\\", "--flag"]
+    ui = TerminalUI(cor=True)
+    unc = link_arquivo(r"\\servidor\musica\01.flac", terminal=ui)
+    assert "file://servidor/musica/01.flac" in unc
+
+
+def test_citar_windows_metacaractere_com_aspa_literal():
+    linha = juntar_comando(["tdl", "search", 'R&B"90s"'], windows=True)
+    assert linha == 'tdl search "R&B\\"90s\\""'
+    assert dividir_comando(linha, windows=True) == ["tdl", "search", 'R&B"90s"']
+
+
+def test_link_arquivo_prefixo_estendido_windows():
+    ui = TerminalUI(cor=True)
+    local = link_arquivo(r"\\?\C:\Musica\01.flac", terminal=ui)
+    assert "file:///C:/Musica/01.flac" in local
+    unc = link_arquivo(r"\\?\UNC\servidor\musica\01.flac", terminal=ui)
+    assert "file://servidor/musica/01.flac" in unc
+
+
+def test_link_arquivo_percentual_literal():
+    ui = TerminalUI(cor=True)
+    assert "file:///C:/Musica/100%2520.flac" in link_arquivo(r"C:\Musica\100%20.flac", terminal=ui)
+    assert "file://servidor/musica/100%2520.flac" in link_arquivo(
+        r"\\servidor\musica\100%20.flac", terminal=ui
+    )

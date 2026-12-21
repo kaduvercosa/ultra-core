@@ -35,6 +35,8 @@ import webbrowser
 from typing import Any
 from typing import Optional as Optional  # reexport p/ shims dos programas
 
+from ultra_core.auxiliares.arquivos import atomic_write_text
+
 REPORT_FILENAME = ".report.json"
 
 
@@ -450,8 +452,7 @@ def main() -> None:
     pasta_base = args.caminho if os.path.isdir(args.caminho) else os.path.dirname(args.caminho) or "."
     saida = args.saida or os.path.join(pasta_base, "report.html")
 
-    with open(saida, "w", encoding="utf-8") as f:
-        f.write(renderizar_html(report))
+    atomic_write_text(saida, renderizar_html(report))
 
     print(f"Gerado: {saida}")
     if args.abrir:

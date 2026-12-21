@@ -1,0 +1,925 @@
+"""Primitivas cross-platform do núcleo: Windows, macOS, Linux, iOS e Termux.
+
+O que os programas irmãos não podem reinventar cada um do seu jeito:
+
+- **comando em texto** (:func:`dividir_comando`/:func:`juntar_comando`):
+  ``shlex`` POSIX come as barras de ``C:\\Users\\...`` e cita com aspa
+  simples, que nem CMD nem PowerShell executam. No Windows vale a
+  regra do ``CommandLineToArgvW`` (aspa dupla agrupa, barra só escapa
+  aspa/barra antes de aspa) e a citação do ``list2cmdline``.
+- **executável** (:func:`resolver_executavel`): ``%VAR%``/``~`` expandem
+  e o ``PATHEXT`` (``.EXE``/``.BAT``/``.CMD``/``.COM``) entra na busca,
+  com caminho entre aspas e espaço funcionando.
+- **pastas nativas** (:func:`pasta_config_nativa` e irmãs): config no
+  ``%APPDATA%`` (Windows), ``~/Library/Application Support`` (macOS),
+  XDG (Linux), ``Documents/.ultra-dl`` (iOS/a-Shell) e ``~/.config``
+  (Termux); cache no ``%LOCALAPPDATA%``/``~/Library/Caches``/XDG.
+  Migração sem perda (:func:`migrar_arquivo_sem_perda`) copia o legado
+  uma vez e nunca sobrescreve nem apaga a origem.
+- **orçamento de caminho** (:func:`ajustar_caminho_total`): caminho
+  total do Windows dentro de 260 caracteres e cada componente dentro
+  de 255 **bytes** UTF-8 (emoji/fullwidth estoura contando caractere),
+  truncando o componente mais longo e preservando a extensão.
+- **colisão** (:func:`chave_colisao`/:func:`resolver_colisao`):
+  ``Álbum.flac`` NFC, ``Álbum.flac`` NFD e ``álbum.FLAC`` são o mesmo
+  arquivo no Windows/macOS -- a chave é NFC + ``casefold`` e a
+  resolução ganha sufixo ``(2)``, ``(3)``... sem apagar nada.
+- **terminal** (:func:`preparar_terminal`): UTF-8 nos fluxos e VT
+  (``ENABLE_VIRTUAL_TERMINAL_PROCESSING``) no console do Windows, para
+  cor/OSC 8 funcionarem no CMD/PowerShell antigos.
+- **permissão privada** (:func:`aplicar_permissao_privada`): ``0600``
+  no POSIX; no Windows, ACL via ``icacls`` quando viável (best-effort,
+  falha nunca derruba a gravação).
+- **notificação opt-in** (:func:`notificar`): só com ``habilitado``
+  explícito; ``termux-notification``/``osascript``/``notify-send``/
+  toast do PowerShell, sempre best-effort.
+- **sinais** (:func:`sinais_encerramento`): SIGTERM/SIGINT viram
+  callback (encerrar filho, gravar fila) em vez de morte órfã.
+
+Tudo com parâmetros de simulação (``sistema``/``env``/``casa``/
+``runner``) para o teste rodar no Linux provando o Windows/Termux.
+Só biblioteca padrão (a-Shell/Termux sem compilar nada).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import logging
+import os
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import unicodedata
+import uuid
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+__all__ = [
+    "LIMITE_CAMINHO_WINDOWS",
+    "LIMITE_COMPONENTE_BYTES",
+    "ajustar_caminho_total",
+    "aplicar_permissao_privada",
+    "chave_colisao",
+    "citar_argumento",
+    "comando_notificacao",
+    "detectar_dispositivo",
+    "dividir_comando",
+    "eh_windows",
+    "estado_terminal",
+    "exemplos_hooks",
+    "expandir_caminho",
+    "juntar_comando",
+    "migrar_arquivo_sem_perda",
+    "notificar",
+    "pasta_cache_nativa",
+    "pasta_config_nativa",
+    "pasta_dados_nativa",
+    "pasta_downloads_padrao",
+    "preparar_terminal",
+    "resolver_colisao",
+    "resolver_executavel",
+    "rotulo_dispositivo",
+    "sinais_encerramento",
+    "truncar_componente_bytes",
+]
+
+# MAX_PATH clássico do Windows (260 com o NUL): o orçamento do caminho
+# TOTAL, não do componente -- base longa + álbum + faixa estoura mesmo
+# com cada nome "curto". Componente: 255 bytes UTF-8 (ext4/APFS/NTFS).
+LIMITE_CAMINHO_WINDOWS = 260
+LIMITE_COMPONENTE_BYTES = 255
+
+_PATHEXT_SEGURO = (".EXE", ".BAT", ".CMD", ".COM")
+
+_ROTULOS_DISPOSITIVO = {
+    "ios": "iOS/a-Shell",
+    "termux": "Android/Termux",
+    "windows": "Windows",
+    "macos": "macOS",
+    "linux": "Linux",
+    "outro": "este dispositivo",
+}
+
+
+def eh_windows(sistema: str | None = None) -> bool:
+    return (sys.platform if sistema is None else sistema).startswith("win")
+
+
+def detectar_dispositivo(
+    env: Mapping[str, str] | None = None,
+    sistema: str | None = None,
+    casa: str | None = None,
+) -> str:
+    """Dispositivo em uso: ios/termux/windows/macos/linux/outro.
+
+    Sinais, nesta ordem: iOS/a-Shell (plataforma ``ios`` ou o container
+    do app no ``HOME``), Android/Termux (``TERMUX_VERSION``, ``PREFIX``
+    ou casa com ``com.termux``, plataforma ``android``), Windows, macOS
+    e Linux pelo ``sys.platform``. Parâmetros são para simulação em
+    teste; sem eles, lê o ambiente real.
+    """
+    ambiente = os.environ if env is None else env
+    plataforma = sys.platform if sistema is None else sistema
+    lar = os.path.expanduser("~") if casa is None else casa
+    if plataforma == "ios" or (plataforma == "darwin" and "/Containers/Data/Application/" in lar):
+        return "ios"
+    prefixo = ambiente.get("PREFIX", "")
+    if (
+        plataforma == "android"
+        or ambiente.get("TERMUX_VERSION")
+        or "com.termux" in prefixo
+        or "com.termux" in lar
+    ):
+        return "termux"
+    if plataforma.startswith("win"):
+        return "windows"
+    if plataforma == "darwin":
+        return "macos"
+    if plataforma.startswith("linux"):
+        return "linux"
+    return "outro"
+
+
+def rotulo_dispositivo(dispositivo: str) -> str:
+    return _ROTULOS_DISPOSITIVO.get(dispositivo, _ROTULOS_DISPOSITIVO["outro"])
+
+
+# ---------------------------------------------------------------------------
+# Comando em texto: shlex POSIX x regra do Windows
+# ---------------------------------------------------------------------------
+
+
+def dividir_comando(texto: str, *, windows: bool | None = None) -> list[str]:
+    """Divide ``texto`` em argv na regra do sistema alvo.
+
+    POSIX: ``shlex.split``. Windows: regra do ``CommandLineToArgvW``
+    simplificada -- espaço/tab separa, aspa dupla agrupa (e some),
+    barra invertida só é escape antes de aspa ou de outra barra antes
+    de aspa; ``C:\\Users\\Eduardo\\qdl.exe`` sai intacto e
+    ``"C:\\Program Files\\qdl.exe" --flag "a b"`` vira 3 itens.
+    Aspa sem par no Windows não levanta (o resto vira um argumento),
+    igual ao sistema; no POSIX levanta ``ValueError`` (quem chama já
+    trata como configuração inválida).
+    """
+    if not (eh_windows() if windows is None else windows):
+        return shlex.split(texto)
+    partes: list[str] = []
+    atual: list[str] = []
+    dentro_aspa = False
+    tem_atual = False
+    i = 0
+    while i < len(texto):
+        char = texto[i]
+        if char == "\\":
+            # Conta a sequência de barras: só escapa se vier aspa depois.
+            j = i
+            while j < len(texto) and texto[j] == "\\":
+                j += 1
+            barras = j - i
+            if j < len(texto) and texto[j] == '"':
+                atual.append("\\" * (barras // 2))
+                if barras % 2:
+                    atual.append('"')
+                else:
+                    dentro_aspa = not dentro_aspa
+                tem_atual = True
+                i = j + 1
+            else:
+                atual.append("\\" * barras)
+                tem_atual = True
+                i = j
+            continue
+        if char == '"':
+            dentro_aspa = not dentro_aspa
+            tem_atual = True
+            i += 1
+            continue
+        if char in " \t" and not dentro_aspa:
+            if tem_atual:
+                partes.append("".join(atual))
+                atual, tem_atual = [], False
+            i += 1
+            continue
+        atual.append(char)
+        tem_atual = True
+        i += 1
+    if tem_atual:
+        partes.append("".join(atual))
+    return partes
+
+
+_METACARACTERES_CMD = set(' &|<>^;,=()[]{}!\'"`$')
+
+
+def citar_argumento(argumento: str, *, windows: bool | None = None) -> str:
+    """Um argumento citado para **colar** no shell do sistema alvo.
+
+    No Windows não basta o ``list2cmdline`` (serialização para o
+    parser do executável): URL com ``&`` sem aspas é cortada pelo CMD
+    antes de chegar ao programa. Metacaractere do CMD força aspa
+    dupla em volta, que é o que CMD e PowerShell respeitam.
+    """
+    if eh_windows() if windows is None else windows:
+        if (
+            not argumento
+            or any(char in argumento for char in ' \t"')
+            or any(char in _METACARACTERES_CMD for char in argumento)
+        ):
+            # Aspa em volta sempre que o CMD pode cortar (metacaractere,
+            # mesmo com aspa literal dentro: R&B"90s"), escapando aspa
+            # interna e dobrando barra antes de aspa/fecho para o
+            # parser do executável ler o argumento inteiro.
+            escapado = re.sub(r'(\\*)"', lambda m: m.group(1) * 2 + '\\"', argumento)
+            barras_finais = len(argumento) - len(argumento.rstrip("\\"))
+            return '"' + escapado + "\\" * barras_finais + '"'
+        return subprocess.list2cmdline([argumento])
+    return shlex.quote(argumento)
+
+
+def juntar_comando(partes: Sequence[str], *, windows: bool | None = None) -> str:
+    """Argv -> linha copiável no shell do sistema alvo (nunca aspa simples no Windows)."""
+    if eh_windows() if windows is None else windows:
+        return " ".join(citar_argumento(parte, windows=True) for parte in partes)
+    return shlex.join(list(partes))
+
+
+def expandir_caminho(
+    texto: str,
+    *,
+    env: Mapping[str, str] | None = None,
+    casa: str | None = None,
+) -> str:
+    """Expande ``~``, ``%VAR%`` e ``$VAR``/``${VAR}`` com o ambiente dado.
+
+    Variável desconhecida fica como veio (não vira vazio e apaga meio
+    caminho configurado). ``casa`` substitui o ``~`` na simulação.
+    """
+    ambiente = os.environ if env is None else env
+    resultado = str(texto).strip()
+    if casa is not None and (resultado == "~" or resultado.startswith(("~/", "~\\"))):
+        resultado = casa + resultado[1:]
+    else:
+        resultado = os.path.expanduser(resultado)
+
+    def _trocar(nome: str, original: str) -> str:
+        return ambiente.get(nome, original)
+
+    # %VAR% (Windows) e $VAR/${VAR} (POSIX/Termux), sem apagar o resto.
+    saida: list[str] = []
+    i = 0
+    while i < len(resultado):
+        char = resultado[i]
+        if char == "%":
+            fim = resultado.find("%", i + 1)
+            if fim > i + 1:
+                saida.append(_trocar(resultado[i + 1 : fim], resultado[i : fim + 1]))
+                i = fim + 1
+                continue
+        if char == "$":
+            if resultado[i + 1 : i + 2] == "{":
+                fim = resultado.find("}", i + 2)
+                if fim > i + 2:
+                    saida.append(_trocar(resultado[i + 2 : fim], resultado[i : fim + 1]))
+                    i = fim + 1
+                    continue
+            j = i + 1
+            while j < len(resultado) and (resultado[j].isalnum() or resultado[j] == "_"):
+                j += 1
+            if j > i + 1:
+                saida.append(_trocar(resultado[i + 1 : j], resultado[i:j]))
+                i = j
+                continue
+        saida.append(char)
+        i += 1
+    return "".join(saida)
+
+
+def resolver_executavel(
+    nome: str,
+    *,
+    env: Mapping[str, str] | None = None,
+    windows: bool | None = None,
+    casa: str | None = None,
+) -> str | None:
+    """Caminho do executável ``nome`` ou ``None`` (nunca levanta).
+
+    Com separador no nome, testa o caminho (expandido) e, no Windows,
+    as extensões do ``PATHEXT`` seguro quando ele vem sem extensão.
+    Nome pelado procura no ``PATH`` do ambiente dado -- no Windows
+    também com ``.EXE``/``.BAT``/``.CMD``/``.COM`` (o ``qdl`` do pip é
+    ``qdl.exe``; procurar só ``qdl`` dizia "não instalado").
+    """
+    ambiente = os.environ if env is None else env
+    win = eh_windows() if windows is None else windows
+    bruto = expandir_caminho(str(nome).strip().strip('"'), env=ambiente, casa=casa)
+    if not bruto:
+        return None
+    extensoes: tuple[str, ...] = ("",)
+    if win:
+        pathext = ambiente.get("PATHEXT", "")
+        do_env = tuple(
+            ext if ext.startswith(".") else f".{ext}"
+            for ext in (parte.strip().upper() for parte in pathext.split(";"))
+            if ext
+        )
+        seguras = tuple(ext for ext in do_env if ext in _PATHEXT_SEGURO) or _PATHEXT_SEGURO
+        # Maiúscula e minúscula: no Windows o FS ignora caixa, na
+        # simulação em Linux o arquivo qdl.exe precisa casar com .EXE.
+        variantes = tuple(dict.fromkeys([*seguras, *(ext.lower() for ext in seguras)]))
+        extensoes = ("", *variantes) if not os.path.splitext(bruto)[1] else ("",)
+    if os.path.sep in bruto or (win and ("\\" in bruto or "/" in bruto)):
+        for ext in extensoes:
+            candidato = bruto + ext
+            if os.path.isfile(candidato):
+                return candidato
+        return None
+    separador = ";" if win else os.pathsep
+    for pasta in ambiente.get("PATH", "").split(separador):
+        if not pasta:
+            continue
+        base = expandir_caminho(pasta, env=ambiente, casa=casa)
+        for ext in extensoes:
+            candidato = os.path.join(base, bruto + ext)
+            if os.path.isfile(candidato) and (win or os.access(candidato, os.X_OK)):
+                return candidato
+    if not win:
+        return shutil.which(bruto, path=ambiente.get("PATH") or None)
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Pastas nativas por sistema
+# ---------------------------------------------------------------------------
+
+
+def _casa(env: Mapping[str, str], casa: str | None) -> str:
+    if casa is not None:
+        return casa
+    return env.get("HOME") or env.get("USERPROFILE") or os.path.expanduser("~")
+
+
+def pasta_config_nativa(
+    app: str,
+    *,
+    env: Mapping[str, str] | None = None,
+    sistema: str | None = None,
+    casa: str | None = None,
+    dispositivo: str | None = None,
+) -> str:
+    """Pasta de configuração nativa do ``app`` neste sistema.
+
+    Windows ``%APPDATA%\\<app>``; macOS ``~/Library/Application
+    Support/<app>``; Linux ``$XDG_CONFIG_HOME/<app>`` ou
+    ``~/.config/<app>``; Termux ``~/.config/<app>`` (dentro do HOME do
+    app, sobrevive sem ``termux-setup-storage``); iOS/a-Shell
+    ``~/Documents/.<app>`` (o Documents é o que o usuário enxerga).
+    """
+    ambiente = os.environ if env is None else env
+    aparelho = dispositivo or detectar_dispositivo(ambiente, sistema, casa)
+    lar = _casa(ambiente, casa)
+    if aparelho == "ios":
+        return os.path.join(lar, "Documents", f".{app}")
+    if aparelho == "windows":
+        base = ambiente.get("APPDATA") or os.path.join(lar, "AppData", "Roaming")
+        return os.path.join(base, app)
+    if aparelho == "macos":
+        return os.path.join(lar, "Library", "Application Support", app)
+    if aparelho == "termux":
+        return os.path.join(lar, ".config", app)
+    xdg = ambiente.get("XDG_CONFIG_HOME", "").strip()
+    return os.path.join(xdg or os.path.join(lar, ".config"), app)
+
+
+def pasta_cache_nativa(
+    app: str,
+    *,
+    env: Mapping[str, str] | None = None,
+    sistema: str | None = None,
+    casa: str | None = None,
+    dispositivo: str | None = None,
+) -> str:
+    """Pasta de cache nativa (descartável, fora da config)."""
+    ambiente = os.environ if env is None else env
+    aparelho = dispositivo or detectar_dispositivo(ambiente, sistema, casa)
+    lar = _casa(ambiente, casa)
+    if aparelho == "ios":
+        return os.path.join(lar, "Documents", f".{app}", "cache")
+    if aparelho == "windows":
+        base = ambiente.get("LOCALAPPDATA") or os.path.join(lar, "AppData", "Local")
+        return os.path.join(base, app, "Cache")
+    if aparelho == "macos":
+        return os.path.join(lar, "Library", "Caches", app)
+    if aparelho == "termux":
+        return os.path.join(lar, ".cache", app)
+    xdg = ambiente.get("XDG_CACHE_HOME", "").strip()
+    return os.path.join(xdg or os.path.join(lar, ".cache"), app)
+
+
+def pasta_dados_nativa(
+    app: str,
+    *,
+    env: Mapping[str, str] | None = None,
+    sistema: str | None = None,
+    casa: str | None = None,
+    dispositivo: str | None = None,
+) -> str:
+    """Pasta de dados nativa (estado que não é config nem cache)."""
+    ambiente = os.environ if env is None else env
+    aparelho = dispositivo or detectar_dispositivo(ambiente, sistema, casa)
+    lar = _casa(ambiente, casa)
+    if aparelho == "ios":
+        return os.path.join(lar, "Documents", f".{app}")
+    if aparelho == "windows":
+        base = ambiente.get("LOCALAPPDATA") or os.path.join(lar, "AppData", "Local")
+        return os.path.join(base, app)
+    if aparelho == "macos":
+        return os.path.join(lar, "Library", "Application Support", app)
+    if aparelho == "termux":
+        return os.path.join(lar, ".local", "share", app)
+    xdg = ambiente.get("XDG_DATA_HOME", "").strip()
+    return os.path.join(xdg or os.path.join(lar, ".local", "share"), app)
+
+
+def pasta_downloads_padrao(
+    *,
+    env: Mapping[str, str] | None = None,
+    sistema: str | None = None,
+    casa: str | None = None,
+    dispositivo: str | None = None,
+) -> str:
+    """Destino padrão de download neste dispositivo (só sugere, não cria).
+
+    Termux: ``~/storage/shared/Download`` quando o
+    ``termux-setup-storage`` já rodou (``~/storage`` existe), senão
+    ``~/Downloads`` dentro do app. iOS: ``~/Documents``. Windows/macOS/
+    Linux: ``~/Downloads`` (``XDG_DOWNLOAD_DIR`` manda no Linux).
+    """
+    ambiente = os.environ if env is None else env
+    aparelho = dispositivo or detectar_dispositivo(ambiente, sistema, casa)
+    lar = _casa(ambiente, casa)
+    if aparelho == "ios":
+        return os.path.join(lar, "Documents")
+    if aparelho == "termux":
+        if os.path.isdir(os.path.join(lar, "storage")):
+            return os.path.join(lar, "storage", "shared", "Download")
+        return os.path.join(lar, "Downloads")
+    if aparelho == "linux":
+        xdg = ambiente.get("XDG_DOWNLOAD_DIR", "").strip()
+        if xdg:
+            return expandir_caminho(xdg, env=ambiente, casa=lar)
+    return os.path.join(lar, "Downloads")
+
+
+def migrar_arquivo_sem_perda(origem: str, destino: str) -> bool:
+    """Copia ``origem`` para ``destino`` uma vez, sem perder nada.
+
+    Devolve ``True`` se copiou. Destino já existente manda (nunca
+    sobrescreve), origem ausente é ``False``, e a origem **fica** onde
+    estava (migração não apaga o legado: voltar atrás continua
+    possível). Cópia atômica (temporário + ``os.replace`` + fsync) e
+    privada (``0600``/ACL) quando viável, porque config pode guardar
+    credencial.
+    """
+    if os.path.abspath(origem) == os.path.abspath(destino):
+        return False
+    if os.path.exists(destino) or not os.path.isfile(origem):
+        return False
+    pasta = os.path.dirname(os.path.abspath(destino))
+    os.makedirs(pasta, exist_ok=True)
+    fd, temporario = tempfile.mkstemp(prefix=".migracao.", dir=pasta)
+    try:
+        with os.fdopen(fd, "wb") as saida, open(origem, "rb") as entrada:
+            shutil.copyfileobj(entrada, saida)
+            saida.flush()
+            os.fsync(saida.fileno())
+        # Publica com link atômico que FALHA se o destino nasceu no
+        # meio (outra sessão migrou e já atualizou a fila): replace
+        # sobrescreveria o download recém-adicionado (devin-ai #34).
+        try:
+            os.link(temporario, destino)
+        except FileExistsError:
+            os.unlink(temporario)
+            return False
+        except OSError:
+            if os.path.exists(destino):
+                os.unlink(temporario)
+                return False
+            os.replace(temporario, destino)
+        else:
+            os.unlink(temporario)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporario)
+        raise
+    aplicar_permissao_privada(destino)
+    return True
+
+
+def aplicar_permissao_privada(
+    caminho: str,
+    *,
+    sistema: str | None = None,
+    env: Mapping[str, str] | None = None,
+    runner: Callable[..., Any] | None = None,
+) -> bool:
+    """Restringe ``caminho`` ao dono: ``0600`` POSIX, ACL no Windows.
+
+    Best-effort de propósito: ``False`` (sem permissão, sem
+    ``icacls``, sem usuário) nunca derruba quem gravou -- o arquivo já
+    está na pasta do usuário; a restrição é reforço, não portão.
+    """
+    if not eh_windows(sistema):
+        try:
+            os.chmod(caminho, 0o600)
+            return True
+        except OSError:
+            return False
+    ambiente = os.environ if env is None else env
+    usuario = ambiente.get("USERNAME", "").strip()
+    if not usuario:
+        return False
+    executar = runner or subprocess.run
+    try:
+        resultado = executar(
+            ["icacls", caminho, "/inheritance:r", "/grant:r", f"{usuario}:F"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return getattr(resultado, "returncode", 1) == 0
+
+
+# ---------------------------------------------------------------------------
+# Orçamento de caminho e colisão case-insensitive/NFC-NFD
+# ---------------------------------------------------------------------------
+
+
+def _bytes(texto: str) -> int:
+    return len(texto.encode("utf-8"))
+
+
+def _cortar_bytes(texto: str, limite: int) -> str:
+    """Prefixo de ``texto`` com no máximo ``limite`` bytes UTF-8.
+
+    Não parte caractere nem deixa marca combinante órfã no fim.
+    """
+    if limite <= 0:
+        return ""
+    cortado = texto.encode("utf-8")[:limite].decode("utf-8", errors="ignore")
+    while cortado and unicodedata.combining(cortado[-1]):
+        cortado = cortado[:-1]
+    return cortado.rstrip(" .")
+
+
+def truncar_componente_bytes(nome: str, limite: int = LIMITE_COMPONENTE_BYTES) -> str:
+    """Componente dentro de ``limite`` bytes, preservando a extensão.
+
+    Trunca no meio (``começo...fim``) para o fim do nome -- qualidade,
+    ``[FLAC 24/96]``, versão -- continuar legível; nome já dentro do
+    limite volta idêntico (NFC normalizado).
+    """
+    texto = unicodedata.normalize("NFC", str(nome))
+    if _bytes(texto) <= limite:
+        return texto
+    raiz, ext = os.path.splitext(texto)
+    if not ext or _bytes(ext) > 16 or raiz in ("", "."):
+        raiz, ext = texto, ""
+    orcamento = limite - _bytes(ext) - 3  # "..."
+    if orcamento < 8:
+        return _cortar_bytes(texto, limite) or "_"
+    inicio = _cortar_bytes(raiz, (orcamento * 2) // 3)
+    resto = orcamento - _bytes(inicio)
+    fim_bruto = raiz.encode("utf-8")[-resto:].decode("utf-8", errors="ignore") if resto > 0 else ""
+    fim = fim_bruto.lstrip(" .")
+    while fim and unicodedata.combining(fim[0]):
+        fim = fim[1:]
+    resultado = f"{inicio}...{fim}{ext}" if fim else f"{inicio}...{ext}"
+    return resultado if _bytes(resultado) <= limite else _cortar_bytes(resultado, limite)
+
+
+def chave_colisao(caminho: str) -> str:
+    """Chave de colisão: NFC + casefold, separador único.
+
+    ``Álbum/01 - Música.flac`` em NFC, NFD ou caixa trocada produz a
+    mesma chave -- é assim que Windows e macOS (APFS) enxergam os dois
+    como um arquivo só.
+    """
+    texto = unicodedata.normalize("NFC", str(caminho)).replace("\\", "/")
+    return "/".join(parte.casefold() for parte in texto.split("/"))
+
+
+def resolver_colisao(
+    caminho: str,
+    existentes: Iterable[str] | None = None,
+) -> str:
+    """``caminho`` livre de colisão case-insensitive/NFC-NFD.
+
+    Sem colisão devolve o caminho (NFC). Colidindo com nome diferente
+    só por caixa/acentuação -- ou com ele mesmo -- ganha `` (2)``,
+    `` (3)``... antes da extensão. ``existentes`` é a lista de nomes
+    já ocupados (caminhos completos ou só nomes do mesmo nível); sem
+    ela, lê a pasta do destino quando ela existe.
+    """
+    destino = unicodedata.normalize("NFC", str(caminho))
+    if existentes is None:
+        pasta = os.path.dirname(os.path.abspath(destino))
+        try:
+            ocupados = {chave_colisao(os.path.join(pasta, nome)) for nome in os.listdir(pasta)}
+        except OSError:
+            ocupados = set()
+        alvo = chave_colisao(os.path.abspath(destino))
+    else:
+        ocupados = {chave_colisao(item) for item in existentes}
+        alvo = chave_colisao(destino)
+        # Existentes podem vir como nome pelado do mesmo nível.
+        ocupados |= {chave_colisao(os.path.basename(item)) for item in existentes}
+        if chave_colisao(os.path.basename(destino)) in ocupados:
+            alvo = chave_colisao(os.path.basename(destino))
+    if alvo not in ocupados:
+        return destino
+    raiz, ext = os.path.splitext(destino)
+    for numero in range(2, 1000):
+        candidato = f"{raiz} ({numero}){ext}"
+        chaves = {chave_colisao(candidato), chave_colisao(os.path.basename(candidato))}
+        if not chaves & ocupados:
+            if "/" not in candidato and "\\" not in candidato:
+                return truncar_componente_bytes(os.path.basename(candidato))
+            return candidato
+    return f"{raiz} ({uuid.uuid4().hex[:8]}){ext}"
+
+
+def ajustar_caminho_total(
+    base: str,
+    relativo: str,
+    *,
+    limite_total: int | None = None,
+    sistema: str | None = None,
+    limite_componente: int = LIMITE_COMPONENTE_BYTES,
+) -> str:
+    """Caminho final ``base/relativo`` dentro do orçamento do sistema.
+
+    Cada componente do relativo cabe em ``limite_componente`` bytes;
+    no Windows (ou com ``limite_total`` dado) o caminho **total** cabe
+    em 260 caracteres, truncando primeiro o componente relativo mais
+    longo (extensão do arquivo preservada). Base sozinha maior que o
+    orçamento é ``ValueError`` claro -- truncar a base mandaria o
+    download para outra pasta sem avisar.
+    """
+    win = eh_windows(sistema)
+    teto = limite_total if limite_total is not None else (LIMITE_CAMINHO_WINDOWS if win else None)
+    base_limpa = str(base).rstrip("/\\") or str(base)
+    partes = [
+        truncar_componente_bytes(parte, limite_componente)
+        for parte in str(relativo).replace("\\", "/").split("/")
+        if parte not in ("", ".")
+    ]
+    if not partes:
+        return base_limpa
+    separador = "\\" if win else os.path.sep
+
+    def montar() -> str:
+        return separador.join([base_limpa, *partes])
+
+    if teto is None:
+        return montar()
+    if len(base_limpa) + 1 + len(partes) > teto:
+        raise ValueError(
+            f"pasta base longa demais para o limite de {teto} caracteres: {base_limpa!r} "
+            f"({len(base_limpa)} caracteres); escolha uma pasta mais curta"
+        )
+    while len(montar()) > teto:
+        # Trunca o componente relativo mais longo (em caracteres, que é
+        # a unidade do limite total), um passo por vez.
+        indice = max(range(len(partes)), key=lambda i: len(partes[i]))
+        atual = partes[indice]
+        if len(atual) <= 8:
+            raise ValueError(
+                f"caminho não cabe em {teto} caracteres mesmo truncando: {montar()!r}"
+            )
+        excesso = len(montar()) - teto
+        novo_limite_bytes = max(8, _bytes(atual) - excesso)
+        novo = truncar_componente_bytes(atual, novo_limite_bytes)
+        if len(novo) >= len(atual):  # bytes x caracteres: força corte
+            raiz, ext = os.path.splitext(atual)
+            corte = max(4, len(raiz) - excesso - 3)
+            novo = f"{raiz[:corte]}...{ext}" if ext else f"{atual[: max(4, len(atual) - excesso - 3)]}..."
+        partes[indice] = novo
+    return montar()
+
+
+# ---------------------------------------------------------------------------
+# Terminal: UTF-8 + VT no Windows
+# ---------------------------------------------------------------------------
+
+
+def _habilitar_vt_windows() -> bool:
+    """Liga ``ENABLE_VIRTUAL_TERMINAL_PROCESSING`` no console (best-effort)."""
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        for handle_id in (-11, -12):  # STD_OUTPUT_HANDLE, STD_ERROR_HANDLE
+            handle = kernel32.GetStdHandle(handle_id)
+            modo = ctypes.c_ulong()
+            if kernel32.GetConsoleMode(handle, ctypes.byref(modo)):
+                kernel32.SetConsoleMode(handle, modo.value | 0x0004)
+        return True
+    except Exception:  # sem console/ctypes: cor degrada, nunca quebra
+        return False
+
+
+def preparar_terminal(
+    *,
+    sistema: str | None = None,
+    fluxos: Sequence[Any] | None = None,
+    habilitar_vt: Callable[[], bool] | None = None,
+) -> dict[str, Any]:
+    """UTF-8 nos fluxos e VT no Windows; devolve o estado aplicado.
+
+    ``errors="replace"``: caractere fora do encoding vira ``?`` em vez
+    de derrubar o comando com ``UnicodeEncodeError`` (o clássico do
+    CMD em cp1252 com ``✔``/emoji). Idempotente e best-effort.
+    """
+    win = eh_windows(sistema)
+    vt = False
+    if win:
+        vt = (habilitar_vt or _habilitar_vt_windows)()
+    utf8 = True
+    for fluxo in fluxos if fluxos is not None else (sys.stdout, sys.stderr):
+        reconfigurar = getattr(fluxo, "reconfigure", None)
+        if reconfigurar is None:
+            continue
+        try:
+            reconfigurar(encoding="utf-8", errors="replace")
+        except (OSError, ValueError):
+            utf8 = False
+    return {"windows": win, "vt": vt, "utf8": utf8}
+
+
+def estado_terminal(
+    *,
+    env: Mapping[str, str] | None = None,
+    sistema: str | None = None,
+    fluxo: Any = None,
+) -> dict[str, Any]:
+    """Estado do terminal para o doctor (sem tocar em nada)."""
+    ambiente = os.environ if env is None else env
+    saida = sys.stdout if fluxo is None else fluxo
+    encoding = str(getattr(saida, "encoding", "") or "")
+    return {
+        "tty": bool(getattr(saida, "isatty", lambda: False)()),
+        "encoding": encoding,
+        "utf8": encoding.lower().replace("-", "") == "utf8",
+        "no_color": "NO_COLOR" in ambiente,
+        "term": ambiente.get("TERM", ""),
+        "vt": bool(
+            ambiente.get("WT_SESSION")
+            or ambiente.get("ANSICON")
+            or ambiente.get("TERM_PROGRAM")
+            or not eh_windows(sistema)
+        ),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Notificação opt-in e sinais
+# ---------------------------------------------------------------------------
+
+
+def comando_notificacao(
+    titulo: str,
+    mensagem: str,
+    *,
+    dispositivo: str | None = None,
+    env: Mapping[str, str] | None = None,
+    sistema: str | None = None,
+    casa: str | None = None,
+) -> list[str] | None:
+    """Comando de notificação do dispositivo, ou ``None`` sem rota."""
+    aparelho = dispositivo or detectar_dispositivo(env, sistema, casa)
+    if aparelho == "termux":
+        return ["termux-notification", "--title", titulo, "--content", mensagem]
+    if aparelho == "macos":
+        seguro = mensagem.replace('"', "'")
+        titulo_seguro = titulo.replace('"', "'")
+        return ["osascript", "-e", f'display notification "{seguro}" with title "{titulo_seguro}"']
+    if aparelho == "linux":
+        return ["notify-send", titulo, mensagem]
+    if aparelho == "windows":
+        script = (
+            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, "
+            "ContentType = WindowsRuntime] > $null; "
+            "$xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent("
+            "[Windows.UI.Notifications.ToastTemplateType]::ToastText02); "
+            "$textos = $xml.GetElementsByTagName('text'); "
+            "$textos.Item(0).AppendChild($xml.CreateTextNode('"
+            + titulo.replace("'", "''")
+            + "')) > $null; "
+            "$textos.Item(1).AppendChild($xml.CreateTextNode('"
+            + mensagem.replace("'", "''")
+            + "')) > $null; "
+            "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('ultra-dl')"
+            ".Show([Windows.UI.Notifications.ToastNotification]::new($xml))"
+        )
+        return ["powershell", "-NoProfile", "-Command", script]
+    return None
+
+
+def notificar(
+    titulo: str,
+    mensagem: str,
+    *,
+    habilitado: bool = False,
+    dispositivo: str | None = None,
+    env: Mapping[str, str] | None = None,
+    runner: Callable[..., Any] | None = None,
+) -> bool:
+    """Notifica **só** com opt-in explícito; falha nunca levanta."""
+    if not habilitado:
+        return False
+    comando = comando_notificacao(titulo, mensagem, dispositivo=dispositivo, env=env)
+    if comando is None:
+        return False
+    executar = runner or subprocess.run
+    try:
+        resultado = executar(comando, capture_output=True, text=True, timeout=15, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return getattr(resultado, "returncode", 1) == 0
+
+
+@contextlib.contextmanager
+def sinais_encerramento(
+    callback: Callable[[int], None],
+    *,
+    sinais: Sequence[int] | None = None,
+) -> Iterator[None]:
+    """SIGTERM/SIGINT chamam ``callback(sinal)`` durante o bloco.
+
+    Fora da thread principal (ou sem o sinal no sistema) vira no-op:
+    quem chama não precisa testar onde está. Restaura os handlers
+    anteriores ao sair, mesmo com exceção.
+    """
+    alvos = list(sinais) if sinais is not None else [signal.SIGTERM, signal.SIGINT]
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    anteriores: dict[int, Any] = {}
+
+    def _handler(numero: int, _frame: Any) -> None:
+        callback(numero)
+
+    try:
+        for numero in alvos:
+            with contextlib.suppress(OSError, ValueError, AttributeError):
+                anteriores[numero] = signal.signal(numero, _handler)
+        yield
+    finally:
+        for numero, anterior in anteriores.items():
+            with contextlib.suppress(OSError, ValueError):
+                signal.signal(numero, anterior)
+
+
+def exemplos_hooks() -> str:
+    """Exemplos de hook por shell (PowerShell, CMD, bash/zsh, Termux)."""
+    return "\n".join(
+        [
+            "Hooks são comandos seus rodados ao fim de cada item; o programa",
+            "passa o caminho e o estado por variáveis de ambiente",
+            "(ULTRA_EVENTO, ULTRA_CAMINHO, ULTRA_PROGRAMA) e nunca por",
+            "interpolação na linha de comando.",
+            "",
+            "PowerShell (Windows):",
+            "  $env:ULTRA_HOOK = 'powershell -NoProfile -Command "
+            '"Add-Content $HOME\\ultra.log $env:ULTRA_CAMINHO"\'',
+            "",
+            "CMD (Windows):",
+            '  set ULTRA_HOOK=cmd /c echo %ULTRA_CAMINHO% >> "%USERPROFILE%\\ultra.log"',
+            "",
+            "bash/zsh (macOS/Linux):",
+            "  export ULTRA_HOOK='printf \"%s\\n\" \"$ULTRA_CAMINHO\" >> ~/ultra.log'",
+            "",
+            "Termux (Android, com Termux:API):",
+            "  export ULTRA_HOOK='termux-notification --title ultra-dl --content \"$ULTRA_CAMINHO\"'",
+            "",
+            "Caminho com espaço/aspas vai só na variável: hook que monta",
+            "comando com $ULTRA_CAMINHO entre aspas no texto quebra no",
+            "primeiro álbum com aspa no nome.",
+        ]
+    )
+
+
+def hash_chave(chave: str) -> str:
+    """Hash estável de uma chave (nome de arquivo de cache)."""
+    return hashlib.sha256(chave.encode("utf-8")).hexdigest()

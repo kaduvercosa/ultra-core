@@ -10,17 +10,28 @@ from __future__ import annotations
 
 import json
 import os
-import shlex
+import platform
 import sys
+import time
 import urllib.request
 
 from ultra_core import __version__
+from ultra_core.configuracao import backup_sem_segredos
 from ultra_core.orquestrador import fila as fila_mod
 from ultra_core.orquestrador import programas
 from ultra_core.orquestrador.config import CHAVES, Config, gravar, ler_config, perfis_disponiveis
 from ultra_core.orquestrador.exceptions import ErroUltra, ErroUso, ProgramaAusente
 from ultra_core.orquestrador.home import apresentacao, home_texto
 from ultra_core.orquestrador.referencia import PROGRAMAS, Referencia, agrupar, rotear
+from ultra_core.plataforma import (
+    estado_terminal,
+    exemplos_hooks,
+    juntar_comando,
+    notificar,
+    pasta_cache_nativa,
+    pasta_downloads_padrao,
+    preparar_terminal,
+)
 
 _ALIASES_PROGRAMA = {"qobuz": "qobuz", "qdl": "qobuz", "tidal": "tidal", "tdl": "tidal"}
 
@@ -64,6 +75,7 @@ _COMANDOS = (
     "perfis",
     "fila",
     "completion",
+    "hooks",
     "update",
     *sorted(_COMPARTILHADOS),
 )
@@ -140,7 +152,7 @@ def _rodar(config: Config, programa: str, args: list[str], *, simular: bool = Fa
         comando = [str(comandos[0])]
     completo = [*comando, *args, *config.flags(programa)]
     if simular:
-        print(shlex.join(completo))
+        print(juntar_comando(completo))
         return 0
     return programas.executar(completo, programa, base=comando)
 
@@ -168,8 +180,8 @@ def _baixar(config: Config, args: list[str]) -> int:
         except ProgramaAusente as erro:
             print(f"[!] {erro}", file=sys.stderr)
             resultado = 1
-        if resultado == 130:
-            return 130
+        if resultado in (130, 143):
+            return resultado
         if resultado and not codigo:
             codigo = resultado
     return codigo
@@ -297,8 +309,8 @@ def _buscar(config: Config, args: list[str], *, comparar: bool) -> int:
         except ProgramaAusente as erro:
             print(f"[!] {erro}", file=sys.stderr)
             resultado = 1
-        if resultado == 130:
-            return 130
+        if resultado in (130, 143):
+            return resultado
         if resultado and not codigo:
             codigo = resultado
     return codigo
@@ -314,8 +326,8 @@ def _compartilhado(config: Config, comando: str, args: list[str]) -> int:
             except ProgramaAusente as erro:
                 print(f"[!] {erro}", file=sys.stderr)
                 resultado = 1
-            if resultado == 130:
-                return 130
+            if resultado in (130, 143):
+                return resultado
             if resultado and not codigo:
                 codigo = resultado
         return codigo
@@ -341,47 +353,145 @@ def _compartilhado(config: Config, comando: str, args: list[str]) -> int:
     )
 
 
-def _doctor(config: Config, args: list[str]) -> int:
-    completo = "--completo" in args
-    ap = apresentacao(config)
+def _dados_doctor(config: Config) -> tuple[dict[str, object], int, list[str]]:
+    """Diagnóstico estruturado do doctor (humano e --json, mesma fonte)."""
     dispositivo = programas.detectar_dispositivo()
-    pares: list[tuple[str, str]] = [
-        ("Orquestrador", f"udl (ultra-core {__version__})"),
-        ("Dispositivo", programas.rotulo_dispositivo(dispositivo)),
-        ("Config", config.caminho),
-    ]
-    if config.perfil:
-        pares.append(("Perfil", config.perfil))
-    faltando = 0
-    comandos: dict[str, list[str]] = {}
+    programas_dados: dict[str, dict[str, object]] = {}
     ausentes: list[str] = []
+    faltando = 0
     for programa in PROGRAMAS:
         nome = str(programas.info(programa)["nome"])
         comando = programas.resolver(programa, config)
         if comando is None:
             estado = (
-                "executável configurado não encontrado"
+                "executavel_configurado_nao_encontrado"
                 if programas.configurado(programa, config)
-                else "não instalado neste dispositivo"
+                else "nao_instalado"
             )
-            pares.append((nome, estado))
+            programas_dados[programa] = {
+                "nome": nome,
+                "estado": estado,
+                "comando": None,
+                "versao": None,
+                "falha_importacao": None,
+            }
             ausentes.append(programa)
             faltando += 1
         else:
-            comandos[programa] = comando
             detalhe = programas.falha_importacao(programa, comando)
             if detalhe:
-                pares.append((nome, f"instalado, mas falha ao importar: {detalhe}"))
                 faltando += 1
-            else:
-                versao = programas.versao(comando)
-                pares.append((nome, versao or shlex.join(comando)))
+            programas_dados[programa] = {
+                "nome": nome,
+                "estado": "quebrado" if detalhe else "instalado",
+                "comando": comando,
+                "versao": None if detalhe else (programas.versao(comando) or None),
+                "falha_importacao": detalhe or None,
+            }
+    try:
+        itens_fila = len(fila_mod.ler())
+    except Exception:  # fila ilegível não derruba o doctor
+        itens_fila = -1
+    dados: dict[str, object] = {
+        "orquestrador": {"nome": "udl", "ultra_core": __version__},
+        "dispositivo": dispositivo,
+        "dispositivo_rotulo": programas.rotulo_dispositivo(dispositivo),
+        "sistema": {
+            "plataforma": sys.platform,
+            "python": platform.python_version(),
+            "executavel_python": sys.executable,
+            "arquitetura": platform.machine(),
+        },
+        "config": {
+            "caminho": config.caminho,
+            "existe": os.path.isfile(config.caminho),
+            "perfil": config.perfil or None,
+            "notificar": config.notificar,
+        },
+        "pastas": {
+            "cache": pasta_cache_nativa("ultra-dl", dispositivo=dispositivo),
+            "downloads_padrao": pasta_downloads_padrao(dispositivo=dispositivo),
+        },
+        "terminal": estado_terminal(),
+        "fila": {"itens": itens_fila},
+        "programas": programas_dados,
+        "ok": faltando < len(PROGRAMAS),
+    }
+    return dados, (1 if faltando == len(PROGRAMAS) else 0), ausentes
+
+
+def _doctor(config: Config, args: list[str]) -> int:
+    desconhecidos = [arg for arg in args if arg not in ("--completo", "--json")]
+    if desconhecidos:
+        raise ErroUso(f"uso: udl doctor [--completo] [--json] (veio: {' '.join(desconhecidos)})")
+    completo = "--completo" in args
+    em_json = "--json" in args
+    dados, codigo, ausentes = _dados_doctor(config)
+    programas_dados = dados["programas"]
+    assert isinstance(programas_dados, dict)
+    if em_json:
+        if completo:
+            for programa, info_prog in programas_dados.items():
+                comando = info_prog.get("comando")
+                if isinstance(comando, list) and comando:
+                    rc, saida, erro = programas.executar_capturado(
+                        [*comando, "doctor", *config.flags(programa)]
+                    )
+                    info_prog["doctor"] = {
+                        "codigo": rc,
+                        "saida": saida[-4000:],
+                        "erro": erro[-2000:],
+                    }
+                    if rc and not codigo:
+                        codigo = rc
+                else:
+                    info_prog["doctor"] = None
+        print(json.dumps(dados, ensure_ascii=False, indent=2))
+        return codigo
+    ap = apresentacao(config)
+    dispositivo = str(dados["dispositivo"])
+    sistema = dados["sistema"]
+    pastas = dados["pastas"]
+    terminal = dados["terminal"]
+    assert isinstance(sistema, dict) and isinstance(pastas, dict) and isinstance(terminal, dict)
+    pares: list[tuple[str, str]] = [
+        ("Orquestrador", f"udl (ultra-core {__version__})"),
+        ("Dispositivo", programas.rotulo_dispositivo(dispositivo)),
+        ("Python", f"{sistema['python']} ({sistema['arquitetura'] or '?'})"),
+        ("Config", config.caminho),
+        ("Downloads", str(pastas["downloads_padrao"])),
+        ("Cache", str(pastas["cache"])),
+        (
+            "Terminal",
+            f"{terminal['encoding'] or '?'}"
+            + (", VT" if terminal["vt"] else ", sem VT")
+            + (", NO_COLOR" if terminal["no_color"] else ""),
+        ),
+    ]
+    if config.perfil:
+        pares.append(("Perfil", config.perfil))
+    comandos: dict[str, list[str]] = {}
+    for programa in PROGRAMAS:
+        info_prog = programas_dados[programa]
+        nome = str(info_prog["nome"])
+        estado = str(info_prog["estado"])
+        if estado == "nao_instalado":
+            pares.append((nome, "não instalado neste dispositivo"))
+        elif estado == "executavel_configurado_nao_encontrado":
+            pares.append((nome, "executável configurado não encontrado"))
+        elif estado == "quebrado":
+            pares.append((nome, f"instalado, mas falha ao importar: {info_prog['falha_importacao']}"))
+            comando = info_prog.get("comando")
+            if isinstance(comando, list):
+                comandos[programa] = comando
+        else:
+            comando = info_prog.get("comando")
+            if isinstance(comando, list):
+                comandos[programa] = comando
+            pares.append((nome, str(info_prog.get("versao") or juntar_comando(comando or []))))
     print(ap.juntar(ap.painel("DOCTOR — orquestrador ultra", pares=pares)))
-    # Aviso fora do painel: comando de instalação precisa sair numa
-    # linha só, copiável, sem a quebra de largura da caixa.
     for programa in ausentes:
         print(f"\n[!] {programas.diagnostico_ausente(programa, config, dispositivo)}")
-    codigo = 1 if faltando == len(PROGRAMAS) else 0
     if completo:
         for programa, comando in comandos.items():
             nome = str(programas.info(programa)["nome"])
@@ -396,7 +506,6 @@ def _doctor(config: Config, args: list[str]) -> int:
             if resultado and not codigo:
                 codigo = resultado
     return codigo
-
 
 def _config(config: Config, args: list[str]) -> int:
     acao = args[0] if args else "show"
@@ -429,12 +538,21 @@ def _config(config: Config, args: list[str]) -> int:
         caminho = gravar(resto[0], " ".join(resto[1:]), perfil=perfil)
         print(f"{resto[0]} gravado em {caminho}")
         return 0
+    if acao == "backup":
+        if len(resto) > 1:
+            raise ErroUso("uso: udl config backup [destino]")
+        try:
+            destino = backup_sem_segredos(config.caminho, resto[0] if resto else None)
+        except OSError as erro:
+            raise ErroUso(f"não consegui gerar o backup: {erro}") from erro
+        print(f"Backup sem segredos gravado em {destino}")
+        return 0
     if acao in ("perfis", "perfil"):
         nomes = perfis_disponiveis()
         linhas = [f"{nome}: perfil" for nome in nomes] or ["nenhum: crie com config set --perfil"]
         print(ap.juntar(ap.painel("PERFIS — orquestrador ultra", linhas=linhas)))
         return 0
-    raise ErroUso(f"ação de config desconhecida: {acao!r} (show, get, set, path, perfis)")
+    raise ErroUso(f"ação de config desconhecida: {acao!r} (show, get, set, path, perfis, backup)")
 
 
 def _fila(config: Config, args: list[str]) -> int:
@@ -478,6 +596,9 @@ def _fila(config: Config, args: list[str]) -> int:
             brutas = item.get("flags")
             flags = [str(f) for f in brutas] if isinstance(brutas, list) else []
             sufixo = f" {' '.join(flags)}" if flags else ""
+            tentativas = item.get("tentativas")
+            if isinstance(tentativas, int) and tentativas:
+                sufixo += f" (tentativas: {tentativas}, último erro: {item.get('ultimo_erro')})"
             linhas.append(f"[{i:02d}] {referencia.programa}: {item['referencia']}{sufixo}")
         print(
             ap.juntar(
@@ -490,8 +611,26 @@ def _fila(config: Config, args: list[str]) -> int:
         return 0
     if acao in ("rodar", "run"):
         _em, simular, sobra = _extrair_orquestrador(resto)
-        if sobra:
-            raise ErroUso("uso: udl fila rodar [--simular] (sem outros argumentos)")
+        tentativas_max = 1
+        espera = 5.0
+        sobra_limpa: list[str] = []
+        i = 0
+        while i < len(sobra):
+            arg = sobra[i]
+            if arg in ("--tentativas", "--espera") and i + 1 < len(sobra):
+                try:
+                    if arg == "--tentativas":
+                        tentativas_max = max(1, int(sobra[i + 1]))
+                    else:
+                        espera = max(0.0, float(sobra[i + 1]))
+                except ValueError:
+                    raise ErroUso(f"{arg} pede um número (veio {sobra[i + 1]!r})") from None
+                i += 2
+            else:
+                sobra_limpa.append(arg)
+                i += 1
+        if sobra_limpa:
+            raise ErroUso("uso: udl fila rodar [--simular] [--tentativas N] [--espera SEGUNDOS]")
         itens = fila_mod.ler()
         if not itens:
             print("Fila vazia: nada para rodar.")
@@ -507,18 +646,34 @@ def _fila(config: Config, args: list[str]) -> int:
                 args_item = ["--em", em_item, *args_item]
             if simular:
                 args_item = ["--simular", *args_item]
-            resultado = _baixar(config, args_item)
-            if resultado == 130:
+            resultado = 1
+            for tentativa in range(1, tentativas_max + 1):
+                resultado = _baixar(config, args_item)
+                if resultado in (0, 130, 143) or simular:
+                    break
+                if tentativa < tentativas_max:
+                    # Backoff exponencial com teto: rede fora não vira
+                    # martelo, e o item continua na fila se desistir.
+                    time.sleep(min(espera * (2 ** (tentativa - 1)), 300.0))
+            if resultado in (130, 143):
                 if not simular:
                     fila_mod.concluir(concluidos)
-                return 130
+                return resultado
             if resultado:
+                if not simular:
+                    fila_mod.registrar_falha(item, resultado, quantidade=tentativas_max)
                 if not codigo:
                     codigo = resultado
             elif not simular:
                 concluidos.append(item)
         if not simular:
             fila_mod.concluir(concluidos)
+            restantes = len(fila_mod.ler())
+            notificar(
+                "ultra-dl: fila concluída",
+                f"{len(concluidos)} item(ns) baixados, {restantes} restante(s) na fila.",
+                habilitado=config.notificar,
+            )
         return codigo
     if acao in ("remover", "remove", "rm"):
         if len(resto) != 1 or not resto[0].isdigit():
@@ -546,10 +701,28 @@ def _completion(shell: str) -> int:
         for comando in _COMANDOS:
             print(f"complete -c udl -n __fish_use_subcommand -a {comando}")
             print(f"complete -c ultra-dl -n __fish_use_subcommand -a {comando}")
+    elif shell in ("powershell", "pwsh"):
+        lista = ", ".join(f"'{comando}'" for comando in _COMANDOS)
+        print(
+            "# udl completion powershell -- cole no $PROFILE\n"
+            "Register-ArgumentCompleter -Native -CommandName udl, ultra-dl -ScriptBlock {\n"
+            "    param($wordToComplete, $commandAst, $cursorPosition)\n"
+            f"    @({lista}, '--em', '--simular', '--perfil', '--help', '--version') |\n"
+            "        Where-Object { $_ -like \"$wordToComplete*\" } |\n"
+            "        ForEach-Object { [System.Management.Automation.CompletionResult]::new("
+            "$_, $_, 'ParameterValue', $_) }\n"
+            "}"
+        )
     else:
-        raise ErroUso(f"shell desconhecido: {shell!r} (bash, zsh ou fish)")
+        raise ErroUso(f"shell desconhecido: {shell!r} (bash, zsh, fish ou powershell)")
     return 0
 
+
+def _hooks(args: list[str]) -> int:
+    if args and args != ["exemplos"]:
+        raise ErroUso("uso: udl hooks exemplos")
+    print(exemplos_hooks())
+    return 0
 
 def _versao_pypi(pacote: str) -> str:
     pedido = urllib.request.Request(
@@ -639,6 +812,7 @@ _PROPRIOS = {
     "fila",
     "queue",
     "completion",
+    "hooks",
     "update",
 }
 
@@ -696,6 +870,8 @@ def _mostrar_home(config: Config) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # UTF-8 + VT (Windows): acento/emoji/OSC 8 sem UnicodeEncodeError.
+    preparar_terminal()
     args = list(sys.argv[1:] if argv is None else argv)
     perfil = ""
     while args[:1] == ["--perfil"]:
@@ -733,8 +909,10 @@ def main(argv: list[str] | None = None) -> int:
             return _fila(config, resto)
         if comando == "completion":
             if len(resto) != 1:
-                raise ErroUso("uso: udl completion bash|zsh|fish")
+                raise ErroUso("uso: udl completion bash|zsh|fish|powershell")
             return _completion(resto[0].lower())
+        if comando == "hooks":
+            return _hooks(resto)
         if comando == "update":
             return _update(config, resto)
         if comando in _COMPARTILHADOS:

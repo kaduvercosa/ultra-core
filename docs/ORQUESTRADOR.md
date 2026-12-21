@@ -93,9 +93,13 @@ udl fila limpar
 
 ## Configuração e perfis
 
-`Documents/.ultra-dl/config.ini` no iOS/a-Shell,
-`~/.config/ultra-dl/config.ini` fora dele. Só preferências de
-roteamento, nunca credencial.
+Pasta nativa de cada sistema: `Documents/.ultra-dl` no iOS/a-Shell,
+`%APPDATA%\ultra-dl` no Windows, `~/Library/Application
+Support/ultra-dl` no macOS, `~/.config/ultra-dl` no Linux (XDG) e no
+Termux. O legado `~/.config/ultra-dl/config.ini` migra uma vez sem
+perda (origem fica). `ULTRA_DL_CONFIG_DIR` manda em tudo. Só
+preferências de roteamento, nunca credencial. Backup sem segredos:
+`udl config backup [destino]`.
 
 ```text
 udl config show
@@ -108,7 +112,8 @@ udl --perfil casa tags pasta
 
 Chaves: `accent_color`, `programa_padrao`, `isrc_padrao`,
 `id_padrao`, `executavel_qobuz`, `executavel_tidal`, `flags_qobuz`,
-`flags_tidal` (flags extras anexadas a toda chamada daquele programa).
+`flags_tidal` (flags extras anexadas a toda chamada daquele programa),
+`notificar` (`true` liga a notificação de fim de fila, opt-in).
 
 ## Como o programa irmão é encontrado
 
@@ -158,3 +163,16 @@ Se o programa da URL está instalado mas falha ao importar
 avisa nomeando o erro e como atualizar os dois juntos, sem
 traceback cru e sem bloquear o outro programa no lote misto. O
 `udl doctor` mostra esse estado.
+
+## Doctor, completion, hooks e fila com retry
+
+- `udl doctor [--completo] [--json]`: dispositivo, Python, config,
+  downloads padrão, cache, terminal e os dois programas; `--json`
+  entrega estruturado e `--completo` roda o doctor de cada programa.
+- `udl completion bash|zsh|fish|powershell`: PowerShell sai como
+  `Register-ArgumentCompleter` para colar no `$PROFILE`.
+- `udl hooks exemplos`: hook por shell (PowerShell/CMD/bash/Termux),
+  caminho sempre por variável de ambiente.
+- `udl fila rodar --tentativas N --espera SEGUNDOS`: retry com
+  backoff exponencial; falha registra tentativas/erro e o item fica.
+- SIGTERM/SIGINT são repassados ao programa irmão (sai 143/130).

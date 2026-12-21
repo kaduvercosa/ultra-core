@@ -1,21 +1,32 @@
-"""Configuração do orquestrador: INI próprio, perfis e caminhos iOS.
+"""Configuração do orquestrador: INI próprio, perfis e pasta nativa.
 
-Mesmo desenho dos irmãos: no iOS/a-Shell mora em
-``Documents/.ultra-dl/config.ini``; fora dele, em
-``~/.config/ultra-dl/config.ini``. Só guarda preferências de
-roteamento (nunca credencial: login continua em cada programa).
+Pasta nativa de cada sistema (``ultra_core.plataforma``): iOS/a-Shell
+``Documents/.ultra-dl``, Windows ``%APPDATA%\\ultra-dl``, macOS
+``~/Library/Application Support/ultra-dl``, Linux XDG
+(``~/.config/ultra-dl``), Termux ``~/.config/ultra-dl``. O legado
+``~/.config/ultra-dl/config.ini`` do Windows/macOS migra uma vez sem
+perda (cópia atômica, origem fica) na primeira leitura. Só guarda
+preferências de roteamento (nunca credencial: login continua em cada
+programa). ``ULTRA_DL_CONFIG_DIR`` continua mandando em tudo.
 """
 
 from __future__ import annotations
 
 import configparser
 import os
-import shlex
 import sys
 from dataclasses import dataclass, field
 
+from ultra_core.auxiliares.arquivos import atomic_writer
 from ultra_core.orquestrador.exceptions import ErroUso
 from ultra_core.orquestrador.referencia import PROGRAMAS
+from ultra_core.plataforma import (
+    detectar_dispositivo,
+    dividir_comando,
+    expandir_caminho,
+    migrar_arquivo_sem_perda,
+    pasta_config_nativa,
+)
 
 ENV_CONFIG_DIR = "ULTRA_DL_CONFIG_DIR"
 ENV_PERFIL = "ULTRA_DL_PERFIL"
@@ -29,6 +40,7 @@ CHAVES = (
     "executavel_tidal",
     "flags_qobuz",
     "flags_tidal",
+    "notificar",
 )
 
 _PADROES = {
@@ -40,6 +52,8 @@ _PADROES = {
     "executavel_tidal": "",
     "flags_qobuz": "",
     "flags_tidal": "",
+    # Notificação de fim de fila: opt-in explícito (true), padrão não.
+    "notificar": "",
 }
 
 
@@ -52,20 +66,46 @@ def eh_ios() -> bool:
     )
 
 
+def pasta_config_legada() -> str:
+    """Onde a config morava antes da pasta nativa (Windows/macOS)."""
+    return os.path.join(os.path.expanduser("~"), ".config", "ultra-dl")
+
+
 def pasta_config() -> str:
     env = os.environ.get(ENV_CONFIG_DIR, "").strip()
     if env:
-        return os.path.normpath(os.path.expanduser(env))
-    if eh_ios():
-        return os.path.join(os.path.expanduser("~/Documents"), ".ultra-dl")
-    return os.path.join(os.path.expanduser("~"), ".config", "ultra-dl")
+        return os.path.normpath(expandir_caminho(env))
+    dispositivo = "ios" if eh_ios() else detectar_dispositivo()
+    return pasta_config_nativa("ultra-dl", dispositivo=dispositivo)
 
+
+def migrar_config_legada() -> bool:
+    """Copia o ``config.ini`` legado para a pasta nativa, sem perda.
+
+    Só quando a pasta nativa difere da legada, o destino ainda não
+    existe e a origem existe; a origem fica onde estava. Com
+    ``ULTRA_DL_CONFIG_DIR`` não migra (pasta escolhida pelo usuário).
+    """
+    if os.environ.get(ENV_CONFIG_DIR, "").strip():
+        return False
+    # config.ini E fila.json: migrar só o INI deixava os downloads
+    # pendentes no legado e a fila nova nascia vazia (devin-ai PR #34).
+    migrou = False
+    for nome in ("config.ini", "fila.json"):
+        destino = os.path.join(pasta_config(), nome)
+        origem = os.path.join(pasta_config_legada(), nome)
+        try:
+            migrou = migrar_arquivo_sem_perda(origem, destino) or migrou
+        except OSError:
+            continue
+    return migrou
 
 def caminho_config() -> str:
     return os.path.join(pasta_config(), "config.ini")
 
 
 def caminho_fila() -> str:
+    migrar_config_legada()
     return os.path.join(pasta_config(), "fila.json")
 
 
@@ -79,11 +119,17 @@ class Config:
         return self.valores.get(chave, "")
 
     def flags(self, programa: str) -> list[str]:
+        # Regra do sistema: no Windows, flag com caminho
+        # C:\\...\\pasta não pode perder as barras para o shlex POSIX.
         bruto = self.valores.get(f"flags_{programa}", "")
         try:
-            return shlex.split(bruto)
+            return dividir_comando(bruto)
         except ValueError:
             return bruto.split()
+
+    @property
+    def notificar(self) -> bool:
+        return self.valores.get("notificar", "").strip().lower() in ("true", "1", "yes", "on")
 
 
 def _parser(caminho: str) -> configparser.ConfigParser:
@@ -101,6 +147,8 @@ def perfis_disponiveis(caminho: str | None = None) -> list[str]:
 
 
 def ler_config(perfil: str = "", caminho: str | None = None) -> Config:
+    if caminho is None:
+        migrar_config_legada()
     caminho = caminho or caminho_config()
     perfil = perfil or os.environ.get(ENV_PERFIL, "").strip()
     parser = _parser(caminho)
@@ -125,16 +173,14 @@ def gravar(chave: str, valor: str, *, perfil: str = "", caminho: str | None = No
         if valor.strip().lower() not in PROGRAMAS:
             raise ErroUso(f"{chave} inválido: {valor!r} (use qobuz, tidal ou vazio)")
         valor = valor.strip().lower()
+    if caminho is None:
+        migrar_config_legada()
     caminho = caminho or caminho_config()
     parser = _parser(caminho)
     secao = f"perfil:{perfil}" if perfil else "geral"
     if not parser.has_section(secao):
         parser.add_section(secao)
     parser.set(secao, chave, valor)
-    os.makedirs(os.path.dirname(caminho) or ".", exist_ok=True)
-    temporario = caminho + ".tmp"
-    with open(temporario, "w", encoding="utf-8") as arquivo:
+    with atomic_writer(caminho, "w", privada=True) as arquivo:
         parser.write(arquivo)
-    os.chmod(temporario, 0o600)
-    os.replace(temporario, caminho)
     return caminho

@@ -1,11 +1,19 @@
-"""Fila unificada: links dos dois programas numa fila só, em JSON."""
+"""Fila unificada: links dos dois programas numa fila só, em JSON.
+
+Item guarda ``tentativas``/``ultimo_erro`` quando o ``fila rodar
+--tentativas N`` falha: a próxima rodada sabe que já tentou, e o
+item nunca some por falha (só sai concluído ou removido à mão).
+Gravação sempre atômica (``atomic_write_json``).
+"""
 
 from __future__ import annotations
 
 import json
 import os
+import time
 import uuid
 
+from ultra_core.auxiliares.arquivos import atomic_write_json
 from ultra_core.orquestrador.config import caminho_fila
 from ultra_core.orquestrador.exceptions import ErroUso
 
@@ -25,12 +33,7 @@ def ler(caminho: str | None = None) -> list[dict[str, object]]:
 
 
 def _gravar(itens: list[dict[str, object]], caminho: str) -> None:
-    os.makedirs(os.path.dirname(caminho) or ".", exist_ok=True)
-    temporario = caminho + ".tmp"
-    with open(temporario, "w", encoding="utf-8") as arquivo:
-        json.dump(itens, arquivo, ensure_ascii=False, indent=2)
-        arquivo.write("\n")
-    os.replace(temporario, caminho)
+    atomic_write_json(caminho, itens)
 
 
 def adicionar(
@@ -98,3 +101,34 @@ def concluir(concluidos: list[dict[str, object]], caminho: str | None = None) ->
         else:
             pendentes.remove(achado)
     _gravar(restantes, caminho)
+
+
+def registrar_falha(
+    item: dict[str, object],
+    codigo: int,
+    caminho: str | None = None,
+    *,
+    quantidade: int = 1,
+) -> int:
+    """Marca a falha no item da fila atual; devolve o total de tentativas.
+
+    Casa pelo ID estável (ou conteúdo exato nos itens antigos), igual
+    ao :func:`concluir`: item de outra sessão não é tocado.
+    """
+    caminho = caminho or caminho_fila()
+    atuais = ler(caminho)
+    tentativas = 0
+    for atual in atuais:
+        mesmo = (
+            atual.get("id") and atual.get("id") == item.get("id")
+        ) or (not atual.get("id") and atual.get("referencia") == item.get("referencia"))
+        if mesmo:
+            anteriores = atual.get("tentativas")
+            tentativas = (anteriores if isinstance(anteriores, int) else 0) + max(1, quantidade)
+            atual["tentativas"] = tentativas
+            atual["ultimo_erro"] = codigo
+            atual["ultima_tentativa"] = int(time.time())
+            break
+    if tentativas:
+        _gravar(atuais, caminho)
+    return tentativas

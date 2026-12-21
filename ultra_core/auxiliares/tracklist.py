@@ -16,6 +16,7 @@ import textwrap
 from collections.abc import Callable, Iterable
 from typing import Any
 
+from ultra_core.auxiliares.arquivos import anexar_texto, atomic_writer
 from ultra_core.biblioteca.nomes import sanitizar_componente
 
 Sanitizar = Callable[[str], str]
@@ -74,7 +75,7 @@ def gerar_tracklist(
         max((int(f.get("disco") or 1) for f in faixas), default=1),
     )
 
-    with open(tracklist_path, "w", encoding="utf-8") as f:
+    with atomic_writer(tracklist_path, "w") as f:
         explicit_tag = " [E]" if album.get("explicito") else ""
         f.write("=" * 70 + "\n")
         f.write(f"ÁLBUM : {titulo}{explicit_tag}\n")
@@ -168,7 +169,8 @@ def anexar_letras(
 
     if not lyrics_to_append:
         return False
-    with open(tracklist_path, "a", encoding="utf-8") as f:
-        f.write("\n" + "=" * 70 + "\nALBUM LYRICS\n" + "=" * 70 + "\n\n")
-        f.writelines(lyrics_to_append)
+    anexar_texto(
+        tracklist_path,
+        "\n" + "=" * 70 + "\nALBUM LYRICS\n" + "=" * 70 + "\n\n" + "".join(lyrics_to_append),
+    )
     return True

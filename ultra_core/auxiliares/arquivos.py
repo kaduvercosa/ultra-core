@@ -17,12 +17,16 @@ import uuid
 from collections.abc import Iterator
 from typing import Any, Union
 
+from ultra_core.plataforma import aplicar_permissao_privada
+
 logger = logging.getLogger(__name__)
 
 PathLike = Union[str, "os.PathLike[str]"]
 _ATOMIC_TMP_SUFFIX = ".atomic.tmp"
 
 __all__ = [
+    "anexar_texto",
+    "atomic_copy",
     "atomic_write_bytes",
     "atomic_write_json",
     "atomic_write_text",
@@ -99,6 +103,7 @@ def atomic_writer(
     *,
     encoding: str = "utf-8",
     fsync: bool = True,
+    privada: bool = False,
 ) -> Iterator[Any]:
     """Abre um arquivo temporário e só o promove a ``dest`` se tudo deu certo.
 
@@ -111,6 +116,9 @@ def atomic_writer(
     temporário é apagado e ``dest`` fica exatamente como estava antes.
     ``mode`` aceita apenas "wb" (padrão) ou "w". No modo texto as quebras de
     linha são sempre "\\n" (sem conversão para CRLF no Windows).
+    ``privada=True`` restringe o arquivo ao dono (0600 POSIX/ACL no
+    Windows quando viável) -- config com credencial usa; arquivo de
+    álbum, não (o usuário abre em outro app/usuário).
     """
     if mode not in ("wb", "w"):
         raise ValueError(f"mode deve ser 'wb' ou 'w', recebido {mode!r}")
@@ -122,29 +130,75 @@ def atomic_writer(
 
     open_kwargs: dict[str, Any] = {} if mode == "wb" else {"encoding": encoding, "newline": "\n"}
     try:
-        with open(tmp, "x" + mode[1:], **open_kwargs) as fh:
+        with contextlib.ExitStack() as pilha:
+            if privada and os.name == "posix":
+                # 0600 já na criação: credencial nunca fica legível na
+                # janela entre gravar e restringir (devin-ai PR #34).
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                fh = pilha.enter_context(os.fdopen(fd, "x" + mode[1:], **open_kwargs))
+            else:
+                fh = pilha.enter_context(open(tmp, "x" + mode[1:], **open_kwargs))
             yield fh
             fh.flush()
             if fsync:
                 os.fsync(fh.fileno())
+        if privada:
+            aplicar_permissao_privada(tmp)
         replace_atomic(tmp, dest)
     except BaseException:
         safe_remove(tmp)
         raise
+    if privada:
+        aplicar_permissao_privada(dest)
     if fsync:
         fsync_dir(directory)
 
 
-def atomic_write_bytes(dest: PathLike, data: bytes, *, fsync: bool = True) -> None:
+def atomic_write_bytes(
+    dest: PathLike, data: bytes, *, fsync: bool = True, privada: bool = False
+) -> None:
     """Grava ``data`` em ``dest`` de forma atômica."""
-    with atomic_writer(dest, "wb", fsync=fsync) as fh:
+    with atomic_writer(dest, "wb", fsync=fsync, privada=privada) as fh:
         fh.write(data)
 
 
-def atomic_write_text(dest: PathLike, text: str, *, encoding: str = "utf-8", fsync: bool = True) -> None:
+def atomic_write_text(
+    dest: PathLike,
+    text: str,
+    *,
+    encoding: str = "utf-8",
+    fsync: bool = True,
+    privada: bool = False,
+) -> None:
     """Grava ``text`` em ``dest`` de forma atômica (quebras de linha LF)."""
-    with atomic_writer(dest, "w", encoding=encoding, fsync=fsync) as fh:
+    with atomic_writer(dest, "w", encoding=encoding, fsync=fsync, privada=privada) as fh:
         fh.write(text)
+
+
+def atomic_copy(origem: PathLike, dest: PathLike, *, fsync: bool = True) -> None:
+    """Cópia atômica de ``origem`` para ``dest`` (backup de banco etc.)."""
+    with open(origem, "rb") as entrada, atomic_writer(dest, "wb", fsync=fsync) as saida:
+        while True:
+            bloco = entrada.read(1024 * 1024)
+            if not bloco:
+                break
+            saida.write(bloco)
+
+
+def anexar_texto(dest: PathLike, text: str, *, encoding: str = "utf-8", fsync: bool = True) -> None:
+    """Acrescenta ``text`` a um diário (JSONL/log) com flush+fsync.
+
+    Diário é append por natureza (reescrever o índice inteiro a cada
+    álbum não escala); o que dá para garantir é a linha inteira sair
+    numa escrita só, em LF, e estar no disco ao voltar.
+    """
+    dest = os.fspath(dest)
+    os.makedirs(os.path.dirname(os.path.abspath(dest)), exist_ok=True)
+    with open(dest, "a", encoding=encoding, newline="\n") as fh:
+        fh.write(text)
+        fh.flush()
+        if fsync:
+            os.fsync(fh.fileno())
 
 
 def atomic_write_json(
@@ -157,6 +211,7 @@ def atomic_write_json(
     separators: tuple[str, str] | None = None,
     default: Any = None,
     fsync: bool = True,
+    privada: bool = False,
 ) -> None:
     """Serializa ``data`` e grava em ``dest`` de forma atômica.
 
@@ -176,4 +231,4 @@ def atomic_write_json(
         separators=separators,
         default=default,
     )
-    atomic_write_text(dest, text + "\n", fsync=fsync)
+    atomic_write_text(dest, text + "\n", fsync=fsync, privada=privada)

@@ -2,6 +2,37 @@
 
 ## Em desenvolvimento
 
+- **Cross-platform do núcleo (Windows/macOS/Linux/iOS/Termux):**
+  novo `ultra_core.plataforma` -- comando em texto na regra do
+  Windows (executável/flags sem perder `C:\\...`, `PATHEXT`
+  `.exe`/`.bat`/`.cmd`, `.bat` via `cmd /c`), orçamento de caminho
+  total de 260 no Windows e componente em 255 bytes, colisão
+  case-insensitive/NFC-NFD com sufixo, pastas nativas de
+  config/cache/dados por sistema com migração do legado sem perda
+  (origem fica), Termux detectado com destino `~/storage/shared/
+  Download`, UTF-8 + VT no console do Windows, permissão privada
+  0600/ACL quando viável, notificação opt-in, SIGTERM/SIGINT
+  repassados ao programa irmão (143/130, sem órfão) e exemplos de
+  hooks por shell. `atomic_writer` (com `privada=`) em todos os
+  escritores do núcleo (relatório/HTML, Tracklist, sentinela, backup
+  do dedup, `.lrc`, diário de capas, configs, fila) + `atomic_copy`/
+  `anexar_texto` para diário. OSC 8 completo: só esquema seguro
+  (http/https/file/mailto), `link_arquivo`, terminador BEL opcional,
+  `extrair_links`/`remover_osc8`. `udl`: config na pasta nativa
+  (`%APPDATA%`, Application Support, XDG, Termux, Documents no iOS),
+  `doctor --json` expandido (sistema/pastas/terminal/fila/programas;
+  `--completo` capturado), `completion powershell`, `hooks exemplos`,
+  `config backup` sem segredos, `fila rodar --tentativas N --espera S`
+  com backoff e tentativas registradas, notificação de fim de fila
+  opt-in (`config set notificar true`). Cache compartilhado com TTL
+  em `ultra_core.cache` (chave de credencial recusada). CI
+  Windows/macOS arm64 Python 3.10+3.13 pronto para colar em
+  `docs/ci-colavel/` -- enquanto não colado, não roda e não é dado
+  como verde; validação desta fatia é simulação em teste. Docs em
+  `docs/CROSS-PLATFORM.md` e página de wiki preparada em
+  `docs/wiki/Cross-platform.md` (publicação manual, sem tocar na
+  branch da wiki). Sem publicar.
+
 ## 0.9.2 - 2026-12-21
 
 - **Busca do `udl` pergunta a plataforma e repassa certo:** `udl search

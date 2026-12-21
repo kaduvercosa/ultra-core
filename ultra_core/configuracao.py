@@ -31,21 +31,22 @@ Regras que não se quebram:
 from __future__ import annotations
 
 import configparser
-import contextlib
+import datetime
 import logging
 import os
 import re
-import tempfile
 from collections.abc import Container, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from ultra_core.auxiliares.arquivos import atomic_write_text
 from ultra_core.biblioteca.nomes import (
     DEFAULT_FOLDER,
     DEFAULT_MULTIPLE_DISC_TRACK,
     DEFAULT_TRACK,
     TEMPLATE_PASTA_PLAYLIST,
 )
+from ultra_core.plataforma import migrar_arquivo_sem_perda, pasta_config_nativa
 from ultra_core.ui.cor import ACCENT_PADRAO, analisar_rgb, formatar_rgb
 from ultra_core.ui.terminal import LAYOUTS_INTERATIVOS
 
@@ -486,24 +487,83 @@ def _juntar(linhas: list[str], original: str) -> str:
 
 
 def gravar_texto(caminho: str, texto: str) -> None:
-    """Gravação atômica 0600 (o config pode guardar credencial)."""
-    pasta = os.path.dirname(os.path.abspath(caminho))
-    os.makedirs(pasta, exist_ok=True)
-    fd, temporario = tempfile.mkstemp(prefix=".config.", dir=pasta, text=True)
-    try:
-        if os.name == "posix":
-            os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as saida:
-            saida.write(texto)
-            saida.flush()
-            os.fsync(saida.fileno())
-        os.replace(temporario, caminho)
-        if os.name == "posix":
-            os.chmod(caminho, 0o600)
-    except BaseException:
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(temporario)
-        raise
+    """Gravação atômica privada (0600 POSIX/ACL Windows): pode ter credencial."""
+    atomic_write_text(caminho, texto, privada=True)
+
+
+def caminho_config_nativo(programa: str, **simulacao: Any) -> str:
+    """``config.ini`` na pasta nativa do sistema para ``programa``.
+
+    Windows ``%APPDATA%``, macOS ``~/Library/Application Support``,
+    Linux XDG, Termux ``~/.config``, iOS ``Documents/.<programa>``.
+    ``simulacao`` repassa ``env``/``sistema``/``casa``/``dispositivo``
+    de :func:`ultra_core.plataforma.pasta_config_nativa` (teste).
+    """
+    return os.path.join(pasta_config_nativa(programa, **simulacao), "config.ini")
+
+
+def migrar_config_legada(origem: str, destino: str) -> bool:
+    """Migra o config legado para o nativo sem perda (origem fica)."""
+    return migrar_arquivo_sem_perda(origem, destino)
+
+
+_RE_SENSIVEL_BACKUP = re.compile(
+    r"(token|password|senha|secret|cookie|auth|credential|api[_-]?key)", re.IGNORECASE
+)
+
+
+def texto_sem_segredos(texto: str, sensiveis: Container[str] = CHAVES_SENSIVEIS) -> str:
+    """Texto do INI com valor de chave sensível trocado por ``<redacted>``.
+
+    Vale a tabela :data:`CHAVES_SENSIVEIS` e qualquer chave cujo nome
+    pareça credencial (``*_token``, ``*_secret``...): backup é para
+    compartilhar/restaurar preferência, nunca sessão.
+    """
+    linhas: list[str] = []
+    redigindo = False
+    for linha in texto.splitlines():
+        # Continuação recuada de valor sensível também é segredo.
+        if redigindo and linha[:1] in (" ", "\t") and linha.strip():
+            continue
+        redigindo = False
+        casamento = _LINHA_CHAVE.match(linha)
+        if casamento:
+            chave = casamento.group("chave").strip().lower()
+            if chave in sensiveis or _RE_SENSIVEL_BACKUP.search(chave):
+                redigindo = True
+                if casamento.group("valor").strip():
+                    linha = (
+                        f"{casamento.group('recuo')}{casamento.group('chave')}"
+                        f"{casamento.group('sep')}<redacted>"
+                    )
+                linhas.append(linha)
+                continue
+        linhas.append(linha)
+    return "\n".join(linhas) + ("\n" if texto.endswith("\n") else "")
+
+
+def backup_sem_segredos(caminho: str, destino: str | None = None) -> str:
+    """Backup do config sem segredos, atômico e privado; devolve o destino.
+
+    Sem ``destino``, grava ao lado como
+    ``config-backup-AAAAMMDD-HHMMSS.ini`` (colisão ganha sufixo
+    numérico). Destino explícito que já existe -- inclusive o próprio
+    config ativo -- é ``FileExistsError``: backup nunca sobrescreve.
+    """
+    with open(caminho, encoding="utf-8") as arquivo:
+        texto = arquivo.read()
+    if destino is None:
+        carimbo = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        pasta = os.path.dirname(os.path.abspath(caminho))
+        destino = os.path.join(pasta, f"config-backup-{carimbo}.ini")
+        numero = 2
+        while os.path.exists(destino):
+            destino = os.path.join(pasta, f"config-backup-{carimbo}-{numero}.ini")
+            numero += 1
+    if os.path.exists(destino):
+        raise FileExistsError(f"o destino do backup já existe: {destino}")
+    atomic_write_text(destino, texto_sem_segredos(texto), privada=True)
+    return destino
 
 
 def definir(
