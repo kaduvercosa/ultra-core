@@ -7,7 +7,7 @@ Núcleo compartilhado do **qobuz-dl-ultra** e do **tidal-dl-ultra**: o código
 que os dois programas têm em comum, num pacote só, para parar de portar
 melhorias à mão de um para o outro.
 
-## O que tem aqui (0.9.1)
+## O que tem aqui (0.9.2)
 
 A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a **base de configuração unificada** (`ultra_core.configuracao`): o mesmo terminal nos dois programas -- caixas coloridas com `accent_color` (`R;G;B` ou nome de cor, ex.: `red`/`vermelho`; inválido degrada para o padrão com aviso, sem bloquear comando), árvore de downloads paralelos com bloco atômico, home/help/doctor em painéis -- e uma tabela única de chaves de `config.ini` com migração das chaves antigas dos dois. O específico de cada serviço (nome do programa, comandos, qualidade, métricas, env de caixa) entra como parâmetro; o núcleo não lê env de programa nem ganha dependência nova (sem colorama/prompt_toolkit: ANSI à mão, tema do seletor como dict).
 

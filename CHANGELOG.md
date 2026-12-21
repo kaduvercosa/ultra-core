@@ -2,6 +2,8 @@
 
 ## Em desenvolvimento
 
+## 0.9.2 - 2026-12-21
+
 - **Busca do `udl` pergunta a plataforma e repassa certo:** `udl search
   the weeknd` sem `--em` abre painel **Buscar onde?** (1 Qobuz, 2 Tidal,
   3 Ambos); `--em` continua direto e `comparar` segue nos dois. O termo
@@ -42,7 +44,7 @@
   positivo/negativo LRU limitado (negativo por 5min) e as imagens de
   referência/Apple são comparadas em paralelo. Medição offline no
   benchmark: 12 pedidos idênticos em paralelo caem de 12 GET+12 HEAD
-  para 1+1. Sem bump de versão nesta fatia.
+  para 1+1.
 
 - **Home inicial do `udl` com logo, no desenho dos programas:** sem
   argumentos ou com `--help`/`-h` (`udl`, `ultra-dl` e
@@ -67,8 +69,7 @@
   (pedir ajuda nunca apaga a fila: `udl fila limpar --help` mostra a
   home; argumento inesperado em `fila listar|rodar|limpar` é erro de
   uso, sem gravar nada); no repasse, a flag continua do programa
-  irmão. Roteamento e demais flags/códigos intactos. Sem bump de
-  versão nesta fatia.
+  irmão. Roteamento e demais flags/códigos intactos.
 
 - **Painel LINKS clicável no a-Shell e COMMENT destrinchado:** a foto
   do inspect no iPad mostrou o clique abrindo link cortado -- a URL
@@ -96,8 +97,8 @@
   na própria linha, rótulo em `accent_color` e valor na cor padrão,
   no painel de pares, no `Painel.kv` do inspect e no diff de tags;
   link do COMMENT segue a mesma regra de segmentos. Matriz de
-  testes em terminal de 40/72/80 colunas. Sem bump de versão nesta
-  fatia; confirmação do clique no aparelho fica para o uso real.
+  testes em terminal de 40/72/80 colunas;
+  confirmação do clique no aparelho fica para o uso real.
 
 - **Desempenho assíncrono medido, sem mudar comportamento:** o pool
   troca a `asyncio.Queue` genérica por uma fila limitada interna
@@ -123,7 +124,7 @@
   resolução dos opcionais rapidfuzz/Pillow é cacheada (sem o extra,
   o import falho a cada chamada era o custo dominante do fuzzy).
   Classifiers de Python 3.14/3.15 declarados e matriz de testes do
-  CI ampliada para 3.10--3.15. Sem bump de versão nesta fatia.
+  CI ampliada para 3.10--3.15.
 
 - **Painel LINKS e OPÇÃO ALTERADA na apresentação unificada:**
   `Apresentacao.painel_links` (com `LinkPainel`/`hiperlink`) desenha
@@ -140,7 +141,6 @@
   `Opção`/`Antes`/`Agora` com rótulo em accent e valor vazio como
   `(vazio)` e valor exato (espaços internos preservados, para
   `Antes`/`Agora` com caminhos diferentes não parecerem iguais).
-  Sem bump de versão nesta fatia.
 
 - **Compatibilidade dos shims e orquestrador sem traceback cru:**
   `Optional` volta a ser reexportado de `ultra_core.apple.capa`,
@@ -153,14 +153,14 @@
   programa chamado e, em falha, avisa claro nomeando o erro e como
   atualizar os dois juntos, sem despejar traceback e sem bloquear
   o outro programa no lote misto; o doctor mostra o estado
-  quebrado. Sem bump de versão nesta fatia.
+  quebrado.
 
 - **`python3 -m ultra_core` igual ao `udl`:** novo
   `ultra_core/__main__.py` delegando ao orquestrador, para o comando
   único funcionar mesmo sem o entry point no PATH (no a-Shell, antes
   de reinstalar o pacote editável, `udl` ainda não existe e
   `python3 -m ultra_core` falhava por falta de `__main__`). Mesmos
-  comandos, flags e códigos de saída. Sem bump de versão nesta fatia.
+  comandos, flags e códigos de saída.
 
 - **Orquestrador `udl`/`ultra-dl` (comando único, entry point
   opcional):** novo subpacote `ultra_core.orquestrador` que reconhece
@@ -180,8 +180,7 @@
   nomeando o dispositivo detectado (iOS/a-Shell, Android/Termux,
   Windows, macOS ou Linux) com o comando literal de instalação por
   pip daquele aparelho, no download, na busca, no roteamento, no
-  doctor, na home e na fila, sem bloquear o outro programa. Sem bump
-  de versão nesta fatia.
+  doctor, na home e na fila, sem bloquear o outro programa.
 
 - **`accent_color` nomeado e inválido sem bloquear:** nome básico de cor
   em inglês ou pt-BR (`red`/`vermelho`, `blue`/`azul`, `azul-marinho`,
@@ -193,8 +192,8 @@
   inválido de `accent_color` não levanta mais `ErroConfig` (um
   `accent_color = red` barrou o login de um programa): cor é cosmética,
   então degrada para o padrão `95;168;211` com aviso no log. As demais
-  chaves seguem com erro claro em valor inválido. Sem bump de versão
-  nesta fatia (compatível com a faixa `>=0.9.1,<0.10` dos programas).
+  chaves seguem com erro claro em valor inválido (compatível com a
+  faixa `>=0.9.1,<0.10` dos programas).
 
 - **Portões de qualidade bloqueantes:** mypy e Vulture deixam de ser
   `continue-on-error` no `qualidade.yml` (a baseline do mypy --
