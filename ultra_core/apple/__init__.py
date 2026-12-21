@@ -7,7 +7,7 @@ O que é do serviço entra pelo ``VocabularioApple``.
 """
 
 from ultra_core.apple import capa, certeza, links, memoria
-from ultra_core.apple.capa import get_apple_hq_cover
+from ultra_core.apple.capa import get_apple_hq_cover, limpar_cache_capa
 from ultra_core.apple.vocabulario import (
     VOCABULARIO_PADRAO,
     VocabularioApple,
@@ -33,6 +33,7 @@ __all__ = [
     "capa",
     "certeza",
     "get_apple_hq_cover",
+    "limpar_cache_capa",
     "links",
     "memoria",
     "vocabulario_de",

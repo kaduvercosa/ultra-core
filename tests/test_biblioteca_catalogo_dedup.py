@@ -8,6 +8,7 @@ aditiva) e o programa antigo tem de continuar abrindo o banco migrado
 
 import asyncio
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -466,3 +467,57 @@ async def _handle_download_id_compativel_qobuz(tmp_path):
     # Qualidade exata: outra qualidade não casa (semântica do qobuz).
     assert await handle_download_id(caminho, "a1", quality=6) is None
     assert await handle_download_id(None, "a1") is None
+
+
+def test_upsert_albums_lote_estreito(tmp_path):
+    lib = LibraryDB(str(tmp_path / "library.db"), VOCAB_QOBUZ)
+    ids = lib.upsert_albums(
+        None,
+        [
+            {"source_album_id": "1", "title": "Um", "artist": "Artista", "upc": "111", "genre": "Rock"},
+            {"source_album_id": "2", "title": "Dois", "artist": "Artista", "track_count": 12},
+        ],
+    )
+    assert len(ids) == 2 and ids[0] != ids[1]
+    # Lote de novo: título/artista vazios e campo omitido preservam;
+    # campo com valor novo (inclusive "") substitui.
+    ids2 = lib.upsert_albums(
+        None,
+        [
+            {"source_album_id": "1", "title": "", "artist": "", "genre": ""},
+            {"source_album_id": "2", "title": "Dois (remaster)", "artist": "Artista"},
+        ],
+    )
+    assert ids2 == ids
+    um = lib.get_album(ids[0])
+    assert um["title"] == "Um" and um["artist"] == "Artista"
+    assert um["upc"] == "111" and um["genre"] == ""
+    dois = lib.get_album(ids[1])
+    assert dois["title"] == "Dois (remaster)" and dois["track_count"] == 12
+    # upsert individual continua com a mesma semântica estreita.
+    assert lib.upsert_album(None, "1", "", "", upc=None, label="Selo") == ids[0]
+    um = lib.get_album(ids[0])
+    assert um["title"] == "Um" and um["upc"] == "111" and um["label"] == "Selo"
+
+
+def test_dedup_stats_campos_nulos_e_init_cacheado(tmp_path):
+    import os
+
+    from ultra_core.biblioteca import dedup
+
+    caminho = str(tmp_path / "qobuz_dl.db")
+    mark_downloaded(caminho, "1", "track", quality=27)
+    stats = get_stats(caminho)
+    assert stats["total"] == 1
+    # Sem formato/bit_depth gravados, as contagens são 0 (não None).
+    assert stats["flac"] == 0 and stats["mp3"] == 0 and stats["hires"] == 0
+    assert stats["oldest"] is None and stats["newest"] is None
+
+    # Banco trocado por arquivo vazio com o init ainda cacheado: o
+    # mark percebe o erro de esquema, inicializa e grava mesmo assim.
+    os.remove(caminho)
+    Path(caminho).write_bytes(b"")
+    with dedup._bancos_wal_lock:
+        dedup._bancos_inicializados.add((os.path.abspath(caminho), os.stat(caminho).st_ino))
+    mark_downloaded(caminho, "2", "track", quality=27, file_format="FLAC")
+    assert get_record(caminho, "2", "track", 27)["file_format"] == "FLAC"

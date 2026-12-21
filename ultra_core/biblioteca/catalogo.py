@@ -38,12 +38,13 @@ continua dizendo de qual serviço ela veio; o vocabulário
 (``VocabularioBiblioteca``) só fornece o padrão quando quem chama omite.
 
 Só usa ``sqlite3`` da biblioteca padrão (uma conexão curta por operação,
-então é seguro chamar via ``asyncio.to_thread``; roda no a-Shell).
+então é seguro chamar pelo executor sqlite dedicado; roda no a-Shell).
 """
 
 from __future__ import annotations
 
 import contextlib
+import functools
 import logging
 import os
 import re
@@ -87,6 +88,18 @@ _ALBUM_COLUMNS = (
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+@functools.lru_cache(maxsize=8192)
+def _chave_ordenacao_artista(name: str) -> tuple[str, str]:
+    """(nome sem diacríticos, nome casefold) p/ ordenar artistas.
+
+    Cacheada: a lista de seguidos é relida a cada tela/sync e os
+    nomes se repetem entre chamadas.
+    """
+    folded = unicodedata.normalize("NFKD", name.casefold())
+    plain = "".join(ch for ch in folded if not unicodedata.combining(ch))
+    return plain, name.casefold()
 
 
 def _release_is_after_cutoff(release_date: Any, seen_at: str, cutoff: str) -> bool:
@@ -138,6 +151,7 @@ class LibraryDB:
                 != "0"
             )
         self.usar_wal = usar_wal
+        self._wal_ativo = False
         parent = os.path.dirname(self.path)
         if parent:
             os.makedirs(parent, exist_ok=True)
@@ -152,12 +166,14 @@ class LibraryDB:
         try:
             conn.execute("PRAGMA busy_timeout=5000")
             conn.execute("PRAGMA foreign_keys=ON")
-            try:
-                if self.usar_wal:
-                    conn.execute("PRAGMA journal_mode=WAL")
-                    conn.execute("PRAGMA synchronous=NORMAL")
-            except sqlite3.DatabaseError:
-                logger.debug("WAL indisponível neste armazenamento", exc_info=True)
+            if self._wal_ativo:
+                # synchronous é por conexão; journal_mode=WAL persiste
+                # no arquivo e só é (re)afirmado no _init_schema --
+                # executá-lo em toda conexão curta custava uma ida ao
+                # banco por operação sem mudar nada. Só com WAL de
+                # fato ativo: sem ele, synchronous fica no padrão
+                # (FULL), como era quando o WAL falhava.
+                conn.execute("PRAGMA synchronous=NORMAL")
             with conn:  # commit/rollback automático
                 yield conn
         finally:
@@ -165,6 +181,12 @@ class LibraryDB:
 
     def _init_schema(self) -> None:
         with self._conn() as c:
+            try:
+                if self.usar_wal:
+                    linha = c.execute("PRAGMA journal_mode=WAL").fetchone()
+                    self._wal_ativo = bool(linha) and str(linha[0]).lower() == "wal"
+            except sqlite3.DatabaseError:
+                logger.debug("WAL indisponível neste armazenamento", exc_info=True)
             version = c.execute("PRAGMA user_version").fetchone()[0]
             if version >= SCHEMA_VERSION:
                 return
@@ -348,6 +370,64 @@ class LibraryDB:
 
     # -- álbuns ------------------------------------------------------------
 
+    def _upsert_album_conn(
+        self,
+        c: sqlite3.Connection,
+        source: str,
+        source_album_id: Any,
+        title: str,
+        artist: str,
+        fields: dict[str, Any],
+        now: str,
+    ) -> int:
+        """UPSERT estreito de um álbum numa conexão já aberta."""
+        source_album_id = str(source_album_id)
+        extras = {k: v for k, v in fields.items() if k in _ALBUM_COLUMNS and v is not None}
+        added_at = fields.get("added_to_library_at")
+        # SELECT + INSERT/UPDATE: medido mais rápido que o UPSERT
+        # único com RETURNING neste esquema (índices de artista/
+        # título são mantidos a cada UPDATE do ON CONFLICT), e o
+        # ganho do lote vem da transação única, não do comando.
+        row = c.execute(
+            "SELECT id FROM albums WHERE source=? AND source_album_id=?",
+            (source, source_album_id),
+        ).fetchone()
+        if row is None:
+            cols = [
+                "source",
+                "source_album_id",
+                "title",
+                "artist",
+                "first_seen_at",
+                "last_seen_at",
+                "added_to_library_at",
+            ]
+            vals = [source, source_album_id, title or "", artist or "", now, now, added_at or now]
+            for k, v in extras.items():
+                if k in ("title", "artist"):
+                    continue
+                cols.append(k)
+                vals.append(v)
+            marks = ",".join("?" for _ in cols)
+            cur = c.execute(f"INSERT INTO albums ({','.join(cols)}) VALUES ({marks})", vals)
+            return int(cur.lastrowid or 0)
+        sets = ["last_seen_at=?", "removed_from_service=0"]
+        vals = [now]
+        if title:
+            sets.append("title=?")
+            vals.append(title)
+        if artist:
+            sets.append("artist=?")
+            vals.append(artist)
+        for k, v in extras.items():
+            if k in ("title", "artist"):
+                continue
+            sets.append(f"{k}=?")
+            vals.append(v)
+        vals.append(row["id"])
+        c.execute(f"UPDATE albums SET {', '.join(sets)} WHERE id=?", vals)
+        return int(row["id"])
+
     def upsert_album(
         self,
         source: str | None,
@@ -362,59 +442,43 @@ class LibraryDB:
         ``download_status``/``local_folder_path``/``downloaded_at`` de um álbum
         já existente. Reaparecer na conta zera ``removed_from_service``.
         """
-        source = self._fonte(source)
-        source_album_id = str(source_album_id)
-        now = _now()
-        extras = {k: v for k, v in fields.items() if k in _ALBUM_COLUMNS and v is not None}
-        added_at = fields.get("added_to_library_at")
         with self._conn() as c:
-            row = c.execute(
-                "SELECT id FROM albums WHERE source=? AND source_album_id=?",
-                (source, source_album_id),
-            ).fetchone()
-            if row is None:
-                cols = [
-                    "source",
-                    "source_album_id",
-                    "title",
-                    "artist",
-                    "first_seen_at",
-                    "last_seen_at",
-                    "added_to_library_at",
-                ]
-                vals: list[Any] = [
-                    source,
-                    source_album_id,
-                    title or "",
-                    artist or "",
-                    now,
-                    now,
-                    added_at or now,
-                ]
-                for k, v in extras.items():
-                    if k in ("title", "artist"):
-                        continue
-                    cols.append(k)
-                    vals.append(v)
-                marks = ",".join("?" for _ in cols)
-                cur = c.execute(f"INSERT INTO albums ({','.join(cols)}) VALUES ({marks})", vals)
-                return int(cur.lastrowid or 0)
-            sets = ["last_seen_at=?", "removed_from_service=0"]
-            vals = [now]
-            if title:
-                sets.append("title=?")
-                vals.append(title)
-            if artist:
-                sets.append("artist=?")
-                vals.append(artist)
-            for k, v in extras.items():
-                if k in ("title", "artist"):
-                    continue
-                sets.append(f"{k}=?")
-                vals.append(v)
-            vals.append(row["id"])
-            c.execute(f"UPDATE albums SET {', '.join(sets)} WHERE id=?", vals)
-            return int(row["id"])
+            return self._upsert_album_conn(
+                c, self._fonte(source), source_album_id, title, artist, fields, _now()
+            )
+
+    def upsert_albums(self, source: str | None, albums: Iterable[dict]) -> list[int]:
+        """``upsert_album`` em lote: uma conexão e uma transação só.
+
+        Cada item é um dict com ``source_album_id``, ``title`` e
+        ``artist`` mais os campos opcionais do ``upsert_album``
+        (``track_count``, ``upc``, ``added_to_library_at``...); um
+        ``source`` no item sobrescreve o do lote. Devolve os ids
+        locais na ordem dos itens. É o caminho do sync de favoritos:
+        antes eram uma conexão e um commit por álbum.
+        """
+        fonte_lote = self._fonte(source) if source else None
+        now = _now()
+        ids: list[int] = []
+        with self._conn() as c:
+            for album in albums:
+                fields = {
+                    k: v
+                    for k, v in album.items()
+                    if k not in ("source", "source_album_id", "title", "artist")
+                }
+                ids.append(
+                    self._upsert_album_conn(
+                        c,
+                        self._fonte(album.get("source") or fonte_lote),
+                        album.get("source_album_id"),
+                        album.get("title") or "",
+                        album.get("artist") or "",
+                        fields,
+                        now,
+                    )
+                )
+        return ids
 
     def get_album(self, album_id: int) -> dict | None:
         with self._conn() as c:
@@ -470,25 +534,26 @@ class LibraryDB:
             if a.get("source_artist_id") not in (None, "")
         }
         with self._conn() as c:
-            for artist_id, name in parsed.items():
-                c.execute(
-                    "INSERT INTO followed_artists "
-                    "(source, source_artist_id, name, is_followed, first_seen_at, last_seen_at) "
-                    "VALUES (?, ?, ?, 1, ?, ?) "
-                    "ON CONFLICT(source, source_artist_id) DO UPDATE SET "
-                    "name=excluded.name, is_followed=1, last_seen_at=excluded.last_seen_at",
-                    (source, artist_id, name, now, now),
-                )
+            c.executemany(
+                "INSERT INTO followed_artists "
+                "(source, source_artist_id, name, is_followed, first_seen_at, last_seen_at) "
+                "VALUES (?, ?, ?, 1, ?, ?) "
+                "ON CONFLICT(source, source_artist_id) DO UPDATE SET "
+                "name=excluded.name, is_followed=1, last_seen_at=excluded.last_seen_at",
+                [(source, artist_id, name, now, now) for artist_id, name in parsed.items()],
+            )
             rows = c.execute(
                 "SELECT source_artist_id FROM followed_artists WHERE source=? AND is_followed=1",
                 (source,),
             ).fetchall()
-            for row in rows:
-                if row["source_artist_id"] not in parsed:
-                    c.execute(
-                        "UPDATE followed_artists SET is_followed=0 WHERE source=? AND source_artist_id=?",
-                        (source, row["source_artist_id"]),
-                    )
+            c.executemany(
+                "UPDATE followed_artists SET is_followed=0 WHERE source=? AND source_artist_id=?",
+                [
+                    (source, row["source_artist_id"])
+                    for row in rows
+                    if row["source_artist_id"] not in parsed
+                ],
+            )
         return len(parsed)
 
     def record_artist_releases(self, source: str | None, artist_id: Any, releases: Iterable[dict]) -> int:
@@ -498,6 +563,10 @@ class LibraryDB:
         now = _now()
         newly_pending = 0
         with self._conn() as c:
+            # BEGIN IMMEDIATE: a leitura dos já existentes e o lote
+            # abaixo são uma unidade -- sem ele, outro processo
+            # inserindo no meio faria a contagem de novos divergir.
+            c.execute("BEGIN IMMEDIATE")
             artist = c.execute(
                 "SELECT tracking_since_at, last_reviewed_at, last_catalog_sync_at "
                 "FROM followed_artists WHERE source=? AND source_artist_id=?",
@@ -515,49 +584,58 @@ class LibraryDB:
                     "UPDATE followed_artists SET tracking_since_at=? WHERE source=? AND source_artist_id=?",
                     (cutoff, source, artist_id),
                 )
+            existentes = {
+                row[0]
+                for row in c.execute(
+                    "SELECT source_release_id FROM artist_releases "
+                    "WHERE source=? AND source_artist_id=?",
+                    (source, artist_id),
+                )
+            }
+            linhas: list[tuple] = []
+            vistos: set[str] = set()
             for release in releases:
                 release_id = release.get("source_release_id")
                 if release_id in (None, ""):
                     continue
+                release_id = str(release_id)
                 pending = (
                     0
                     if first_catalog
                     else int(_release_is_after_cutoff(release.get("release_date"), now, str(cutoff)))
                 )
-                cur = c.execute(
-                    "INSERT OR IGNORE INTO artist_releases "
-                    "(source, source_artist_id, source_release_id, title, release_date, "
-                    "release_type, first_seen_at, last_seen_at, pending_review) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                if pending and release_id not in existentes and release_id not in vistos:
+                    newly_pending += 1
+                vistos.add(release_id)
+                linhas.append(
                     (
                         source,
                         artist_id,
-                        str(release_id),
+                        release_id,
                         str(release.get("title") or "Unknown"),
                         release.get("release_date"),
                         release.get("release_type"),
                         now,
                         now,
                         pending,
-                    ),
+                    )
                 )
-                if cur.rowcount > 0 and pending:
-                    newly_pending += 1
-                c.execute(
-                    "UPDATE artist_releases SET title=?, "
-                    "release_date=COALESCE(?, release_date), "
-                    "release_type=COALESCE(?, release_type), last_seen_at=? "
-                    "WHERE source=? AND source_artist_id=? AND source_release_id=?",
-                    (
-                        str(release.get("title") or "Unknown"),
-                        release.get("release_date"),
-                        release.get("release_type"),
-                        now,
-                        source,
-                        artist_id,
-                        str(release_id),
-                    ),
-                )
+            # Um UPSERT por lançamento (antes: INSERT OR IGNORE +
+            # UPDATE, dois comandos): no conflito, título/last_seen
+            # atualizam e data/tipo só com valor novo -- pending_review
+            # e first_seen_at do registro existente ficam como estão.
+            c.executemany(
+                "INSERT INTO artist_releases "
+                "(source, source_artist_id, source_release_id, title, release_date, "
+                "release_type, first_seen_at, last_seen_at, pending_review) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(source, source_artist_id, source_release_id) DO UPDATE SET "
+                "title=excluded.title, "
+                "release_date=COALESCE(excluded.release_date, artist_releases.release_date), "
+                "release_type=COALESCE(excluded.release_type, artist_releases.release_type), "
+                "last_seen_at=excluded.last_seen_at",
+                linhas,
+            )
             c.execute(
                 "UPDATE followed_artists SET last_catalog_sync_at=? WHERE source=? AND source_artist_id=?",
                 (now, source, artist_id),
@@ -580,10 +658,8 @@ class LibraryDB:
             artists = [dict(row) for row in c.execute(sql, args).fetchall()]
 
         def sort_key(artist: dict) -> tuple[str, str, str]:
-            name = str(artist.get("name") or "")
-            folded = unicodedata.normalize("NFKD", name.casefold())
-            plain = "".join(ch for ch in folded if not unicodedata.combining(ch))
-            return plain, name.casefold(), str(artist.get("source_artist_id") or "")
+            plain, folded = _chave_ordenacao_artista(str(artist.get("name") or ""))
+            return plain, folded, str(artist.get("source_artist_id") or "")
 
         return sorted(artists, key=sort_key)
 
@@ -720,10 +796,13 @@ class LibraryDB:
         ``local_folder_path=None`` preserva o caminho já gravado ao MARCAR; ao
         desmarcar, o caminho é limpo.
         """
-        old = self.get_album(album_id)
-        if old is None:
-            raise AlbumNotFoundError(f"Álbum {album_id} não encontrado")
         with self._conn() as c:
+            # Leitura da linha anterior e escrita na mesma conexão/
+            # transação (antes: get_album abria outra conexão).
+            row = c.execute("SELECT * FROM albums WHERE id=?", (album_id,)).fetchone()
+            if row is None:
+                raise AlbumNotFoundError(f"Álbum {album_id} não encontrado")
+            old = dict(row)
             if downloaded:
                 c.execute(
                     "UPDATE albums SET download_status=?, downloaded_at=?, "
@@ -771,13 +850,11 @@ class LibraryDB:
                 "SELECT * FROM albums WHERE source=? AND removed_from_service=0",
                 (source,),
             ).fetchall()
-            for r in rows:
-                if r["source_album_id"] not in present:
-                    removed.append(dict(r))
-                    c.execute(
-                        "UPDATE albums SET removed_from_service=1 WHERE id=?",
-                        (r["id"],),
-                    )
+            removed = [dict(r) for r in rows if r["source_album_id"] not in present]
+            c.executemany(
+                "UPDATE albums SET removed_from_service=1 WHERE id=?",
+                [(r["id"],) for r in removed],
+            )
         return removed
 
     # -- relatórios --------------------------------------------------------

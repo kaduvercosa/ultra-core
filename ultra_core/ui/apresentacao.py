@@ -114,7 +114,13 @@ from typing import Any
 
 from ultra_core.ui.cor import AMARELO, CINZA, NEGRITO, RESET, VERDE, VERMELHO
 from ultra_core.ui.terminal import BOX_RULE, LinhaLogica, TerminalUI
-from ultra_core.ui.texto import largura_celulas, preencher, quebrar_com_prefixo, quebrar_linhas
+from ultra_core.ui.texto import (
+    _largura_caractere,
+    largura_celulas,
+    preencher,
+    quebrar_com_prefixo,
+    quebrar_linhas,
+)
 
 # Teto único da apresentação de uma operação (painel e bloco aberto).
 # 72 é a largura que os painéis de manutenção/inspect/config já usavam;
@@ -442,12 +448,18 @@ def _segmentos_url(url: str, largura: int) -> list[str]:
     limite = max(1, int(largura))
     segmentos: list[str] = []
     atual = ""
+    largura_atual = 0
     for char in url:
-        if atual and largura_celulas(atual + char) > limite:
+        # URL não carrega ANSI: a largura é aditiva por caractere,
+        # sem remediar o segmento inteiro a cada caractere.
+        largura_char = _largura_caractere(char)
+        if atual and largura_atual + largura_char > limite:
             segmentos.append(atual)
             atual = char
+            largura_atual = largura_char
         else:
             atual += char
+            largura_atual += largura_char
     if atual:
         segmentos.append(atual)
     return segmentos or [""]

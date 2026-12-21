@@ -94,14 +94,14 @@ def test_relatorio_cancelamento_registra_faixa_e_propaga(tmp_path, monkeypatch):
     import time
 
     comecou = threading.Event()
-    original = relatorio._atualizar_faixa_sync
+    original = relatorio._atualizar_faixas_sync
 
     def lento(*args, **kwargs):
         comecou.set()
         time.sleep(0.05)
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(relatorio, "_atualizar_faixa_sync", lento)
+    monkeypatch.setattr(relatorio, "_atualizar_faixas_sync", lento)
 
     async def fluxo():
         await relatorio.init_report(pasta, tipo="album", titulo="Debut", artista="Artist X")
@@ -140,7 +140,7 @@ def test_relatorio_falha_apos_cancelamento_nao_encobre_cancelado(tmp_path, monke
         time.sleep(0.05)
         raise OSError("disco cheio")
 
-    monkeypatch.setattr(relatorio, "_atualizar_faixa_sync", falhando)
+    monkeypatch.setattr(relatorio, "_atualizar_faixas_sync", falhando)
 
     async def fluxo():
         await relatorio.init_report(pasta, tipo="album", titulo="Debut", artista="Artist X")
@@ -190,3 +190,189 @@ def test_ratio_e_pillow_resolvem_uma_vez(monkeypatch):
     certeza._pillow()
     assert certeza._pillow_resolvido is True
     assert certeza._pillow() is certeza._pillow_cache
+
+
+def test_relatorio_concorrente_coalesce_numa_gravacao(tmp_path, monkeypatch):
+    pasta = str(tmp_path / "playlist")
+    Path(pasta).mkdir()
+    gravacoes = []
+    original = relatorio._save_report
+
+    def contando(*args, **kwargs):
+        gravacoes.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(relatorio, "_save_report", contando)
+
+    async def fluxo():
+        await relatorio.init_report(
+            pasta,
+            tipo="playlist",
+            titulo="P",
+            faixas_previstas=[
+                {"numero": i, "id": i, "titulo": f"F{i}"} for i in range(1, 51)
+            ],
+        )
+        gravacoes.clear()
+        await asyncio.gather(
+            *[
+                relatorio.update_track_status(
+                    pasta, numero=i, item_id=i, titulo=f"F{i}", status="concluido", artista="A"
+                )
+                for i in range(1, 51)
+            ]
+        )
+
+    asyncio.run(fluxo())
+    # As 50 faixas paralelas viraram um lote só (uma gravação com
+    # fsync), e todas estão registradas como concluídas.
+    assert len(gravacoes) == 1
+    dados = json.loads(Path(pasta, ".report.json").read_text(encoding="utf-8"))
+    assert dados["progresso"]["resumo"] == {
+        "total": 50,
+        "concluidas": 50,
+        "puladas": 0,
+        "falhas": 0,
+        "pendentes": 0,
+    }
+
+
+def test_relatorio_cache_respeita_escrita_externa_e_falha(tmp_path, monkeypatch):
+    pasta = str(tmp_path / "album")
+    Path(pasta).mkdir()
+
+    async def fluxo():
+        await relatorio.init_report(pasta, tipo="album", titulo="Debut", artista="Artist X")
+        await relatorio.update_track_status(
+            pasta, numero=1, item_id=1, titulo="Love Me", status="concluido", artista="Artist X"
+        )
+        # Outro processo regrava o arquivo (troca atômica): o cache
+        # tem de perceber pela assinatura e preservar o que ele pôs.
+        caminho = Path(pasta, ".report.json")
+        dados = json.loads(caminho.read_text(encoding="utf-8"))
+        dados["identificacao"]["titulo"] = "Título externo"
+        temporario = Path(pasta, ".externo.tmp")
+        temporario.write_text(json.dumps(dados), encoding="utf-8")
+        temporario.replace(caminho)
+        await relatorio.update_track_status(
+            pasta, numero=2, item_id=2, titulo="Two", status="concluido", artista="Artist X"
+        )
+        dados = json.loads(caminho.read_text(encoding="utf-8"))
+        assert dados["identificacao"]["titulo"] == "Título externo"
+        assert [f["id"] for f in dados["faixas"]] == ["1", "2"]
+
+        # Falha de gravação não deixa estado fantasma no cache: a
+        # faixa que falhou não aparece, e a tentativa seguinte grava.
+        original = relatorio._save_report
+        monkeypatch.setattr(
+            relatorio, "_save_report", lambda *a, **k: (_ for _ in ()).throw(OSError("disco"))
+        )
+        with pytest.raises(OSError, match="disco"):
+            await relatorio.update_track_status(
+                pasta, numero=3, item_id=3, titulo="Three", status="concluido", artista="Artist X"
+            )
+        monkeypatch.setattr(relatorio, "_save_report", original)
+        dados = json.loads(caminho.read_text(encoding="utf-8"))
+        assert [f["id"] for f in dados["faixas"]] == ["1", "2"]
+        await relatorio.update_track_status(
+            pasta, numero=3, item_id=3, titulo="Three", status="concluido", artista="Artist X"
+        )
+        dados = json.loads(caminho.read_text(encoding="utf-8"))
+        assert [f["id"] for f in dados["faixas"]] == ["1", "2", "3"]
+
+    asyncio.run(fluxo())
+
+
+def test_relatorio_cancelamento_na_fila_e_do_lider(tmp_path, monkeypatch):
+    pasta = str(tmp_path / "album")
+    Path(pasta).mkdir()
+    import threading
+
+    comecou = threading.Event()
+    liberar = threading.Event()
+    original = relatorio._atualizar_faixas_sync
+    chamadas = []
+
+    def lento(path, pedidos):
+        chamadas.append(len(pedidos))
+        if len(chamadas) == 1:
+            comecou.set()
+            liberar.wait(5)
+        return original(path, pedidos)
+
+    monkeypatch.setattr(relatorio, "_atualizar_faixas_sync", lento)
+
+    async def fluxo():
+        await relatorio.init_report(pasta, tipo="album", titulo="Debut", artista="Artist X")
+        lider = asyncio.create_task(
+            relatorio.update_track_status(
+                pasta, numero=1, item_id=1, titulo="Um", status="concluido", artista="Artist X"
+            )
+        )
+        await asyncio.to_thread(comecou.wait)
+        seguidor = asyncio.create_task(
+            relatorio.update_track_status(
+                pasta, numero=2, item_id=2, titulo="Dois", status="concluido", artista="Artist X"
+            )
+        )
+        terceiro = asyncio.create_task(
+            relatorio.update_track_status(
+                pasta, numero=3, item_id=3, titulo="Três", status="concluido", artista="Artist X"
+            )
+        )
+        await asyncio.sleep(0.05)
+        # Seguidor cancelado ainda na fila: não é registrado.
+        seguidor.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await seguidor
+        # Líder cancelado com o lote gravando: o lote termina, o
+        # terceiro (na fila) é processado e só então o cancelamento
+        # do líder propaga.
+        lider.cancel()
+        liberar.set()
+        with pytest.raises(asyncio.CancelledError):
+            await lider
+        await terceiro
+
+    asyncio.run(fluxo())
+    dados = json.loads(Path(pasta, ".report.json").read_text(encoding="utf-8"))
+    assert [f["id"] for f in dados["faixas"]] == ["1", "3"]
+
+
+def test_ratio_acima_equivale_ao_ratio():
+    pares = [
+        ("album titulo", "album titulo!"),
+        ("album titulo", "outro nome qualquer"),
+        ("a", "abcdefghijklmnopqrstuvwxyz"),
+        ("mesmo", "mesmo"),
+        ("", "algo"),
+        ("titulo comprido de album", "titulo comprido de albun"),
+    ]
+    for a, b in pares:
+        for limiar in (0.0, 0.5, 0.85, 0.99, 1.0):
+            esperado = scan._ratio(a, b)
+            obtido = scan._ratio_acima(a, b, limiar)
+            if esperado >= limiar:
+                assert obtido == esperado
+            else:
+                assert obtido is None
+
+
+def test_serializar_organizado_identico_ao_dumps():
+    report = {
+        "tipo": "playlist",
+        "identificacao": {"titulo": "Álbum 🎵", "artista": "A"},
+        "progresso": {"resumo": {"total": 2, "concluidas": 1}},
+        "extra": {"taxa": 96.0, "aninhado": {"x": [1, 2.5, None, True]}},
+        "faixas": [
+            {"numero": 1, "id": "1", "identificacao": {"titulo": "Um"}},
+            {"numero": 2, "id": "2", "identificacao": {"titulo": "Dois"}},
+        ],
+        "resumo": {"total": 2, "baixadas": 1},
+    }
+    fragmentos = {}
+    esperado = json.dumps(report, ensure_ascii=False, separators=(",", ":"))
+    assert relatorio._serializar_organizado(report, fragmentos) == esperado
+    assert len(fragmentos) == 2
+    # Reuso: segunda serialização idêntica sem reserializar faixas.
+    assert relatorio._serializar_organizado(report, fragmentos) == esperado

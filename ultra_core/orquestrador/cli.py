@@ -175,19 +175,114 @@ def _baixar(config: Config, args: list[str]) -> int:
     return codigo
 
 
+def _perguntar_plataforma_busca(config: Config, termo: str) -> list[str]:
+    """Painel de escolha quando ``search`` vem sem ``--em``."""
+    ap = apresentacao(config)
+    print(
+        ap.juntar(
+            ap.painel(
+                "Buscar onde?",
+                pares=[("Termo", termo)],
+                linhas=[
+                    "1: Qobuz",
+                    "2: Tidal",
+                    "3: Ambos",
+                ],
+            )
+        )
+    )
+    while True:
+        try:
+            escolha = input("- ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            raise ErroUso("busca cancelada: escolha com --em qobuz, --em tidal ou --em ambos") from None
+        if escolha in ("1", "qobuz", "qdl"):
+            return ["qobuz"]
+        if escolha in ("2", "tidal", "tdl"):
+            return ["tidal"]
+        if escolha in ("3", "ambos", "os dois"):
+            return list(PROGRAMAS)
+        print("[!] escolha 1 (Qobuz), 2 (Tidal) ou 3 (Ambos)", file=sys.stderr)
+
+
+def _args_busca(programa: str, resto: list[str]) -> tuple[str, list[str]]:
+    """Termo e flags no formato que cada programa aceita.
+
+    O tidal aceita ``search [flags] TERMO...``; o qobuz abre a busca
+    interativa e **não** aceita termo posicional (só ``-l/-sd/-sq`` e
+    ``--filter-label``) -- repassar o termo virava
+    ``Argumentos não reconhecidos``. Flags de um que o outro não
+    conhece ficam de fora do repasse dele.
+    """
+    termo: list[str] = []
+    flags: list[str] = []
+    i = 0
+    while i < len(resto):
+        arg = resto[i]
+        if arg in ("-t", "--type", "-l", "--limit", "--filter-label") and i + 1 < len(resto):
+            flags.extend([arg, resto[i + 1]])
+            i += 2
+            continue
+        if arg.startswith("-") and arg != "-":
+            flags.append(arg)
+        else:
+            termo.append(arg)
+        i += 1
+    if programa == "qobuz":
+        aceitas: list[str] = []
+        i = 0
+        while i < len(flags):
+            if flags[i] in ("-l", "--limit", "--filter-label") and i + 1 < len(flags):
+                aceitas.extend(flags[i : i + 2])
+                i += 2
+            elif flags[i] in ("-sd", "--sort-date", "-sq", "--skip-quality") or flags[i].startswith(
+                ("--limit=", "--filter-label=")
+            ):
+                aceitas.append(flags[i])
+                i += 1
+            else:
+                i += 1
+        return " ".join(termo), ["search", *aceitas]
+    # --filter-label é só do qobuz: fora do repasse ao tidal.
+    limpas: list[str] = []
+    i = 0
+    while i < len(flags):
+        if flags[i] == "--filter-label":
+            i += 2
+            continue
+        if flags[i].startswith("--filter-label="):
+            i += 1
+            continue
+        limpas.append(flags[i])
+        i += 1
+    return " ".join(termo), ["search", *limpas, *termo]
+
+
 def _buscar(config: Config, args: list[str], *, comparar: bool) -> int:
     em, simular, resto = _extrair_orquestrador(args)
-    if not resto:
+    termo, _ = _args_busca("tidal", resto)
+    if not termo:
         raise ErroUso("informe o termo da busca (ex.: udl search artista álbum)")
-    alvos = list(PROGRAMAS) if em in ("", "ambos") else [em]
+    if em == "ambos":
+        alvos = list(PROGRAMAS)
+    elif em:
+        alvos = [em]
+    elif comparar or simular or not sys.stdin.isatty():
+        alvos = list(PROGRAMAS)
+    else:
+        alvos = _perguntar_plataforma_busca(config, termo)
     ap = apresentacao(config)
     codigo = 0
     for programa in alvos:
         nome = str(programas.info(programa)["nome"])
         titulo = f"Comparando no {nome}" if comparar else f"Buscando no {nome}"
-        print(ap.juntar(ap.painel(titulo, pares=[("Termo", " ".join(resto))])))
+        pares = [("Termo", termo)]
+        if programa == "qobuz":
+            pares.append(("Como", "busca interativa: digite o termo na tela do Qobuz"))
+        print(ap.juntar(ap.painel(titulo, pares=pares)))
+        _, args_programa = _args_busca(programa, resto)
         try:
-            resultado = _rodar(config, programa, ["search", *resto], simular=simular)
+            resultado = _rodar(config, programa, args_programa, simular=simular)
         except ProgramaAusente as erro:
             print(f"[!] {erro}", file=sys.stderr)
             resultado = 1

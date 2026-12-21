@@ -47,7 +47,8 @@ udl https://www.qobuz.com/album/...        # baixa pelo qobuz-dl-ultra
 udl https://tidal.com/album/.../u          # baixa pelo tidal-dl-ultra
 udl dl <url-qobuz> <url-tidal> --multi-tags
 udl dl @lista.txt                          # um link por linha
-udl search artista álbum                   # busca nos dois catálogos
+udl search artista álbum                   # pergunta Qobuz/Tidal/Ambos
+udl search artista --em tidal              # busca direto no Tidal
 udl comparar artista álbum                 # mesma busca nos dois
 udl qobuz config show                      # repasse fiel ao qdl
 udl tidal doctor                           # repasse fiel ao tdl
@@ -55,6 +56,13 @@ udl tags pasta --em tidal                  # modo compartilhado escolhido
 udl doctor                                 # diagnóstico dos dois
 udl rotear <url|id|isrc>                   # só mostra para onde iria
 ```
+
+Na busca sem `--em`, um painel pergunta **Buscar onde?**
+(1 Qobuz, 2 Tidal, 3 Ambos); `comparar` busca nos dois direto. O termo
+vai posicional ao tidal; ao qobuz não vai, porque o `search` dele é
+interativo e não aceita termo posicional -- só as flags dele
+(`-l/-sd/-sq/--filter-label`) são repassadas, e o painel avisa para
+digitar o termo na tela do Qobuz.
 
 Flags depois das URLs são do programa do link e vão repassadas sem
 interpretação. Flags do orquestrador: `--em qobuz|tidal|ambos`,

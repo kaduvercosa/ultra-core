@@ -18,16 +18,20 @@ gera-lo nunca derruba o download em si (so' loga e segue).
 """
 
 import asyncio
+import copy
 import errno
 import json
 import logging
 import os
+import threading
+from collections import OrderedDict, deque
 from collections.abc import Callable
 from contextvars import ContextVar
 from datetime import datetime
 from typing import Any
 
-from ultra_core.auxiliares.arquivos import atomic_write_json
+from ultra_core.auxiliares.arquivos import atomic_write_json, atomic_write_text
+from ultra_core.executores import rodar
 
 logger = logging.getLogger(__name__)
 
@@ -53,13 +57,34 @@ REPORT_FILENAME = ".report.json"
 _NO_PROCESS_LOCK = object()
 
 
+class _PedidoAtualizacao:
+    """Uma chamada de ``update_track_status`` aguardando o lote da pasta."""
+
+    __slots__ = ("dados", "futuro")
+
+    def __init__(self, dados: dict[str, Any], futuro: "asyncio.Future[dict]"):
+        self.dados = dados
+        self.futuro = futuro
+
+
 class _ReportLock:
-    """Lock reutilizável que combina exclusão local e interprocesso."""
+    """Lock reutilizável que combina exclusão local e interprocesso.
+
+    Também guarda a fila de coalescência da pasta: chamadas de
+    ``update_track_status`` que chegam enquanto um lote está sendo
+    gravado (ou aguardando o lock) entram na fila e são aplicadas
+    juntas, numa leitura/gravação só, pelo líder da fila. Cada
+    chamada só retorna depois que o lote dela foi gravado (fsync),
+    então a durabilidade por faixa é a mesma de antes -- o que some
+    é a reescrita do JSON inteiro por faixa em rajadas paralelas.
+    """
 
     def __init__(self, path: str):
         self.path = path
         self.local_lock = asyncio.Lock()
         self.process_handle: Any | None = None
+        self.fila: deque[_PedidoAtualizacao] = deque()
+        self.lider_ativo = False
 
     async def __aenter__(self) -> "_ReportLock":
         await self.local_lock.acquire()
@@ -176,13 +201,13 @@ def _release_process_lock(handle: Any) -> None:
 async def _acquire_process_lock(path: str) -> Any:
     handle = None
     while handle is None:
-        acquire_task = asyncio.create_task(asyncio.to_thread(_try_acquire_process_lock, path))
+        acquire_task = asyncio.create_task(rodar("disco", _try_acquire_process_lock, path))
         try:
             handle = await asyncio.shield(acquire_task)
         except asyncio.CancelledError:
             handle = await acquire_task
             if handle is not None:
-                await asyncio.to_thread(_release_process_lock, handle)
+                await rodar("disco", _release_process_lock, handle)
             raise
         if handle is None:
             await asyncio.sleep(0.05)
@@ -190,7 +215,7 @@ async def _acquire_process_lock(path: str) -> Any:
 
 
 async def _release_process_lock_async(handle: Any) -> None:
-    release_task = asyncio.create_task(asyncio.to_thread(_release_process_lock, handle))
+    release_task = asyncio.create_task(rodar("disco", _release_process_lock, handle))
     try:
         await asyncio.shield(release_task)
     except asyncio.CancelledError:
@@ -198,46 +223,44 @@ async def _release_process_lock_async(handle: Any) -> None:
         raise
 
 
-async def _aguardar_inteiro(coro: Any) -> Any:
-    """Aguarda a coroutine (trabalho em thread) terminar, mesmo cancelado.
+async def _aguardar_coletando(coro: Any) -> tuple[Any, BaseException | None, BaseException | None]:
+    """Aguarda a coroutine terminar e devolve (resultado, interrupção, erro).
 
     Cancelamento/Ctrl+C de quem chama não interrompe o trabalho nem
-    se perde: ele propaga depois que a thread conclui, para o lock da
-    pasta nunca ser liberado com leitura/gravação ainda em andamento
-    (a próxima atualização leria o relatório pela metade e perderia
-    esta). Erro do próprio trabalho propaga como ele mesmo quando não
-    houve interrupção externa.
+    se perde: ele é devolvido como ``interrupção`` depois que a
+    thread conclui, para o lock da pasta nunca ser liberado com
+    leitura/gravação ainda em andamento (a próxima atualização leria
+    o relatório pela metade e perderia esta). O erro do próprio
+    trabalho vem em ``erro``, sem encobrir uma interrupção já
+    recebida (cancelar e depois falhar o disco não vira OSError para
+    quem chamou), salvo interrupção nova mais forte
+    (Ctrl+C/SystemExit) que não seja o próprio erro da tarefa.
     """
     tarefa = asyncio.create_task(coro)
     interrupcao: BaseException | None = None
     while True:
         try:
             resultado = await asyncio.shield(tarefa)
-            break
+            return resultado, interrupcao, None
         except GeneratorExit:
             raise
         except BaseException as exc:
             if tarefa.done():
-                if interrupcao is None:
-                    # Sem interrupção externa, o erro do trabalho (ou o
-                    # cancelamento que chegou junto com o fim dele)
-                    # propaga como ele mesmo.
-                    raise
-                # Já havia interrupção externa registrada: ela manda.
-                # O erro posterior do trabalho é consumido sem
-                # encobri-la (cancelar e depois falhar o disco não
-                # vira OSError para quem chamou), salvo interrupção
-                # nova mais forte (Ctrl+C/SystemExit) que não seja o
-                # próprio erro da tarefa.
-                erro_tarefa = None if tarefa.cancelled() else tarefa.exception()
+                erro_tarefa = exc if tarefa.cancelled() else tarefa.exception()
                 if isinstance(exc, (KeyboardInterrupt, SystemExit)) and exc is not erro_tarefa:
                     interrupcao = exc
-                resultado = None
-                break
+                return None, interrupcao, erro_tarefa
             if interrupcao is None or isinstance(exc, (KeyboardInterrupt, SystemExit)):
                 interrupcao = exc
+
+
+async def _aguardar_inteiro(coro: Any) -> Any:
+    """``_aguardar_coletando`` propagando interrupção/erro, como sempre."""
+    resultado, interrupcao, erro = await _aguardar_coletando(coro)
     if interrupcao is not None:
         raise interrupcao
+    if erro is not None:
+        raise erro
     return resultado
 
 
@@ -290,6 +313,104 @@ def _norm_id(value: Any) -> str | None:
         return None
     text = str(value).strip()
     return text or None
+
+
+# ============================================================================
+# CACHE DO RELATÓRIO EM MEMÓRIA
+# ============================================================================
+#
+# Cada faixa relia e reparseava o .report.json inteiro (e reorganizava
+# os campos) sob o lock da pasta: O(n²) numa playlist. O cache guarda
+# o relatório já organizado + o índice id→faixa da última gravação
+# deste processo, validado pela assinatura do arquivo (inode, mtime,
+# tamanho) conferida sob o lock interprocesso a cada uso: outro
+# processo (ou edição manual) que regrave o arquivo muda a assinatura
+# -- a escrita atômica troca o inode -- e o cache é descartado e
+# relido do disco. A gravação continua acontecendo a cada lote/faixa
+# com fsync, como sempre: o cache só evita reler/reorganizar, nunca
+# adia durabilidade. Qualquer falha de mutação/gravação invalida a
+# entrada, para estado não gravado nunca ser reaproveitado.
+# Limitado (LRU) para não acumular relatórios de todos os álbuns da
+# sessão; a entrada em uso é referenciada por quem está com o lock,
+# então despejar outra pasta nunca quebra uma atualização em curso.
+
+_CACHE_MAXIMO = 16
+
+
+class _CacheRelatorio:
+    __slots__ = ("assinatura", "fragmentos", "indice", "report")
+
+    def __init__(
+        self, report: dict, indice: dict, assinatura: tuple | None, fragmentos: dict | None = None
+    ):
+        self.report = report
+        self.indice = indice
+        self.assinatura = assinatura
+        # JSON já serializado de cada faixa (id do dict -> texto):
+        # gravar a faixa seguinte não reserializa as 499 anteriores.
+        self.fragmentos = fragmentos if fragmentos is not None else {}
+
+
+_cache_relatorios: OrderedDict[str, _CacheRelatorio] = OrderedDict()
+_cache_lock = threading.Lock()
+
+
+def _assinatura_arquivo(path: str) -> tuple | None:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_ino, st.st_mtime_ns, st.st_size)
+
+
+def _indice_faixas(report: dict) -> dict:
+    """id normalizado → primeira faixa com esse id (como a busca linear)."""
+    indice: dict = {}
+    for faixa in report.get("faixas") or []:
+        if isinstance(faixa, dict):
+            indice.setdefault(_norm_id(faixa.get("id")), faixa)
+    return indice
+
+
+def _cache_obter(path: str) -> _CacheRelatorio | None:
+    """Entrada do cache se a assinatura ainda casa com o disco."""
+    assinatura = _assinatura_arquivo(path)
+    if assinatura is None:
+        return None
+    with _cache_lock:
+        entrada = _cache_relatorios.get(path)
+        if entrada is None or entrada.assinatura != assinatura:
+            return None
+        _cache_relatorios.move_to_end(path)
+        return entrada
+
+
+def _cache_guardar(path: str, report: dict, indice: dict, fragmentos: dict | None = None) -> None:
+    entrada = _CacheRelatorio(report, indice, _assinatura_arquivo(path), fragmentos)
+    with _cache_lock:
+        _cache_relatorios[path] = entrada
+        _cache_relatorios.move_to_end(path)
+        while len(_cache_relatorios) > _CACHE_MAXIMO:
+            _cache_relatorios.popitem(last=False)
+
+
+def _cache_invalidar(path: str) -> None:
+    with _cache_lock:
+        _cache_relatorios.pop(path, None)
+
+
+def _carregar_relatorio(path: str) -> tuple[dict, dict, bool, dict]:
+    """(relatório, índice, veio_do_cache, fragmentos) p/ mutação sob o lock.
+
+    Do cache, o relatório já vem organizado (ordem de campos da
+    última gravação); do disco, quem grava reorganiza e o resultado
+    organizado vira a nova entrada do cache.
+    """
+    entrada = _cache_obter(path)
+    if entrada is not None:
+        return entrada.report, entrada.indice, True, entrada.fragmentos
+    report = _load_report(path)
+    return report, _indice_faixas(report), False, {}
 
 
 def _formatar_artistas(valor: Any) -> str:
@@ -494,8 +615,12 @@ def _garantir_estrutura_item(report: dict) -> None:
     estado = progresso.setdefault("estado", {})
     estado.setdefault("situacao", "em_andamento")
     estado.setdefault("verificado", False)
-    estado.setdefault("criado_em", _now_iso())
-    estado.setdefault("atualizado_em", _now_iso())
+    # _now_iso() só quando falta: setdefault avalia o argumento
+    # sempre, e esta função roda várias vezes por faixa.
+    if "criado_em" not in estado:
+        estado["criado_em"] = _now_iso()
+    if "atualizado_em" not in estado:
+        estado["atualizado_em"] = _now_iso()
     progresso.setdefault("resumo", {})
 
 
@@ -525,30 +650,22 @@ def _garantir_estrutura_faixa(faixa: dict) -> None:
 # ============================================================================
 
 
-async def init_report(
-    dirn: str,
+def _iniciar_relatorio_sync(
+    path: str,
+    *,
     tipo: str,
     titulo: str,
-    artista: Any = "",
-    tipo_lancamento: str = "",
-    item_id: str = "",
-    extra: dict | None = None,
-    qualidade: dict | None = None,
-    faixas_previstas: list[dict] | None = None,
-    upc: str | None = None,
-    filename: str = REPORT_FILENAME,
-    eventos: Any = None,
-) -> str:
-    """Cria ou atualiza o relatorio do item e registra as faixas previstas."""
-    path = os.path.join(dirn, filename)
-    lock = await _get_lock(path)
-
-    async with lock:
-        # Leitura/gravação em thread: o JSON + o report.html inteiros eram
-        # lidos/regerados a cada faixa com o loop parado (o lock por pasta
-        # continua serializando as atualizações da mesma pasta).
-        report = await asyncio.to_thread(_load_report, path)
-
+    artista: Any,
+    tipo_lancamento: str,
+    item_id: str,
+    extra: dict | None,
+    qualidade: dict | None,
+    faixas_previstas: list[dict] | None,
+    upc: str | None,
+) -> dict:
+    """Cria/atualiza o relatório numa thread só; devolve dados p/ eventos."""
+    report, indice, veio_do_cache, fragmentos = _carregar_relatorio(path)
+    try:
         if not report:
             report = _skeleton(
                 tipo=tipo,
@@ -560,6 +677,8 @@ async def init_report(
                 tipo_lancamento=tipo_lancamento,
                 upc=upc,
             )
+            indice = {}
+            veio_do_cache = False
         else:
             _garantir_estrutura_item(report)
             promovendo = _TIPO_PRIORIDADE.get(tipo, 0) > _TIPO_PRIORIDADE.get(report.get("tipo", ""), 0)
@@ -591,60 +710,123 @@ async def init_report(
 
         _garantir_estrutura_item(report)
 
+        faixas_novas: list[dict] = []
         if faixas_previstas:
-            existentes = {_norm_id(faixa.get("id")) for faixa in report["faixas"]}
+            existentes = set(indice)
             for faixa in faixas_previstas:
                 faixa_id = _norm_id(faixa.get("id"))
                 if faixa_id in existentes:
                     continue
-                report["faixas"].append(_criar_faixa_pendente(faixa))
+                nova = _criar_faixa_pendente(faixa)
+                report["faixas"].append(nova)
+                faixas_novas.append(nova)
                 existentes.add(faixa_id)
+                indice.setdefault(faixa_id, nova)
             report["faixas"].sort(key=_track_sort_key)
 
         _atualizar_progresso_item(report)
         _recalc_cabecalho_dinamico(report)
         _recalc_resumo(report)
-        await asyncio.to_thread(_save_report, path, report)
+        organizado = _save_report(
+            path,
+            report,
+            ja_organizado=veio_do_cache,
+            faixas_alteradas=faixas_novas if veio_do_cache else None,
+            fragmentos=fragmentos if veio_do_cache else None,
+        )
+        if not veio_do_cache:
+            # As faixas organizadas são dicts novos: o índice precisa
+            # apontar para elas, não para as do relatório lido.
+            indice = _indice_faixas(organizado)
+        _cache_guardar(path, organizado, indice, fragmentos)
+    except BaseException:
+        _cache_invalidar(path)
+        raise
+    _ident = organizado.get("identificacao") or {}
+    return {
+        "tipo": organizado.get("tipo", tipo),
+        "titulo": _ident.get("titulo", titulo),
+        "artista": _ident.get("artista", ""),
+        "item_id": _ident.get("id", item_id),
+        "faixas": len(organizado.get("faixas") or []),
+    }
+
+
+async def init_report(
+    dirn: str,
+    tipo: str,
+    titulo: str,
+    artista: Any = "",
+    tipo_lancamento: str = "",
+    item_id: str = "",
+    extra: dict | None = None,
+    qualidade: dict | None = None,
+    faixas_previstas: list[dict] | None = None,
+    upc: str | None = None,
+    filename: str = REPORT_FILENAME,
+    eventos: Any = None,
+) -> str:
+    """Cria ou atualiza o relatorio do item e registra as faixas previstas."""
+    path = os.path.join(dirn, filename)
+    lock = await _get_lock(path)
+
+    async with lock:
+        # Leitura/mutação/gravação inteiras numa thread sob o lock da
+        # pasta (antes a mutação rodava no event loop entre dois hops
+        # de thread), aguardadas até o fim mesmo com cancelamento de
+        # quem chamou -- o lock nunca é liberado com gravação em curso.
+        info = await _aguardar_inteiro(
+            rodar("disco",
+                _iniciar_relatorio_sync,
+                path,
+                tipo=tipo,
+                titulo=titulo,
+                artista=artista,
+                tipo_lancamento=tipo_lancamento,
+                item_id=item_id,
+                extra=extra,
+                qualidade=qualidade,
+                faixas_previstas=faixas_previstas,
+                upc=upc,
+            )
+        )
         if eventos is not None:
-            _ident = report.get("identificacao") or {}
             eventos.lancamento_iniciado(
                 dirn,
-                tipo=report.get("tipo", tipo),
-                titulo=_ident.get("titulo", titulo),
-                artista=_ident.get("artista", ""),
-                item_id=_ident.get("id", item_id),
-                faixas=len(report.get("faixas") or []),
+                tipo=info["tipo"],
+                titulo=info["titulo"],
+                artista=info["artista"],
+                item_id=info["item_id"],
+                faixas=info["faixas"],
             )
         return path
 
 
-def _atualizar_faixa_sync(
-    path: str,
-    *,
-    numero: Any,
-    item_id: Any,
-    titulo: str,
-    status: str,
-    artista: Any,
-    artista_album: Any,
-    tipo_lancamento: str | None,
-    motivo: str,
-    isrc: str,
-    compositor: Any,
-    checksum: str | None,
-    letras: dict | None,
-    tipo_default: str,
-    titulo_default: str | None,
-    id_default: str,
-) -> dict:
-    """Lê, muta e grava o relatório numa thread só; devolve dados p/ eventos.
+def _aplicar_atualizacao(
+    report: dict, indice: dict, dados: dict[str, Any]
+) -> tuple[dict, dict, dict, bool]:
+    """Aplica UMA atualização de faixa ao relatório em memória.
 
-    Antes eram dois hops de thread por faixa (ler, depois gravar) com
-    a mutação (sort + recálculos O(n)) rodando no event loop entre
-    eles. Agora o ciclo inteiro roda na thread, sob o mesmo lock por
-    pasta de quem chama: o loop não para na mutação e some um hop.
+    Devolve (relatório, info parcial, faixa alterada, precisa ordenar).
+    Não grava nem recalcula resumo/cabeçalho: quem chama faz isso uma
+    vez por lote, depois de aplicar todas as atualizações enfileiradas.
     """
-    report = _load_report(path)
+    numero = dados["numero"]
+    item_id = dados["item_id"]
+    titulo = dados["titulo"]
+    status = dados["status"]
+    artista = dados["artista"]
+    artista_album = dados["artista_album"]
+    tipo_lancamento = dados["tipo_lancamento"]
+    motivo = dados["motivo"]
+    isrc = dados["isrc"]
+    compositor = dados["compositor"]
+    checksum = dados["checksum"]
+    letras = dados["letras"]
+    tipo_default = dados["tipo_default"]
+    titulo_default = dados["titulo_default"]
+    id_default = dados["id_default"]
+
     is_new = not report
     if is_new:
         report = _skeleton(
@@ -678,11 +860,8 @@ def _atualizar_faixa_sync(
     # continuam de qualquer forma, mais abaixo.
 
     alvo = _norm_id(item_id)
-    entrada = next(
-        (faixa for faixa in report["faixas"] if _norm_id(faixa.get("id")) == alvo),
-        None,
-    )
-
+    entrada = indice.get(alvo)
+    entrada_nova = entrada is None
     if entrada is None:
         entrada = _criar_faixa_pendente(
             {
@@ -698,9 +877,12 @@ def _atualizar_faixa_sync(
             }
         )
         report["faixas"].append(entrada)
+        indice.setdefault(alvo, entrada)
 
     _garantir_estrutura_faixa(entrada)
-    entrada["numero"] = numero if numero is not None else entrada.get("numero")
+    numero_antigo = entrada.get("numero")
+    entrada["numero"] = numero if numero is not None else numero_antigo
+    precisa_ordenar = entrada_nova or entrada["numero"] != numero_antigo
 
     identificacao = entrada["identificacao"]
     identificacao["titulo"] = titulo or identificacao.get("titulo", "Faixa")
@@ -733,25 +915,223 @@ def _atualizar_faixa_sync(
     download["atualizado_em"] = _now_iso()
 
     if letras:
-        entrada["letras"] = letras
+        # Na ordem canônica já na atribuição: no caminho do cache a
+        # gravação não reorganiza o relatório inteiro de novo.
+        entrada["letras"] = _ordenar(letras, _LETRAS_FAIXA_ORDER) if isinstance(letras, dict) else letras
 
-    report["faixas"].sort(key=_track_sort_key)
-    _atualizar_progresso_item(report)
-    _recalc_cabecalho_dinamico(report)
-    _recalc_resumo(report)
-    _save_report(path, report)
-
-    _ident = report.get("identificacao") or {}
-    return {
+    info = {
         "is_new": is_new,
-        "tipo": report.get("tipo", tipo_default),
-        "titulo": _ident.get("titulo", ""),
-        "artista_cabecalho": _ident.get("artista", ""),
-        "item_id": _ident.get("id", ""),
-        "faixas": len(report.get("faixas") or []),
         "artista": entrada["identificacao"].get("artista", ""),
         "situacao": download["situacao"],
     }
+    return report, info, entrada, precisa_ordenar
+
+
+def _atualizar_faixas_sync(path: str, pedidos: list[dict[str, Any]]) -> list[dict | BaseException]:
+    """Aplica um lote de atualizações e grava o relatório uma vez só.
+
+    Devolve, na ordem dos pedidos, a info de cada faixa ou a exceção
+    dela. A gravação (atômica, com fsync) acontece antes de qualquer
+    pedido do lote ser dado como concluído: coalescer rajadas de
+    faixas paralelas não adia durabilidade nenhuma, só evita reler e
+    reescrever o JSON inteiro por faixa. Se a gravação falhar, todos
+    os pedidos que dependiam dela recebem a exceção e o cache é
+    invalidado -- nada é dado como registrado sem estar no disco.
+    """
+    report, indice, veio_do_cache, fragmentos = _carregar_relatorio(path)
+    resultados: list[dict | BaseException] = []
+    alteradas: list[dict] = []
+    alteradas_ids: set[int] = set()
+    # Vindo do disco, ordena uma vez (relatório legado pode estar fora
+    # de ordem); do cache, já está ordenado e só reordena se alguma
+    # faixa nasceu ou mudou de número neste lote.
+    precisa_ordenar = not veio_do_cache
+    for dados in pedidos:
+        report_antes = report
+        try:
+            report, info, entrada, ordenar = _aplicar_atualizacao(report, indice, dados)
+        except BaseException as exc:
+            if not report_antes:
+                # O esqueleto nasceu neste pedido e ele falhou: como
+                # no caminho um-a-um, nada foi gravado e o próximo
+                # pedido cria o relatório do zero (is_new dele).
+                report, indice = {}, {}
+            resultados.append(exc)
+            continue
+        resultados.append(info)
+        if id(entrada) not in alteradas_ids:
+            alteradas.append(entrada)
+            alteradas_ids.add(id(entrada))
+        precisa_ordenar = precisa_ordenar or ordenar
+
+    if not alteradas:
+        # Nenhum pedido vingou: nada a gravar, e mutação parcial de
+        # pedido falho não pode ficar no cache.
+        _cache_invalidar(path)
+        return resultados
+
+    try:
+        if precisa_ordenar:
+            report["faixas"].sort(key=_track_sort_key)
+        _atualizar_progresso_item(report)
+        _recalc_cabecalho_dinamico(report)
+        _recalc_resumo(report)
+        organizado = _save_report(
+            path,
+            report,
+            ja_organizado=veio_do_cache,
+            faixas_alteradas=alteradas if veio_do_cache else None,
+            fragmentos=fragmentos if veio_do_cache else None,
+        )
+        if not veio_do_cache:
+            indice = _indice_faixas(organizado)
+        _cache_guardar(path, organizado, indice, fragmentos)
+    except BaseException as exc:
+        _cache_invalidar(path)
+        return [exc if isinstance(r, dict) else r for r in resultados]
+
+    _ident = organizado.get("identificacao") or {}
+    for resultado in resultados:
+        if isinstance(resultado, dict):
+            resultado.update(
+                tipo=organizado.get("tipo", ""),
+                titulo=_ident.get("titulo", ""),
+                artista_cabecalho=_ident.get("artista", ""),
+                item_id=_ident.get("id", ""),
+                faixas=len(organizado.get("faixas") or []),
+            )
+    return resultados
+
+
+def _atualizar_faixa_sync(
+    path: str,
+    *,
+    numero: Any,
+    item_id: Any,
+    titulo: str,
+    status: str,
+    artista: Any,
+    artista_album: Any,
+    tipo_lancamento: str | None,
+    motivo: str,
+    isrc: str,
+    compositor: Any,
+    checksum: str | None,
+    letras: dict | None,
+    tipo_default: str,
+    titulo_default: str | None,
+    id_default: str,
+) -> dict:
+    """Atualização de uma faixa só (lote de um), como sempre foi."""
+    resultado = _atualizar_faixas_sync(
+        path,
+        [
+            {
+                "numero": numero,
+                "item_id": item_id,
+                "titulo": titulo,
+                "status": status,
+                "artista": artista,
+                "artista_album": artista_album,
+                "tipo_lancamento": tipo_lancamento,
+                "motivo": motivo,
+                "isrc": isrc,
+                "compositor": compositor,
+                "checksum": checksum,
+                "letras": letras,
+                "tipo_default": tipo_default,
+                "titulo_default": titulo_default,
+                "id_default": id_default,
+            }
+        ],
+    )[0]
+    if isinstance(resultado, BaseException):
+        raise resultado
+    return resultado
+
+
+async def _lider_fila_atualizacoes(
+    lock: _ReportLock, path: str
+) -> tuple[BaseException | None, BaseException | None]:
+    """Processa a fila da pasta em lotes até ela esvaziar.
+
+    Devolve (interrupção do líder, erro ao adquirir o lock). O líder
+    não abandona a fila se for cancelado: os lotes em curso e os já
+    enfileirados terminam (cada pedido recebe seu resultado) e só
+    então a interrupção é devolvida para quem chamou propagar.
+    """
+    _, interrupcao, erro = await _aguardar_coletando(lock.__aenter__())
+    if erro is not None:
+        pedidos = list(lock.fila)
+        lock.fila.clear()
+        lock.lider_ativo = False
+        for pedido in pedidos:
+            if not pedido.futuro.done():
+                pedido.futuro.set_exception(erro)
+        return interrupcao, erro
+    try:
+        while True:
+            if not lock.fila:
+                # Sem await entre conferir e desligar: quem chegar
+                # depois vira o próximo líder, ninguém fica órfão.
+                lock.lider_ativo = False
+                break
+            lote = list(lock.fila)
+            lock.fila.clear()
+            resultados, interrupcao_lote, erro_lote = await _aguardar_coletando(
+                rodar("disco",
+                    _atualizar_faixas_sync, path, [pedido.dados for pedido in lote]
+                )
+            )
+            if interrupcao is None:
+                interrupcao = interrupcao_lote
+            for pedido, resultado in zip(
+                lote, resultados if erro_lote is None else [erro_lote] * len(lote), strict=True
+            ):
+                if pedido.futuro.done():
+                    continue
+                if isinstance(resultado, BaseException):
+                    pedido.futuro.set_exception(resultado)
+                else:
+                    pedido.futuro.set_result(resultado)
+    finally:
+        if lock.lider_ativo and not lock.fila:
+            lock.lider_ativo = False
+        _, interrupcao_saida, _erro_saida = await _aguardar_coletando(
+            lock.__aexit__(None, None, None)
+        )
+        if interrupcao is None:
+            interrupcao = interrupcao_saida
+    return interrupcao, None
+
+
+async def _aguardar_pedido(lock: _ReportLock, pedido: _PedidoAtualizacao) -> dict:
+    """Espera o lote do pedido, com a semântica de cancelamento de sempre.
+
+    Cancelado ainda na fila (lote nem começou): sai da fila e a
+    faixa não é registrada, como quando esperava o lock. Cancelado
+    com o lote já gravando: espera a gravação terminar (a faixa fica
+    registrada) e só então propaga o cancelamento.
+    """
+    try:
+        return await asyncio.shield(pedido.futuro)
+    except asyncio.CancelledError:
+        try:
+            lock.fila.remove(pedido)
+        except ValueError:
+            pass
+        else:
+            raise
+        while not pedido.futuro.done():
+            try:
+                await asyncio.shield(pedido.futuro)
+            except asyncio.CancelledError:
+                continue
+            except BaseException:
+                break
+        if not pedido.futuro.cancelled():
+            pedido.futuro.exception()  # consome, sem encobrir o cancelamento
+        raise
 
 
 async def update_track_status(
@@ -793,58 +1173,77 @@ async def update_track_status(
     Artista e tipo_lancamento do cabecalho nunca sao setados aqui -- sempre
     recalculados a partir de TODAS as faixas por `_recalc_cabecalho_dinamico`.
 
+    Chamadas concorrentes para a mesma pasta são coalescidas: as que
+    chegam enquanto um lote grava entram no lote seguinte e todas são
+    aplicadas numa leitura/gravação só, na ordem de chegada. Cada
+    chamada só retorna (e só emite evento) depois que o lote dela foi
+    gravado com fsync -- a durabilidade por faixa é a mesma do
+    desenho um-a-um; chamada sequencial continua gravando na hora.
+
     Cancelamento durante a atualização: a leitura/mutação/gravação roda
     inteira numa thread sob o lock da pasta e é aguardada até o fim
     (shield), só então o cancelamento propaga -- nunca sobra gravação
     em andamento com o lock já liberado para a próxima faixa ler o
     relatório pela metade. A faixa atualizada fica registrada mesmo
     com o cancelamento de quem chamou (ela já terminou de baixar).
+    Cancelado ainda na fila, antes do lote começar, a faixa não é
+    registrada (como quando esperava o lock).
     """
     path = os.path.join(dirn, filename)
     lock = await _get_lock(path)
 
-    async with lock:
-        info = await _aguardar_inteiro(
-            asyncio.to_thread(
-                _atualizar_faixa_sync,
-                path,
-                numero=numero,
-                item_id=item_id,
-                titulo=titulo,
-                status=status,
-                artista=artista,
-                artista_album=artista_album,
-                tipo_lancamento=tipo_lancamento,
-                motivo=motivo,
-                isrc=isrc,
-                compositor=compositor,
-                checksum=checksum,
-                letras=letras,
-                tipo_default=tipo_default,
-                titulo_default=titulo_default,
-                id_default=id_default,
-            )
-        )
-        if eventos is not None:
-            if info["is_new"]:
-                # Faixa avulsa: a pasta nasce aqui (não passou por init_report).
-                eventos.lancamento_iniciado(
-                    dirn,
-                    tipo=info["tipo"],
-                    titulo=info["titulo"],
-                    artista=info["artista_cabecalho"],
-                    item_id=info["item_id"],
-                    faixas=info["faixas"],
-                )
-            eventos.faixa(
+    pedido = _PedidoAtualizacao(
+        {
+            "numero": numero,
+            "item_id": item_id,
+            "titulo": titulo,
+            "status": status,
+            "artista": artista,
+            "artista_album": artista_album,
+            "tipo_lancamento": tipo_lancamento,
+            "motivo": motivo,
+            "isrc": isrc,
+            "compositor": compositor,
+            "checksum": checksum,
+            "letras": letras,
+            "tipo_default": tipo_default,
+            "titulo_default": titulo_default,
+            "id_default": id_default,
+        },
+        asyncio.get_running_loop().create_future(),
+    )
+    lock.fila.append(pedido)
+    if not lock.lider_ativo:
+        lock.lider_ativo = True
+        interrupcao, _erro = await _lider_fila_atualizacoes(lock, path)
+        if interrupcao is not None:
+            if pedido.futuro.done() and not pedido.futuro.cancelled():
+                pedido.futuro.exception()  # consome, sem encobrir a interrupção
+            raise interrupcao
+        info = pedido.futuro.result()
+    else:
+        info = await _aguardar_pedido(lock, pedido)
+
+    if eventos is not None:
+        if info["is_new"]:
+            # Faixa avulsa: a pasta nasce aqui (não passou por init_report).
+            eventos.lancamento_iniciado(
                 dirn,
-                numero,
-                item_id,
-                titulo,
-                info["artista"],
-                situacao=info["situacao"],
-                motivo=motivo,
+                tipo=info["tipo"],
+                titulo=info["titulo"],
+                artista=info["artista_cabecalho"],
+                item_id=info["item_id"],
+                faixas=info["faixas"],
             )
+        eventos.faixa(
+            dirn,
+            numero,
+            item_id,
+            titulo,
+            info["artista"],
+            situacao=info["situacao"],
+            motivo=motivo,
+        )
 
 
 async def resumable_track_ids(directory: str, scan_ids: Callable[[str], Any] | None = None) -> set[str]:
@@ -856,7 +1255,7 @@ async def resumable_track_ids(directory: str, scan_ids: Callable[[str], Any] | N
     arquivo apagado, movido ou sem uma identificacao legivel depois da
     ultima execucao. Sem ``scan_ids``, vale só o relatório.
     """
-    return await asyncio.to_thread(_resumable_track_ids_sync, directory, scan_ids)
+    return await rodar("disco", _resumable_track_ids_sync, directory, scan_ids)
 
 
 def _resumable_track_ids_sync(directory: str, scan_ids: Callable[[str], Any] | None = None) -> set[str]:
@@ -889,6 +1288,45 @@ def _resumable_track_ids_sync(directory: str, scan_ids: Callable[[str], Any] | N
     return completed.intersection(scan_ids(directory))
 
 
+def _finalizar_relatorio_sync(
+    path: str,
+    *,
+    completo: bool,
+    qualidade_atingida: bool | None,
+    verificado: bool,
+) -> dict | None:
+    """Finaliza o relatório numa thread só; None se não havia relatório."""
+    report, indice, veio_do_cache, fragmentos = _carregar_relatorio(path)
+    if not report:
+        return None
+    try:
+        _garantir_estrutura_item(report)
+        estado = report["progresso"]["estado"]
+        estado["situacao"] = "completo" if completo else "incompleto"
+        estado["verificado"] = verificado
+        estado["atualizado_em"] = _now_iso()
+
+        if qualidade_atingida is not None:
+            report["qualidade"]["alvo_atingida"] = qualidade_atingida
+
+        _recalc_resumo(report)
+        organizado = _save_report(
+            path,
+            report,
+            render_html=True,
+            ja_organizado=veio_do_cache,
+            faixas_alteradas=[] if veio_do_cache else None,
+            fragmentos=fragmentos if veio_do_cache else None,
+        )
+        if not veio_do_cache:
+            indice = _indice_faixas(organizado)
+        _cache_guardar(path, organizado, indice, fragmentos)
+    except BaseException:
+        _cache_invalidar(path)
+        raise
+    return organizado
+
+
 async def finalize_report(
     dirn: str,
     completo: bool,
@@ -902,30 +1340,24 @@ async def finalize_report(
     lock = await _get_lock(path)
 
     async with lock:
-        # Leitura/gravação em thread: o JSON + o report.html inteiros eram
-        # lidos/regerados a cada faixa com o loop parado (o lock por pasta
-        # continua serializando as atualizações da mesma pasta).
-        report = await asyncio.to_thread(_load_report, path)
-        if not report:
+        # Leitura/mutação/gravação (JSON + report.html) inteiras numa
+        # thread sob o lock da pasta, aguardadas até o fim mesmo com
+        # cancelamento de quem chamou.
+        report = await _aguardar_inteiro(
+            rodar("disco",
+                _finalizar_relatorio_sync,
+                path,
+                completo=completo,
+                qualidade_atingida=qualidade_atingida,
+                verificado=verificado,
+            )
+        )
+        if report is None:
             return
-
-        _garantir_estrutura_item(report)
-        estado = report["progresso"]["estado"]
-        estado["situacao"] = "completo" if completo else "incompleto"
-        estado["verificado"] = verificado
-        estado["atualizado_em"] = _now_iso()
-
-        if qualidade_atingida is not None:
-            report["qualidade"]["alvo_atingida"] = qualidade_atingida
-
-        _recalc_resumo(report)
-        token = _render_html_context.set(True)
-        try:
-            await asyncio.to_thread(_save_report, path, report)
-        finally:
-            _render_html_context.reset(token)
         if eventos is not None:
-            eventos.lancamento_concluido(dirn, bool(completo), report)
+            # Cópia: o relatório vivo é a entrada do cache e o
+            # consumidor do evento não pode mutá-lo por acidente.
+            eventos.lancamento_concluido(dirn, bool(completo), copy.deepcopy(report))
 
 
 # ============================================================================
@@ -943,17 +1375,24 @@ def _recalc_resumo(report: dict) -> None:
     """Recalcula o resumo com base no status de cada faixa."""
     _garantir_estrutura_item(report)
 
-    def tem_status(faixa: dict, status: str) -> bool:
-        """Check if an item has a specific status."""
-        return faixa.get("download", {}).get("situacao") == status
-
     faixas = report.get("faixas", [])
+    concluidas = puladas = falhas = pendentes = 0
+    for faixa in faixas:
+        situacao = faixa.get("download", {}).get("situacao")
+        if situacao == "concluido":
+            concluidas += 1
+        elif situacao == "pulada":
+            puladas += 1
+        elif situacao == "falha":
+            falhas += 1
+        elif situacao == "pendente":
+            pendentes += 1
     report["progresso"]["resumo"] = {
         "total": len(faixas),
-        "concluidas": sum(1 for faixa in faixas if tem_status(faixa, "concluido")),
-        "puladas": sum(1 for faixa in faixas if tem_status(faixa, "pulada")),
-        "falhas": sum(1 for faixa in faixas if tem_status(faixa, "falha")),
-        "pendentes": sum(1 for faixa in faixas if tem_status(faixa, "pendente")),
+        "concluidas": concluidas,
+        "puladas": puladas,
+        "falhas": falhas,
+        "pendentes": pendentes,
     }
 
 
@@ -990,34 +1429,44 @@ def _recalc_cabecalho_dinamico(report: dict) -> None:
     identificacao = report["identificacao"]
     faixas = report.get("faixas", [])
 
-    artistas = {
-        (f.get("identificacao", {}).get("artista_album") or f.get("identificacao", {}).get("artista"))
-        for f in faixas
-        if (f.get("identificacao", {}).get("artista_album") or f.get("identificacao", {}).get("artista"))
-    }
-    if len(artistas) == 1:
-        identificacao["artista"] = next(iter(artistas))
-    elif len(artistas) > 1:
+    # Uma passada só, com saída antecipada quando os dois campos já
+    # viraram "vários/diversos" (o resto das faixas não muda mais
+    # nada): antes eram duas comprehensions com get repetido por
+    # faixa, a cada faixa que chegava.
+    artista_unico: Any = None
+    varios_artistas = False
+    tipo_unico: Any = None
+    varios_tipos = False
+    for faixa in faixas:
+        ident_faixa = faixa.get("identificacao", {})
+        if not varios_artistas:
+            artista = ident_faixa.get("artista_album") or ident_faixa.get("artista")
+            if artista:
+                if artista_unico is None:
+                    artista_unico = artista
+                elif artista != artista_unico:
+                    varios_artistas = True
+        if not varios_tipos:
+            tipo = ident_faixa.get("tipo_lancamento")
+            if tipo:
+                if tipo_unico is None:
+                    tipo_unico = tipo
+                elif tipo != tipo_unico:
+                    varios_tipos = True
+        if varios_artistas and varios_tipos:
+            break
+    if varios_artistas:
         identificacao["artista"] = "Vários Artistas"
-
-    tipos = {
-        f.get("identificacao", {}).get("tipo_lancamento")
-        for f in faixas
-        if f.get("identificacao", {}).get("tipo_lancamento")
-    }
-    if len(tipos) == 1:
-        identificacao["tipo_lancamento"] = next(iter(tipos))
-    elif len(tipos) > 1:
+    elif artista_unico is not None:
+        identificacao["artista"] = artista_unico
+    if varios_tipos:
         identificacao["tipo_lancamento"] = "Diversos"
+    elif tipo_unico is not None:
+        identificacao["tipo_lancamento"] = tipo_unico
 
 
-def _aplicar_compatibilidade_legada(report: dict) -> None:
-    """Mantém aliases planos para consumidores da API anterior.
-
-    A estrutura canônica continua sendo a aninhada; os campos abaixo
-    preservam compatibilidade com integrações e testes que ainda leem
-    o formato legado.
-    """
+def _compatibilidade_cabecalho(report: dict) -> None:
+    """Aliases planos do cabeçalho (ver ``_aplicar_compatibilidade_legada``)."""
     ident = report.get("identificacao", {})
     report["titulo"] = ident.get("titulo", "")
     report["artista"] = ident.get("artista", "")
@@ -1033,17 +1482,31 @@ def _aplicar_compatibilidade_legada(report: dict) -> None:
 
     report["qualidade_atingida"] = report.get("qualidade", {}).get("alvo_atingida")
 
+
+def _compatibilidade_faixa(faixa: dict) -> None:
+    """Aliases planos de uma faixa (ver ``_aplicar_compatibilidade_legada``)."""
+    identificacao = faixa.get("identificacao", {})
+    download = faixa.get("download", {})
+
+    situacao = download.get("situacao", "pendente")
+    faixa["status"] = "ok" if situacao == "concluido" else situacao
+    faixa["motivo"] = download.get("motivo", "")
+
+    for chave in ("isrc", "compositor", "titulo", "artista"):
+        if chave in identificacao:
+            faixa[chave] = identificacao[chave]
+
+
+def _aplicar_compatibilidade_legada(report: dict) -> None:
+    """Mantém aliases planos para consumidores da API anterior.
+
+    A estrutura canônica continua sendo a aninhada; os campos abaixo
+    preservam compatibilidade com integrações e testes que ainda leem
+    o formato legado.
+    """
+    _compatibilidade_cabecalho(report)
     for faixa in report.get("faixas", []):
-        identificacao = faixa.get("identificacao", {})
-        download = faixa.get("download", {})
-
-        situacao = download.get("situacao", "pendente")
-        faixa["status"] = "ok" if situacao == "concluido" else situacao
-        faixa["motivo"] = download.get("motivo", "")
-
-        for chave in ("isrc", "compositor", "titulo", "artista"):
-            if chave in identificacao:
-                faixa[chave] = identificacao[chave]
+        _compatibilidade_faixa(faixa)
 
 
 def _organizar_report(report: dict) -> dict:
@@ -1084,21 +1547,90 @@ def _organizar_report(report: dict) -> dict:
     return organizado
 
 
-def _save_report(path: str, report: dict, render_html: bool | None = None) -> None:
+def _serializar_organizado(report: dict, fragmentos: dict) -> str:
+    """JSON compacto do relatório reaproveitando fragmentos de faixas.
+
+    ``fragmentos`` mapeia id(faixa) -> JSON da faixa e é atualizado
+    no lugar (faixas novas entram, faixas que saíram são podadas
+    para um id de objeto reaproveitado nunca casar com fragmento
+    velho). O resultado é idêntico a
+    ``json.dumps(report, ensure_ascii=False, separators=(",", ":"))``.
+    """
+    faixas = report.get("faixas")
+    if isinstance(faixas, list) and len(fragmentos) > len(faixas):
+        vivos = {id(faixa) for faixa in faixas if isinstance(faixa, dict)}
+        for chave in [chave for chave in fragmentos if chave not in vivos]:
+            del fragmentos[chave]
+    partes: list[str] = []
+    for chave, valor in report.items():
+        chave_json = json.dumps(chave, ensure_ascii=False)
+        if chave == "faixas" and isinstance(valor, list):
+            textos = []
+            for faixa in valor:
+                if isinstance(faixa, dict):
+                    texto = fragmentos.get(id(faixa))
+                    if texto is None:
+                        texto = json.dumps(faixa, ensure_ascii=False, separators=(",", ":"))
+                        fragmentos[id(faixa)] = texto
+                    textos.append(texto)
+                else:
+                    textos.append(json.dumps(faixa, ensure_ascii=False, separators=(",", ":")))
+            partes.append(f"{chave_json}:[{','.join(textos)}]")
+        else:
+            partes.append(
+                f"{chave_json}:{json.dumps(valor, ensure_ascii=False, separators=(',', ':'))}"
+            )
+    return "{" + ",".join(partes) + "}"
+
+
+def _save_report(
+    path: str,
+    report: dict,
+    render_html: bool | None = None,
+    *,
+    ja_organizado: bool = False,
+    faixas_alteradas: list[dict] | None = None,
+    fragmentos: dict | None = None,
+) -> dict:
     """
     Escreve .report.json (fonte de verdade oculta, reorganizada numa
-    ordem de campos fixa -- ver `_organizar_report`). O report.html só é
-    regenerado quando `render_html` é verdadeiro, normalmente na finalização
-    do álbum; o JSON continua sendo atualizado a cada faixa para retomada.
+    ordem de campos fixa -- ver `_organizar_report`) e devolve o
+    relatório organizado gravado. O report.html só é regenerado
+    quando `render_html` é verdadeiro, normalmente na finalização
+    do álbum; o JSON continua sendo atualizado a cada faixa para
+    retomada.
+
+    ``ja_organizado`` é o caminho do cache: o relatório já está na
+    ordem da última gravação (faixas novas nascem nessa ordem e os
+    aliases legados são atualizados no lugar), então reorganizar
+    tudo a cada faixa seria trabalho repetido. Com
+    ``faixas_alteradas``, os aliases legados só são refeitos nas
+    faixas que mudaram neste lote -- as demais já estão gravadas
+    com os aliases certos. Sem os dois, o comportamento é o de
+    sempre (compatibilidade e organização completas).
 
     O html e' visivel de proposito (e' a "vitrine"); o json fica oculto
     e nunca e' lido de volta -- se a geracao do html falhar por
     qualquer motivo, so' loga e segue, nunca derruba o download por
     causa disso.
     """
-    _aplicar_compatibilidade_legada(report)
-    organizado = _organizar_report(report)
-    _atomic_write_json(path, organizado)
+    if faixas_alteradas is None:
+        _aplicar_compatibilidade_legada(report)
+    else:
+        _compatibilidade_cabecalho(report)
+        for faixa in faixas_alteradas:
+            _compatibilidade_faixa(faixa)
+    organizado = report if ja_organizado else _organizar_report(report)
+    if ja_organizado and fragmentos is not None and faixas_alteradas is not None:
+        # Serialização incremental: só as faixas alteradas neste lote
+        # são reserializadas; as demais reaproveitam o fragmento JSON
+        # da gravação anterior. O texto montado é byte a byte o mesmo
+        # do json.dumps compacto do relatório inteiro.
+        for faixa in faixas_alteradas:
+            fragmentos.pop(id(faixa), None)
+        atomic_write_text(path, _serializar_organizado(organizado, fragmentos) + "\n")
+    else:
+        _atomic_write_json(path, organizado)
 
     if render_html is None:
         render_html = _render_html_context.get()
@@ -1111,6 +1643,7 @@ def _save_report(path: str, report: dict, render_html: bool | None = None) -> No
             os.replace(tmp_path, html_path)
         except Exception as e:
             logger.warning("Falha ao gerar report.html em %s (%s)", path, e)
+    return organizado
 
 
 # ============================================================================

@@ -22,13 +22,91 @@ import asyncio
 import contextlib
 import difflib
 import re
+import time
 import unicodedata
-import urllib.parse
+import weakref
+from collections import OrderedDict
+from typing import Any
 from typing import Optional as Optional  # reexport p/ shims dos programas
 
 from ultra_core.apple import links as apple_links
 from ultra_core.apple.vocabulario import VocabularioApple, vocabulario_de
+from ultra_core.executores import rodar
 from ultra_core.http_cliente import make_async_client
+from ultra_core.http_streaming import get_json_limitado
+
+# --- Reuso da busca inteira -------------------------------------------------
+# Faixas paralelas do mesmo álbum (ou o mesmo pedido repetido numa
+# playlist) faziam a MESMA busca na Apple várias vezes. Pedidos
+# idênticos agora dividem uma busca só enquanto ela está em voo e o
+# resultado fica em cache limitado: positivo por horas (a URL da arte
+# não muda), negativo definitivo por minutos. Negativo com erro de
+# rede NÃO é cacheado -- foi a rede, não a Apple dizendo "não tem".
+# O escopo é a sessão injetada (ou a fábrica de cliente): sessões
+# diferentes não dividem resultado, então fake de teste/proxy de um
+# programa nunca vaza para outro. Com ``trace`` não há reuso: o
+# diagnóstico quer ver cada requisição de verdade.
+_CACHE_PEDIDOS_MAX = 256
+_CACHE_POSITIVO_TTL_S = 6 * 60 * 60.0
+_CACHE_NEGATIVO_TTL_S = 15 * 60.0
+# chave -> (expira_em, resultado, links, weakref do escopo)
+_cache_pedidos: OrderedDict = OrderedDict()
+_pedidos_em_voo: dict = {}
+# Teto do JSON da Apple (lookup de 200 faixas fica bem abaixo disso):
+# acima, a leitura em streaming aborta antes do corpo inteiro.
+_JSON_BYTES_MAX = 16 * 1024 * 1024
+# Negativo de requisição solta (JSON/HEAD) na mesma sessão: curto,
+# porque HTTP 429/500 costuma passar; positivo vale a sessão.
+_REQUISICAO_NEGATIVO_TTL_S = 60.0
+_JSON_CACHE_MAX = 512
+_ARTWORK_CACHE_MAX = 512
+
+
+def limpar_cache_capa() -> None:
+    """Esvazia o cache de pedidos da capa Apple (testes; troca de sessão)."""
+    _cache_pedidos.clear()
+
+
+class _EstadoCliente:
+    """Caches por sessão: JSON e HEAD da arte, limitados e com dedup.
+
+    Antes o JSON ficava num dict sem limite no cliente e só algumas
+    consultas passavam por ele; o HEAD da arte repetia a cada faixa.
+    Agora tudo que é requisição repetível passa por aqui: uma em voo
+    por chave, resultado positivo reaproveitado na sessão e negativo
+    HTTP por pouco tempo, com LRU aparando o tamanho.
+    """
+
+    def __init__(self) -> None:
+        self.json_cache: OrderedDict = OrderedDict()
+        self.json_em_voo: dict = {}
+        self.artwork_cache: OrderedDict = OrderedDict()
+        self.artwork_em_voo: dict = {}
+
+
+def _estado_do_cliente(client: Any, local: _EstadoCliente) -> _EstadoCliente:
+    estado = getattr(client, "_ultra_apple_estado", None)
+    if isinstance(estado, _EstadoCliente):
+        return estado
+    estado = _EstadoCliente()
+    with contextlib.suppress(Exception):
+        client._ultra_apple_estado = estado
+        return estado
+    # Cliente sem atributo gravável: vale o estado local desta busca
+    # (dedup dentro dela, sem reuso entre buscas).
+    return local
+
+
+def _consumir_excecao(tarefa: Any) -> None:
+    """Marca a exceção da tarefa compartilhada como vista.
+
+    Se todos os chamadores cancelarem, a tarefa termina sozinha; sem
+    isto o asyncio loga "exception was never retrieved". Quem ainda
+    estiver aguardando continua recebendo a exceção normalmente.
+    """
+    if not tarefa.cancelled():
+        tarefa.exception()
+
 
 _TRANSLITERACAO: dict[str, str | int | None] = {
     "ø": "o",
@@ -365,7 +443,7 @@ def faixas_mesma_lista(pedidas: int, em_comum: int, na_apple: int) -> bool:
     return em_comum >= pedidas - tol and abs(na_apple - pedidas) <= tol
 
 
-async def get_apple_hq_cover(
+async def _buscar_apple_hq_cover(
     session=None,
     upc: str | None = None,
     isrc: str | None = None,
@@ -387,7 +465,8 @@ async def get_apple_hq_cover(
     prova_identidade: bool | None = None,
     vocabulario: VocabularioApple | None = None,
     fabrica_cliente=None,
-) -> tuple[str | None, str | None, str | None]:
+    quer_links: bool = False,
+) -> tuple[tuple[str | None, str | None, str | None], dict | None, bool]:
     """Busca uma capa Apple e devolve URL, fonte e motivo se não encontrar.
 
     trace: lista opcional que recebe TUDO o que foi consultado e decidido
@@ -432,8 +511,13 @@ async def get_apple_hq_cover(
     UPC/ISRC são identificadores exatos: quando a Apple devolve um resultado
     por UPC (ou por ISRC no mesmo álbum), ele é aceito sem a checagem fuzzy de
     artista/título, que só vale para a busca textual.
+
+    Retorno interno: (resultado, links do candidato ou None, cacheável).
+    Quem expõe a API é ``get_apple_hq_cover``, que cuida do dedup/cache
+    e de entregar os links na captura de cada chamador.
     """
 
+    estado_local = _EstadoCliente()
     headers = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -476,7 +560,7 @@ async def get_apple_hq_cover(
     exige_prova = estrito and bool(duration or reference_cover_url)
     chave_pedido = memoria.chave(upc, artist, album, track_title) if estrito else ""
     erros_conhecidos: dict = (
-        await asyncio.to_thread(memoria.erros_do_pedido, chave_pedido, vocab) if estrito else {}
+        await rodar("disco", memoria.erros_do_pedido, chave_pedido, vocab) if estrito else {}
     )
     # Por URL validada: provas positivas e dados do candidato (para o diário).
     provas_por_url: dict[str, set] = {}
@@ -651,17 +735,53 @@ async def get_apple_hq_cover(
     async def artwork_url(client, artwork: str) -> tuple[str | None, str | None]:
         if not artwork:
             return None, "resultado sem artworkUrl100"
-        last_error = "nenhuma resolução foi verificada"
-        for resolution in resolutions:
-            url = artwork.replace("100x100bb", resolution)
-            try:
-                response = await client.head(url, headers=headers, timeout=5, follow_redirects=True)
-                if response.status_code == 200:
-                    return url, None
-                last_error = f"HTTP {response.status_code} em {resolution}"
-            except Exception as exc:
-                last_error = f"{type(exc).__name__} em {resolution}"
-        return None, last_error
+        estado = _estado_do_cliente(client, estado_local)
+        entrada = estado.artwork_cache.get(artwork)
+        if entrada is not None:
+            expira, url, erro = entrada
+            if expira is None or time.monotonic() < expira:
+                estado.artwork_cache.move_to_end(artwork)
+                return url, erro
+            del estado.artwork_cache[artwork]
+        tarefa = estado.artwork_em_voo.get(artwork)
+        if tarefa is None:
+            tarefa = asyncio.ensure_future(_validar_artwork(client, artwork, estado))
+            tarefa.add_done_callback(_consumir_excecao)
+            estado.artwork_em_voo[artwork] = tarefa
+        return await asyncio.shield(tarefa)
+
+    async def _validar_artwork(client, artwork: str, estado: _EstadoCliente):
+        try:
+            last_error = "nenhuma resolução foi verificada"
+            # Negativo só é cacheado quando a Apple respondeu HTTP:
+            # exceção de rede pode ser transitória e não fica guardada.
+            respondeu_http = False
+            for resolution in resolutions:
+                url = artwork.replace("100x100bb", resolution)
+                try:
+                    response = await client.head(
+                        url, headers=headers, timeout=5, follow_redirects=True
+                    )
+                    respondeu_http = True
+                    if response.status_code == 200:
+                        _guardar_artwork(estado, artwork, url, None)
+                        return url, None
+                    last_error = f"HTTP {response.status_code} em {resolution}"
+                except Exception as exc:
+                    last_error = f"{type(exc).__name__} em {resolution}"
+            if respondeu_http:
+                _guardar_artwork(estado, artwork, None, last_error)
+            return None, last_error
+        finally:
+            if estado.artwork_em_voo.get(artwork) is asyncio.current_task():
+                del estado.artwork_em_voo[artwork]
+
+    def _guardar_artwork(estado: _EstadoCliente, artwork: str, url, erro) -> None:
+        expira = None if url else time.monotonic() + _REQUISICAO_NEGATIVO_TTL_S
+        estado.artwork_cache[artwork] = (expira, url, erro)
+        estado.artwork_cache.move_to_end(artwork)
+        while len(estado.artwork_cache) > _ARTWORK_CACHE_MAX:
+            estado.artwork_cache.popitem(last=False)
 
     async def evaluate(data, client, exact: str = "", country: str = "") -> str | None:
         # exact: "" = busca textual (fuzzy), "upc" ou "isrc" = lookup exato.
@@ -1020,26 +1140,64 @@ async def get_apple_hq_cover(
                 return best[2], "Apple/iTunes", None
         return None
 
-    async def cached_get(client, url: str, params: dict, tag: str):
-        # Respostas de álbum são reaproveitadas na mesma sessão: um retag de
-        # álbum inteiro consulta o mesmo álbum uma vez, não uma por faixa.
-        cache = getattr(client, "_apple_json_cache", None)
-        if cache is None:
-            cache = {}
-            # Cliente sem atributo gravável: segue sem cache.
-            with contextlib.suppress(Exception):
-                client._apple_json_cache = cache
+    async def _buscar_json(client, url: str, params: dict, tag: str):
+        # (dados, erro, cacheável). Streaming com teto: JSON gigante é
+        # abortado no meio da leitura, não depois do corpo inteiro.
+        status, dados, estourou = await get_json_limitado(
+            client, url, _JSON_BYTES_MAX, params=params, headers=headers, timeout=8
+        )
+        if status != 200:
+            return None, f"{tag}: HTTP {status}", True
+        if estourou:
+            return None, f"{tag}: resposta maior que {_JSON_BYTES_MAX // (1024 * 1024)} MiB", True
+        return dados, None, True
+
+    async def cached_get(client, url: str, params: dict, tag: str, tag_trace: str | None = None):
+        # Respostas são reaproveitadas na mesma sessão: um retag de álbum
+        # inteiro consulta o mesmo álbum uma vez, não uma por faixa -- e
+        # faixas paralelas dividem a requisição em voo. Com trace, busca
+        # de verdade sempre: o diagnóstico quer ver cada requisição.
+        if trace is not None:
+            data, erro, _cacheavel = await _buscar_json(client, url, params, tag)
+            if erro:
+                network_errors.append(erro)
+                return None
+            record_request(tag_trace or tag, url, params, data)
+            return data
+        estado = _estado_do_cliente(client, estado_local)
         key = (url, tuple(sorted(params.items())))
-        if key in cache:
-            return cache[key]
-        response = await client.get(url, params=params, headers=headers, timeout=8)
-        if response.status_code != 200:
-            network_errors.append(f"{tag}: HTTP {response.status_code}")
-            return None
-        data = response.json()
-        cache[key] = data
-        record_request(tag, url, params, data)
+        entrada = estado.json_cache.get(key)
+        if entrada is not None:
+            expira, data, erro = entrada
+            if expira is None or time.monotonic() < expira:
+                estado.json_cache.move_to_end(key)
+                if erro:
+                    network_errors.append(erro)
+                return data
+            del estado.json_cache[key]
+        tarefa = estado.json_em_voo.get(key)
+        if tarefa is None:
+            tarefa = asyncio.ensure_future(_buscar_json_e_guardar(client, url, params, tag, estado, key))
+            tarefa.add_done_callback(_consumir_excecao)
+            estado.json_em_voo[key] = tarefa
+        data, erro, _cacheavel = await asyncio.shield(tarefa)
+        if erro:
+            network_errors.append(erro)
         return data
+
+    async def _buscar_json_e_guardar(client, url: str, params: dict, tag: str, estado, key):
+        try:
+            data, erro, cacheavel = await _buscar_json(client, url, params, tag)
+            if cacheavel:
+                expira = None if erro is None else time.monotonic() + _REQUISICAO_NEGATIVO_TTL_S
+                estado.json_cache[key] = (expira, data, erro)
+                estado.json_cache.move_to_end(key)
+                while len(estado.json_cache) > _JSON_CACHE_MAX:
+                    estado.json_cache.popitem(last=False)
+            return data, erro, cacheavel
+        finally:
+            if estado.json_em_voo.get(key) is asyncio.current_task():
+                del estado.json_em_voo[key]
 
     async def collect_album_results(client, country: str) -> list:
         # A busca da Apple é irregular (um termo "Artista Álbum" pode devolver
@@ -1326,22 +1484,17 @@ async def get_apple_hq_cover(
                 continue
             for country in group_countries:
                 try:
-                    response = await client.get(
-                        f"https://itunes.apple.com/lookup?{kind}="
-                        f"{urllib.parse.quote(str(code))}&country={country}",
-                        headers=headers,
-                        timeout=8,
+                    # Pelo cached_get: dedup/cache na sessão e teto em
+                    # streaming, como as demais consultas.
+                    data = await cached_get(
+                        client,
+                        "https://itunes.apple.com/lookup",
+                        {kind: str(code), "country": country},
+                        f"lookup {kind}/{country}",
+                        tag_trace=f"lookup {kind} {country}",
                     )
-                    if response.status_code != 200:
-                        network_errors.append(f"lookup {kind}/{country}: HTTP {response.status_code}")
+                    if data is None:
                         continue
-                    data = response.json()
-                    record_request(
-                        f"lookup {kind} {country}",
-                        f"https://itunes.apple.com/lookup?{kind}={code}&country={country}",
-                        None,
-                        data,
-                    )
                     url = await evaluate(data, client, exact=kind, country=country)
                     if url and await confirmar(client, url):
                         return url, "Apple/iTunes", None
@@ -1371,32 +1524,19 @@ async def get_apple_hq_cover(
                     continue
 
                 try:
-                    response = await client.get(
+                    main_data = await cached_get(
+                        client,
                         "https://itunes.apple.com/search",
-                        params={
+                        {
                             "term": query,
                             "entity": entity,
                             "country": country,
                             "limit": 50 if track_title else 25,
                         },
-                        headers=headers,
-                        timeout=8,
+                        f"search {country}",
+                        tag_trace=f"busca principal {entity} {country}",
                     )
-                    if response.status_code != 200:
-                        network_errors.append(f"search {country}: HTTP {response.status_code}")
-                    else:
-                        main_data = response.json()
-                        record_request(
-                            f"busca principal {entity} {country}",
-                            "https://itunes.apple.com/search",
-                            {
-                                "term": query,
-                                "entity": entity,
-                                "country": country,
-                                "limit": 50 if track_title else 25,
-                            },
-                            main_data,
-                        )
+                    if main_data is not None:
                         await evaluate(main_data, client)
                 except Exception as exc:
                     network_errors.append(f"search {country}: {type(exc).__name__}: {exc}")
@@ -1500,17 +1640,17 @@ async def get_apple_hq_cover(
                 return found
         return None, None, final_reason()
 
-    async def preencher_links(client, url: str | None) -> None:
-        # Links do Apple Music do candidato escolhido. Só age se alguém pediu a
-        # captura (apple_links.iniciar_captura); sem ela, nenhuma consulta extra.
-        # É um bônus: nunca derruba a busca da capa.
-        destino = apple_links.destino_atual()
-        if destino is None or not url:
-            return
+    async def preencher_links(client, url: str | None) -> dict | None:
+        # Links do Apple Music do candidato escolhido. Só busca se alguém
+        # pediu a captura (quer_links); sem ela, nenhuma consulta extra.
+        # Devolve o payload em vez de escrever na captura: com dedup, cada
+        # chamador recebe a própria cópia. É um bônus: nunca derruba a capa.
+        if not quer_links or not url:
+            return None
         try:
             apple = dict((info_por_url.get(url) or {}).get("apple") or {})
             if not apple:
-                return
+                return None
             colecao = apple.get("album_id")
             if colecao:
                 pais = apple_links.pais_da_url(apple.get("album_url")) or "us"
@@ -1521,22 +1661,23 @@ async def get_apple_hq_cover(
                     f"lookup álbum {pais}",
                 )
                 apple["faixas"] = apple_links.faixas_de_lookup(dados)
-            destino.clear()
-            destino.update(apple)
+            return apple
         except Exception:
             # Bônus: sem os links a capa segue normal; o COMMENT só fica sem a linha Apple.
-            pass
+            return None
 
-    async def search_e_anotar(
-        client,
-    ) -> tuple[str | None, str | None, str | None]:
+    async def search_e_anotar(client):
         try:
             resultado = await search(client)
-            await preencher_links(client, resultado[0])
-            return resultado
+            links_payload = await preencher_links(client, resultado[0])
+            # Cacheável: achou (mesmo com algum erro de rede no caminho) ou
+            # não achou sem erro de rede. "Não achou" por falha de rede não
+            # fica guardado como se a Apple tivesse dito que não tem.
+            cacheavel = resultado[0] is not None or not network_errors
+            return resultado, links_payload, cacheavel
         finally:
             if erros_novos:
-                await asyncio.to_thread(memoria.anotar, list(erros_novos), vocab)
+                await rodar("disco", memoria.anotar, list(erros_novos), vocab)
 
     if session is not None:
         return await search_e_anotar(session)
@@ -1544,3 +1685,169 @@ async def get_apple_hq_cover(
     fabrica = fabrica_cliente or make_async_client
     async with fabrica() as client:
         return await search_e_anotar(client)
+
+
+def _numero_chave(valor: Any) -> float | str | None:
+    """Número da chave do cache; tipo estranho vira texto, sem levantar."""
+    if not valor:
+        return None
+    try:
+        return float(valor)
+    except (TypeError, ValueError):
+        return str(valor)
+
+
+def _entregar_links(payload: dict | None) -> None:
+    """Escreve os links na captura DESTE chamador (cópia, nunca o cache)."""
+    destino = apple_links.destino_atual()
+    if destino is None or not payload:
+        return
+    copia = dict(payload)
+    if isinstance(copia.get("faixas"), list):
+        copia["faixas"] = list(copia["faixas"])
+    destino.clear()
+    destino.update(copia)
+
+
+async def get_apple_hq_cover(
+    session=None,
+    upc: str | None = None,
+    isrc: str | None = None,
+    artist: str | None = None,
+    album: str | None = None,
+    track_title: str | None = None,
+    trace: list | None = None,
+    release_kind: str | None = None,
+    deep_album_search: bool = False,
+    album_tracks: list | None = None,
+    countries: tuple | None = None,
+    fallback_countries: bool = False,
+    strict_edition: bool = False,
+    duration: float | None = None,
+    track_number: int | None = None,
+    disc_number: int | None = None,
+    album_track_count: int | None = None,
+    reference_cover_url: str | None = None,
+    prova_identidade: bool | None = None,
+    vocabulario: VocabularioApple | None = None,
+    fabrica_cliente=None,
+) -> tuple[str | None, str | None, str | None]:
+    """Busca uma capa Apple e devolve URL, fonte e motivo se não encontrar.
+
+    Mesma assinatura e mesmo resultado de sempre (a busca em si é
+    ``_buscar_apple_hq_cover``, onde estão as regras e os parâmetros
+    explicados). Por cima dela, reuso sem mudar o que volta:
+
+    - pedidos idênticos em voo dividem uma busca só (faixas paralelas
+      do mesmo álbum não consultam a Apple N vezes); cancelar um
+      chamador não cancela a busca dos outros;
+    - o resultado fica em cache limitado por sessão/fábrica: positivo
+      por 6h, negativo definitivo por 15min; negativo por erro de
+      rede não é guardado;
+    - os links do Apple Music são entregues na captura de cada
+      chamador, mesmo quando o resultado veio do dedup/cache;
+    - com ``trace`` não há reuso: cada requisição é feita de verdade
+      para o diagnóstico ver tudo.
+    """
+    pedido = {
+        "session": session,
+        "upc": upc,
+        "isrc": isrc,
+        "artist": artist,
+        "album": album,
+        "track_title": track_title,
+        "trace": trace,
+        "release_kind": release_kind,
+        "deep_album_search": deep_album_search,
+        "album_tracks": album_tracks,
+        "countries": countries,
+        "fallback_countries": fallback_countries,
+        "strict_edition": strict_edition,
+        "duration": duration,
+        "track_number": track_number,
+        "disc_number": disc_number,
+        "album_track_count": album_track_count,
+        "reference_cover_url": reference_cover_url,
+        "prova_identidade": prova_identidade,
+        "vocabulario": vocabulario,
+        "fabrica_cliente": fabrica_cliente,
+    }
+    quer_links = apple_links.destino_atual() is not None
+    if trace is not None:
+        resultado, payload, _cacheavel = await _buscar_apple_hq_cover(
+            **pedido, quer_links=quer_links
+        )
+        _entregar_links(payload)
+        return resultado
+
+    from ultra_core.apple import certeza, memoria
+
+    vocab = vocabulario_de(vocabulario)
+    estrito = certeza.estrito_ativo(prova_identidade, vocab)
+    escopo = session if session is not None else (fabrica_cliente or make_async_client)
+    chave = (
+        "sessao" if session is not None else "fabrica",
+        id(escopo),
+        str(upc) if upc else "",
+        str(isrc) if isrc else "",
+        artist or "",
+        album or "",
+        track_title or "",
+        release_kind or "",
+        bool(deep_album_search),
+        tuple(str(t) for t in album_tracks) if album_tracks else (),
+        tuple(str(c).lower() for c in countries) if countries else ("br", "us"),
+        bool(fallback_countries),
+        bool(strict_edition),
+        _numero_chave(duration),
+        _numero_chave(track_number),
+        _numero_chave(disc_number),
+        _numero_chave(album_track_count),
+        reference_cover_url or "",
+        estrito,
+        vocab.nome_servico,
+        vocab.artigo,
+        vocab.artigo_definido,
+        vocab.preposicao,
+        memoria.caminho(vocab) if estrito else None,
+        quer_links,
+    )
+    # O cache persistente só guarda se dá para amarrar a entrada ao
+    # escopo vivo (weakref): sem isso, o id() de uma sessão morta
+    # poderia ser reusado por outra e devolver resultado alheio.
+    try:
+        escopo_ref: Any = weakref.ref(escopo)
+    except TypeError:
+        escopo_ref = None
+
+    entrada = _cache_pedidos.get(chave)
+    if entrada is not None:
+        expira, resultado, payload, ref_guardada = entrada
+        if ref_guardada is not None and ref_guardada() is escopo and time.monotonic() < expira:
+            _cache_pedidos.move_to_end(chave)
+            _entregar_links(payload)
+            return resultado
+        del _cache_pedidos[chave]
+
+    tarefa = _pedidos_em_voo.get(chave)
+    if tarefa is None:
+        tarefa = asyncio.ensure_future(
+            _buscar_apple_hq_cover(**pedido, quer_links=quer_links)
+        )
+        _pedidos_em_voo[chave] = tarefa
+
+        def _limpar_em_voo(concluida: Any, chave: tuple = chave) -> None:
+            _consumir_excecao(concluida)
+            if _pedidos_em_voo.get(chave) is concluida:
+                del _pedidos_em_voo[chave]
+
+        tarefa.add_done_callback(_limpar_em_voo)
+    resultado, payload, cacheavel = await asyncio.shield(tarefa)
+    if cacheavel and escopo_ref is not None:
+        ttl = _CACHE_POSITIVO_TTL_S if resultado[0] else _CACHE_NEGATIVO_TTL_S
+        _cache_pedidos[chave] = (time.monotonic() + ttl, resultado, payload, escopo_ref)
+        _cache_pedidos.move_to_end(chave)
+        while len(_cache_pedidos) > _CACHE_PEDIDOS_MAX:
+            _cache_pedidos.popitem(last=False)
+    _entregar_links(payload)
+    return resultado
