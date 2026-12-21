@@ -703,26 +703,40 @@ class Apresentacao:
         """Painel OPÇÃO ALTERADA: ``Opção``/``Antes``/``Agora`` alinhados.
 
         É o recibo do ``config set`` no desenho único: rótulos em
-        accent, valores na cor padrão, valor longo quebrando alinhado
-        sob o valor (empilhado no estreito, como os demais pares).
-        Valor vazio sai como ``(vazio)``, para a remoção ficar
-        explícita como no diff. Sem opção, devolve ``[]``.
+        accent (os três têm a mesma largura), valores na cor padrão e
+        EXATOS -- espaços internos são preservados, para um caminho
+        com dois espaços não sair com um só e ``Antes``/``Agora``
+        parecerem iguais no recibo (o formatador de pares normaliza
+        espaços ao quebrar; aqui não). Valor que não cabe ao lado do
+        rótulo desce recuado como uma linha lógica única
+        (:class:`LinhaLogica`), sem partir nem normalizar; o terminal
+        quebra só visualmente. Escape/controle do valor é removido
+        (não injeta ANSI), e valor vazio sai como ``(vazio)``, para a
+        remoção ficar explícita como no diff. Sem opção, ``[]``.
         """
         if not str(opcao or "").strip():
             return []
 
         def _valor(valor: Any) -> str:
             texto = "" if valor is None else str(valor)
-            return texto if texto else "(vazio)"
+            texto = _RE_ESCAPE.sub("", texto)
+            texto = "".join(c for c in texto if ord(c) >= 0x20 and ord(c) != 0x7F)
+            return texto if texto.strip() else "(vazio)"
 
-        return self.painel(
-            titulo,
-            pares=[
-                ("Opção", _valor(opcao)),
-                ("Antes", _valor(antes)),
-                ("Agora", _valor(agora)),
-            ],
-        )
+        interno = self.largura - 4
+        internas: list[Any] = []
+        for rotulo, valor in (
+            ("Opção", _valor(opcao)),
+            ("Antes", _valor(antes)),
+            ("Agora", _valor(agora)),
+        ):
+            cabeca = self._accent(f"{rotulo}:")
+            if largura_celulas(rotulo) + 2 + largura_celulas(valor) <= interno:
+                internas.append(f"{cabeca} {valor}")
+            else:
+                internas.append(cabeca)
+                internas.append(LinhaLogica("   " + valor))
+        return self.terminal.caixa(str(titulo), internas, largura_exata=self.largura)
 
     # -- legenda de cores ---------------------------------------------------------
     def legenda_cores(

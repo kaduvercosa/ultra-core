@@ -15,7 +15,9 @@
   ANSI nem quebrar ao copiar. `Apresentacao.painel_opcao_alterada`
   é o recibo do `config set` no mesmo desenho: pares
   `Opção`/`Antes`/`Agora` com rótulo em accent e valor vazio como
-  `(vazio)`. Sem bump de versão nesta fatia.
+  `(vazio)` e valor exato (espaços internos preservados, para
+  `Antes`/`Agora` com caminhos diferentes não parecerem iguais).
+  Sem bump de versão nesta fatia.
 
 - **Compatibilidade dos shims e orquestrador sem traceback cru:**
   `Optional` volta a ser reexportado de `ultra_core.apple.capa`,

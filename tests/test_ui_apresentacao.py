@@ -652,3 +652,38 @@ def test_painel_opcao_alterada_40_e_80():
     assert f"{ACCENT}Antes:{RESET} (vazio)" in texto
     assert f"{ACCENT}Agora:{RESET} /tmp/Musica" in texto
     assert _ap().painel_opcao_alterada("", "a", "b") == []
+
+
+def test_painel_opcao_alterada_preserva_espacos_do_valor():
+    # Caminho com dois espaços não pode sair com um só no recibo:
+    # Antes e Agora pareceriam iguais, embora o gravado seja outro.
+    linhas = _ap(largura=80).painel_opcao_alterada(
+        "directory", "/tmp/Musica ao vivo", "/tmp/Musica  ao vivo"
+    )
+    texto = "\n".join(linhas)
+    assert "Antes: /tmp/Musica ao vivo" in texto
+    assert "Agora: /tmp/Musica  ao vivo" in texto
+    # Valor longo desce recuado, exato, numa linha lógica só.
+    longo = "/tmp/uma pasta bem comprida/com  dois espacos/e mais um trecho final"
+    linhas = _ap(largura=40).painel_opcao_alterada("directory", "/tmp/a", longo)
+    assert [linha for linha in linhas if longo in linha] == [f"│    {longo} │"]
+
+
+def test_painel_links_rotulo_longo_e_descricao_sem_rotulo():
+    linhas = _ap(largura=40).painel_links(
+        [
+            ("Um rótulo bem comprido para a caixa estreita", "https://exemplo.invalid/a/1"),
+            LinkPainel("", "https://exemplo.invalid/b/2", "só a descrição"),
+            ("https://exemplo.invalid/c/3",),
+        ]
+    )
+    texto = "\n".join(sem_ansi(linha) for linha in linhas)
+    assert "Um rótulo bem comprido" in texto
+    assert "só a descrição" in texto
+    for url in (
+        "https://exemplo.invalid/a/1",
+        "https://exemplo.invalid/b/2",
+        "https://exemplo.invalid/c/3",
+    ):
+        assert url in texto
+
