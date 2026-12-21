@@ -888,3 +888,11 @@ def test_sonda_cache_invalida_quando_ambiente_do_venv_muda(tmp_path):
     os.utime(site_packages, ns=(stat_site.st_atime_ns, stat_site.st_mtime_ns + 1_000_000_000))
     assert programas.falha_importacao("tidal", [str(tdl)]) == ""
     assert len(contador.read_text().splitlines()) == 2
+
+
+def test_busca_ajuda_repasse_sem_termo(ambiente):
+    assert main(["search", "--em", "tidal", "--help"]) == 0
+    assert main(["search", "artista", "--em", "qobuz", "--help"]) == 0
+    feitas = chamadas(ambiente)
+    assert feitas[0][0] == "tdl" and "--help" in feitas[0]
+    assert feitas[1][0] == "qdl" and "--help" in feitas[1]

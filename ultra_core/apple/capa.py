@@ -1116,6 +1116,11 @@ async def _buscar_apple_hq_cover(
                 return False
             if igual:
                 provas.add("imagem")
+            elif igual is None:
+                # Prova indisponível (rede/Pillow): resultado não pode
+                # ficar em cache como definitivo -- com a referência
+                # de volta, a imagem poderia vetar esta capa.
+                network_errors.append(f"prova de imagem indisponível ({detalhe})")
         if exige_prova and not provas:
             reject(
                 "sem prova independente de que é a mesma gravação "
@@ -1670,10 +1675,10 @@ async def _buscar_apple_hq_cover(
         try:
             resultado = await search(client)
             links_payload = await preencher_links(client, resultado[0])
-            # Cacheável: achou (mesmo com algum erro de rede no caminho) ou
-            # não achou sem erro de rede. "Não achou" por falha de rede não
-            # fica guardado como se a Apple tivesse dito que não tem.
-            cacheavel = resultado[0] is not None or not network_errors
+            # Cacheável só sem erro de rede/prova indisponível: achou com
+            # prova faltando ou não achou por falha não fica guardado
+            # como definitivo.
+            cacheavel = not network_errors
             return resultado, links_payload, cacheavel
         finally:
             if erros_novos:

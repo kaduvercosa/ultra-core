@@ -235,9 +235,14 @@ def _args_busca(programa: str, resto: list[str]) -> tuple[str, list[str]]:
             if flags[i] in ("-l", "--limit", "--filter-label") and i + 1 < len(flags):
                 aceitas.extend(flags[i : i + 2])
                 i += 2
-            elif flags[i] in ("-sd", "--sort-date", "-sq", "--skip-quality") or flags[i].startswith(
-                ("--limit=", "--filter-label=")
-            ):
+            elif flags[i] in (
+                "-sd",
+                "--sort-date",
+                "-sq",
+                "--skip-quality",
+                "-h",
+                "--help",
+            ) or flags[i].startswith(("--limit=", "--filter-label=")):
                 aceitas.append(flags[i])
                 i += 1
             else:
@@ -261,13 +266,14 @@ def _args_busca(programa: str, resto: list[str]) -> tuple[str, list[str]]:
 def _buscar(config: Config, args: list[str], *, comparar: bool) -> int:
     em, simular, resto = _extrair_orquestrador(args)
     termo, _ = _args_busca("tidal", resto)
-    if not termo:
+    ajuda = any(arg in ("-h", "--help") for arg in resto)
+    if not termo and not ajuda:
         raise ErroUso("informe o termo da busca (ex.: udl search artista álbum)")
     if em == "ambos":
         alvos = list(PROGRAMAS)
     elif em:
         alvos = [em]
-    elif comparar or simular or not sys.stdin.isatty():
+    elif comparar or ajuda or simular or not sys.stdin.isatty():
         alvos = list(PROGRAMAS)
     else:
         alvos = _perguntar_plataforma_busca(config, termo)

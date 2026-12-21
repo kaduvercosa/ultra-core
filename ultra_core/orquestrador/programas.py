@@ -461,11 +461,7 @@ def falha_importacao(programa: str, comando: list[str] | None = None) -> str:
         os.path.abspath(os.path.expanduser(arg))
         if not arg.startswith("-")
         and os.path.exists(os.path.expanduser(arg))
-        and (
-            os.path.sep in arg
-            or (os.path.altsep and os.path.altsep in arg)
-            or os.path.isfile(os.path.expanduser(arg))
-        )
+        and (os.path.sep in arg or (os.path.altsep and os.path.altsep in arg))
         else arg
         for arg in argv
     ]

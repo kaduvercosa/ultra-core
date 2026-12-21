@@ -1051,7 +1051,7 @@ def _atualizar_faixa_sync(
 
 
 async def _lider_fila_atualizacoes(
-    lock: _ReportLock, path: str
+    lock: _ReportLock, path: str, pedido_lider: _PedidoAtualizacao | None = None
 ) -> tuple[BaseException | None, BaseException | None]:
     """Processa a fila da pasta em lotes até ela esvaziar.
 
@@ -1061,6 +1061,17 @@ async def _lider_fila_atualizacoes(
     então a interrupção é devolvida para quem chamou propagar.
     """
     _, interrupcao, erro = await _aguardar_coletando(lock.__aenter__())
+    if interrupcao is not None and pedido_lider is not None:
+        # Cancelado esperando a trava, antes de qualquer lote: o
+        # pedido do líder sai da fila e não é gravado (igual aos
+        # demais pedidos cancelados na fila); os outros drenam.
+        try:
+            lock.fila.remove(pedido_lider)
+        except ValueError:
+            pass
+        else:
+            if not pedido_lider.futuro.done():
+                pedido_lider.futuro.cancel()
     if erro is not None:
         pedidos = list(lock.fila)
         lock.fila.clear()
@@ -1215,7 +1226,7 @@ async def update_track_status(
     lock.fila.append(pedido)
     if not lock.lider_ativo:
         lock.lider_ativo = True
-        interrupcao, _erro = await _lider_fila_atualizacoes(lock, path)
+        interrupcao, _erro = await _lider_fila_atualizacoes(lock, path, pedido)
         if interrupcao is not None:
             if pedido.futuro.done() and not pedido.futuro.cancelled():
                 pedido.futuro.exception()  # consome, sem encobrir a interrupção
