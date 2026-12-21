@@ -28,7 +28,13 @@
   em `ultra_core.cache` (chave de credencial recusada). CI
   Windows/macOS arm64 Python 3.10+3.13 colado em
   `.github/workflows/tests-crossplatform.yml` em 2026-12-21 (modelo
-  em `docs/ci-colavel/`); verde só pelo resultado dos jobs. Docs em
+  em `docs/ci-colavel/`); verde só pelo resultado dos jobs. Primeira
+  execução Windows (2026-12-21) revelou: sonda/`versao` do `udl` sem
+  `cmd /c` para `.bat`/`.cmd` e sem UTF-8, URI SQLite readonly sem
+  escape de caminho Windows, e testes com script falso shebang/
+  `os.kill(SIGTERM)` (no Windows mata o próprio pytest) -- corrigidos,
+  com workflow detalhado (`-ra --tb=short`, JUnit `always()`) para
+  colar de novo. Docs em
   `docs/CROSS-PLATFORM.md` e página de wiki preparada em
   `docs/wiki/Cross-platform.md` (publicação manual, sem tocar na
   branch da wiki). Sem publicar.

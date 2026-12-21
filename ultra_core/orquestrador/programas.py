@@ -353,9 +353,11 @@ def _sondar(
     """
     try:
         resultado = subprocess.run(
-            argv,
+            _argv_executavel(argv),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=30,
             check=False,
             cwd=pasta,
@@ -668,9 +670,11 @@ def versao(comando: list[str]) -> str:
         return _IMPORT_OK[chave_pasta]
     try:
         resultado = subprocess.run(
-            [*comando, "--version"],
+            _argv_executavel([*comando, "--version"]),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=15,
             check=False,
         )

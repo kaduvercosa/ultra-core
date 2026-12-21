@@ -7,6 +7,7 @@ import os
 import pathlib
 import signal
 import stat
+import sys
 import unicodedata
 
 import pytest
@@ -292,9 +293,13 @@ def test_notificacao_so_opt_in():
 
 def test_sinais_encerramento_e_hooks():
     recebidos = []
-    with sinais_encerramento(recebidos.append, sinais=[signal.SIGTERM]):
-        os.kill(os.getpid(), signal.SIGTERM)
-    assert recebidos == [signal.SIGTERM]
+    if sys.platform != "win32":
+        # No Windows os.kill(SIGTERM) é TerminateProcess: matava o
+        # próprio pytest no meio da suíte (CI 2026-12-21). Lá o
+        # encerramento gracioso é Ctrl+C/console, sem SIGTERM real.
+        with sinais_encerramento(recebidos.append, sinais=[signal.SIGTERM]):
+            os.kill(os.getpid(), signal.SIGTERM)
+        assert recebidos == [signal.SIGTERM]
     exemplos = exemplos_hooks()
     assert "PowerShell" in exemplos and "Termux" in exemplos and "ULTRA_CAMINHO" in exemplos
 
@@ -340,15 +345,23 @@ def ambiente_udl(tmp_path, monkeypatch):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     for nome in ("qdl", "tdl"):
-        script = bin_dir / nome
-        script.write_text(
-            "#!/usr/bin/env python3\n"
+        corpo = (
             "import sys\n"
             "print('falso 1.0') if '--version' in sys.argv else None\n"
-            "sys.exit(0 if '--version' in sys.argv or 'doctor' in sys.argv else 3)\n",
-            encoding="utf-8",
+            "sys.exit(0 if '--version' in sys.argv or 'doctor' in sys.argv else 3)\n"
         )
-        script.chmod(script.stat().st_mode | stat.S_IEXEC)
+        if sys.platform == "win32":
+            (bin_dir / f"{nome}.py").write_text(corpo, encoding="utf-8")
+            (bin_dir / f"{nome}.bat").write_text(
+                "@echo off\r\n"
+                f'"{sys.executable}" "%~dp0{nome}.py" %*\r\n'
+                "exit /b %ERRORLEVEL%\r\n",
+                encoding="utf-8",
+            )
+        else:
+            script = bin_dir / nome
+            script.write_text("#!/usr/bin/env python3\n" + corpo, encoding="utf-8")
+            script.chmod(script.stat().st_mode | stat.S_IEXEC)
     monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(config_dir))
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("NO_COLOR", "1")

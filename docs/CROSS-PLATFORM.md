@@ -125,3 +125,10 @@ arm64 (`macos-14`) em Python 3.10 e 3.13, colado pelo Eduardo em
 2026-12-21 a partir do modelo em `docs/ci-colavel/` (o app do
 GitHub não grava workflows). Verde no Windows/macOS só vale pelo
 resultado dos jobs na aba Actions.
+A primeira execução Windows (2026-12-21) falhou e cortou o log sem
+nomes; o modelo foi atualizado com `pytest -ra --tb=short` e upload
+do JUnit com `if: always()` -- recolando o arquivo, cada falha sai
+com nome e erro no log. Correções dessa rodada: sonda de importação
+e `versao` do `udl` executam `.bat`/`.cmd` via `cmd /c` e leem a
+saída em UTF-8; conexão SQLite somente-leitura monta a URI com
+escape (`Path.as_uri()`), válida para caminho Windows.

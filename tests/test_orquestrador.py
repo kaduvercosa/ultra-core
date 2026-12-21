@@ -20,6 +20,29 @@ from ultra_core.orquestrador.config import gravar, ler_config, perfis_disponivei
 from ultra_core.orquestrador.exceptions import ErroRoteamento
 
 
+def _programa_falso(bin_dir, nome, corpo):
+    """Irmão falso executável em qualquer sistema.
+
+    POSIX: script com shebang. Windows não executa shebang nem nome
+    sem extensão: vira ``nome.bat`` chamando o Python atual no
+    ``nome.py`` ao lado (era a causa das falhas Windows do CI).
+    """
+    if sys.platform == "win32":
+        (bin_dir / f"{nome}.py").write_text(corpo, encoding="utf-8")
+        lancador = bin_dir / f"{nome}.bat"
+        lancador.write_text(
+            "@echo off\r\n"
+            f'"{sys.executable}" "%~dp0{nome}.py" %*\r\n'
+            "exit /b %ERRORLEVEL%\r\n",
+            encoding="utf-8",
+        )
+        return lancador
+    script = bin_dir / nome
+    script.write_text("#!/usr/bin/env python3\n" + corpo, encoding="utf-8")
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    return script
+
+
 @pytest.fixture()
 def ambiente(tmp_path, monkeypatch):
     """Config isolada + qdl/tdl falsos no PATH que gravam a chamada."""
@@ -28,18 +51,16 @@ def ambiente(tmp_path, monkeypatch):
     bin_dir.mkdir()
     registro = tmp_path / "chamadas.jsonl"
     for nome in ("qdl", "tdl"):
-        script = bin_dir / nome
-        script.write_text(
-            "#!/usr/bin/env python3\n"
+        _programa_falso(
+            bin_dir,
+            nome,
             "import json, os, sys\n"
             "sys.exit(0) if '--version' in sys.argv else None\n"
             "with open(os.environ['UDL_REGISTRO'], 'a') as f:\n"
             f"    f.write(json.dumps(['{nome}', *sys.argv[1:]]) + '\\n')\n"
             "print('falso', sys.argv[1:])\n"
             "sys.exit(3 if '--falhar' in sys.argv else 0)\n",
-            encoding="utf-8",
         )
-        script.chmod(script.stat().st_mode | stat.S_IEXEC)
     monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(config_dir))
     monkeypatch.setenv("UDL_REGISTRO", str(registro))
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
@@ -638,7 +659,10 @@ def test_perfil_com_espacos_no_comando_de_limpeza(ambiente, capsys):
     gravar("executavel_tidal", "/antigo/bin/tdl", perfil="sala de música")
     assert main(["--perfil", "sala de música", "rotear", "https://tidal.com/album/1"]) == 0
     saida = capsys.readouterr().out
-    assert "udl config set --perfil 'sala de música' executavel_tidal \"\"" in saida
+    assert (
+        "udl config set --perfil 'sala de música' executavel_tidal \"\"" in saida
+        or 'udl config set --perfil "sala de música" executavel_tidal ""' in saida
+    )
 
 
 def test_python_m_ultra_core_igual_ao_udl(ambiente):
@@ -739,9 +763,7 @@ def test_programa_quebrado_nao_bloqueia_o_outro(ambiente, monkeypatch, capsys):
 
 def _script(caminho, corpo):
     caminho.parent.mkdir(parents=True, exist_ok=True)
-    caminho.write_text("#!/usr/bin/env python3\n" + corpo, encoding="utf-8")
-    caminho.chmod(caminho.stat().st_mode | stat.S_IEXEC)
-    return caminho
+    return _programa_falso(caminho.parent, caminho.name, corpo)
 
 
 def test_reparo_mira_python_do_venv_nao_ativado(tmp_path, monkeypatch):
@@ -753,11 +775,13 @@ def test_reparo_mira_python_do_venv_nao_ativado(tmp_path, monkeypatch):
     from ultra_core.orquestrador.exceptions import ProgramaQuebrado
 
     venv = tmp_path / ".venv"
-    (venv / "bin").mkdir(parents=True)
+    pasta_bin = "Scripts" if sys.platform == "win32" else "bin"
+    (venv / pasta_bin).mkdir(parents=True)
     (venv / "pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
-    python_venv = _script(venv / "bin" / "python", "")
+    python_venv = venv / pasta_bin / ("python.exe" if sys.platform == "win32" else "python")
+    python_venv.write_text("", encoding="utf-8")
     tdl = _script(
-        venv / "bin" / "tdl",
+        venv / pasta_bin / "tdl",
         "import sys\n"
         "print(\"ImportError: cannot import name 'Optional'\", file=sys.stderr)\n"
         "sys.exit(1)\n",
@@ -773,14 +797,19 @@ def test_reparo_mira_python_do_venv_nao_ativado(tmp_path, monkeypatch):
     # Lançador relativo ao venv: o reparo sai com o caminho absoluto do
     # Python dele, copiável de qualquer pasta.
     monkeypatch.chdir(tmp_path)
-    aviso_relativo = programas._aviso_quebrado("tidal", "ImportError: x", [".venv/bin/tdl"])
+    aviso_relativo = programas._aviso_quebrado(
+        "tidal", "ImportError: x", [f".venv/{pasta_bin}/{tdl.name}"]
+    )
     assert f"{python_venv} -m pip install -U tidal-dl-ultra ultra-core" in aviso_relativo
     # Forma ``python -m modulo``: manda no interpretador nomeado, mesmo
     # sendo outro ambiente que o do orquestrador.
+    python_modulo = tmp_path / "ambiente" / pasta_bin / python_venv.name
     aviso_modulo = programas._aviso_quebrado(
-        "tidal", "ImportError: x", ["/opt/ambiente/bin/python", "-m", "tidal_dl"]
+        "tidal", "ImportError: x", [str(python_modulo), "-m", "tidal_dl"]
     )
-    assert "/opt/ambiente/bin/python -m pip install -U tidal-dl-ultra ultra-core" in aviso_modulo
+    assert f"{python_modulo} -m pip install -U tidal-dl-ultra ultra-core" in aviso_modulo
+    if sys.platform == "win32":
+        return  # shebang não existe no Windows; o sinal é o Scripts/
     # Cópia/link fora do bin: o shebang aponta o Python do venv.
     copia = tmp_path / "tdl-copia"
     copia.write_text(f"#!{python_venv}\n", encoding="utf-8")
@@ -798,7 +827,7 @@ def test_sonda_lancador_relativo_dependente_da_pasta(tmp_path, monkeypatch):
 
     (tmp_path / "marcador.txt").write_text("ok\n", encoding="utf-8")
     contador = tmp_path / "sondas.txt"
-    _script(
+    lancador = _script(
         tmp_path / "lancador",
         "import os, sys\n"
         f"open({str(contador)!r}, 'a').write('sonda\\n')\n"
@@ -807,7 +836,7 @@ def test_sonda_lancador_relativo_dependente_da_pasta(tmp_path, monkeypatch):
         "    sys.exit(1)\n"
         "print('tdl 1.0')\n",
     )
-    _script(
+    quebrado = _script(
         tmp_path / "quebrado",
         "import sys\n"
         "print(\"ImportError: cannot import name 'Optional'\", file=sys.stderr)\n"
@@ -815,12 +844,12 @@ def test_sonda_lancador_relativo_dependente_da_pasta(tmp_path, monkeypatch):
     )
     programas._IMPORT_OK.clear()
     monkeypatch.chdir(tmp_path)
-    assert programas.falha_importacao("tidal", ["./lancador"]) == ""
+    assert programas.falha_importacao("tidal", [f"./{lancador.name}"]) == ""
     # Sonda isolada + confirmação na pasta atual; a confirmação fica
     # em cache, então repetir não sonda de novo.
-    assert programas.falha_importacao("tidal", ["./lancador"]) == ""
+    assert programas.falha_importacao("tidal", [f"./{lancador.name}"]) == ""
     assert len(contador.read_text().splitlines()) == 2
-    detalhe = programas.falha_importacao("tidal", ["./quebrado"])
+    detalhe = programas.falha_importacao("tidal", [f"./{quebrado.name}"])
     assert detalhe.startswith("ImportError: cannot import name 'Optional'")
     # ``python3 -m modulo`` com o módulo só no clone da pasta atual:
     # a sonda isolada não o acha, a confirmação na pasta acha.
@@ -846,7 +875,7 @@ def test_sonda_cache_por_caminho_e_mtime_sem_perder_dessincronia(tmp_path, monke
     programas._IMPORT_OK.clear()
     monkeypatch.chdir(tmp_path)
     assert programas.falha_importacao("tidal", [str(sonda)]) == ""
-    assert programas.falha_importacao("tidal", ["./sonda"]) == ""
+    assert programas.falha_importacao("tidal", [f"./{sonda.name}"]) == ""
     assert programas.versao([str(sonda)]) == "tdl 1.0"
     assert len(contador.read_text().splitlines()) == 1
     # Atualização que dessincroniza o irmão: mtime novo revalida.
@@ -872,12 +901,19 @@ def test_sonda_cache_invalida_quando_ambiente_do_venv_muda(tmp_path):
 
     contador = tmp_path / "sondas.txt"
     venv = tmp_path / ".venv"
-    site_packages = venv / "lib" / "python3.12" / "site-packages"
+    if sys.platform == "win32":
+        site_packages = venv / "Lib" / "site-packages"
+        pasta_bin = "Scripts"
+    else:
+        site_packages = venv / "lib" / "python3.12" / "site-packages"
+        pasta_bin = "bin"
     site_packages.mkdir(parents=True)
     (venv / "pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
-    _script(venv / "bin" / "python", "")
+    (venv / pasta_bin).mkdir(parents=True, exist_ok=True)
+    nome_python = "python.exe" if sys.platform == "win32" else "python"
+    (venv / pasta_bin / nome_python).write_text("", encoding="utf-8")
     tdl = _script(
-        venv / "bin" / "tdl",
+        venv / pasta_bin / "tdl",
         f"open({str(contador)!r}, 'a').write('sonda\\n')\nprint('tdl 1.0')\n",
     )
     programas._IMPORT_OK.clear()

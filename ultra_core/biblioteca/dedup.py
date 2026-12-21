@@ -36,6 +36,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import pathlib
 import sqlite3
 import threading
 from collections.abc import Iterator
@@ -139,7 +140,10 @@ def _conn(
     path: str, *, readonly: bool = False, afirmar_wal: bool = False
 ) -> Iterator[sqlite3.Connection]:
     if readonly:
-        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30)
+        # as_uri escapa caminho Windows (C:\\...) e espaços/#/?:
+        # montar "file:{path}" na mão quebra no Windows.
+        uri = pathlib.Path(os.path.abspath(path)).as_uri() + "?mode=ro"
+        conn = sqlite3.connect(uri, uri=True, timeout=30)
     else:
         parent = os.path.dirname(path)
         if parent:
