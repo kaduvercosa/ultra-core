@@ -115,3 +115,12 @@ instalado fora do PATH, aponte com
   baixar (exige os programas exporem inspeção em JSON).
 - Histórico unificado de downloads a partir dos `.report.json` dos
   dois, que já têm o mesmo formato.
+
+
+## Programa instalado, mas quebrado
+
+Se o programa da URL está instalado mas falha ao importar
+(dessincronia com o ultra-core, em modo editável ou não), o `udl`
+avisa nomeando o erro e como atualizar os dois juntos, sem
+traceback cru e sem bloquear o outro programa no lote misto. O
+`udl doctor` mostra esse estado.

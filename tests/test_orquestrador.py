@@ -32,6 +32,7 @@ def ambiente(tmp_path, monkeypatch):
         script.write_text(
             "#!/usr/bin/env python3\n"
             "import json, os, sys\n"
+            "sys.exit(0) if '--version' in sys.argv else None\n"
             "with open(os.environ['UDL_REGISTRO'], 'a') as f:\n"
             f"    f.write(json.dumps(['{nome}', *sys.argv[1:]]) + '\\n')\n"
             "print('falso', sys.argv[1:])\n"
@@ -483,3 +484,60 @@ def test_main_do_pacote_propaga_codigo_de_saida(monkeypatch):
     with pytest.raises(SystemExit) as excinfo:
         runpy.run_module("ultra_core", run_name="__main__")
     assert excinfo.value.code == 7
+
+
+# --- compatibilidade e programa quebrado ------------------------------
+
+
+def test_optional_reexportado_para_shims():
+    # Shims do qobuz/tidal importam Optional destes módulos; remover
+    # a reexportação quebra os dois programas (foto do a-Shell).
+    from ultra_core.apple.capa import Optional as optional_capa
+    from ultra_core.apple.links import Optional as optional_links
+    from ultra_core.auxiliares.report_viewer import Optional as optional_report
+
+    assert optional_capa is optional_links is optional_report
+
+
+def test_falha_importacao_so_mostra_linha_do_erro(monkeypatch):
+    from ultra_core.orquestrador import programas
+
+    programas._IMPORT_OK.clear()
+    monkeypatch.setattr(
+        programas.importlib.util, "find_spec", lambda nome: object()
+    )
+
+    class Resultado:
+        returncode = 1
+        stdout = ""
+        stderr = (
+            "Traceback (most recent call last):\n"
+            "  File \"x\", line 1, in <module>\n"
+            "ImportError: cannot import name 'Optional' from 'ultra_core.apple.links'\n"
+        )
+
+    monkeypatch.setattr(programas.subprocess, "run", lambda *a, **k: Resultado())
+    detalhe = programas.falha_importacao("tidal")
+    assert detalhe.startswith("ImportError: cannot import name 'Optional'")
+    assert "Traceback" not in detalhe
+
+
+def test_programa_quebrado_nao_bloqueia_o_outro(ambiente, monkeypatch, capsys):
+    from ultra_core.orquestrador import programas
+
+    monkeypatch.setattr(
+        programas,
+        "falha_importacao",
+        lambda programa, comando=None: "ImportError: cannot import name 'Optional'"
+        if programa == "tidal"
+        else "",
+    )
+    codigo = main(
+        ["dl", "https://tidal.com/album/1", "https://qobuz.com/album/a"]
+    )
+    assert codigo == 1
+    assert chamadas(ambiente) == [["qdl", "dl", "https://qobuz.com/album/a"]]
+    erro = capsys.readouterr().err
+    assert "tidal-dl-ultra está instalado, mas falhou ao importar" in erro
+    assert "tidal-dl-ultra ultra-core" in erro
+    assert "Traceback" not in erro

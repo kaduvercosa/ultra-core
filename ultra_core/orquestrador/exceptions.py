@@ -21,3 +21,11 @@ class ErroRoteamento(ErroUso):
 
 class ProgramaAusente(ErroUltra):
     """Programa irmão não encontrado no PATH nem na configuração."""
+
+
+class ProgramaQuebrado(ProgramaAusente):
+    """Programa irmão instalado, mas falhando ao importar.
+
+    Subclasse de ProgramaAusente para o lote misto tratar igual:
+    o grupo quebrado falha com aviso claro e o outro baixa.
+    """

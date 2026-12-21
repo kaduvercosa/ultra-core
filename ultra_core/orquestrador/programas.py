@@ -16,10 +16,11 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Mapping
 
 from ultra_core.orquestrador.config import Config
-from ultra_core.orquestrador.exceptions import ProgramaAusente
+from ultra_core.orquestrador.exceptions import ProgramaAusente, ProgramaQuebrado
 from ultra_core.orquestrador.referencia import QOBUZ, TIDAL
 
 _INFO: dict[str, dict[str, str | tuple[str, ...]]] = {
@@ -244,8 +245,93 @@ def exigir(programa: str, config: Config) -> list[str]:
     return comando
 
 
-def executar(comando: list[str]) -> int:
-    """Roda herdando o terminal; Ctrl+C vira 130, como nos irmãos."""
+_IMPORT_OK: set[tuple[str, ...]] = set()
+
+
+def falha_importacao(programa: str, comando: list[str] | None = None) -> str:
+    """Última linha do erro se o programa irmão não importa; "" se importa.
+
+    Pré-verificação capturada do executável que será chamado de
+    verdade (``--version`` nele, não import pelo Python do
+    orquestrador, que pode ser outro ambiente): sem ela, programa
+    dessincronizado do núcleo (editável ou não) despejava o traceback
+    cru no terminal. Roda fora da pasta atual e com PYTHONSAFEPATH,
+    para módulo plantado no cwd não executar. Só a linha do erro é
+    mostrada; resultado bom fica em cache pelo processo.
+    """
+    alvo = tuple(comando) if comando else (str(_INFO[programa]["modulo"]),)
+    if alvo in _IMPORT_OK:
+        return ""
+    if comando:
+        argv = [*comando, "--version"]
+    else:
+        modulo = str(_INFO[programa]["modulo"])
+        if importlib.util.find_spec(modulo) is None:
+            return ""
+        argv = [sys.executable, "-c", f"import {modulo}.cli"]
+    # Caminhos relativos do comando valem na pasta atual: absolutiza
+    # antes de sondar fora dela. A sonda roda num diretório privado
+    # recém-criado (nunca o /tmp compartilhado, onde outro usuário
+    # poderia plantar módulo no Python 3.10, sem PYTHONSAFEPATH).
+    argv = [
+        os.path.abspath(arg) if os.path.sep in arg and os.path.exists(arg) else arg
+        for arg in argv
+    ]
+    ambiente = {**os.environ, "PYTHONSAFEPATH": "1"}
+    try:
+        with tempfile.TemporaryDirectory(prefix="udl-sonda-") as sonda:
+            resultado = subprocess.run(
+                argv,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+                cwd=sonda,
+                env=ambiente,
+            )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if resultado.returncode == 0 and "Traceback" not in (resultado.stderr or ""):
+        _IMPORT_OK.add(alvo)
+        return ""
+    linhas = [linha.strip() for linha in (resultado.stderr or "").splitlines() if linha.strip()]
+    for linha in reversed(linhas):
+        if "Error" in linha:
+            return linha
+    return linhas[-1] if linhas else ""
+
+
+def _aviso_quebrado(programa: str, detalhe: str) -> str:
+    dados = _INFO[programa]
+    pacote = str(dados["pacote"])
+    # Reparo no mesmo ambiente/dispositivo do aviso de instalação,
+    # atualizando programa e núcleo juntos.
+    reparo = [
+        comando.replace(pacote, f"{pacote} ultra-core")
+        for comando in comandos_instalacao(programa)
+    ]
+    linhas = [
+        f"{dados['nome']} está instalado, mas falhou ao importar: {detalhe}",
+        "Provável dessincronia entre o programa e o ultra-core "
+        "(editável ou não). Atualize os dois juntos:",
+        *(f"  {comando}" for comando in reparo),
+        "Em modo editável: git pull nos dois clones e "
+        "pip install -e . --no-deps em cada um.",
+        "Depois confira com: udl doctor",
+    ]
+    return "\n".join(linhas)
+
+
+def executar(comando: list[str], programa: str = "", base: list[str] | None = None) -> int:
+    """Roda herdando o terminal; Ctrl+C vira 130, como nos irmãos.
+
+    Com ``programa``, pré-verifica a importação: falha vira aviso
+    claro (ProgramaQuebrado), nunca traceback cru do irmão.
+    """
+    if programa:
+        detalhe = falha_importacao(programa, base or comando)
+        if detalhe:
+            raise ProgramaQuebrado(_aviso_quebrado(programa, detalhe))
     try:
         return subprocess.run(comando, check=False).returncode
     except KeyboardInterrupt:
@@ -265,5 +351,7 @@ def versao(comando: list[str]) -> str:
         )
     except (OSError, subprocess.TimeoutExpired):
         return ""
-    saida = (resultado.stdout or resultado.stderr).strip().splitlines()
+    if resultado.returncode != 0 or "Traceback" in (resultado.stderr or ""):
+        return ""
+    saida = (resultado.stdout or "").strip().splitlines()
     return saida[0].strip() if saida else ""

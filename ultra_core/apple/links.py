@@ -36,6 +36,7 @@ import threading
 from collections import OrderedDict
 from collections.abc import Iterable
 from typing import Any
+from typing import Optional as Optional  # reexport p/ shims dos programas
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from ultra_core.apple.vocabulario import VocabularioApple, vocabulario_de
