@@ -51,6 +51,7 @@ from ultra_core.ui.apresentacao import (
     hiperlink,
     juntar_blocos,
     parece_rotulo,
+    partes_comentario,
 )
 from ultra_core.ui.cor import (
     ACCENT_PADRAO,
@@ -142,6 +143,7 @@ __all__ = [  # noqa: RUF022 -- agrupado por seção, na ordem das fases
     "hiperlink",
     "juntar_blocos",
     "parece_rotulo",
+    "partes_comentario",
     # cor/accent
     "ACCENT_PADRAO",
     "ACCENT_PRESETS",

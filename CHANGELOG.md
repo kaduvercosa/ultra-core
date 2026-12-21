@@ -2,6 +2,31 @@
 
 ## Em desenvolvimento
 
+- **Painel LINKS clicável no a-Shell e COMMENT destrinchado:** a foto
+  do inspect no iPad mostrou o clique abrindo link cortado -- a URL
+  segmentada da ponte local dependia de cada trecho ser resolvido
+  pelo destino completo, e a primitiva do núcleo transbordava o
+  retângulo numa linha lógica só (borda deslocada no soft wrap).
+  Agora `Apresentacao.painel_links` mantém a largura única do painel
+  (não alarga), a borda fecha em toda linha e, com clique (cor/TTY,
+  fora do espelho do Atalho), cada segmento visual da URL fecha/
+  reabre o OSC 8 com terminador ST apontando para a URL INTEIRA:
+  tocar qualquer trecho, inclusive a continuação no iPhone estreito,
+  abre o endereço completo, e concatenar os trechos devolve a URL
+  exata. Sem clique (`NO_COLOR`/sem TTY/`--no-color`/espelho) não sai
+  ANSI nenhum e a URL vai pura e íntegra numa linha lógica só,
+  copiável; esquema não-web nunca vira clique. E o COMMENT técnico
+  não sai mais agarrado numa massa em OUTRAS TAGS: novo parser
+  `partes_comentario` (linhas `Rótulo: valor`, lista multi-valor e
+  massa juntada com ` / `, sem partir o ` / ` de dentro da qualidade)
+  + `Apresentacao.linhas_comentario` mostram cada parte
+  (`Fonte:`/`Qualidade:`/`Máx. no Tidal:`/`Trk ID:`/links/`Letra:`)
+  na própria linha, rótulo em `accent_color` e valor na cor padrão,
+  no painel de pares, no `Painel.kv` do inspect e no diff de tags;
+  link do COMMENT segue a mesma regra de segmentos. Matriz de
+  testes em terminal de 40/72/80 colunas. Sem bump de versão nesta
+  fatia; confirmação do clique no aparelho fica para o uso real.
+
 - **Desempenho assíncrono medido, sem mudar comportamento:** o pool
   troca a `asyncio.Queue` genérica por uma fila limitada interna
   (deque + futures de espera, mesmos pontos de suspensão e o mesmo

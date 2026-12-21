@@ -1002,8 +1002,19 @@ class TerminalUI:
             largura_rotulo = max((largura_celulas(r) for r, _ in rows), default=0)
         largura_rotulo = min(largura_rotulo, max(4, interno // 2))
         espaco_valor = max(12, interno - largura_rotulo - 2)
-        linhas: list[str] = []
+        linhas: list[Any] = []
         for rotulo, valor in rows:
+            # COMMENT/massa rotulada (OUTRAS TAGS do inspect) destrincha:
+            # campo na própria linha e cada parte recuada, rótulo em
+            # accent -- nunca a massa agarrada com os "\n" colapsados.
+            from ultra_core.ui.apresentacao import _destrinchavel
+
+            if _destrinchavel(rotulo, str(valor)):
+                linhas.append(f"{self.accent.escape}{rotulo.upper()}{self.c(RESET)}")
+                linhas += self.apresentacao().linhas_comentario(
+                    valor, largura_linha=interno, prefixo="   "
+                )
+                continue
             partes = quebrar_linhas(valor, espaco_valor)
             tag = preencher(truncar(rotulo.upper(), largura_rotulo), largura_rotulo)
             linhas.append(f"{self.accent.escape}{tag}{self.c(RESET)}  {partes[0]}")
