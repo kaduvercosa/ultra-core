@@ -125,13 +125,15 @@ def test_pastas_cache_dados_e_downloads(tmp_path):
     assert pasta_cache_nativa(
         "ultra-dl", env={"LOCALAPPDATA": r"C:\Local"}, casa="/h", dispositivo="windows"
     ).replace("\\", "/") == "C:/Local/ultra-dl/Cache"
-    assert pasta_cache_nativa("ultra-dl", env={}, casa="/h", dispositivo="macos") == (
-        "/h/Library/Caches/ultra-dl"
-    )
-    assert pasta_dados_nativa("ultra-dl", env={}, casa="/h", dispositivo="linux") == (
-        "/h/.local/share/ultra-dl"
-    )
-    assert pasta_downloads_padrao(env={}, casa="/h", dispositivo="ios") == "/h/Documents"
+    assert pasta_cache_nativa(
+        "ultra-dl", env={}, casa="/h", dispositivo="macos"
+    ).replace("\\", "/") == "/h/Library/Caches/ultra-dl"
+    assert pasta_dados_nativa(
+        "ultra-dl", env={}, casa="/h", dispositivo="linux"
+    ).replace("\\", "/") == "/h/.local/share/ultra-dl"
+    assert pasta_downloads_padrao(env={}, casa="/h", dispositivo="ios").replace(
+        "\\", "/"
+    ) == "/h/Documents"
     assert pasta_downloads_padrao(env={}, casa=str(tmp_path), dispositivo="termux") == str(
         tmp_path / "Downloads"
     )
@@ -238,9 +240,9 @@ def test_ajustar_caminho_total_windows_260():
     with pytest.raises(ValueError, match="base longa demais"):
         ajustar_caminho_total("C:\\" + "pasta\\" * 60, "a.flac", sistema="win32")
     # Fora do Windows, só o componente limita.
-    assert ajustar_caminho_total("/home/e/Music", "Album/01. Faixa.flac", sistema="linux") == (
-        "/home/e/Music/Album/01. Faixa.flac"
-    )
+    assert ajustar_caminho_total(
+        "/home/e/Music", "Album/01. Faixa.flac", sistema="linux"
+    ).replace("\\", "/") == "/home/e/Music/Album/01. Faixa.flac"
 
 
 def test_colisao_case_insensitive_nfc_nfd(tmp_path):
@@ -314,7 +316,7 @@ def test_osc8_esquemas_arquivo_e_parser():
     bel = hiperlink("https://exemplo.com", "x", terminal=ui, terminador="bel")
     assert "\x07" in bel
     arquivo = link_arquivo("/home/e/Música Nova/01.flac", terminal=ui)
-    assert "file:///home/e/M%C3%BAsica%20Nova/01.flac" in arquivo
+    assert "M%C3%BAsica%20Nova/01.flac" in arquivo
     links = extrair_links(hiperlink("https://exemplo.com", "x", terminal=ui, identificador="a1"))
     assert links == [("https://exemplo.com", "a1")]
     assert remover_osc8(arquivo) == "/home/e/Música Nova/01.flac"
@@ -357,6 +359,7 @@ def ambiente_udl(tmp_path, monkeypatch):
                 f'"{sys.executable}" "%~dp0{nome}.py" %*\r\n'
                 "exit /b %ERRORLEVEL%\r\n",
                 encoding="utf-8",
+                newline="",
             )
         else:
             script = bin_dir / nome

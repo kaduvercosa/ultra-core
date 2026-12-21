@@ -35,6 +35,7 @@ def _programa_falso(bin_dir, nome, corpo):
             f'"{sys.executable}" "%~dp0{nome}.py" %*\r\n'
             "exit /b %ERRORLEVEL%\r\n",
             encoding="utf-8",
+            newline="",
         )
         return lancador
     script = bin_dir / nome
@@ -201,7 +202,10 @@ def test_busca_sem_plataforma_pergunta_no_painel(ambiente, capsys, monkeypatch):
 
 def test_lista_arquivo(ambiente, tmp_path):
     lista = tmp_path / "lista.txt"
-    lista.write_text("# comentário\nhttps://qobuz.com/album/a\n\nhttps://tidal.com/album/1\n")
+    lista.write_text(
+        "# comentário\nhttps://qobuz.com/album/a\n\nhttps://tidal.com/album/1\n",
+        encoding="utf-8",
+    )
     assert main(["dl", f"@{lista}"]) == 0
     assert [c[0] for c in chamadas(ambiente)] == ["qdl", "tdl"]
 
@@ -763,7 +767,10 @@ def test_programa_quebrado_nao_bloqueia_o_outro(ambiente, monkeypatch, capsys):
 
 def _script(caminho, corpo):
     caminho.parent.mkdir(parents=True, exist_ok=True)
-    return _programa_falso(caminho.parent, caminho.name, corpo)
+    nome = caminho.name
+    if nome.lower().endswith(".bat"):
+        nome = nome[:-4]
+    return _programa_falso(caminho.parent, nome, corpo)
 
 
 def test_reparo_mira_python_do_venv_nao_ativado(tmp_path, monkeypatch):
@@ -857,7 +864,9 @@ def test_sonda_lancador_relativo_dependente_da_pasta(tmp_path, monkeypatch):
     pacote.mkdir()
     (pacote / "__init__.py").write_text("", encoding="utf-8")
     (pacote / "__main__.py").write_text("print('tdl 1.0')\n", encoding="utf-8")
-    assert programas.falha_importacao("tidal", ["python3", "-m", "tidal_dl"]) == ""
+    assert programas.falha_importacao(
+        "tidal", [os.path.basename(sys.executable), "-m", "tidal_dl"]
+    ) == ""
 
 
 def test_sonda_cache_por_caminho_e_mtime_sem_perder_dessincronia(tmp_path, monkeypatch):
