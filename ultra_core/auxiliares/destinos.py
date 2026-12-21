@@ -60,8 +60,20 @@ def ensure_writable_directory(path: PathLike) -> str:
     Devolve o caminho absoluto validado.
     """
     directory = _absolute_path(path)
-    if os.path.exists(directory) and not os.path.isdir(directory):
-        raise NotADirectoryError(f"{directory} já existe e não é um diretório")
+    # Ancestral que é arquivo: no Windows makedirs levanta outro
+    # OSError (WinError), não NotADirectoryError; normaliza aqui.
+    ancestral = directory
+    while True:
+        if os.path.exists(ancestral):
+            if not os.path.isdir(ancestral):
+                raise NotADirectoryError(
+                    f"{directory} já existe e não é um diretório"
+                )
+            break
+        pai = os.path.dirname(ancestral)
+        if pai == ancestral:
+            break
+        ancestral = pai
 
     os.makedirs(directory, exist_ok=True)
     fd, probe = tempfile.mkstemp(prefix=".ultra-core-write-probe-", dir=directory)
