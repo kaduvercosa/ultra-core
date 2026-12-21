@@ -314,9 +314,9 @@ permissão privada 0600/ACL, notificação opt-in e SIGTERM repassado
 ao filho. Escrita atômica em todos os escritores do núcleo, OSC 8 só
 com esquema seguro e cache compartilhado com TTL. Detalhes em
 [`docs/CROSS-PLATFORM.md`](docs/CROSS-PLATFORM.md); CI
-Windows/macOS arm64 (Python 3.10+3.13) pronto para colar em
-[`docs/ci-colavel/`](docs/ci-colavel/README.md) — enquanto não
-colado em `.github/workflows/`, ele não roda.
+Windows/macOS arm64 (Python 3.10+3.13) ativo em
+`.github/workflows/tests-crossplatform.yml` (colado em 2026-12-21;
+modelo em [`docs/ci-colavel/`](docs/ci-colavel/README.md)).
 
 ## Uso
 

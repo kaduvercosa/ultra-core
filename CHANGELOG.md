@@ -26,9 +26,19 @@
   com backoff e tentativas registradas, notificação de fim de fila
   opt-in (`config set notificar true`). Cache compartilhado com TTL
   em `ultra_core.cache` (chave de credencial recusada). CI
-  Windows/macOS arm64 Python 3.10+3.13 pronto para colar em
-  `docs/ci-colavel/` -- enquanto não colado, não roda e não é dado
-  como verde; validação desta fatia é simulação em teste. Docs em
+  Windows/macOS arm64 Python 3.10+3.13 colado em
+  `.github/workflows/tests-crossplatform.yml` em 2026-12-21 (modelo
+  em `docs/ci-colavel/`); verde só pelo resultado dos jobs. Primeira
+  execução Windows (2026-12-21) revelou: sonda/`versao` do `udl` sem
+  `cmd /c` para `.bat`/`.cmd` e sem UTF-8, URI SQLite readonly sem
+  escape de caminho Windows, e testes com script falso shebang/
+  `os.kill(SIGTERM)` (no Windows mata o próprio pytest) -- corrigidos,
+  com workflow detalhado (`-ra --tb=short`, JUnit `always()`) para
+  colar de novo. Rodada seguinte: `reason` de destino com caminho
+  puro (sem escape de barra), separador do sistema nos nomes de
+  pasta/playlist, lançador `.bat` relativo absolutizado para o
+  `cmd.exe` (que rejeita `./`) e teste aceitando o `COMSPEC`
+  absoluto. Docs em
   `docs/CROSS-PLATFORM.md` e página de wiki preparada em
   `docs/wiki/Cross-platform.md` (publicação manual, sem tocar na
   branch da wiki). Sem publicar.

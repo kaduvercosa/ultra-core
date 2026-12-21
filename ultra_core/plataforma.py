@@ -333,7 +333,9 @@ def resolver_executavel(
         seguras = tuple(ext for ext in do_env if ext in _PATHEXT_SEGURO) or _PATHEXT_SEGURO
         # Maiúscula e minúscula: no Windows o FS ignora caixa, na
         # simulação em Linux o arquivo qdl.exe precisa casar com .EXE.
-        variantes = tuple(dict.fromkeys([*seguras, *(ext.lower() for ext in seguras)]))
+        variantes = tuple(
+            dict.fromkeys(var for ext in seguras for var in (ext.lower(), ext))
+        )
         extensoes = ("", *variantes) if not os.path.splitext(bruto)[1] else ("",)
     if os.path.sep in bruto or (win and ("\\" in bruto or "/" in bruto)):
         for ext in extensoes:

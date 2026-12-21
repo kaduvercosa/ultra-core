@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import glob
 import importlib.util
+import ntpath
 import os
 import shlex
 import shutil
@@ -353,9 +354,11 @@ def _sondar(
     """
     try:
         resultado = subprocess.run(
-            argv,
+            _argv_executavel(argv),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=30,
             check=False,
             cwd=pasta,
@@ -584,6 +587,16 @@ def _argv_executavel(comando: list[str], *, windows: bool | None = None) -> list
     if win and comando and comando[0].lower().endswith((".bat", ".cmd")):
         from ultra_core.plataforma import juntar_comando
 
+        comando = list(comando)
+        if not ntpath.isabs(comando[0]):
+            # cmd.exe não aceita "./lancador.bat" (a barra vira opção);
+            # no Windows real absolutiza contra a pasta atual, que é
+            # onde o lançador relativo tem significado.
+            comando[0] = (
+                os.path.abspath(comando[0])
+                if eh_windows()
+                else ntpath.normpath(comando[0].replace("/", "\\"))
+            )
         interpretador = os.environ.get("COMSPEC", "cmd.exe")
         return f'{interpretador} /d /s /c "{juntar_comando(comando, windows=True)}"'
     return list(comando)
@@ -668,9 +681,11 @@ def versao(comando: list[str]) -> str:
         return _IMPORT_OK[chave_pasta]
     try:
         resultado = subprocess.run(
-            [*comando, "--version"],
+            _argv_executavel([*comando, "--version"]),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=15,
             check=False,
         )

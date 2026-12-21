@@ -6,7 +6,7 @@ aba Actions e nenhum CI deve ser dado como verde por causa dele.
 
 ## `tests-crossplatform.yml`
 
-Roda a suíte em Windows e macOS arm64 (`macos-14`), Python 3.10 e
+Roda a suíte em Windows e macOS arm64 (`macos-latest`), Python 3.10 e
 3.13 — os extremos que importam (piso suportado e o Python do
 a-Shell). O `tests.yml` atual continua cobrindo 3.10–3.15 no Linux.
 

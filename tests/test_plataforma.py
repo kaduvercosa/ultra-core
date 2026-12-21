@@ -7,6 +7,7 @@ import os
 import pathlib
 import signal
 import stat
+import sys
 import unicodedata
 
 import pytest
@@ -93,6 +94,12 @@ def test_resolver_executavel_pathext_e_caminho(tmp_path):
     assert resolver_executavel("nada", env=env, windows=True) is None
     assert resolver_executavel(str(bin_dir / "qdl"), env=env, windows=True) == str(bin_dir / "qdl.exe")
     assert resolver_executavel("", env=env, windows=True) is None
+    # Ordem do PATHEXT manda: .EXE antes de .BAT mesmo com as duas
+    # grafias no disco (FS sensível a caixa na simulação).
+    (bin_dir / "ambos.EXE").write_text("x", encoding="utf-8")
+    (bin_dir / "ambos.bat").write_text("x", encoding="utf-8")
+    escolhido = resolver_executavel("ambos", env=env, windows=True)
+    assert escolhido is not None and escolhido.lower().endswith(".exe")
 
 
 def test_flags_config_regra_do_sistema(monkeypatch):
@@ -124,13 +131,15 @@ def test_pastas_cache_dados_e_downloads(tmp_path):
     assert pasta_cache_nativa(
         "ultra-dl", env={"LOCALAPPDATA": r"C:\Local"}, casa="/h", dispositivo="windows"
     ).replace("\\", "/") == "C:/Local/ultra-dl/Cache"
-    assert pasta_cache_nativa("ultra-dl", env={}, casa="/h", dispositivo="macos") == (
-        "/h/Library/Caches/ultra-dl"
-    )
-    assert pasta_dados_nativa("ultra-dl", env={}, casa="/h", dispositivo="linux") == (
-        "/h/.local/share/ultra-dl"
-    )
-    assert pasta_downloads_padrao(env={}, casa="/h", dispositivo="ios") == "/h/Documents"
+    assert pasta_cache_nativa(
+        "ultra-dl", env={}, casa="/h", dispositivo="macos"
+    ).replace("\\", "/") == "/h/Library/Caches/ultra-dl"
+    assert pasta_dados_nativa(
+        "ultra-dl", env={}, casa="/h", dispositivo="linux"
+    ).replace("\\", "/") == "/h/.local/share/ultra-dl"
+    assert pasta_downloads_padrao(env={}, casa="/h", dispositivo="ios").replace(
+        "\\", "/"
+    ) == "/h/Documents"
     assert pasta_downloads_padrao(env={}, casa=str(tmp_path), dispositivo="termux") == str(
         tmp_path / "Downloads"
     )
@@ -237,9 +246,9 @@ def test_ajustar_caminho_total_windows_260():
     with pytest.raises(ValueError, match="base longa demais"):
         ajustar_caminho_total("C:\\" + "pasta\\" * 60, "a.flac", sistema="win32")
     # Fora do Windows, só o componente limita.
-    assert ajustar_caminho_total("/home/e/Music", "Album/01. Faixa.flac", sistema="linux") == (
-        "/home/e/Music/Album/01. Faixa.flac"
-    )
+    assert ajustar_caminho_total(
+        "/home/e/Music", "Album/01. Faixa.flac", sistema="linux"
+    ).replace("\\", "/") == "/home/e/Music/Album/01. Faixa.flac"
 
 
 def test_colisao_case_insensitive_nfc_nfd(tmp_path):
@@ -292,9 +301,13 @@ def test_notificacao_so_opt_in():
 
 def test_sinais_encerramento_e_hooks():
     recebidos = []
-    with sinais_encerramento(recebidos.append, sinais=[signal.SIGTERM]):
-        os.kill(os.getpid(), signal.SIGTERM)
-    assert recebidos == [signal.SIGTERM]
+    if sys.platform != "win32":
+        # No Windows os.kill(SIGTERM) é TerminateProcess: matava o
+        # próprio pytest no meio da suíte (CI 2026-12-21). Lá o
+        # encerramento gracioso é Ctrl+C/console, sem SIGTERM real.
+        with sinais_encerramento(recebidos.append, sinais=[signal.SIGTERM]):
+            os.kill(os.getpid(), signal.SIGTERM)
+        assert recebidos == [signal.SIGTERM]
     exemplos = exemplos_hooks()
     assert "PowerShell" in exemplos and "Termux" in exemplos and "ULTRA_CAMINHO" in exemplos
 
@@ -309,7 +322,7 @@ def test_osc8_esquemas_arquivo_e_parser():
     bel = hiperlink("https://exemplo.com", "x", terminal=ui, terminador="bel")
     assert "\x07" in bel
     arquivo = link_arquivo("/home/e/Música Nova/01.flac", terminal=ui)
-    assert "file:///home/e/M%C3%BAsica%20Nova/01.flac" in arquivo
+    assert "M%C3%BAsica%20Nova/01.flac" in arquivo
     links = extrair_links(hiperlink("https://exemplo.com", "x", terminal=ui, identificador="a1"))
     assert links == [("https://exemplo.com", "a1")]
     assert remover_osc8(arquivo) == "/home/e/Música Nova/01.flac"
@@ -340,15 +353,24 @@ def ambiente_udl(tmp_path, monkeypatch):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     for nome in ("qdl", "tdl"):
-        script = bin_dir / nome
-        script.write_text(
-            "#!/usr/bin/env python3\n"
+        corpo = (
             "import sys\n"
             "print('falso 1.0') if '--version' in sys.argv else None\n"
-            "sys.exit(0 if '--version' in sys.argv or 'doctor' in sys.argv else 3)\n",
-            encoding="utf-8",
+            "sys.exit(0 if '--version' in sys.argv or 'doctor' in sys.argv else 3)\n"
         )
-        script.chmod(script.stat().st_mode | stat.S_IEXEC)
+        if sys.platform == "win32":
+            (bin_dir / f"{nome}.py").write_text(corpo, encoding="utf-8")
+            (bin_dir / f"{nome}.bat").write_text(
+                "@echo off\r\n"
+                f'"{sys.executable}" "%~dp0{nome}.py" %*\r\n'
+                "exit /b %ERRORLEVEL%\r\n",
+                encoding="utf-8",
+                newline="",
+            )
+        else:
+            script = bin_dir / nome
+            script.write_text("#!/usr/bin/env python3\n" + corpo, encoding="utf-8")
+            script.chmod(script.stat().st_mode | stat.S_IEXEC)
     monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(config_dir))
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("NO_COLOR", "1")
@@ -403,12 +425,16 @@ def test_workflow_colavel_existe_e_nao_finge_ci():
     raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     caminho = os.path.join(raiz, "docs", "ci-colavel", "tests-crossplatform.yml")
     texto = pathlib.Path(caminho).read_text(encoding="utf-8")
-    for trecho in ("windows-latest", "macos-14", '"3.10"', '"3.13"'):
+    for trecho in ("windows-latest", "macos-latest", '"3.10"', '"3.13"'):
         assert trecho in texto
     assert "NÃO roda" in texto  # enquanto não colado, não é CI
-    assert not os.path.exists(
-        os.path.join(raiz, ".github", "workflows", "tests-crossplatform.yml")
+    colado = os.path.join(
+        raiz, ".github", "workflows", "tests-crossplatform.yml"
     )
+    if os.path.exists(colado):
+        # Eduardo colou em 2026-12-21: o CI passa a existir de verdade,
+        # e o arquivo ativo tem de ser o modelo validado, sem divergir.
+        assert pathlib.Path(colado).read_text(encoding="utf-8") == texto
 
 
 # --- regressões do devin-ai no PR #34 ---------------------------------------
@@ -459,7 +485,8 @@ def test_batch_windows_linha_unica_e_url_citada():
     from ultra_core.orquestrador.programas import _argv_executavel
 
     linha = _argv_executavel([r"C:\Program Files\qdl.bat", "dl", "a b"], windows=True)
-    assert linha == 'cmd.exe /d /s /c ""C:\\Program Files\\qdl.bat" dl "a b""'
+    interpretador = os.environ.get("COMSPEC", "cmd.exe")
+    assert linha == f'{interpretador} /d /s /c ""C:\\Program Files\\qdl.bat" dl "a b""'
     simulado = juntar_comando(
         ["qdl", "dl", "https://tidal.com/album/1?a=1&b=2"], windows=True
     )

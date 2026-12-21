@@ -36,8 +36,10 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import pathlib
 import sqlite3
 import threading
+import urllib.parse
 from collections.abc import Iterator
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
@@ -134,12 +136,27 @@ def _wal_habilitado() -> bool:
     )
 
 
+def _uri_readonly(path: str) -> str:
+    """URI SQLite somente-leitura com escape, incl. UNC do Windows.
+
+    ``Path.as_uri`` num UNC gera ``file://servidor/...`` e o SQLite
+    rejeita autoridade remota; a forma aceita preserva as barras no
+    caminho: ``file:////servidor/compartilhamento/...``.
+    """
+    if path.startswith("\\\\"):
+        resto = path.lstrip("\\").replace("\\", "/")
+        return "file:////" + urllib.parse.quote(resto, safe="/") + "?mode=ro"
+    # as_uri escapa caminho Windows (C:\\...) e espaços/#/?.
+    return pathlib.Path(os.path.abspath(path)).as_uri() + "?mode=ro"
+
+
 @contextlib.contextmanager
 def _conn(
     path: str, *, readonly: bool = False, afirmar_wal: bool = False
 ) -> Iterator[sqlite3.Connection]:
     if readonly:
-        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30)
+        uri = _uri_readonly(path)
+        conn = sqlite3.connect(uri, uri=True, timeout=30)
     else:
         parent = os.path.dirname(path)
         if parent:

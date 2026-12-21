@@ -118,11 +118,17 @@ inteira dentro do retângulo; sem cor/TTY, URL íntegra copiável.
   aviso de fim de fila (`termux-notification`/`osascript`/
   `notify-send`/toast do PowerShell, best-effort). Padrão: desligada.
 
-## CI Windows/macOS (colável)
+## CI Windows/macOS
 
-`docs/ci-colavel/tests-crossplatform.yml` roda Windows + macOS arm64
-(`macos-14`) em Python 3.10 e 3.13. O app do GitHub não grava
-workflows: enquanto o Eduardo não colar em
-`.github/workflows/tests-crossplatform.yml`, esse CI **não existe** e
-nada aqui deve ser lido como "verde no Windows/macOS" — a validação
-desta fatia é simulação em teste no Linux.
+`.github/workflows/tests-crossplatform.yml` roda Windows + macOS
+arm64 (`macos-latest`) em Python 3.10 e 3.13, colado pelo Eduardo em
+2026-12-21 a partir do modelo em `docs/ci-colavel/` (o app do
+GitHub não grava workflows). Verde no Windows/macOS só vale pelo
+resultado dos jobs na aba Actions.
+A primeira execução Windows (2026-12-21) falhou e cortou o log sem
+nomes; o modelo foi atualizado com `pytest -ra --tb=short` e upload
+do JUnit com `if: always()` -- recolando o arquivo, cada falha sai
+com nome e erro no log. Correções dessa rodada: sonda de importação
+e `versao` do `udl` executam `.bat`/`.cmd` via `cmd /c` e leem a
+saída em UTF-8; conexão SQLite somente-leitura monta a URI com
+escape (`Path.as_uri()`), válida para caminho Windows.

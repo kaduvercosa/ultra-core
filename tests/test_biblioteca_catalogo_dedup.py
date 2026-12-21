@@ -521,3 +521,14 @@ def test_dedup_stats_campos_nulos_e_init_cacheado(tmp_path):
         dedup._bancos_inicializados.add((os.path.abspath(caminho), os.stat(caminho).st_ino))
     mark_downloaded(caminho, "2", "track", quality=27, file_format="FLAC")
     assert get_record(caminho, "2", "track", 27)["file_format"] == "FLAC"
+
+
+def test_uri_readonly_unc_e_local(tmp_path):
+    from ultra_core.biblioteca.dedup import _uri_readonly
+
+    assert (
+        _uri_readonly(r"\\servidor\musica nova\qobuz_dl.db")
+        == "file:////servidor/musica%20nova/qobuz_dl.db?mode=ro"
+    )
+    local = tmp_path / "a b.db"
+    assert _uri_readonly(str(local)) == local.as_uri() + "?mode=ro"
