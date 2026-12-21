@@ -28,7 +28,7 @@ from typing import Any
 
 from ultra_core.apple import capa as _ac
 from ultra_core.apple.vocabulario import VocabularioApple, vocabulario_de
-from ultra_core.auxiliares.arquivos import atomic_write_json
+from ultra_core.auxiliares.arquivos import atomic_write_json, replace_atomic
 
 logger = logging.getLogger(__name__)
 
@@ -101,7 +101,7 @@ def _ler(arquivo: str) -> dict:
     except (OSError, ValueError) as exc:
         logger.debug("Diário de capas ilegível (%s): %s", arquivo, exc)
     try:
-        os.replace(arquivo, arquivo + ".corrompido")
+        replace_atomic(arquivo, arquivo + ".corrompido")
     except OSError as exc:
         logger.debug("Não consegui separar o diário corrompido: %s", exc)
     return {"formato": FORMATO, "erros": {}}

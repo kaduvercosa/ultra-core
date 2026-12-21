@@ -36,13 +36,13 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
-import shutil
 import sqlite3
 import threading
 from collections.abc import Iterator
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
+from ultra_core.auxiliares.arquivos import atomic_copy
 from ultra_core.executores import rodar
 
 if TYPE_CHECKING:
@@ -184,14 +184,9 @@ def _backup_antes_da_migracao(db_path: str) -> None:
     if not os.path.exists(db_path):
         return
     backup = f"{db_path}.bak"
-    temporario = f"{backup}.tmp"
     try:
-        shutil.copy2(db_path, temporario)
-        os.replace(temporario, backup)
+        atomic_copy(db_path, backup)
     except OSError as exc:
-        # limpeza best-effort: o arquivo pode já ter sumido
-        with contextlib.suppress(OSError):
-            os.remove(temporario)
         logger.warning("Backup pré-migração não criado: %s", exc)
 
 

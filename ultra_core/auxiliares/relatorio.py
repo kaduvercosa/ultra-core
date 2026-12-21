@@ -30,7 +30,7 @@ from contextvars import ContextVar
 from datetime import datetime
 from typing import Any
 
-from ultra_core.auxiliares.arquivos import atomic_write_json, atomic_write_text
+from ultra_core.auxiliares.arquivos import anexar_texto, atomic_write_json, atomic_write_text
 from ultra_core.executores import rodar
 
 logger = logging.getLogger(__name__)
@@ -1648,10 +1648,7 @@ def _save_report(
     if render_html and _renderizar_report_html is not None:
         try:
             html_path = os.path.join(os.path.dirname(path), "report.html")
-            tmp_path = f"{html_path}.tmp"
-            with open(tmp_path, "w", encoding="utf-8") as f:
-                f.write(_renderizar_report_html(organizado))
-            os.replace(tmp_path, html_path)
+            atomic_write_text(html_path, _renderizar_report_html(organizado))
         except Exception as e:
             logger.warning("Falha ao gerar report.html em %s (%s)", path, e)
     return organizado
@@ -1688,8 +1685,7 @@ def generate_index_entry(
         "gerado_em": _now_iso(),
     }
     index_path = os.path.join(os.path.dirname(db_path), "collection_index.jsonl")
-    with open(index_path, "a", encoding="utf-8") as file:
-        file.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    anexar_texto(index_path, json.dumps(entry, ensure_ascii=False) + "\n")
 
 
 def update_collection_report(db_path: str, stats: dict) -> None:
@@ -1730,5 +1726,4 @@ def update_collection_report(db_path: str, stats: dict) -> None:
         if stats.get("newest"):
             linhas.append(f"- Mais recente: {stats['newest']}")
 
-    with open(report_path, "a", encoding="utf-8") as file:
-        file.write("\n".join(linhas) + "\n")
+    anexar_texto(report_path, "\n".join(linhas) + "\n")

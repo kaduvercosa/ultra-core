@@ -107,7 +107,10 @@ a adoção nos programas não virar cerimônia.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
+import urllib.parse
+import urllib.request
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -397,12 +400,23 @@ def _url_limpa(url: Any) -> str:
     return texto.replace(" ", "%20")
 
 
+# Esquemas que podem virar clique. ``javascript:``/``data:``/esquema
+# inventado vindo de tag da plataforma nunca vira OSC 8: texto comum.
+ESQUEMAS_LINK = ("http://", "https://", "file://", "mailto:")
+
+
+def esquema_link_seguro(url: Any) -> bool:
+    """A URL pode virar OSC 8? Só http/https/file/mailto."""
+    return _url_limpa(url).lower().startswith(ESQUEMAS_LINK)
+
+
 def hiperlink(
     url: Any,
     texto: str | None = None,
     terminal: TerminalUI | None = None,
     *,
     identificador: str | None = None,
+    terminador: str = "st",
 ) -> str:
     """URL clicável via OSC 8; sem cor/espelho, texto puro.
 
@@ -414,22 +428,71 @@ def hiperlink(
     mesmo ``id`` e a URI inteira, para o terminal tratar os pedaços
     como um link só; links diferentes levam ``id`` diferente. Sem
     cor devolve só o texto (por padrão, a própria URL), sem ANSI
-    nenhum. ``texto`` troca o exibido mantendo o alvo; URL vazia
-    devolve o texto puro.
+    nenhum. ``texto`` troca o exibido mantendo o alvo; URL vazia ou de
+    esquema fora de :data:`ESQUEMAS_LINK` devolve o texto puro.
+    ``terminador="bel"`` usa BEL em vez de ST para terminal antigo que
+    não entende ST (o padrão continua ST, o que os painéis usam).
     """
     limpa = _url_limpa(url)
     exibido = limpa if texto is None else str(texto)
     term = terminal if terminal is not None else TerminalUI()
     # Espelho do Atalho é texto puro: OSC 8 lá dentro só poluiria a
     # cópia (mesma regra das pontes locais do qobuz/tidal).
-    if not limpa or not term.cor_ligada or getattr(term, "espelho", None) is not None:
+    if (
+        not limpa
+        or not esquema_link_seguro(limpa)
+        or not term.cor_ligada
+        or getattr(term, "espelho", None) is not None
+    ):
         return exibido
     params = ""
     if identificador:
         seguro = re.sub(r"[^A-Za-z0-9._-]", "-", str(identificador))
         if seguro:
             params = f"id={seguro}"
-    return f"\x1b]8;{params};{limpa}\x1b\\{exibido}\x1b]8;;\x1b\\"
+    fim = "\x07" if terminador.lower() == "bel" else "\x1b\\"
+    return f"\x1b]8;{params};{limpa}{fim}{exibido}\x1b]8;;{fim}"
+
+
+def link_arquivo(
+    caminho: str,
+    texto: str | None = None,
+    terminal: TerminalUI | None = None,
+    *,
+    identificador: str | None = None,
+) -> str:
+    """Caminho local clicável (``file://`` com escape correto).
+
+    Espaço/acento viram percent-encoding e ``C:\\Users\\...`` vira
+    ``file:///C:/Users/...`` -- montar na mão quebra nos dois.
+    """
+    absoluto = os.path.abspath(os.path.expanduser(str(caminho)))
+    uri = urllib.request.pathname2url(absoluto)
+    if not uri.startswith("/"):
+        uri = "/" + uri
+    return hiperlink(
+        "file://" + urllib.parse.quote(uri, safe="/:@%"),
+        texto if texto is not None else str(caminho),
+        terminal,
+        identificador=identificador,
+    )
+
+
+_RE_OSC8 = re.compile(r"\x1b\]8;(?P<params>[^;\x07\x1b]*);(?P<uri>[^\x07\x1b]*)(?:\x07|\x1b\\)")
+
+
+def extrair_links(texto: str) -> list[tuple[str, str]]:
+    """``[(uri, id)]`` de cada OSC 8 de abertura em ``texto``."""
+    return [
+        (casamento.group("uri"), casamento.group("params").removeprefix("id="))
+        for casamento in _RE_OSC8.finditer(str(texto))
+        if casamento.group("uri")
+    ]
+
+
+def remover_osc8(texto: str) -> str:
+    """Texto sem as sequências OSC 8 (o exibido fica, o alvo sai)."""
+    return _RE_OSC8.sub("", str(texto))
 
 
 def _eh_url_web(url: str) -> bool:

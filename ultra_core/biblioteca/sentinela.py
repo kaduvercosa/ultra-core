@@ -48,6 +48,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from ultra_core.auxiliares.arquivos import atomic_write_json
+
 logger = logging.getLogger(__name__)
 
 SENTINEL_FILENAME = ".streamrip.json"
@@ -227,20 +229,11 @@ def write_sentinel(folder: str | os.PathLike, payload: dict) -> bool:
     sentinela é um *bônus* de robustez, não requisito para o download.
     """
     target = os.path.join(os.fspath(folder), SENTINEL_FILENAME)
-    tmp = target + ".tmp"
     try:
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh, ensure_ascii=False, indent=2)
-        os.replace(tmp, target)
+        atomic_write_json(target, payload)
         return True
     except OSError as exc:
         logger.warning("sentinela: não foi possível gravar em %s: %s", folder, exc)
-        try:
-            if os.path.exists(tmp):
-                os.remove(tmp)
-        except OSError:
-            # Limpeza best-effort: o arquivo pode já ter sumido.
-            pass
         return False
 
 

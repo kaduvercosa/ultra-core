@@ -105,7 +105,7 @@ COMANDOS: tuple[ComandoInfo, ...] = (
         "doctor",
         "diagnóstico dos dois programas e do orquestrador",
         "",
-        "doctor",
+        "doctor [--json] [--completo]",
     ),
     ComandoInfo(
         "fila",
@@ -117,13 +117,13 @@ COMANDOS: tuple[ComandoInfo, ...] = (
         "config",
         "configuração e perfis do orquestrador",
         "",
-        "config show|get|set|path|perfis",
+        "config show|get|set|path|perfis|backup",
     ),
     ComandoInfo(
         "completion",
         "completar comandos no shell",
         "",
-        "completion bash|zsh|fish",
+        "completion bash|zsh|fish|powershell",
     ),
     ComandoInfo(
         "update",

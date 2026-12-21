@@ -277,8 +277,10 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
 Entry point opcional do pacote: `udl`/`ultra-dl` reconhece pela URL
 qual programa usar e repassa comandos/flags fiéis ao qobuz-dl-ultra ou
 ao tidal-dl-ultra instalado, sem duplicar lógica de download. Busca e
-comparação nos dois, fila unificada, doctor dos dois, config/perfis e
-completion. Programa ausente avisa com o dispositivo detectado
+comparação nos dois, fila unificada (com `--tentativas` e retry),
+doctor dos dois (`--json` expandido), config/perfis na pasta nativa
+de cada sistema (com backup sem segredos) e completion
+(bash/zsh/fish/PowerShell). Programa ausente avisa com o dispositivo detectado
 (iOS/a-Shell, Android/Termux, Windows, macOS ou Linux) e o comando
 literal para baixar naquele aparelho, sem bloquear o outro programa.
 Chega junto porque os dois programas já dependem do
@@ -299,6 +301,22 @@ udl dl <url-qobuz> <url-tidal>        # lote misto agrupado
 udl comparar artista álbum            # busca nos dois catálogos
 python3 -m ultra_core doctor          # mesma CLI, sem entry point no PATH
 ```
+
+## Cross-platform
+
+`ultra_core.plataforma` concentra o que muda por sistema: comando em
+texto/executável do Windows (`C:\...`, `PATHEXT`, `.bat` via
+`cmd /c`), orçamento de caminho total (260 no Windows, componente em
+255 bytes), colisão case-insensitive/NFC-NFD, pastas nativas de
+config/cache (Windows `%APPDATA%`, macOS Application Support, Linux
+XDG, Termux, iOS Documents) com migração sem perda, UTF-8/VT,
+permissão privada 0600/ACL, notificação opt-in e SIGTERM repassado
+ao filho. Escrita atômica em todos os escritores do núcleo, OSC 8 só
+com esquema seguro e cache compartilhado com TTL. Detalhes em
+[`docs/CROSS-PLATFORM.md`](docs/CROSS-PLATFORM.md); CI
+Windows/macOS arm64 (Python 3.10+3.13) pronto para colar em
+[`docs/ci-colavel/`](docs/ci-colavel/README.md) — enquanto não
+colado em `.github/workflows/`, ele não roda.
 
 ## Uso
 

@@ -1,0 +1,128 @@
+# Cross-platform: Windows, macOS, Linux, iOS/a-Shell e Termux
+
+Primitivas em `ultra_core/plataforma.py` (+ `ultra_core/cache.py`),
+para os três programas se comportarem igual em todo sistema. Só
+biblioteca padrão; simulação por parâmetro (`sistema`/`env`/`casa`)
+permite testar Windows/Termux rodando no Linux.
+
+## Comando em texto e executável (Windows)
+
+- `dividir_comando`/`juntar_comando`/`citar_argumento`: no Windows,
+  regra do `CommandLineToArgvW`/`list2cmdline` — `C:\Users\...` não
+  perde as barras para o `shlex` POSIX e nada sai com aspa simples
+  (CMD não executa, PowerShell pede `&`). Vale para
+  `executavel_qobuz`/`executavel_tidal`, `flags_qobuz`/`flags_tidal`,
+  `--simular` e avisos de instalação/reparo.
+- `resolver_executavel`: expande `%USERPROFILE%`/`~`, aceita caminho
+  entre aspas com espaço e procura `qdl.exe`/`.bat`/`.cmd`/`.com`
+  pelo `PATHEXT` seguro. Lançador `.bat`/`.cmd` roda via `cmd /c`
+  (o `CreateProcess` não executa batch direto).
+
+## Caminho: orçamento total, bytes e colisão
+
+- `ajustar_caminho_total(base, relativo)`: no Windows o caminho
+  **total** cabe em 260 caracteres (trunca o componente relativo mais
+  longo, extensão preservada; base sozinha longa demais é erro claro,
+  nunca truncar a base e baixar em outra pasta). Cada componente cabe
+  em 255 **bytes** UTF-8 — 120 caracteres fullwidth/emoji estouram
+  contando caractere. `biblioteca.nomes.caminho_final` é a porta dos
+  programas; truncamentos de pasta/faixa também respeitam os bytes.
+- `chave_colisao`/`resolver_colisao`: `Álbum.flac` NFC, NFD e
+  `álbum.FLAC` são o mesmo arquivo no Windows/macOS. Colisão ganha
+  ` (2)`, ` (3)`... antes da extensão, sem apagar nada.
+
+## Escrita atômica em todos os escritores
+
+`atomic_writer` (com `privada=True` → 0600 POSIX/ACL Windows quando
+viável), `atomic_write_text/json/bytes`, `atomic_copy` e
+`anexar_texto` (diário JSONL/log: linha inteira, LF, flush+fsync).
+Usam: relatório + `report.html`, Tracklist, sentinela, backup do
+banco de dedup, `.lrc`, diário de capas, config dos programas, config
+e fila do `udl`, cache compartilhado. Processo morto no meio nunca
+deixa arquivo parcial com o nome final.
+
+## Config nativa por sistema, migração e backup
+
+| Sistema | Config do `udl` | Cache |
+|---|---|---|
+| Windows | `%APPDATA%\ultra-dl` | `%LOCALAPPDATA%\ultra-dl\Cache` |
+| macOS | `~/Library/Application Support/ultra-dl` | `~/Library/Caches/ultra-dl` |
+| Linux | `$XDG_CONFIG_HOME/ultra-dl` ou `~/.config/ultra-dl` | `$XDG_CACHE_HOME/ultra-dl` ou `~/.cache/ultra-dl` |
+| Termux | `~/.config/ultra-dl` | `~/.cache/ultra-dl` |
+| iOS/a-Shell | `Documents/.ultra-dl` | `Documents/.ultra-dl/cache` |
+
+`ULTRA_DL_CONFIG_DIR` continua mandando em tudo. O legado
+`~/.config/ultra-dl/config.ini` (Windows/macOS) migra uma vez na
+primeira leitura: cópia atômica e privada, destino existente manda,
+origem fica onde estava. Programas irmãos usam
+`configuracao.caminho_config_nativo(programa)` +
+`migrar_config_legada(origem, destino)` do mesmo jeito.
+
+Backup sem segredos: `udl config backup [destino]` (e
+`configuracao.backup_sem_segredos` para os irmãos) troca valor de
+chave sensível (`password`, `*_token`, `*_secret`...) por
+`<redacted>`, grava atômico/privado e nunca sobrescreve backup
+anterior.
+
+## Termux
+
+Detecção por `TERMUX_VERSION`/`PREFIX`/`com.termux` na casa ou
+plataforma `android`. Config/cache dentro do HOME do app (sobrevive
+sem `termux-setup-storage`); destino padrão de download é
+`~/storage/shared/Download` quando `~/storage` existe, senão
+`~/Downloads`. Instalação: `pkg install python` + `pip install -U`.
+Tudo simulado em teste; aparelho real continua pendente de validação.
+
+## PowerShell, UTF-8 e VT
+
+- `udl completion powershell` (ou `pwsh`): `Register-ArgumentCompleter`
+  para colar no `$PROFILE`. Bash/zsh/fish continuam.
+- `preparar_terminal()` na entrada do `udl`: fluxos em UTF-8 com
+  `errors="replace"` (acento/emoji sem `UnicodeEncodeError` no CMD em
+  cp1252) e VT (`ENABLE_VIRTUAL_TERMINAL_PROCESSING`) no console do
+  Windows, para cor e OSC 8 funcionarem.
+- Hooks: `udl hooks exemplos` mostra PowerShell/CMD/bash/Termux. O
+  caminho vai por variável de ambiente (`ULTRA_CAMINHO`), nunca
+  interpolado na linha de comando.
+
+## Doctor expandido
+
+`udl doctor` mostra dispositivo, Python/arquitetura, config, pasta de
+downloads padrão, cache, terminal (encoding/VT/`NO_COLOR`) e os dois
+programas. `udl doctor --json` entrega a mesma fonte estruturada
+(`sistema`, `config`, `pastas`, `terminal`, `fila`, `programas` com
+estado/comando/versão/falha, `ok`); `--completo` roda também o
+`doctor` de cada programa instalado (capturado no modo JSON, com
+código e saída). Argumento desconhecido é erro de uso, não silêncio.
+
+## OSC 8 completo
+
+`hiperlink` só clica esquema seguro (`http`/`https`/`file`/`mailto`;
+`javascript:`/`data:` de tag vira texto), aceita `id=` para segmentos
+do mesmo link e terminador BEL para terminal antigo. `link_arquivo`
+monta `file://` com escape correto (espaço, acento, `C:\...`).
+`extrair_links`/`remover_osc8` leem de volta. Painel LINKS e COMMENT
+destrinchado continuam como estavam: segmento visual com a URI
+inteira dentro do retângulo; sem cor/TTY, URL íntegra copiável.
+
+## Cache compartilhado, fila com retry, SIGTERM, notificação
+
+- `CacheCompartilhado`: um JSON por entrada na pasta de cache nativa,
+  TTL, escrita atômica, chave que parece credencial recusada.
+- `udl fila rodar --tentativas N --espera SEGUNDOS`: retry com
+  backoff exponencial (teto de 300s); falha registra
+  `tentativas`/`ultimo_erro` no item, que continua na fila.
+- SIGTERM/SIGINT durante programa irmão: repassa `terminate` ao
+  filho e sai 143/130 — sem download órfão.
+- Notificação é **opt-in**: `udl config set notificar true` liga o
+  aviso de fim de fila (`termux-notification`/`osascript`/
+  `notify-send`/toast do PowerShell, best-effort). Padrão: desligada.
+
+## CI Windows/macOS (colável)
+
+`docs/ci-colavel/tests-crossplatform.yml` roda Windows + macOS arm64
+(`macos-14`) em Python 3.10 e 3.13. O app do GitHub não grava
+workflows: enquanto o Eduardo não colar em
+`.github/workflows/tests-crossplatform.yml`, esse CI **não existe** e
+nada aqui deve ser lido como "verde no Windows/macOS" — a validação
+desta fatia é simulação em teste no Linux.

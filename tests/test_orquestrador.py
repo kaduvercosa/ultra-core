@@ -193,10 +193,10 @@ def test_home_doctor_rotear_completion(ambiente, capsys):
     assert "DOCTOR" in capsys.readouterr().out
     assert main(["rotear", "https://tidal.com/album/1"]) == 0
     assert "tidal-dl-ultra" in capsys.readouterr().out
-    for shell in ("bash", "zsh", "fish"):
+    for shell in ("bash", "zsh", "fish", "powershell"):
         assert main(["completion", shell]) == 0
         assert "udl" in capsys.readouterr().out
-    assert main(["completion", "powershell"]) == 2
+    assert main(["completion", "cmd"]) == 2
     assert main(["--version"]) == 0
 
 

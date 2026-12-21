@@ -1596,8 +1596,9 @@ class LyricsEngine:
 
             content = ("\n".join(header_lines) + "\n" + synced_lyrics) if header_lines else synced_lyrics
 
-            with open(lrc_path, "w", encoding="utf-8") as f:
-                f.write(content)
+            from ultra_core.auxiliares.arquivos import atomic_write_text
+
+            atomic_write_text(lrc_path, content)
             return True
         except Exception as e:
             logger.debug(f"Falha ao salvar .lrc: {e}")

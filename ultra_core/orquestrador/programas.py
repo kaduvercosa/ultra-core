@@ -10,6 +10,7 @@ a-Shell quando o script de entrada não está no PATH.
 
 from __future__ import annotations
 
+import contextlib
 import glob
 import importlib.util
 import os
@@ -23,6 +24,16 @@ from collections.abc import Mapping
 from ultra_core.orquestrador.config import Config
 from ultra_core.orquestrador.exceptions import ProgramaAusente, ProgramaQuebrado
 from ultra_core.orquestrador.referencia import QOBUZ, TIDAL
+from ultra_core.plataforma import (
+    citar_argumento,
+    detectar_dispositivo,
+    dividir_comando,
+    eh_windows,
+    expandir_caminho,
+    resolver_executavel,
+    rotulo_dispositivo,
+    sinais_encerramento,
+)
 
 _INFO: dict[str, dict[str, str | tuple[str, ...]]] = {
     QOBUZ: {
@@ -44,55 +55,6 @@ _INFO: dict[str, dict[str, str | tuple[str, ...]]] = {
 
 def info(programa: str) -> dict[str, str | tuple[str, ...]]:
     return _INFO[programa]
-
-
-_ROTULOS_DISPOSITIVO = {
-    "ios": "iOS/a-Shell",
-    "termux": "Android/Termux",
-    "windows": "Windows",
-    "macos": "macOS",
-    "linux": "Linux",
-    "outro": "este dispositivo",
-}
-
-
-def detectar_dispositivo(
-    env: Mapping[str, str] | None = None,
-    sistema: str | None = None,
-    casa: str | None = None,
-) -> str:
-    """Dispositivo em uso, para o aviso de instalação falar a língua dele.
-
-    Sinais, nesta ordem: iOS/a-Shell (plataforma ``ios`` ou o container
-    do app no ``HOME``, mesmo sinal do ``eh_ios``), Android/Termux
-    (``TERMUX_VERSION``/``PREFIX`` do Termux ou plataforma ``android``),
-    Windows, macOS e Linux pelo ``sys.platform``. Parâmetros existem
-    para teste com plataforma simulada; sem eles, lê o ambiente real.
-    """
-    ambiente = os.environ if env is None else env
-    plataforma = sys.platform if sistema is None else sistema
-    lar = os.path.expanduser("~") if casa is None else casa
-    if plataforma == "ios" or (plataforma == "darwin" and "/Containers/Data/Application/" in lar):
-        return "ios"
-    prefixo = ambiente.get("PREFIX", "")
-    if (
-        plataforma == "android"
-        or ambiente.get("TERMUX_VERSION")
-        or "com.termux" in prefixo
-        or "com.termux" in lar
-    ):
-        return "termux"
-    if plataforma.startswith("win"):
-        return "windows"
-    if plataforma == "darwin":
-        return "macos"
-    if plataforma.startswith("linux"):
-        return "linux"
-    return "outro"
-
-
-def rotulo_dispositivo(dispositivo: str) -> str:
-    return _ROTULOS_DISPOSITIVO.get(dispositivo, _ROTULOS_DISPOSITIVO["outro"])
 
 
 def _em_venv() -> bool:
@@ -123,9 +85,10 @@ def comandos_instalacao(
         if aparelho == "windows":
             # Aspa simples é POSIX: no CMD não executa e no PowerShell
             # falta o operador de chamada. Um comando para cada shell.
+            citado = citar_argumento(executavel, windows=True)
             return [
-                f'CMD: "{executavel}" -m pip install -U {pacote}',
-                f'PowerShell: & "{executavel}" -m pip install -U {pacote}',
+                f"CMD: {citado} -m pip install -U {pacote}",
+                f"PowerShell: & {citado} -m pip install -U {pacote}",
             ]
         return [f"{shlex.quote(executavel)} -m pip install -U {pacote}"]
     if aparelho == "windows":
@@ -192,10 +155,10 @@ def diagnostico_ausente(
         # A instrução mira a seção que vale: com perfil selecionado,
         # limpar nele sobrescreve o valor herdado do geral.
         nome_perfil = config.perfil
-        if nome_perfil and (dispositivo or detectar_dispositivo()) == "windows":
-            nome_perfil = f'"{nome_perfil}"'
-        elif nome_perfil:
-            nome_perfil = shlex.quote(nome_perfil)
+        if nome_perfil:
+            nome_perfil = citar_argumento(
+                nome_perfil, windows=(dispositivo or detectar_dispositivo()) == "windows"
+            )
         perfil = f" --perfil {nome_perfil}" if config.perfil else ""
         correcao = (
             f"Corrija o caminho ou limpe com: "
@@ -214,30 +177,38 @@ def diagnostico_ausente(
 
 
 def resolver(programa: str, config: Config) -> list[str] | None:
+    """Argv do programa irmão, ou ``None`` se não encontrado.
+
+    Executável explícito (config/ambiente) é dividido na regra do
+    sistema -- caminho entre aspas com espaço e ``%USERPROFILE%``/``~``
+    funcionam, e ``qdl`` pelado acha o ``qdl.exe``/``.bat``/``.cmd``
+    pelo ``PATHEXT``.
+    """
     dados = _INFO[programa]
     explicito = configurado(programa, config)
     if explicito:
         try:
-            partes = shlex.split(explicito)
+            partes = dividir_comando(explicito)
         except ValueError:
-            # Aspa sem par no caminho configurado: ausência diagnosticável,
-            # nunca traceback (a fila já gravou o item quando avisa).
             return None
-        if partes and shutil.which(partes[0]):
-            return partes
-        if partes and os.path.isfile(os.path.expanduser(partes[0])):
-            return [os.path.expanduser(partes[0]), *partes[1:]]
+        if not partes:
+            return None
+        achado = resolver_executavel(partes[0])
+        if achado:
+            return [achado, *partes[1:]]
+        expandido = expandir_caminho(partes[0])
+        if os.path.isfile(expandido):
+            return [expandido, *partes[1:]]
         return None
     comandos = dados["comandos"]
     assert isinstance(comandos, tuple)
     for comando in comandos:
-        caminho = shutil.which(str(comando))
+        caminho = resolver_executavel(str(comando)) or shutil.which(str(comando))
         if caminho:
             return [caminho]
     if importlib.util.find_spec(str(dados["modulo"])) is not None:
         return [sys.executable, "-m", str(dados["modulo"])]
     return None
-
 
 def exigir(programa: str, config: Config) -> list[str]:
     comando = resolver(programa, config)
@@ -566,7 +537,7 @@ def _aviso_quebrado(
         # Reparo no Python do irmão (venv ativado ou não), atualizando
         # programa e núcleo juntos naquele ambiente.
         if detectar_dispositivo() == "windows" or python_irmao.lower().endswith(".exe"):
-            citado = f'"{python_irmao}"'
+            citado = citar_argumento(python_irmao, windows=True)
             reparo = [
                 f"CMD: {citado} -m pip install -U {pacote} ultra-core",
                 f"PowerShell: & {citado} -m pip install -U {pacote} ultra-core",
@@ -600,23 +571,69 @@ def _aviso_quebrado(
     return "\n".join(linhas)
 
 
+def _argv_executavel(comando: list[str], *, windows: bool | None = None) -> list[str]:
+    """Argv pronto para o sistema: ``.bat``/``.cmd`` roda via ``cmd /c``.
+
+    O ``CreateProcess`` do Windows não executa batch direto (WinError
+    193); o lançador ``qdl.bat`` precisa do interpretador.
+    """
+    win = eh_windows() if windows is None else windows
+    if win and comando and comando[0].lower().endswith((".bat", ".cmd")):
+        return [os.environ.get("COMSPEC", "cmd.exe"), "/c", *comando]
+    return list(comando)
+
+
 def executar(comando: list[str], programa: str = "", base: list[str] | None = None) -> int:
-    """Roda herdando o terminal; Ctrl+C vira 130, como nos irmãos.
+    """Roda herdando o terminal; Ctrl+C vira 130, SIGTERM vira 143.
 
     Com ``programa``, pré-verifica a importação: falha vira aviso
-    claro (ProgramaQuebrado), nunca traceback cru do irmão.
+    claro (ProgramaQuebrado), nunca traceback cru do irmão. SIGTERM/
+    SIGINT são repassados ao filho (``terminate``) em vez de deixar
+    download órfão rodando depois que o orquestrador morreu.
     """
     if programa:
         detalhe = falha_importacao(programa, base or comando)
         if detalhe:
             raise ProgramaQuebrado(_aviso_quebrado(programa, detalhe, base or comando))
     try:
-        return subprocess.run(comando, check=False).returncode
-    except KeyboardInterrupt:
-        return 130
+        processo = subprocess.Popen(_argv_executavel(comando))
     except OSError as erro:
         raise ProgramaAusente(f"não consegui executar {comando[0]!r}: {erro}") from erro
+    recebido: list[int] = []
 
+    def _encerrar(numero: int) -> None:
+        recebido.append(numero)
+        with contextlib.suppress(OSError):
+            processo.terminate()
+
+    try:
+        with sinais_encerramento(_encerrar):
+            codigo = processo.wait()
+    except KeyboardInterrupt:
+        with contextlib.suppress(OSError):
+            processo.terminate()
+        processo.wait()
+        return 130
+    if recebido:
+        return 128 + recebido[0]
+    return codigo
+
+
+def executar_capturado(comando: list[str], *, timeout: float = 60) -> tuple[int, str, str]:
+    """Roda capturando saída (doctor --json --completo); nunca levanta."""
+    try:
+        resultado = subprocess.run(
+            _argv_executavel(comando),
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as erro:
+        return 124, str(erro.stdout or ""), f"tempo esgotado ({timeout:g}s)"
+    except OSError as erro:
+        return 1, "", str(erro)
+    return resultado.returncode, resultado.stdout or "", resultado.stderr or ""
 
 def versao(comando: list[str]) -> str:
     # A sonda de importação já rodou --version neste comando: a linha
