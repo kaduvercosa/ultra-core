@@ -468,8 +468,9 @@ def link_arquivo(
     """
     absoluto = os.path.abspath(os.path.expanduser(str(caminho)))
     uri = urllib.request.pathname2url(absoluto)
-    if not uri.startswith("/"):
-        uri = "/" + uri
+    # pathname2url mudou entre versões (3.14 devolve "//home/..."):
+    # normaliza para uma barra só, file:///caminho em todo Python.
+    uri = "/" + uri.lstrip("/")
     return hiperlink(
         "file://" + urllib.parse.quote(uri, safe="/:@%"),
         texto if texto is not None else str(caminho),

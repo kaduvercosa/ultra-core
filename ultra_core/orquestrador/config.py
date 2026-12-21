@@ -88,18 +88,24 @@ def migrar_config_legada() -> bool:
     """
     if os.environ.get(ENV_CONFIG_DIR, "").strip():
         return False
-    destino = os.path.join(pasta_config(), "config.ini")
-    origem = os.path.join(pasta_config_legada(), "config.ini")
-    try:
-        return migrar_arquivo_sem_perda(origem, destino)
-    except OSError:
-        return False
+    # config.ini E fila.json: migrar só o INI deixava os downloads
+    # pendentes no legado e a fila nova nascia vazia (devin-ai PR #34).
+    migrou = False
+    for nome in ("config.ini", "fila.json"):
+        destino = os.path.join(pasta_config(), nome)
+        origem = os.path.join(pasta_config_legada(), nome)
+        try:
+            migrou = migrar_arquivo_sem_perda(origem, destino) or migrou
+        except OSError:
+            continue
+    return migrou
 
 def caminho_config() -> str:
     return os.path.join(pasta_config(), "config.ini")
 
 
 def caminho_fila() -> str:
+    migrar_config_legada()
     return os.path.join(pasta_config(), "fila.json")
 
 

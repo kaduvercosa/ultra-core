@@ -130,11 +130,20 @@ def atomic_writer(
 
     open_kwargs: dict[str, Any] = {} if mode == "wb" else {"encoding": encoding, "newline": "\n"}
     try:
-        with open(tmp, "x" + mode[1:], **open_kwargs) as fh:
+        with contextlib.ExitStack() as pilha:
+            if privada and os.name == "posix":
+                # 0600 já na criação: credencial nunca fica legível na
+                # janela entre gravar e restringir (devin-ai PR #34).
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                fh = pilha.enter_context(os.fdopen(fd, "x" + mode[1:], **open_kwargs))
+            else:
+                fh = pilha.enter_context(open(tmp, "x" + mode[1:], **open_kwargs))
             yield fh
             fh.flush()
             if fsync:
                 os.fsync(fh.fileno())
+        if privada:
+            aplicar_permissao_privada(tmp)
         replace_atomic(tmp, dest)
     except BaseException:
         safe_remove(tmp)

@@ -546,8 +546,9 @@ def backup_sem_segredos(caminho: str, destino: str | None = None) -> str:
     """Backup do config sem segredos, atômico e privado; devolve o destino.
 
     Sem ``destino``, grava ao lado como
-    ``config-backup-AAAAMMDD-HHMMSS.ini`` (nunca sobrescreve backup
-    anterior: colisão ganha sufixo numérico).
+    ``config-backup-AAAAMMDD-HHMMSS.ini`` (colisão ganha sufixo
+    numérico). Destino explícito que já existe -- inclusive o próprio
+    config ativo -- é ``FileExistsError``: backup nunca sobrescreve.
     """
     with open(caminho, encoding="utf-8") as arquivo:
         texto = arquivo.read()
@@ -559,6 +560,8 @@ def backup_sem_segredos(caminho: str, destino: str | None = None) -> str:
         while os.path.exists(destino):
             destino = os.path.join(pasta, f"config-backup-{carimbo}-{numero}.ini")
             numero += 1
+    if os.path.exists(destino):
+        raise FileExistsError(f"o destino do backup já existe: {destino}")
     atomic_write_text(destino, texto_sem_segredos(texto), privada=True)
     return destino
 

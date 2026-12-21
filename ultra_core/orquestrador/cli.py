@@ -180,8 +180,8 @@ def _baixar(config: Config, args: list[str]) -> int:
         except ProgramaAusente as erro:
             print(f"[!] {erro}", file=sys.stderr)
             resultado = 1
-        if resultado == 130:
-            return 130
+        if resultado in (130, 143):
+            return resultado
         if resultado and not codigo:
             codigo = resultado
     return codigo
@@ -309,8 +309,8 @@ def _buscar(config: Config, args: list[str], *, comparar: bool) -> int:
         except ProgramaAusente as erro:
             print(f"[!] {erro}", file=sys.stderr)
             resultado = 1
-        if resultado == 130:
-            return 130
+        if resultado in (130, 143):
+            return resultado
         if resultado and not codigo:
             codigo = resultado
     return codigo
@@ -326,8 +326,8 @@ def _compartilhado(config: Config, comando: str, args: list[str]) -> int:
             except ProgramaAusente as erro:
                 print(f"[!] {erro}", file=sys.stderr)
                 resultado = 1
-            if resultado == 130:
-                return 130
+            if resultado in (130, 143):
+                return resultado
             if resultado and not codigo:
                 codigo = resultado
         return codigo
@@ -705,7 +705,7 @@ def _completion(shell: str) -> int:
         lista = ", ".join(f"'{comando}'" for comando in _COMANDOS)
         print(
             "# udl completion powershell -- cole no $PROFILE\n"
-            "Register-ArgumentCompleter -CommandName udl, ultra-dl -ScriptBlock {\n"
+            "Register-ArgumentCompleter -Native -CommandName udl, ultra-dl -ScriptBlock {\n"
             "    param($wordToComplete, $commandAst, $cursorPosition)\n"
             f"    @({lista}, '--em', '--simular', '--perfil', '--help', '--version') |\n"
             "        Where-Object { $_ -like \"$wordToComplete*\" } |\n"

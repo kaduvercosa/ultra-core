@@ -571,15 +571,21 @@ def _aviso_quebrado(
     return "\n".join(linhas)
 
 
-def _argv_executavel(comando: list[str], *, windows: bool | None = None) -> list[str]:
+def _argv_executavel(comando: list[str], *, windows: bool | None = None) -> list[str] | str:
     """Argv pronto para o sistema: ``.bat``/``.cmd`` roda via ``cmd /c``.
 
     O ``CreateProcess`` do Windows não executa batch direto (WinError
-    193); o lançador ``qdl.bat`` precisa do interpretador.
+    193); o lançador ``qdl.bat`` precisa do interpretador. Batch vai
+    como linha única ``cmd /d /s /c "<lançador> <args>"``: passar a
+    lista faria o ``list2cmdline`` escapar as aspas do caminho com
+    espaço e o ``cmd`` não acharia o lançador (devin-ai PR #34).
     """
     win = eh_windows() if windows is None else windows
     if win and comando and comando[0].lower().endswith((".bat", ".cmd")):
-        return [os.environ.get("COMSPEC", "cmd.exe"), "/c", *comando]
+        from ultra_core.plataforma import juntar_comando
+
+        interpretador = os.environ.get("COMSPEC", "cmd.exe")
+        return f'{interpretador} /d /s /c "{juntar_comando(comando, windows=True)}"'
     return list(comando)
 
 
@@ -626,11 +632,16 @@ def executar_capturado(comando: list[str], *, timeout: float = 60) -> tuple[int,
             _argv_executavel(comando),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
             check=False,
         )
     except subprocess.TimeoutExpired as erro:
-        return 124, str(erro.stdout or ""), f"tempo esgotado ({timeout:g}s)"
+        saida_parcial: str | bytes | None = erro.stdout
+        if isinstance(saida_parcial, bytes):
+            saida_parcial = saida_parcial.decode("utf-8", errors="replace")
+        return 124, str(saida_parcial or ""), f"tempo esgotado ({timeout:g}s)"
     except OSError as erro:
         return 1, "", str(erro)
     return resultado.returncode, resultado.stdout or "", resultado.stderr or ""

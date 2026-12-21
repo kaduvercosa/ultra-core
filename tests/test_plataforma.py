@@ -409,3 +409,70 @@ def test_workflow_colavel_existe_e_nao_finge_ci():
     assert not os.path.exists(
         os.path.join(raiz, ".github", "workflows", "tests-crossplatform.yml")
     )
+
+
+# --- regressões do devin-ai no PR #34 ---------------------------------------
+
+
+def test_migracao_leva_fila_junto(tmp_path, monkeypatch):
+    from ultra_core.orquestrador import config as config_mod
+
+    legado = tmp_path / "legado"
+    legado.mkdir()
+    (legado / "fila.json").write_text('[{"referencia": "https://tidal.com/album/1"}]', encoding="utf-8")
+    nativo = tmp_path / "nativo"
+    monkeypatch.delenv("ULTRA_DL_CONFIG_DIR", raising=False)
+    monkeypatch.setattr(config_mod, "pasta_config", lambda: str(nativo))
+    monkeypatch.setattr(config_mod, "pasta_config_legada", lambda: str(legado))
+    assert config_mod.migrar_config_legada() is True
+    assert (nativo / "fila.json").exists() and (legado / "fila.json").exists()
+
+
+def test_backup_destino_explicito_nao_sobrescreve(tmp_path):
+    config = tmp_path / "config.ini"
+    config.write_text("[geral]\naccent_color = red\n", encoding="utf-8")
+    with pytest.raises(FileExistsError):
+        backup_sem_segredos(str(config), str(config))
+    destino = tmp_path / "backup.ini"
+    destino.write_text("anterior\n", encoding="utf-8")
+    with pytest.raises(FileExistsError):
+        backup_sem_segredos(str(config), str(destino))
+    assert destino.read_text(encoding="utf-8") == "anterior\n"
+
+
+def test_lote_para_em_143_sem_chamar_o_segundo(ambiente_udl, monkeypatch):
+    from ultra_core.orquestrador import cli as cli_mod
+
+    chamadas = []
+
+    def falso_rodar(config, programa, args, *, simular=False):
+        chamadas.append(programa)
+        return 143
+
+    monkeypatch.setattr(cli_mod, "_rodar", falso_rodar)
+    codigo = main(["dl", "https://tidal.com/album/1", "https://qobuz.com/album/a"])
+    assert codigo == 143
+    assert chamadas == ["tidal"]
+
+
+def test_batch_windows_linha_unica_e_url_citada():
+    from ultra_core.orquestrador.programas import _argv_executavel
+
+    linha = _argv_executavel([r"C:\Program Files\qdl.bat", "dl", "a b"], windows=True)
+    assert linha == 'cmd.exe /d /s /c ""C:\\Program Files\\qdl.bat" dl "a b""'
+    simulado = juntar_comando(
+        ["qdl", "dl", "https://tidal.com/album/1?a=1&b=2"], windows=True
+    )
+    assert simulado == 'qdl dl "https://tidal.com/album/1?a=1&b=2"'
+    assert dividir_comando(simulado, windows=True)[2].endswith("b=2")
+
+
+def test_capturado_tolera_bytes_invalidos():
+    import sys as _sys
+
+    from ultra_core.orquestrador.programas import executar_capturado
+
+    codigo, saida, _erro = executar_capturado(
+        [_sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'\\xff\\xfe ok')"]
+    )
+    assert codigo == 0 and "ok" in saida

@@ -215,9 +215,20 @@ def dividir_comando(texto: str, *, windows: bool | None = None) -> list[str]:
     return partes
 
 
+_METACARACTERES_CMD = set(' &|<>^;,=()[]{}!\'"`$')
+
+
 def citar_argumento(argumento: str, *, windows: bool | None = None) -> str:
-    """Um argumento citado para colar no shell do sistema alvo."""
+    """Um argumento citado para **colar** no shell do sistema alvo.
+
+    No Windows não basta o ``list2cmdline`` (serialização para o
+    parser do executável): URL com ``&`` sem aspas é cortada pelo CMD
+    antes de chegar ao programa. Metacaractere do CMD força aspa
+    dupla em volta, que é o que CMD e PowerShell respeitam.
+    """
     if eh_windows() if windows is None else windows:
+        if not argumento or any(char in _METACARACTERES_CMD for char in argumento):
+            return '"' + argumento.replace('"', '\\"') + '"'
         return subprocess.list2cmdline([argumento])
     return shlex.quote(argumento)
 
@@ -225,7 +236,7 @@ def citar_argumento(argumento: str, *, windows: bool | None = None) -> str:
 def juntar_comando(partes: Sequence[str], *, windows: bool | None = None) -> str:
     """Argv -> linha copiável no shell do sistema alvo (nunca aspa simples no Windows)."""
     if eh_windows() if windows is None else windows:
-        return subprocess.list2cmdline(list(partes))
+        return " ".join(citar_argumento(parte, windows=True) for parte in partes)
     return shlex.join(list(partes))
 
 
