@@ -2,6 +2,23 @@
 
 ## Em desenvolvimento
 
+- **Painel LINKS e OPÇÃO ALTERADA na apresentação unificada:**
+  `Apresentacao.painel_links` (com `LinkPainel`/`hiperlink`) desenha
+  o painel `LINKS` dos programas: rótulo legível em `accent_color`
+  e, abaixo dele, cada URL como uma linha lógica única clicável via
+  OSC 8, sem quebra nem espaço inserido na URL -- quem quebra é o
+  terminal, só visualmente, conforme a largura (nova `LinhaLogica`:
+  a caixa nunca parte essa linha). Com `NO_COLOR`/sem TTY/
+  `--no-color` não sai ANSI nenhum e a URL vai pura e íntegra na
+  mesma linha lógica; escape/controle vindo da plataforma é
+  removido da URL e espaço cru vira `%20`, para o link não injetar
+  ANSI nem quebrar ao copiar. `Apresentacao.painel_opcao_alterada`
+  é o recibo do `config set` no mesmo desenho: pares
+  `Opção`/`Antes`/`Agora` com rótulo em accent e valor vazio como
+  `(vazio)` e valor exato (espaços internos preservados, para
+  `Antes`/`Agora` com caminhos diferentes não parecerem iguais).
+  Sem bump de versão nesta fatia.
+
 - **Compatibilidade dos shims e orquestrador sem traceback cru:**
   `Optional` volta a ser reexportado de `ultra_core.apple.capa`,
   `ultra_core.apple.links` e `ultra_core.auxiliares.report_viewer`

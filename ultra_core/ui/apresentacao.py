@@ -41,6 +41,15 @@ cleanup, organize, scan, library, stats, inspect, sync, config...):
   (empilhados no estreito, na mesma linha no largo), respiro entre
   seções e nada de texto livre cinza. É o que
   ``TerminalUI.summary_downloads``/``summary`` desenham.
+- **painel de links** (:meth:`Apresentacao.painel_links`): título
+  ``LINKS``, rótulo legível em accent e, abaixo dele, a URL como UMA
+  linha lógica clicável via OSC 8 -- sem quebra nem espaço inserido
+  na URL; quem quebra é o terminal, só visualmente, conforme a
+  largura real. Sem cor (``NO_COLOR``/sem TTY/``--no-color``) não
+  sai ANSI nenhum e a URL vai pura, íntegra, na mesma linha lógica.
+- **painel de opção alterada**
+  (:meth:`Apresentacao.painel_opcao_alterada`): ``OPÇÃO ALTERADA``
+  com pares ``Opção``/``Antes``/``Agora`` no mesmo desenho.
 - **respiros padronizados**: nenhum bloco nasce com linha em branco
   inicial nem final; :func:`juntar_blocos` põe exatamente UMA linha em
   branco entre blocos. Quem emite vários blocos de uma vez usa
@@ -90,7 +99,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ultra_core.ui.cor import AMARELO, CINZA, NEGRITO, RESET, VERDE, VERMELHO
-from ultra_core.ui.terminal import BOX_RULE, TerminalUI
+from ultra_core.ui.terminal import BOX_RULE, LinhaLogica, TerminalUI
 from ultra_core.ui.texto import largura_celulas, preencher, quebrar_com_prefixo, quebrar_linhas
 
 # Teto único da apresentação de uma operação (painel e bloco aberto).
@@ -265,6 +274,21 @@ class BlocoItem:
         object.__setattr__(self, "diffs", tuple(self.diffs or ()))
 
 
+@dataclass(frozen=True)
+class LinkPainel:
+    """Um link do painel LINKS: rótulo legível + URL íntegra.
+
+    ``descricao`` opcional vai depois do rótulo, na cor padrão (ex.:
+    "página do álbum"); a URL sai sempre sozinha na linha seguinte,
+    recuada, como uma linha lógica só (ver
+    :meth:`Apresentacao.painel_links`).
+    """
+
+    rotulo: str
+    url: str
+    descricao: str = ""
+
+
 # ---------------------------------------------------------------------------
 # Heurística do ":": só rótulo curto no início leva accent
 # ---------------------------------------------------------------------------
@@ -332,6 +356,48 @@ def colorir_rotulo(
         return resto(texto) if resto else texto
     cauda_txt = resto(cauda) if resto else cauda
     return f"{recuo}{marcador}{term.accent.escape}{miolo}:{term.c(RESET)}{cauda_txt}"
+
+
+# Sequência de escape completa (CSI/OSC) ou ESC solto: sai da URL antes
+# de ela virar OSC 8, para um link vindo da plataforma não injetar ANSI
+# no terminal de quem só pediu para ver os links.
+_RE_ESCAPE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))?")
+
+
+def _url_limpa(url: Any) -> str:
+    """URL pronta para OSC 8/exibição: sem controle nem espaço cru.
+
+    Controle (ESC/BEL/quebra de linha) sairia da sequência OSC 8 e
+    poderia injetar ANSI; espaço cru quebraria a URL ao copiar, então
+    vira ``%20``. O resto vai como veio -- nada de reescrever
+    esquema/host/query, que é onde a URL deixaria de ser a URL.
+    """
+    texto = _RE_ESCAPE.sub("", str(url or "").strip())
+    texto = "".join(c for c in texto if ord(c) >= 0x20 and ord(c) != 0x7F)
+    return texto.replace(" ", "%20")
+
+
+def hiperlink(
+    url: Any,
+    texto: str | None = None,
+    terminal: TerminalUI | None = None,
+) -> str:
+    """URL clicável via OSC 8, numa linha lógica só; sem cor, texto puro.
+
+    Com cor ligada (TTY, sem ``NO_COLOR``/``--no-color``) devolve
+    ``ESC ] 8 ;; URL ESC \\ texto ESC ] 8 ;; ESC \\``: o terminal
+    torna o texto clicável para a URL e, se não couber, quebra só
+    visualmente (soft wrap) -- nenhuma quebra nem espaço é inserido
+    na URL, que continua copiável inteira. Sem cor devolve só o
+    texto (por padrão, a própria URL), sem ANSI nenhum. ``texto``
+    troca o exibido mantendo o alvo; URL vazia devolve o texto puro.
+    """
+    limpa = _url_limpa(url)
+    exibido = limpa if texto is None else str(texto)
+    term = terminal if terminal is not None else TerminalUI()
+    if not limpa or not term.cor_ligada:
+        return exibido
+    return f"\x1b]8;;{limpa}\x1b\\{exibido}\x1b]8;;\x1b\\"
 
 
 def juntar_blocos(*blocos: Any) -> str:
@@ -545,6 +611,131 @@ class Apresentacao:
             else:
                 for parte in quebrar_linhas(str(linha), interno):
                     internas.append(colorir_rotulo(parte, self.terminal))
+        return self.terminal.caixa(str(titulo), internas, largura_exata=self.largura)
+
+    # -- painel de links e de opção alterada --------------------------------------
+    @staticmethod
+    def _link(item: Any) -> LinkPainel:
+        if isinstance(item, LinkPainel):
+            return item
+        if isinstance(item, dict):
+            return LinkPainel(
+                rotulo=str(item.get("rotulo", "") or ""),
+                url=str(item.get("url", "") or ""),
+                descricao=str(item.get("descricao", "") or ""),
+            )
+        if isinstance(item, (tuple, list)):
+            partes = tuple(item)
+            if len(partes) <= 1:
+                return LinkPainel(rotulo="", url=str(partes[0]) if partes else "")
+            return LinkPainel(
+                rotulo=str(partes[0] or ""),
+                url=str(partes[1] or ""),
+                descricao=str(partes[2] or "") if len(partes) > 2 else "",
+            )
+        return LinkPainel(rotulo="", url=str(item or ""))
+
+    def painel_links(
+        self,
+        links: Iterable[Any],
+        *,
+        titulo: str = "LINKS",
+    ) -> list[str]:
+        """Painel LINKS: rótulo em accent, URL íntegra e clicável abaixo.
+
+        Desenho (o mesmo em 40 e em 72 colunas)::
+
+            ╭─ LINKS ────────────────────────────╮
+            │ Álbum:                             │
+            │    https://exemplo.invalid/a/123   │
+            │                                    │
+            │ Artista: página do artista         │
+            │    https://exemplo.invalid/b/456   │
+            ╰────────────────────────────────────╯
+
+        Cada URL é UMA linha lógica (:class:`LinhaLogica`): a caixa
+        nunca a parte nem insere espaço nela, mesmo passando da
+        largura interna -- quem quebra é o terminal, só visualmente
+        (soft wrap na largura real), e copiar/clicar pega a URL
+        inteira. Com cor, a URL vai clicável via OSC 8
+        (:func:`hiperlink`); sem cor (``NO_COLOR``/sem TTY/
+        ``--no-color``) não sai ANSI nenhum e a URL vai pura, na
+        mesma linha lógica. A ``descricao`` opcional vai depois do
+        rótulo, na cor padrão (empilhada recuada no estreito, como
+        qualidade/diagnóstico do resumo). Aceita :class:`LinkPainel`,
+        ``(rótulo, url[, descrição])``, dict ou URL solta (sem
+        rótulo). Sem nenhum link com URL, devolve ``[]``.
+        """
+        lista = [link for link in (self._link(item) for item in links) if _url_limpa(link.url)]
+        if not lista:
+            return []
+        interno = self.largura - 4
+        internas: list[Any] = []
+        for i, link in enumerate(lista):
+            if i:
+                internas.append("")  # respiro entre links
+            rotulo = str(link.rotulo or "").strip().rstrip(":")
+            descricao = str(link.descricao or "").strip()
+            if rotulo and largura_celulas(rotulo) + 1 > interno:
+                # Rótulo comprido demais para a caixa: quebra em accent,
+                # com a continuação recuada (a caixa não parte ANSI).
+                internas += [
+                    self._accent(segmento)
+                    for segmento in quebrar_com_prefixo(f"{rotulo}:", interno, "", "   ")
+                ]
+                if descricao:
+                    internas += quebrar_com_prefixo(descricao, interno, "   ", "   ")
+            elif rotulo:
+                internas += self._linhas_rotulo_texto(rotulo, descricao, interno)
+            elif descricao:
+                internas += quebrar_linhas(descricao, interno)
+            internas.append(LinhaLogica("   " + hiperlink(link.url, terminal=self.terminal)))
+        return self.terminal.caixa(str(titulo), internas, largura_exata=self.largura)
+
+    def painel_opcao_alterada(
+        self,
+        opcao: Any,
+        antes: Any,
+        agora: Any,
+        *,
+        titulo: str = "OPÇÃO ALTERADA",
+    ) -> list[str]:
+        """Painel OPÇÃO ALTERADA: ``Opção``/``Antes``/``Agora`` alinhados.
+
+        É o recibo do ``config set`` no desenho único: rótulos em
+        accent (os três têm a mesma largura), valores na cor padrão e
+        EXATOS -- espaços internos são preservados, para um caminho
+        com dois espaços não sair com um só e ``Antes``/``Agora``
+        parecerem iguais no recibo (o formatador de pares normaliza
+        espaços ao quebrar; aqui não). Valor que não cabe ao lado do
+        rótulo desce recuado como uma linha lógica única
+        (:class:`LinhaLogica`), sem partir nem normalizar; o terminal
+        quebra só visualmente. Escape/controle do valor é removido
+        (não injeta ANSI), e valor vazio sai como ``(vazio)``, para a
+        remoção ficar explícita como no diff. Sem opção, ``[]``.
+        """
+        if not str(opcao or "").strip():
+            return []
+
+        def _valor(valor: Any) -> str:
+            texto = "" if valor is None else str(valor)
+            texto = _RE_ESCAPE.sub("", texto)
+            texto = "".join(c for c in texto if ord(c) >= 0x20 and ord(c) != 0x7F)
+            return texto if texto.strip() else "(vazio)"
+
+        interno = self.largura - 4
+        internas: list[Any] = []
+        for rotulo, valor in (
+            ("Opção", _valor(opcao)),
+            ("Antes", _valor(antes)),
+            ("Agora", _valor(agora)),
+        ):
+            cabeca = self._accent(f"{rotulo}:")
+            if largura_celulas(rotulo) + 2 + largura_celulas(valor) <= interno:
+                internas.append(f"{cabeca} {valor}")
+            else:
+                internas.append(cabeca)
+                internas.append(LinhaLogica("   " + valor))
         return self.terminal.caixa(str(titulo), internas, largura_exata=self.largura)
 
     # -- legenda de cores ---------------------------------------------------------

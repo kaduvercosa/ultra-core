@@ -123,7 +123,16 @@ Ctrl+C genérico, para os programas removerem as proteções locais.
   padrão). `Painel.detail` idem: rótulo/comando em accent, sem cinza
   inteiro. Painéis home/ajuda/doctor usam `terminal - 1`. Resumo
   explicado empilha o par no estreito quando a coluna do valor
-  espremeria a explicação.
+  espremeria a explicação. Painel LINKS
+  (`Apresentacao.painel_links`/`LinkPainel`/`hiperlink`): rótulo
+  legível em accent e URL abaixo como UMA linha lógica clicável via
+  OSC 8 (`LinhaLogica` em `terminal.py`: a caixa nunca parte a linha
+  nem insere espaço na URL; o terminal quebra só visualmente);
+  `NO_COLOR`/sem TTY degrada sem ANSI nenhum, URL pura e íntegra na
+  mesma linha lógica; escape/controle vindo da plataforma é removido
+  da URL e espaço cru vira `%20`. Painel OPÇÃO ALTERADA
+  (`painel_opcao_alterada`): `Opção`/`Antes`/`Agora`, vazio como
+  `(vazio)`.
   Config: nome/polaridade/default únicos na tabela `CHAVES_COMUNS`,
   leitura migra as chaves antigas dos dois (nova manda), valor inválido
   é `ErroConfig` claro -- única exceção `accent_color` (cosmético, nunca
@@ -259,10 +268,15 @@ Ctrl+C genérico, para os programas removerem as proteções locais.
   via contextvars, logging) + fachada de módulo (`terminal as ui`,
   `configure`, `estado_temporario`) com os nomes históricos do qobuz.
 - `ultra_core/ui/apresentacao.py`: `Apresentacao` (painel com
-  conteúdo, pares, legenda de cores, bloco por item, resumo explicado,
-  resumo de download estruturado `resumo_download`, conclusão,
-  comando sugerido, texto/lista, `emitir`/`juntar`),
-  `Par`/`LinhaResumo`/`BlocoItem`/`DiffCampo`/`ItemResumo`,
+  conteúdo, painel LINKS `painel_links` com URL em linha lógica
+  única clicável via OSC 8, painel OPÇÃO ALTERADA
+  `painel_opcao_alterada`, pares, legenda de cores, bloco por item,
+  resumo explicado, resumo de download estruturado
+  `resumo_download`, conclusão, comando sugerido, texto/lista,
+  `emitir`/`juntar`),
+  `Par`/`LinhaResumo`/`BlocoItem`/`DiffCampo`/`ItemResumo`/
+  `LinkPainel`, `hiperlink` (OSC 8; sem cor, texto puro),
+  `LinhaLogica` (em `terminal.py`, a caixa não parte a linha),
   `juntar_blocos`, `colorir_rotulo`/`parece_rotulo`,
   `LARGURA_APRESENTACAO=72`; `TerminalUI.apresentacao()` liga ao
   terminal do programa e `summary_downloads`/`summary` desenham o
@@ -365,3 +379,4 @@ de release são as do changelog automático, sem descrição manual.
 | 2026-12-20 | **Orquestrador avisa programa ausente por dispositivo:** `programas.detectar_dispositivo` (iOS/a-Shell pelo container/plataforma, Android/Termux por `TERMUX_VERSION`/`PREFIX`/`android`, Windows/macOS/Linux pelo `sys.platform`) e `aviso_ausente` com comando literal de instalação por pip de cada aparelho (`pip` no a-Shell, `pkg install python` + `pip` no Termux, `py -m pip` no Windows, `python3 -m pip` no macOS, `--user`/`pipx` no Linux); aviso no download/busca (sem bloquear o outro programa), roteamento, doctor (dispositivo + painel de instalação), home, fila e simulação; executável configurado sumido é nomeado; testes com plataformas simuladas; sem merge e sem publicação nesta alteração | `ultra_core/orquestrador/programas.py`, `ultra_core/orquestrador/cli.py`, `tests/test_orquestrador.py`, `docs/ORQUESTRADOR.md`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-20 | **`python3 -m ultra_core` igual ao `udl`:** novo `ultra_core/__main__.py` delegando a `ultra_core.orquestrador.cli.main` com `SystemExit`, para o orquestrador funcionar sem entry point no PATH (a-Shell antes de reinstalar o editável); testes em subprocesso real (`rotear`, `--version`, erro de uso com código 2) e propagação do código de saída; sem merge e sem publicação nesta alteração | `ultra_core/__main__.py`, `tests/test_orquestrador.py`, `docs/ORQUESTRADOR.md`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-20 | **Compatibilidade Optional + orquestrador sem traceback:** `Optional` reexportado de `apple.capa`, `apple.links` e `auxiliares.report_viewer` (shims dos programas importam; auditoria de imports dos dois contra o núcleo, único nome ausente); orquestrador pré-verifica importação do irmão e avisa claro sem traceback nem bloquear o outro; doctor mostra quebrado; sem merge e sem publicação nesta alteração | `ultra_core/apple/capa.py`, `ultra_core/apple/links.py`, `ultra_core/auxiliares/report_viewer.py`, `ultra_core/orquestrador/`, `tests/test_orquestrador.py`, `docs/ORQUESTRADOR.md`, `CHANGELOG.md`, `SKILL.md` |
+| 2026-12-20 | **Painel LINKS + OPÇÃO ALTERADA (paridade visual, sem bump):** primitiva compartilhada em `Apresentacao.painel_links`/`LinkPainel`/`hiperlink` -- rótulo legível em accent, cada URL como UMA linha lógica clicável via OSC 8, sem quebra nem espaço inserido na URL (nova `LinhaLogica` em `terminal.py`: a caixa não parte a linha; o terminal quebra só visualmente conforme a largura), `NO_COLOR`/sem TTY sem ANSI nenhum com a URL pura e íntegra na mesma linha lógica, escape/controle da plataforma removido da URL e espaço cru como `%20`; `painel_opcao_alterada` (`Opção`/`Antes`/`Agora`, vazio como `(vazio)`); testes em 40 e 80/72 colunas (snapshot, OSC 8, degradação, entradas, sanitização) | `ultra_core/ui/apresentacao.py`, `ultra_core/ui/terminal.py`, `ultra_core/ui/texto.py`, `ultra_core/ui/__init__.py`, `tests/test_ui_apresentacao.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |

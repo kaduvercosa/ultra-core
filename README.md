@@ -33,9 +33,10 @@ A **apresentação unificada** (`ultra_core.ui.apresentacao`, desde a 0.6.0): o 
 painel com conteúdo (título na borda, corpo dentro, teto único de 72 colunas; sem corpo, sem caixa), pares `rótulo: valor` com o rótulo em `accent_color` e valor/explicação na cor padrão, legenda de cores, bloco por item com status (`[+]`/`[-]`/`[!]`) e diff por campo, resumo explicado com conclusão e comando sugerido em accent, e respiros padronizados (uma linha em branco entre blocos, nenhuma no início).  
 A heurística do `:` é única e não colore fragmento de explicação (`a 4; padrão:`, `socks5 exige:`).  
 Desde a 0.7.0 o **resumo final de download** também é esse desenho (`Apresentacao.resumo_download`, que `ui.summary_downloads` desenha): painel de até 72 colunas com pares `rótulo: valor`, itens resumidos (primeiros 5 + `… e mais N faixas`; falhas/puladas sempre todas), qualidade/diagnóstico em frase única e decimais com vírgula -- nada de caixa de 48 com notas em texto livre cinza.
+O **painel LINKS** (`Apresentacao.painel_links` + `LinkPainel`) mostra o rótulo legível em `accent_color` e, abaixo dele, cada URL como uma linha lógica única clicável via OSC 8, sem quebra nem espaço inserido na URL -- quem quebra é o terminal, só visualmente, conforme a largura; com `NO_COLOR`/sem TTY não sai ANSI nenhum e a URL vai pura e íntegra na mesma linha lógica. O **painel OPÇÃO ALTERADA** (`Apresentacao.painel_opcao_alterada`) é o recibo do `config set`: pares `Opção`/`Antes`/`Agora` no mesmo desenho (valor vazio sai como `(vazio)`).
 
 ```python
-from ultra_core.ui import BlocoItem, DiffCampo, ItemResumo, LinhaResumo
+from ultra_core.ui import BlocoItem, DiffCampo, ItemResumo, LinhaResumo, LinkPainel
 
 ap = ui.apresentacao()  # ui: TerminalUI do programa
 ap.emitir(
@@ -67,6 +68,11 @@ ap.emitir(
         qualidade="24bit/44,1kHz · 15 faixas",
         diagnostico="15 faixas no limite do catálogo, confirmado pelo playback.",
     )
+)
+# links clicáveis (OSC 8) e recibo de config set, no mesmo desenho:
+ap.emitir(
+    ap.painel_links([LinkPainel("Álbum", url_album, "página do álbum")]),
+    ap.painel_opcao_alterada("accent_color", "95;168;211", "vermelho"),
 )
 ```
 

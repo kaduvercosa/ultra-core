@@ -17,7 +17,10 @@ import re
 import unicodedata
 from typing import Any
 
-_ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))")
+# OSC (ex.: hiperlink OSC 8) termina em BEL ou ST (ESC \); o conteúdo
+# não pode conter ESC, senão o [^\x07]* guloso engoliria o texto exibido
+# entre a abertura e o fechamento do link ao medir/remover ANSI.
+_ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
 
 
 def sem_ansi(texto: Any) -> str:
