@@ -47,6 +47,7 @@ import contextlib
 import hashlib
 import logging
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -227,13 +228,18 @@ def citar_argumento(argumento: str, *, windows: bool | None = None) -> str:
     dupla em volta, que é o que CMD e PowerShell respeitam.
     """
     if eh_windows() if windows is None else windows:
-        if not argumento or any(char in argumento for char in ' \t"'):
-            # list2cmdline dobra barra final antes da aspa de fecho:
-            # "C:\\Minha Música\\" colado viraria aspa literal.
-            return subprocess.list2cmdline([argumento])
-        if any(char in _METACARACTERES_CMD for char in argumento):
+        if (
+            not argumento
+            or any(char in argumento for char in ' \t"')
+            or any(char in _METACARACTERES_CMD for char in argumento)
+        ):
+            # Aspa em volta sempre que o CMD pode cortar (metacaractere,
+            # mesmo com aspa literal dentro: R&B"90s"), escapando aspa
+            # interna e dobrando barra antes de aspa/fecho para o
+            # parser do executável ler o argumento inteiro.
+            escapado = re.sub(r'(\\*)"', lambda m: m.group(1) * 2 + '\\"', argumento)
             barras_finais = len(argumento) - len(argumento.rstrip("\\"))
-            return '"' + argumento + "\\" * barras_finais + '"'
+            return '"' + escapado + "\\" * barras_finais + '"'
         return subprocess.list2cmdline([argumento])
     return shlex.quote(argumento)
 

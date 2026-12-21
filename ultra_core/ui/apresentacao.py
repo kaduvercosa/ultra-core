@@ -467,6 +467,15 @@ def link_arquivo(
     ``file:///C:/Users/...`` -- montar na mão quebra nos dois.
     """
     bruto = str(caminho)
+    # Prefixo estendido \\?\C:\... é caminho local; \\?\UNC\servidor\...
+    # é UNC explícito. Sem distinguir, "?" virava servidor da URI.
+    estendido = re.match(r"^[\\\\/]{2}\?[\\\\/](.*)$", bruto)
+    if estendido:
+        resto_estendido = estendido.group(1)
+        if resto_estendido.lower().startswith(("unc\\", "unc/")):
+            bruto = "\\\\" + resto_estendido[4:]
+        else:
+            bruto = resto_estendido
     unc = re.match(r"^[\\\\/]{2}([^\\\\/]+)[\\\\/](.*)$", bruto)
     if unc and bruto.startswith("\\\\"):
         # UNC \\servidor\musica\01.flac -> file://servidor/musica/01.flac
@@ -476,6 +485,16 @@ def link_arquivo(
         return hiperlink(
             uri,
             texto if texto is not None else bruto,
+            terminal,
+            identificador=identificador,
+        )
+    if re.match(r"^[A-Za-z]:[\\\\/]", bruto):
+        # Letra de unidade (também na simulação fora do Windows):
+        # C:\Musica\01.flac -> file:///C:/Musica/01.flac
+        caminho_uri = "/" + bruto.replace("\\", "/")
+        return hiperlink(
+            "file://" + urllib.parse.quote(caminho_uri, safe="/:@%"),
+            texto if texto is not None else str(caminho),
             terminal,
             identificador=identificador,
         )

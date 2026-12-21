@@ -501,3 +501,17 @@ def test_citar_windows_barra_final_e_unc():
     ui = TerminalUI(cor=True)
     unc = link_arquivo(r"\\servidor\musica\01.flac", terminal=ui)
     assert "file://servidor/musica/01.flac" in unc
+
+
+def test_citar_windows_metacaractere_com_aspa_literal():
+    linha = juntar_comando(["tdl", "search", 'R&B"90s"'], windows=True)
+    assert linha == 'tdl search "R&B\\"90s\\""'
+    assert dividir_comando(linha, windows=True) == ["tdl", "search", 'R&B"90s"']
+
+
+def test_link_arquivo_prefixo_estendido_windows():
+    ui = TerminalUI(cor=True)
+    local = link_arquivo(r"\\?\C:\Musica\01.flac", terminal=ui)
+    assert "file:///C:/Musica/01.flac" in local
+    unc = link_arquivo(r"\\?\UNC\servidor\musica\01.flac", terminal=ui)
+    assert "file://servidor/musica/01.flac" in unc
