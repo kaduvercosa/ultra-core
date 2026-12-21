@@ -227,8 +227,13 @@ def citar_argumento(argumento: str, *, windows: bool | None = None) -> str:
     dupla em volta, que é o que CMD e PowerShell respeitam.
     """
     if eh_windows() if windows is None else windows:
-        if not argumento or any(char in _METACARACTERES_CMD for char in argumento):
-            return '"' + argumento.replace('"', '\\"') + '"'
+        if not argumento or any(char in argumento for char in ' \t"'):
+            # list2cmdline dobra barra final antes da aspa de fecho:
+            # "C:\\Minha Música\\" colado viraria aspa literal.
+            return subprocess.list2cmdline([argumento])
+        if any(char in _METACARACTERES_CMD for char in argumento):
+            barras_finais = len(argumento) - len(argumento.rstrip("\\"))
+            return '"' + argumento + "\\" * barras_finais + '"'
         return subprocess.list2cmdline([argumento])
     return shlex.quote(argumento)
 
@@ -489,10 +494,21 @@ def migrar_arquivo_sem_perda(origem: str, destino: str) -> bool:
             shutil.copyfileobj(entrada, saida)
             saida.flush()
             os.fsync(saida.fileno())
-        if os.path.exists(destino):  # outra sessão migrou no meio
+        # Publica com link atômico que FALHA se o destino nasceu no
+        # meio (outra sessão migrou e já atualizou a fila): replace
+        # sobrescreveria o download recém-adicionado (devin-ai #34).
+        try:
+            os.link(temporario, destino)
+        except FileExistsError:
             os.unlink(temporario)
             return False
-        os.replace(temporario, destino)
+        except OSError:
+            if os.path.exists(destino):
+                os.unlink(temporario)
+                return False
+            os.replace(temporario, destino)
+        else:
+            os.unlink(temporario)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(temporario)

@@ -466,7 +466,20 @@ def link_arquivo(
     Espaço/acento viram percent-encoding e ``C:\\Users\\...`` vira
     ``file:///C:/Users/...`` -- montar na mão quebra nos dois.
     """
-    absoluto = os.path.abspath(os.path.expanduser(str(caminho)))
+    bruto = str(caminho)
+    unc = re.match(r"^[\\\\/]{2}([^\\\\/]+)[\\\\/](.*)$", bruto)
+    if unc and bruto.startswith("\\\\"):
+        # UNC \\servidor\musica\01.flac -> file://servidor/musica/01.flac
+        # (achatar as barras apontaria para arquivo local homônimo).
+        servidor, resto = unc.group(1), unc.group(2).replace("\\", "/")
+        uri = f"file://{servidor}/" + urllib.parse.quote(resto, safe="/:@%")
+        return hiperlink(
+            uri,
+            texto if texto is not None else bruto,
+            terminal,
+            identificador=identificador,
+        )
+    absoluto = os.path.abspath(os.path.expanduser(bruto))
     uri = urllib.request.pathname2url(absoluto)
     # pathname2url mudou entre versões (3.14 devolve "//home/..."):
     # normaliza para uma barra só, file:///caminho em todo Python.

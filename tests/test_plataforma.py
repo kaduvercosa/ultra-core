@@ -476,3 +476,28 @@ def test_capturado_tolera_bytes_invalidos():
         [_sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'\\xff\\xfe ok')"]
     )
     assert codigo == 0 and "ok" in saida
+
+
+def test_migracao_nao_sobrescreve_destino_nascido_no_meio(tmp_path, monkeypatch):
+    origem = tmp_path / "fila.json"
+    origem.write_text('[{"referencia": "A"}]', encoding="utf-8")
+    destino = tmp_path / "novo" / "fila.json"
+    link_real = os.link
+
+    def link_com_corrida(tmp, dest):
+        # Outra sessão publica e atualiza a fila antes da publicação.
+        pathlib.Path(dest).parent.mkdir(parents=True, exist_ok=True)
+        pathlib.Path(dest).write_text('[{"referencia": "A"}, {"referencia": "B"}]', encoding="utf-8")
+        return link_real(tmp, dest)
+
+    monkeypatch.setattr(plataforma.os, "link", link_com_corrida)
+    assert migrar_arquivo_sem_perda(str(origem), str(destino)) is False
+    assert '"B"' in destino.read_text(encoding="utf-8")
+
+
+def test_citar_windows_barra_final_e_unc():
+    linha = juntar_comando(["qdl", "tags", "C:\\Minha Música\\", "--flag"], windows=True)
+    assert dividir_comando(linha, windows=True) == ["qdl", "tags", "C:\\Minha Música\\", "--flag"]
+    ui = TerminalUI(cor=True)
+    unc = link_arquivo(r"\\servidor\musica\01.flac", terminal=ui)
+    assert "file://servidor/musica/01.flac" in unc
