@@ -406,9 +406,13 @@ def test_workflow_colavel_existe_e_nao_finge_ci():
     for trecho in ("windows-latest", "macos-14", '"3.10"', '"3.13"'):
         assert trecho in texto
     assert "NÃO roda" in texto  # enquanto não colado, não é CI
-    assert not os.path.exists(
-        os.path.join(raiz, ".github", "workflows", "tests-crossplatform.yml")
+    colado = os.path.join(
+        raiz, ".github", "workflows", "tests-crossplatform.yml"
     )
+    if os.path.exists(colado):
+        # Eduardo colou em 2026-12-21: o CI passa a existir de verdade,
+        # e o arquivo ativo tem de ser o modelo validado, sem divergir.
+        assert pathlib.Path(colado).read_text(encoding="utf-8") == texto
 
 
 # --- regressões do devin-ai no PR #34 ---------------------------------------

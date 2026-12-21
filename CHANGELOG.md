@@ -26,9 +26,9 @@
   com backoff e tentativas registradas, notificação de fim de fila
   opt-in (`config set notificar true`). Cache compartilhado com TTL
   em `ultra_core.cache` (chave de credencial recusada). CI
-  Windows/macOS arm64 Python 3.10+3.13 pronto para colar em
-  `docs/ci-colavel/` -- enquanto não colado, não roda e não é dado
-  como verde; validação desta fatia é simulação em teste. Docs em
+  Windows/macOS arm64 Python 3.10+3.13 colado em
+  `.github/workflows/tests-crossplatform.yml` em 2026-12-21 (modelo
+  em `docs/ci-colavel/`); verde só pelo resultado dos jobs. Docs em
   `docs/CROSS-PLATFORM.md` e página de wiki preparada em
   `docs/wiki/Cross-platform.md` (publicação manual, sem tocar na
   branch da wiki). Sem publicar.

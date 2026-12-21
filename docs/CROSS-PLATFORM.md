@@ -118,11 +118,10 @@ inteira dentro do retângulo; sem cor/TTY, URL íntegra copiável.
   aviso de fim de fila (`termux-notification`/`osascript`/
   `notify-send`/toast do PowerShell, best-effort). Padrão: desligada.
 
-## CI Windows/macOS (colável)
+## CI Windows/macOS
 
-`docs/ci-colavel/tests-crossplatform.yml` roda Windows + macOS arm64
-(`macos-14`) em Python 3.10 e 3.13. O app do GitHub não grava
-workflows: enquanto o Eduardo não colar em
-`.github/workflows/tests-crossplatform.yml`, esse CI **não existe** e
-nada aqui deve ser lido como "verde no Windows/macOS" — a validação
-desta fatia é simulação em teste no Linux.
+`.github/workflows/tests-crossplatform.yml` roda Windows + macOS
+arm64 (`macos-14`) em Python 3.10 e 3.13, colado pelo Eduardo em
+2026-12-21 a partir do modelo em `docs/ci-colavel/` (o app do
+GitHub não grava workflows). Verde no Windows/macOS só vale pelo
+resultado dos jobs na aba Actions.
