@@ -1,6 +1,7 @@
 """Biblioteca: sentinela única (leitura dos payloads antigos) e nomes."""
 
 import json
+import os
 
 import pytest
 
@@ -193,7 +194,7 @@ def test_nome_pasta_album_e_sufixo_qualidade():
         "format": "FLAC",
         "bit_depth": 24,
     }
-    assert nome_pasta_album(valores) == "Album/AC／DC - Back in Black (1980) [FLAC 24]"
+    assert nome_pasta_album(valores).replace(os.sep, "/") == "Album/AC／DC - Back in Black (1980) [FLAC 24]"
     # Atmos: sem "[ATMOS ]" com espaço (bug do tidal na auditoria).
     atmos = dict(valores, format="ATMOS", bit_depth=None)
     assert nome_pasta_album(atmos).endswith("[ATMOS]")
@@ -205,7 +206,7 @@ def test_nome_pasta_album_e_sufixo_qualidade():
     assert sufixo_qualidade(None, None) == ""
     # Sem ano e sem qualidade: parênteses/colchetes vazios somem.
     pelado = dict(valores, year="", format="", bit_depth=None)
-    assert nome_pasta_album(pelado) == "Album/AC／DC - Back in Black"
+    assert nome_pasta_album(pelado).replace(os.sep, "/") == "Album/AC／DC - Back in Black"
 
 
 def test_nome_faixa_titulo_base_e_explicito():
@@ -229,7 +230,7 @@ def test_nome_faixa_titulo_base_e_explicito():
 
 
 def test_playlist_singular_sem_indice():
-    assert caminho_playlist("Favoritas: 2026?") == "Playlist/Favoritas： 2026？"
+    assert caminho_playlist("Favoritas: 2026?").replace(os.sep, "/") == "Playlist/Favoritas： 2026？"
     nome = nome_faixa_playlist({"artist": "Artista", "track_title": "Faixa (Live)"})
     assert nome == "Artista - Faixa (Live)"
     assert not nome[0].isdigit()

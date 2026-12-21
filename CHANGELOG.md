@@ -34,7 +34,11 @@
   escape de caminho Windows, e testes com script falso shebang/
   `os.kill(SIGTERM)` (no Windows mata o próprio pytest) -- corrigidos,
   com workflow detalhado (`-ra --tb=short`, JUnit `always()`) para
-  colar de novo. Docs em
+  colar de novo. Rodada seguinte: `reason` de destino com caminho
+  puro (sem escape de barra), separador do sistema nos nomes de
+  pasta/playlist, lançador `.bat` relativo absolutizado para o
+  `cmd.exe` (que rejeita `./`) e teste aceitando o `COMSPEC`
+  absoluto. Docs em
   `docs/CROSS-PLATFORM.md` e página de wiki preparada em
   `docs/wiki/Cross-platform.md` (publicação manual, sem tocar na
   branch da wiki). Sem publicar.

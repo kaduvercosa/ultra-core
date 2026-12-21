@@ -38,8 +38,8 @@ class DownloadDirectoryUnavailableError(OSError):
         self.preferred_error = preferred_error
         self.fallback_error = fallback_error
         super().__init__(
-            f"não foi possível preparar o destino preferido {preferred!r} "
-            f"({preferred_error}); o fallback {fallback!r} também falhou "
+            f"não foi possível preparar o destino preferido {preferred} "
+            f"({preferred_error}); o fallback {fallback} também falhou "
             f"({fallback_error})"
         )
 
@@ -61,7 +61,7 @@ def ensure_writable_directory(path: PathLike) -> str:
     """
     directory = _absolute_path(path)
     if os.path.exists(directory) and not os.path.isdir(directory):
-        raise NotADirectoryError(f"{directory!r} já existe e não é um diretório")
+        raise NotADirectoryError(f"{directory} já existe e não é um diretório")
 
     os.makedirs(directory, exist_ok=True)
     fd, probe = tempfile.mkstemp(prefix=".ultra-core-write-probe-", dir=directory)
@@ -100,6 +100,7 @@ def prepare_download_directory(
     uma única vez.
     """
     fallback_path = _absolute_path(fallback)
+    erro_gerado = False
     preferred_path = "<não resolvido>"
     if preferred is not None:
         try:
@@ -108,6 +109,7 @@ def prepare_download_directory(
             preferred_path = os.fspath(preferred)
             if preferred_error is None:
                 preferred_error = error
+                erro_gerado = True
 
     if preferred_error is None:
         if preferred is None:
@@ -116,6 +118,7 @@ def prepare_download_directory(
             return DownloadDirectory(path=ensure_writable_directory(preferred_path))
         except (OSError, ValueError) as error:
             preferred_error = error
+            erro_gerado = True
 
     same_path = preferred is not None and os.path.normcase(preferred_path) == os.path.normcase(fallback_path)
     if same_path:
@@ -139,7 +142,9 @@ def prepare_download_directory(
     return DownloadDirectory(
         path=effective,
         fallback_used=True,
-        reason=str(preferred_error),
+        reason=(
+            f"{preferred_path}: {preferred_error}" if erro_gerado else str(preferred_error)
+        ),
     )
 
 

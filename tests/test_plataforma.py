@@ -479,7 +479,8 @@ def test_batch_windows_linha_unica_e_url_citada():
     from ultra_core.orquestrador.programas import _argv_executavel
 
     linha = _argv_executavel([r"C:\Program Files\qdl.bat", "dl", "a b"], windows=True)
-    assert linha == 'cmd.exe /d /s /c ""C:\\Program Files\\qdl.bat" dl "a b""'
+    interpretador = os.environ.get("COMSPEC", "cmd.exe")
+    assert linha == f'{interpretador} /d /s /c ""C:\\Program Files\\qdl.bat" dl "a b""'
     simulado = juntar_comando(
         ["qdl", "dl", "https://tidal.com/album/1?a=1&b=2"], windows=True
     )
