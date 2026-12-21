@@ -46,7 +46,8 @@ cleanup, organize, scan, library, stats, inspect, sync, config...):
   retângulo, na largura única do painel (nunca alargado para caber).
   Com clique (cor/TTY), a URL quebra só VISUALMENTE em segmentos que
   cabem na largura interna e cada segmento fecha/reabre o OSC 8
-  (terminador ST) apontando para a URL INTEIRA -- tocar qualquer
+  (terminador ST) com a URI INTEIRA e o mesmo ``id`` -- um link
+  só, sem vazar da borda; tocar qualquer
   trecho abre o endereço completo, e concatenar os trechos devolve a
   URL exata, sem espaço nem borda dentro dela. Sem clique
   (``NO_COLOR``/sem TTY/``--no-color``/espelho do Atalho) não sai
@@ -393,16 +394,21 @@ def hiperlink(
     url: Any,
     texto: str | None = None,
     terminal: TerminalUI | None = None,
+    *,
+    identificador: str | None = None,
 ) -> str:
-    """URL clicável via OSC 8, numa linha lógica só; sem cor, texto puro.
+    """URL clicável via OSC 8; sem cor/espelho, texto puro.
 
     Com cor ligada (TTY, sem ``NO_COLOR``/``--no-color``) devolve
-    ``ESC ] 8 ;; URL ESC \\ texto ESC ] 8 ;; ESC \\``: o terminal
-    torna o texto clicável para a URL e, se não couber, quebra só
-    visualmente (soft wrap) -- nenhuma quebra nem espaço é inserido
-    na URL, que continua copiável inteira. Sem cor devolve só o
-    texto (por padrão, a própria URL), sem ANSI nenhum. ``texto``
-    troca o exibido mantendo o alvo; URL vazia devolve o texto puro.
+    ``ESC ] 8 ; params ; URL ESC \\ texto ESC ] 8 ;; ESC \\``
+    (terminador ST): o terminal torna o texto clicável para a URL.
+    ``identificador`` vira o parâmetro ``id=`` do OSC 8: segmentos
+    visuais do MESMO link (URL quebrada dentro do retângulo) levam o
+    mesmo ``id`` e a URI inteira, para o terminal tratar os pedaços
+    como um link só; links diferentes levam ``id`` diferente. Sem
+    cor devolve só o texto (por padrão, a própria URL), sem ANSI
+    nenhum. ``texto`` troca o exibido mantendo o alvo; URL vazia
+    devolve o texto puro.
     """
     limpa = _url_limpa(url)
     exibido = limpa if texto is None else str(texto)
@@ -411,7 +417,12 @@ def hiperlink(
     # cópia (mesma regra das pontes locais do qobuz/tidal).
     if not limpa or not term.cor_ligada or getattr(term, "espelho", None) is not None:
         return exibido
-    return f"\x1b]8;;{limpa}\x1b\\{exibido}\x1b]8;;\x1b\\"
+    params = ""
+    if identificador:
+        seguro = re.sub(r"[^A-Za-z0-9._-]", "-", str(identificador))
+        if seguro:
+            params = f"id={seguro}"
+    return f"\x1b]8;{params};{limpa}\x1b\\{exibido}\x1b]8;;\x1b\\"
 
 
 def _eh_url_web(url: str) -> bool:
@@ -457,9 +468,13 @@ _ROTULO_COMENTARIO = r"[A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ0-9 .'\-]{0,
 _RE_PARTE_COMENTARIO = re.compile(rf"^({_ROTULO_COMENTARIO}):(?:\s+(.*))?$")
 # " / " é a massa do inspect (multi-valor fundido); " | " é o
 # separador legado do COMMENT ID3/MP3 antigo, que o leitor de tags e
-# a extração de links do núcleo já reconhecem. Só parte quando o que
-# segue é "Rótulo: " -- "Capa: Apple | 3000x3000" não parte.
-_RE_MASSA_COMENTARIO = re.compile(rf"\s+[/|]\s+(?={_ROTULO_COMENTARIO}:\s)")
+# a extração de links do núcleo já reconhecem -- mas só no formato
+# legado de LINHA ÚNICA: em COMMENT multilinha as quebras já separam
+# os campos e "Nota: edição | Mix: original" é valor, não campo novo.
+# Só parte quando o que segue é "Rótulo: " -- "Capa: Apple | 3000x3000"
+# não parte.
+_RE_MASSA_COMENTARIO = re.compile(rf"\s+/\s+(?={_ROTULO_COMENTARIO}:\s)")
+_RE_LEGADO_COMENTARIO = re.compile(rf"\s+[/|]\s+(?={_ROTULO_COMENTARIO}:\s)")
 
 
 def partes_comentario(valor: Any) -> list[Par]:
@@ -477,9 +492,12 @@ def partes_comentario(valor: Any) -> list[Par]:
         texto = "\n".join(str(v) for v in valor if v is not None)
     else:
         texto = "" if valor is None else str(valor)
+    linhas = texto.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    uma_linha = len([linha for linha in linhas if linha.strip()]) <= 1
+    separador = _RE_LEGADO_COMENTARIO if uma_linha else _RE_MASSA_COMENTARIO
     partes: list[Par] = []
-    for linha in texto.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
-        for trecho in _RE_MASSA_COMENTARIO.split(linha.strip()):
+    for linha in linhas:
+        for trecho in separador.split(linha.strip()):
             trecho = trecho.strip()
             if not trecho:
                 continue
@@ -691,17 +709,25 @@ class Apresentacao:
         """OSC 8 só com cor/TTY e fora do espelho do Atalho (texto puro)."""
         return bool(self.terminal.cor_ligada) and getattr(self.terminal, "espelho", None) is None
 
-    def _linhas_url(self, url: str, largura_linha: int, prefixo: str) -> list[Any]:
+    def _linhas_url(
+        self,
+        url: str,
+        largura_linha: int,
+        prefixo: str,
+        *,
+        identificador: str = "ultra-link",
+    ) -> list[Any]:
         """URL dentro do retângulo: segmentos clicáveis ou linha lógica.
 
-        Com clique e URL ``http(s)``, cada segmento visual que cabe na
-        largura fecha/reabre o OSC 8 (ST) para a URL INTEIRA -- o
-        painel não alarga, a borda fecha em toda linha e tocar
-        qualquer trecho abre o endereço completo. Sem clique
-        (``NO_COLOR``/sem TTY/espelho), a URL vai íntegra numa
-        :class:`LinhaLogica` só, copiável (quem quebra é o terminal,
-        sem inserir borda/espaço nela). Esquema não-web nunca vira
-        clique: sai como texto segmentado, sem perder o conteúdo.
+        Com clique e URL ``http(s)``, a URL é cortada/quebrada para a
+        linha de baixo POR CAUSA do retângulo: cada segmento visual
+        que cabe na largura interna fecha/reabre o OSC 8 (ST) com a
+        URI INTEIRA e o MESMO ``id`` (``identificador``) -- um link
+        só, clicável em qualquer pedaço, sem vazar da borda e sem
+        aumentar o painel. Sem clique (``NO_COLOR``/sem TTY/espelho),
+        a URL vai íntegra numa :class:`LinhaLogica` só, copiável.
+        Esquema não-web nunca vira clique: sai como texto segmentado
+        dentro do retângulo, sem perder o conteúdo.
         """
         limpa = _url_limpa(url)
         recuo = prefixo + "   "
@@ -710,7 +736,8 @@ class Apresentacao:
         largura_segmento = largura_linha - largura_celulas(recuo)
         if _eh_url_web(limpa):
             return [
-                recuo + hiperlink(limpa, segmento, terminal=self.terminal)
+                recuo
+                + hiperlink(limpa, segmento, terminal=self.terminal, identificador=identificador)
                 for segmento in _segmentos_url(limpa, largura_segmento)
             ]
         return [recuo + segmento for segmento in _segmentos_url(limpa, largura_segmento)]
@@ -747,11 +774,13 @@ class Apresentacao:
         comuns = [parte for parte in partes if parte.rotulo and not _parte_url(parte)]
         largura_rotulo = self._largura_rotulo(comuns, largura, prefixo) if comuns else 0
         linhas: list[Any] = []
-        for parte in partes:
+        for indice, parte in enumerate(partes):
             texto = str(parte.valor or "")
             if _parte_url(parte):
                 linhas.append(prefixo + self._accent(f"{parte.rotulo}:"))
-                linhas += self._linhas_url(texto, largura, prefixo)
+                linhas += self._linhas_url(
+                    texto, largura, prefixo, identificador=f"ultra-comentario-{indice + 1}"
+                )
             elif parte.rotulo:
                 linhas += self._linhas_par(parte, largura, prefixo, largura_rotulo)
             else:
@@ -857,7 +886,8 @@ class Apresentacao:
         toda linha. Com clique (cor/TTY, fora do espelho do Atalho),
         a URL quebra só visualmente em segmentos que cabem na largura
         interna e CADA segmento fecha/reabre o OSC 8 (terminador ST,
-        :func:`hiperlink`) apontando para a URL inteira: tocar
+        :func:`hiperlink`) com a URI inteira e o mesmo ``id`` -- um
+        link só, sem vazar da borda: tocar
         qualquer trecho -- inclusive a continuação no iPhone estreito
         -- abre o endereço completo, e concatenar os trechos visíveis
         devolve a URL exata, sem espaço nem borda dentro dela. (A
@@ -898,7 +928,9 @@ class Apresentacao:
                 internas += self._linhas_rotulo_texto(rotulo, descricao, interno)
             elif descricao:
                 internas += quebrar_linhas(descricao, interno)
-            internas += self._linhas_url(link.url, interno, "")
+            internas += self._linhas_url(
+                link.url, interno, "", identificador=f"ultra-links-{i + 1}"
+            )
         return self.terminal.caixa(str(titulo), internas, largura_exata=self.largura)
 
     def painel_opcao_alterada(
@@ -996,7 +1028,7 @@ class Apresentacao:
             ("+", VERDE, diff.novos),
         ):
             exibidos = list(valores) if valores else [""]
-            for valor in exibidos:
+            for indice_valor, valor in enumerate(exibidos):
                 texto = str(valor) if str(valor) else "(vazio)"
                 prefixo = f"          {sinal} "
                 recuo = " " * len(prefixo)
@@ -1005,16 +1037,32 @@ class Apresentacao:
                 # link vai pelo mesmo renderizador dos painéis
                 # (segmento OSC 8 para a URL inteira; sem clique, URL
                 # íntegra copiável), nunca partido como texto comum.
+                # Multi-valor: cada valor chega isolado, então um par
+                # rótulo-URL sozinho também é parte do COMMENT.
                 partes = _destrinchavel(diff.campo, texto)
+                if not partes and str(diff.campo).strip().upper() in (
+                    "COMMENT",
+                    "COMENTÁRIO",
+                    "COMENTARIO",
+                ):
+                    candidatas = partes_comentario(texto)
+                    if len(candidatas) == 1 and candidatas[0].rotulo:
+                        partes = candidatas
                 if not partes:
                     for segmento in quebrar_com_prefixo(texto, self.largura, prefixo, recuo):
                         linhas.append(self._pintar(cor, segmento))
                     continue
-                for parte in partes:
+                for indice_parte, parte in enumerate(partes):
                     valor_parte = str(parte.valor or "")
                     if parte.rotulo and _eh_url_web(_url_limpa(valor_parte)) and " " not in valor_parte:
                         linhas.append(self._pintar(cor, prefixo + f"{parte.rotulo}:"))
-                        linhas += self._linhas_url(valor_parte, self.largura, recuo)
+                        lado = "antes" if sinal == "-" else "depois"
+                        linhas += self._linhas_url(
+                            valor_parte,
+                            self.largura,
+                            recuo,
+                            identificador=f"ultra-diff-{lado}-{indice_valor + 1}-{indice_parte + 1}",
+                        )
                         continue
                     item = f"{parte.rotulo}: {valor_parte}" if parte.rotulo else valor_parte
                     for segmento in quebrar_com_prefixo(item, self.largura, prefixo, recuo):

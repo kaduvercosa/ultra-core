@@ -547,12 +547,16 @@ def test_painel_links_url_longa_segmentos_osc8_url_inteira_40_72_80():
         linhas = _ap(cor=True, largura=largura_terminal).painel_links([("Álbum", URL_LONGA)])
         assert f"{ACCENT}Álbum:{RESET}" in linhas[1]
         assert all(largura_celulas(linha) == largura_painel for linha in linhas)
-        segmentos = re.findall(r"\x1b\]8;;([^\x1b]*)\x1b\\([^\x1b]*)\x1b\]8;;\x1b\\", "\n".join(linhas))
+        segmentos = re.findall(
+            r"\x1b\]8;id=([^;]*);([^\x1b]*)\x1b\\([^\x1b]*)\x1b\]8;;\x1b\\", "\n".join(linhas)
+        )
         assert len(segmentos) >= 2
         # Alvo de todos os segmentos: a URL inteira, nunca o pedaço.
-        assert {alvo for alvo, _visivel in segmentos} == {URL_LONGA}
+        assert {alvo for _id, alvo, _visivel in segmentos} == {URL_LONGA}
+        # Mesmo id em todos os segmentos: um link só.
+        assert {ident for ident, _alvo, _visivel in segmentos} == {"ultra-links-1"}
         # Concatenar os trechos visíveis devolve a URL exata.
-        assert "".join(visivel for _alvo, visivel in segmentos) == URL_LONGA
+        assert "".join(visivel for _id, _alvo, visivel in segmentos) == URL_LONGA
         # Nenhum terminador BEL (divergência da ponte do tidal) e
         # nenhuma linha física transbordando o retângulo.
         assert "\x07" not in "\n".join(linhas)
@@ -779,15 +783,15 @@ def test_comment_destrinchado_painel_outras_tags_40_72_80():
         assert f"{ACCENT}Máx. no Tidal:" in "\n".join(linhas)
         # Links do COMMENT: segmentos OSC 8 para a URL inteira.
         segmentos = re.findall(
-            r"\x1b\]8;;([^\x1b]*)\x1b\\([^\x1b]*)\x1b\]8;;\x1b\\", "\n".join(linhas)
+            r"\x1b\]8;id=([^;]*);([^\x1b]*)\x1b\\([^\x1b]*)\x1b\]8;;\x1b\\", "\n".join(linhas)
         )
-        alvos = {alvo for alvo, _visivel in segmentos}
+        alvos = {alvo for _id, alvo, _visivel in segmentos}
         assert "https://tidal.com/track/123456789" in alvos
         assert (
             "https://music.apple.com/br/album/mare-alta/1234567890?i=1234567891" in alvos
         )
         for alvo in alvos:
-            visivel = "".join(v for a, v in segmentos if a == alvo)
+            visivel = "".join(v for _i, a, v in segmentos if a == alvo)
             assert visivel == alvo
 
 
@@ -842,21 +846,21 @@ def test_comment_legado_mp3_e_lista_de_valores_nos_paineis():
         ("Capa embutida", "Apple | 3000x3000")
     ]
     linhas = _ap(cor=True, largura=40).painel("OUTRAS TAGS (1)", pares=[("COMMENT", legado)])
-    assert "\x1b]8;;https://open.qobuz.com/track/555\x1b\\" in "\n".join(linhas)
+    assert "\x1b]8;id=ultra-comentario-2;https://open.qobuz.com/track/555\x1b\\" in "\n".join(linhas)
     # Lista de valores (ler_tags) nos dois painéis, inclusive um único
     # valor multi-linha: sem colchetes/aspas, com link clicável.
     valores = [COMMENT_TECNICO]
     linhas = _ap(cor=True, largura=72).painel("OUTRAS TAGS (1)", pares=[("COMMENT", valores)])
     texto = "\n".join(sem_ansi(linha) for linha in linhas)
     assert "['" not in texto and "Fonte: Tidal Qualidade" not in texto
-    assert "\x1b]8;;https://tidal.com/track/123456789\x1b\\" in "\n".join(linhas)
+    assert ";https://tidal.com/track/123456789\x1b\\" in "\n".join(linhas)
     ui = TerminalUI(accent="255;128;0", cor=True, unicode=True, largura=72)
     painel = ui.painel("OUTRAS TAGS (1)")
     painel.kv("COMMENT", ["Fonte: Tidal", "Faixa Tidal: https://tidal.com/track/123"])
     linhas = painel.render()
     texto = "\n".join(sem_ansi(linha) for linha in linhas)
     assert "['" not in texto and "Fonte" in texto
-    assert "\x1b]8;;https://tidal.com/track/123\x1b\\" in "\n".join(linhas)
+    assert ";https://tidal.com/track/123\x1b\\" in "\n".join(linhas)
 
 
 def test_comment_diff_link_clicavel_e_copiavel_sem_cor():
@@ -868,13 +872,60 @@ def test_comment_diff_link_clicavel_e_copiavel_sem_cor():
         status="alterado",
         diffs=[DiffCampo("COMMENT", antigos=COMMENT_TECNICO, novos="Fonte: Qobuz")],
     )
-    segmentos = re.findall(r"\x1b\]8;;([^\x1b]*)\x1b\\([^\x1b]*)\x1b\]8;;\x1b\\", "\n".join(linhas))
-    assert {alvo for alvo, _v in segmentos} >= {url}
-    assert "".join(v for a, v in segmentos if a == url) == url
+    segmentos = re.findall(r"\x1b\]8;id=([^;]*);([^\x1b]*)\x1b\\([^\x1b]*)\x1b\]8;;\x1b\\", "\n".join(linhas))
+    assert {alvo for _id, alvo, _v in segmentos} >= {url}
+    assert "".join(v for _i, a, v in segmentos if a == url) == url
+    assert len({i for i, a, _v in segmentos if a == url}) == 1
     linhas = _ap(cor=False, largura=40).bloco_item(
         "a.flac",
         status="alterado",
         diffs=[DiffCampo("COMMENT", antigos=COMMENT_TECNICO, novos="Fonte: Qobuz")],
     )
     assert "\x1b" not in "\n".join(linhas)
+    assert any(url in linha for linha in linhas)
+
+
+def test_painel_links_ids_distintos_e_sem_vazar_do_retangulo():
+    # Correção do Eduardo: URL quebrada para a linha de baixo por
+    # causa do retângulo, bordas intactas, um link só por URL (mesmo
+    # id nos segmentos) e id diferente entre links.
+    linhas = _ap(cor=True, largura=40).painel_links(
+        [("Álbum", URL_LONGA), ("Artista", "https://exemplo.invalid/artista/muito-longo/456")]
+    )
+    assert all(largura_celulas(linha) == 39 for linha in linhas)
+    assert all(sem_ansi(linha).startswith(("╭", "│", "╰")) for linha in linhas)
+    assert all(sem_ansi(linha).endswith(("╮", "│", "╯")) for linha in linhas)
+    segmentos = re.findall(
+        r"\x1b\]8;id=([^;]*);([^\x1b]*)\x1b\\([^\x1b]*)\x1b\]8;;\x1b\\", "\n".join(linhas)
+    )
+    ids_por_url = {}
+    for ident, alvo, _visivel in segmentos:
+        ids_por_url.setdefault(alvo, set()).add(ident)
+    assert ids_por_url[URL_LONGA] == {"ultra-links-1"}
+    assert ids_por_url["https://exemplo.invalid/artista/muito-longo/456"] == {"ultra-links-2"}
+
+
+def test_comment_multilinha_pipe_no_valor_e_diff_multivalor():
+    # " | " em COMMENT multilinha é valor, não campo novo (devin-ai).
+    partes = partes_comentario("Fonte: Qobuz\nNota: edição remasterizada | Mix: original")
+    assert [(p.rotulo, p.valor) for p in partes] == [
+        ("Fonte", "Qobuz"),
+        ("Nota", "edição remasterizada | Mix: original"),
+    ]
+    # Diff de COMMENT multi-valor: par rótulo-URL isolado também é
+    # link clicável inteiro (e copiável sem cor), com marcador.
+    url = "https://music.apple.com/br/album/mare-alta/1234567890?i=1234567891"
+    novos = ["Fonte: Tidal", f"Faixa Apple Music: {url}"]
+    linhas = _ap(cor=True, largura=40).bloco_item(
+        "a.flac", status="alterado", diffs=[DiffCampo("COMMENT", antigos="Fonte: Qobuz", novos=novos)]
+    )
+    segmentos = re.findall(
+        r"\x1b\]8;id=([^;]*);([^\x1b]*)\x1b\\([^\x1b]*)\x1b\]8;;\x1b\\", "\n".join(linhas)
+    )
+    assert {alvo for _id, alvo, _v in segmentos} == {url}
+    assert "".join(v for _i, _a, v in segmentos) == url
+    assert "+ Faixa Apple Music:" in "\n".join(sem_ansi(linha) for linha in linhas)
+    linhas = _ap(cor=False, largura=40).bloco_item(
+        "a.flac", status="alterado", diffs=[DiffCampo("COMMENT", antigos="Fonte: Qobuz", novos=novos)]
+    )
     assert any(url in linha for linha in linhas)
