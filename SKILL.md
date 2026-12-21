@@ -6,9 +6,10 @@
 
 ## 1. O que é
 
-Pacote `ultra-core` (versão `0.9.1` no código, mergeada no PR #20 e
-publicada no PyPI em 2026-12-20, release `v0.9.1`; a 0.9.0 também foi
-publicada em 2026-12-20),
+Pacote `ultra-core` (versão `0.9.2` no código, com o CHANGELOG fechado
+em 2026-12-21 e preparada para release -- tag/release/PyPI ainda não
+criados nesta fatia; publicada no PyPI segue a 0.9.1, de 2026-12-20,
+release `v0.9.1`; a 0.9.0 também foi publicada em 2026-12-20),
 núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra. Nasceu na
 Fase 1 do plano do núcleo compartilhado (2026-12-13), com a pilha de
 letras extraída do qobuz-dl-ultra; a Fase 2a (2026-12-13) acrescentou o
@@ -46,6 +47,16 @@ de erro fatal/cancelamento do pool (`is_fatal` opcional), corrigindo
 travamento com fila cheia,
 autocancelamento virando `KeyError`, limpeza interrompida/perdida e
 Ctrl+C genérico, para os programas removerem as proteções locais.
+A 0.9.2 (2026-12-21, preparada para release, ainda sem tag/PyPI nesta
+fatia) reúne o acumulado desde a 0.9.1: orquestrador `udl`/`ultra-dl`
+com home de logo, busca perguntando a plataforma e
+`python3 -m ultra_core`; `accent_color` nomeado sem bloquear; painel
+LINKS com links segmentados clicáveis dentro do retângulo, COMMENT
+destrinchado e painel OPÇÃO ALTERADA; compatibilidade dos shims;
+portões de qualidade bloqueantes com matriz CI Python 3.10--3.15; e o
+desempenho medido (pool com fila interna, executores dedicados,
+relatório com cache/coalescência, capa Apple com dedup/cache e teto
+em streaming, SQLite/scan/texto rápidos).
 
 ## 2. Regras que não se quebram
 
@@ -407,3 +418,4 @@ de release são as do changelog automático, sem descrição manual.
 | 2026-12-21 | **Painel LINKS clicável no a-Shell + COMMENT destrinchado (sem bump):** foto do inspect no iPad (clique abria link cortado; COMMENT agarrado numa massa em OUTRAS TAGS) -- `painel_links` mantém a largura única e o retângulo fechado em toda linha, cada segmento visual da URL fecha/reabre OSC 8 (ST) com a URI inteira e o mesmo `id` derivado da URL, sem vazar do retângulo (sem clique/`NO_COLOR`/sem TTY/espelho: sem retângulo nem ANSI, URL íntegra copiável numa linha só fora da caixa; esquema não-web sem clique); novo `partes_comentario`/`Apresentacao.linhas_comentario` destrincha o COMMENT (linhas, lista e massa ` / `) com cada parte na própria linha e rótulo em accent no painel de pares, no `Painel.kv` e no diff, link do COMMENT segmentado igual ao painel LINKS; matriz 40/72/80; confirmação do clique no aparelho pendente do uso real; sem publicação nesta fatia | `ultra_core/ui/apresentacao.py`, `ultra_core/ui/terminal.py`, `ultra_core/ui/__init__.py`, `tests/test_ui_apresentacao.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-21 | **Home inicial do `udl` com logo (sem bump):** sem args/`--help`/`-h` (`udl`, `ultra-dl`, `python3 -m ultra_core`) a home deixa os painéis de grupos e usa a primitiva compartilhada `render_home` no desenho aprovado dos irmãos -- logo em bloco `ULTRA`/`CORE` em accent (glifos 5x5 dos logos qobuz/tidal, `#` sem Unicode, texto `ULTRA-CORE` abaixo da largura do bloco), versão `ultra-core vX.Y.Z` em cinza logo abaixo e centrada, `Uso: udl [FLAGS] COMANDO [ARGUMENTOS]...` (estreito: `Uso: udl <comando>`), início rápido (dl URL reconhece Qobuz/Tidal, doctor, rotear, search), comandos, flags globais e dicas com estado dos dois programas/perfil/`python3 -m ultra_core`; só comandos e rótulos antes de `:` em accent, explicações/bordas/títulos na cor padrão; matriz 40/72/80 dentro da largura, `NO_COLOR`/sem TTY sem ANSI; na primitiva, versão da home em cinza, novo `texto_versao` (linha pronta p/ logo com outro nome que o uso) e `descricao_ajuda`; nos comandos próprios `-h`/`--help` abre a home sem executar a ação (devin-ai: `fila limpar --help` apagava a fila; sobra em `fila listar|rodar|limpar` vira erro de uso sem gravar; no repasse a flag segue do irmão); roteamento e demais flags/códigos intactos; sem publicação nesta fatia | `ultra_core/orquestrador/home.py`, `ultra_core/orquestrador/cli.py`, `ultra_core/ui/paineis.py`, `tests/test_orquestrador.py`, `tests/test_ui_cor_paineis_seletor.py`, `docs/ORQUESTRADOR.md`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-21 | **Desempenho restante + erros do `udl` + busca com pergunta (sem bump):** executores dedicados disco/sqlite/cpu fora do executor padrão; capa Apple com dedup em voo, cache limitado por sessão e teto em streaming; relatório com cache validado por assinatura + coalescência concorrente preservando fsync por chamada; `upsert_albums` em lote, dedup sem init por faixa, scan scandir/sem abertura dupla, texto linear saída idêntica; reparo do `udl` mira Python do venv do irmão, sonda não barra lançador relativo dependente do cwd e cacheia por caminho/mtime/ambiente; `udl search` sem `--em` pergunta Qobuz/Tidal/Ambos em painel e não repassa termo posicional ao qobuz; sem publicação nesta fatia | `ultra_core/executores.py`, `ultra_core/http_streaming.py`, `ultra_core/apple/`, `ultra_core/auxiliares/relatorio.py`, `ultra_core/biblioteca/`, `ultra_core/ui/texto.py`, `ultra_core/orquestrador/`, `tests/`, `benchmarks/bench_assincrono.py`, `CHANGELOG.md`, `docs/ORQUESTRADOR.md`, `SKILL.md` |
+| 2026-12-21 | **Fechamento da 0.9.2 (preparada para release):** bump `0.9.1` -> `0.9.2` em `ultra_core/__init__.py`, título do README e §1 deste SKILL.md (teste de sincronia de versão); seção "Em desenvolvimento" do CHANGELOG fechada como `0.9.2 - 2026-12-21` com todo o acumulado desde a 0.9.1 (orquestrador `udl` com home/busca, `accent_color` nomeado, LINKS segmentados/COMMENT destrinchado/OPÇÃO ALTERADA, shims, portões bloqueantes/CI 3.10--3.15 e desempenho executores/capa/relatório/SQLite/scan/texto), removidas as frases "sem bump nesta fatia" dos itens que agora saem na 0.9.2; sem tag, sem release e sem PyPI nesta fatia -- publicado segue a 0.9.1 até a release | `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
