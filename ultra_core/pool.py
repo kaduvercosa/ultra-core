@@ -1,11 +1,21 @@
-"""Pool de workers fixos com backpressure sobre ``asyncio.Queue``.
+"""Pool de workers fixos com backpressure sobre fila limitada interna.
 
 Desenho (o mesmo para os dois programas ultra):
 
 - ``workers`` consumidores fixos são criados uma vez e consomem uma
-  ``asyncio.Queue(maxsize=queue_size)``; o produtor só avança quando há
-  espaço na fila (backpressure). Nunca se cria uma task/coroutine por
-  item: entra a lista (ou qualquer iterável) de itens + a função
+  fila limitada interna (``collections.deque`` + futures de espera,
+  capacidade ``queue_size``); o produtor só avança quando há espaço
+  na fila (backpressure). A fila é própria, e não ``asyncio.Queue``,
+  porque o caminho quente medido (benchmarks/bench_assincrono.py)
+  pagava por item a coroutine e as checagens de ``put``/``get``/
+  ``task_done`` da fila genérica -- ninguém aqui usa ``join()``. O
+  comportamento observável é o mesmo: produtor bloqueia com a fila
+  cheia, consumidor bloqueia com a fila vazia, ordem FIFO e os
+  pontos em que cancelamento é entregue não mudam (esperar vaga/item
+  é o único ``await`` do transporte; com vaga/item disponível nada
+  suspende, igual ao ``put``/``get`` sem bloqueio). Nunca se cria
+  uma task/coroutine por item: entra a lista (ou qualquer iterável)
+  de itens + a função
   ``worker``, e o pool chama ``worker(indice, item)`` sob demanda.
   Um lote de 10 mil faixas não materializa 10 mil coroutines nem
   10 mil resultados pendentes de uma vez -- em voo há no máximo
@@ -91,8 +101,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Awaitable, Callable, Iterable
-from typing import Any, TypeVar
+from collections import deque
+from collections.abc import Awaitable, Callable, Iterable, Sized
+from typing import Any, TypeVar, cast
 
 __all__ = ["run_pool"]
 
@@ -107,6 +118,10 @@ _PARAR = object()
 # atributo não existe; None seleciona o caminho manual. Os testes
 # forçam o fallback trocando este nome por None.
 _TaskGroup: Any = getattr(asyncio, "TaskGroup", None)
+
+# Task.cancelling/uncancel existem do Python 3.11 em diante; resolver
+# uma vez na importação evita getattr por item no caminho quente.
+_TEM_CANCELLING = hasattr(asyncio.Task, "cancelling")
 
 
 def _desfazer_cancelamento(tarefa: asyncio.Task | None) -> None:
@@ -123,22 +138,24 @@ def _desfazer_cancelamento(tarefa: asyncio.Task | None) -> None:
         metodo()
 
 
-def _autocancelamento_pendente() -> bool:
-    """A task atual pediu o próprio cancelamento e ele não caiu ainda.
+def _autocancelamento_pendente(tarefa: asyncio.Task | None = None) -> bool:
+    """A task pediu o próprio cancelamento e ele não caiu ainda.
 
     Acontece quando o worker/iterável chama ``task.cancel()`` na
-    própria task e retorna sem aguardar nada: ``queue.get``/``put``
-    com espaço/item disponível não suspendem, então sem esta checagem
+    própria task e retorna sem aguardar nada: a espera por vaga/item
+    com espaço/item disponível não suspende, então sem esta checagem
     o pool começaria o próximo item antes de o ``CancelledError``
     ser entregue. ``Task.cancelling`` é 3.11+; no 3.10 o sinal
-    equivalente é o atributo privado ``_must_cancel``.
+    equivalente é o atributo privado ``_must_cancel``. Quem chama no
+    caminho quente passa a própria task (capturada uma vez), sem
+    pagar ``current_task()`` + ``getattr`` por item.
     """
-    tarefa = asyncio.current_task()
     if tarefa is None:
-        return False
-    metodo = getattr(tarefa, "cancelling", None)
-    if metodo is not None:
-        return bool(metodo())
+        tarefa = asyncio.current_task()
+        if tarefa is None:
+            return False
+    if _TEM_CANCELLING:
+        return bool(tarefa.cancelling())  # type: ignore[attr-defined]
     return bool(getattr(tarefa, "_must_cancel", False))
 
 
@@ -153,7 +170,7 @@ async def run_pool(
     """Executa ``worker(indice, item)`` com ``workers`` consumidores fixos.
 
     ``items`` pode ser qualquer iterável (lista, gerador...): o produtor
-    puxa um item por vez e bloqueia em ``queue.put`` quando a fila
+    puxa um item por vez e bloqueia esperando vaga quando a fila
     enche, então um gerador preguiçoso também sofre backpressure.
     ``queue_size=None`` usa ``workers * 2``.
 
@@ -184,7 +201,27 @@ async def run_pool(
         raise TypeError(f"is_fatal deve ser None ou chamável, recebido: {is_fatal!r}")
     tamanho_fila = workers * 2 if queue_size is None else queue_size
 
-    fila: asyncio.Queue[tuple[int, T] | object] = asyncio.Queue(maxsize=tamanho_fila)
+    # Lote de tamanho conhecido (list/tuple/range exatos, sem subclasse
+    # com __iter__ próprio): vazio volta sem criar task nenhuma, e
+    # consumidores além do número de itens nunca receberiam trabalho,
+    # então não são criados. Para qualquer outro iterável (gerador
+    # preguiçoso inclusive) o desenho é o cheio, como sempre.
+    conhecido = len(cast(Sized, items)) if type(items) in (list, tuple, range) else None
+    if conhecido == 0:
+        return []
+    consumidores = workers if conhecido is None else min(workers, conhecido)
+
+    # Fila limitada interna: deque de entradas + futures de espera.
+    # Só o produtor espera vaga (uma future por vez) e só consumidores
+    # esperam item (uma future por consumidor esperando). Quem acorda
+    # um esperante pula futures já canceladas: consumidor cancelado
+    # esperando item não consome o despertar do próximo, e o item
+    # continua na fila para quem estiver vivo. Consumidor que acorda
+    # e não acha item (um irmão pegou antes) volta a esperar.
+    entradas: deque = deque()
+    esperando_item: deque = deque()
+    esperando_vaga: asyncio.Future | None = None
+    criar_future = asyncio.get_running_loop().create_future
     resultados: dict[int, R | Exception] = {}
     filhas: list[asyncio.Task] = []
     canceladas_pelo_pool: set[int] = set()
@@ -193,7 +230,9 @@ async def run_pool(
     # em que o primeiro erro fatal/cancelamento externo é registrado,
     # antes de qualquer await -- é o que impede gravação nova começar
     # enquanto o cancelamento dos irmãos ainda está a caminho.
-    estado: dict[str, Any] = {"encerrando": False, "erro_fatal": None, "total": 0}
+    encerrando = False
+    erro_fatal: BaseException | None = None
+    total = 0
 
     def encerrar(exceto: asyncio.Task | None = None) -> None:
         """Fecha o lote e cancela cada filha uma única vez.
@@ -203,7 +242,8 @@ async def run_pool(
         nunca é cancelada de novo pelo pool, chegue quantos
         cancelamentos externos chegarem durante a limpeza.
         """
-        estado["encerrando"] = True
+        nonlocal encerrando
+        encerrando = True
         for tarefa in filhas:
             if tarefa is exceto or tarefa.done() or id(tarefa) in canceladas_pelo_pool:
                 continue
@@ -212,8 +252,9 @@ async def run_pool(
 
     def registrar_fatal(erro: BaseException) -> None:
         """Registra o primeiro erro fatal e encerra o lote (síncrono)."""
-        if estado["erro_fatal"] is None:
-            estado["erro_fatal"] = erro
+        nonlocal erro_fatal
+        if erro_fatal is None:
+            erro_fatal = erro
         encerrar(exceto=asyncio.current_task())
 
     def excecao_eh_fatal(erro: BaseException) -> bool:
@@ -226,34 +267,75 @@ async def run_pool(
         # item silenciosa nem travar o encerramento.
         return bool(is_fatal(erro))
 
+    def acordar_consumidor() -> None:
+        while esperando_item:
+            espera = esperando_item.popleft()
+            if not espera.done():
+                espera.set_result(None)
+                return
+
     async def produtor() -> None:
+        nonlocal esperando_vaga, total
+        minha_tarefa = asyncio.current_task()
         iterador = iter(items)
         esgotado = False
         indice = 0
         try:
-            while not estado["encerrando"]:
-                if _autocancelamento_pendente():
+            while not encerrando:
+                if _autocancelamento_pendente(minha_tarefa):
                     raise asyncio.CancelledError
                 try:
                     item = next(iterador)
                 except StopIteration:
                     esgotado = True
                     break
-                if _autocancelamento_pendente():
+                if _autocancelamento_pendente(minha_tarefa):
                     raise asyncio.CancelledError
-                if estado["encerrando"]:
+                if encerrando:
                     # Cancelamento/fatal chegou enquanto o iterável
                     # produzia este item de forma síncrona: ele não
                     # entra na fila e nenhum outro é puxado.
                     break
-                await fila.put((indice, item))
-                indice += 1
-                estado["total"] = indice
-            if esgotado and not estado["encerrando"]:
-                for _ in range(workers):
-                    if estado["encerrando"]:
+                # Backpressure: fila cheia espera vaga. O item já
+                # puxado fica na mão do produtor (o "+1 em voo" do
+                # desenho); se o lote encerrar durante a espera, ele
+                # é descartado sem entrar na fila, como no put
+                # cancelado da fila genérica.
+                while len(entradas) >= tamanho_fila:
+                    if encerrando:
                         break
-                    await fila.put(_PARAR)
+                    espera = criar_future()
+                    esperando_vaga = espera
+                    try:
+                        await espera
+                    finally:
+                        if esperando_vaga is espera:
+                            esperando_vaga = None
+                if encerrando:
+                    break
+                entradas.append((indice, item))
+                indice += 1
+                if esperando_item:
+                    acordar_consumidor()
+            if esgotado:
+                total = indice
+                if not encerrando:
+                    for _ in range(consumidores):
+                        while len(entradas) >= tamanho_fila:
+                            if encerrando:
+                                break
+                            espera = criar_future()
+                            esperando_vaga = espera
+                            try:
+                                await espera
+                            finally:
+                                if esperando_vaga is espera:
+                                    esperando_vaga = None
+                        if encerrando:
+                            break
+                        entradas.append(_PARAR)
+                        if esperando_item:
+                            acordar_consumidor()
         finally:
             if not esgotado:
                 # Lote encerrado antes do fim: fecha o gerador uma vez
@@ -265,31 +347,39 @@ async def run_pool(
                         fechar()
 
     async def consumidor() -> None:
-        while not estado["encerrando"]:
-            entrada = await fila.get()
+        nonlocal esperando_vaga
+        minha_tarefa = asyncio.current_task()
+        while not encerrando:
+            while not entradas:
+                espera = criar_future()
+                esperando_item.append(espera)
+                await espera
+            entrada = entradas.popleft()
+            if esperando_vaga is not None and len(entradas) < tamanho_fila:
+                espera_vaga = esperando_vaga
+                esperando_vaga = None
+                if not espera_vaga.done():
+                    espera_vaga.set_result(None)
+            if entrada is _PARAR or encerrando:
+                # Sentinela, ou lote encerrando: item que estava
+                # na fila não começa depois de fatal/cancelamento.
+                return
+            if _autocancelamento_pendente(minha_tarefa):
+                raise asyncio.CancelledError
+            indice, item = entrada
             try:
-                if entrada is _PARAR or estado["encerrando"]:
-                    # Sentinela, ou lote encerrando: item que estava
-                    # na fila não começa depois de fatal/cancelamento.
-                    return
-                if _autocancelamento_pendente():
-                    raise asyncio.CancelledError
-                indice, item = entrada  # type: ignore[misc]
-                try:
-                    resultados[indice] = await worker(indice, item)
-                except asyncio.CancelledError:
-                    # Cancelamento nunca vira resultado: quem decide se
-                    # é encerramento do pool ou autocancelamento fatal
-                    # é a filha() que envolve esta coroutine.
+                resultados[indice] = await worker(indice, item)
+            except asyncio.CancelledError:
+                # Cancelamento nunca vira resultado: quem decide se
+                # é encerramento do pool ou autocancelamento fatal
+                # é a filha() que envolve esta coroutine.
+                raise
+            except BaseException as exc:
+                if excecao_eh_fatal(exc):
                     raise
-                except BaseException as exc:
-                    if excecao_eh_fatal(exc):
-                        raise
-                    # Não fatal só pode ser Exception comum de item.
-                    assert isinstance(exc, Exception)
-                    resultados[indice] = exc  # falha do item, não do lote
-            finally:
-                fila.task_done()
+                # Não fatal só pode ser Exception comum de item.
+                assert isinstance(exc, Exception)
+                resultados[indice] = exc  # falha do item, não do lote
 
     async def filha(fabrica: Callable[[], Awaitable[None]]) -> None:
         """Envolve produtor/consumidor: nenhum erro escapa p/ o grupo.
@@ -305,7 +395,7 @@ async def run_pool(
         coro = fabrica()
         try:
             await coro
-            if not estado["encerrando"] and _autocancelamento_pendente():
+            if not encerrando and _autocancelamento_pendente():
                 # Autocancelamento no fim da fila: o worker retornou
                 # depois de cancelar a própria task e pegou a sentinela
                 # sem suspender (ou o iterador se autocancelou ao se
@@ -317,7 +407,7 @@ async def run_pool(
                 # demais uma vez, como nos outros autocancelamentos.
                 raise asyncio.CancelledError
         except asyncio.CancelledError as exc:
-            if estado["encerrando"]:
+            if encerrando:
                 return
             _desfazer_cancelamento(asyncio.current_task())
             registrar_fatal(exc)
@@ -340,7 +430,7 @@ async def run_pool(
         orquestrador: sem isto, o lote devolveria resultado faltante
         (``KeyError``) ou seguiria como se nada tivesse acontecido.
         """
-        if estado["erro_fatal"] is not None or estado["encerrando"]:
+        if erro_fatal is not None or encerrando:
             return
         for tarefa in filhas:
             if tarefa.cancelled():
@@ -366,7 +456,7 @@ async def run_pool(
             try:
                 async with _TaskGroup() as grupo:
                     filhas.append(grupo.create_task(filha(produtor)))
-                    for _ in range(workers):
+                    for _ in range(consumidores):
                         filhas.append(grupo.create_task(filha(consumidor)))
             except BaseException as exc:
                 # Só erro inesperado do próprio orquestrador chega aqui
@@ -378,7 +468,7 @@ async def run_pool(
             # contrato. gather(return_exceptions=True) só coleta o fim;
             # quem decide o erro do lote é o estado compartilhado.
             filhas.append(asyncio.create_task(filha(produtor)))
-            for _ in range(workers):
+            for _ in range(consumidores):
                 filhas.append(asyncio.create_task(filha(consumidor)))
             await asyncio.gather(*filhas, return_exceptions=True)
         conferir_filhas()
@@ -416,12 +506,12 @@ async def run_pool(
 
     if interrupcao_externa is not None:
         raise interrupcao_externa
-    if estado["erro_fatal"] is not None:
-        raise estado["erro_fatal"]
-    total = int(estado["total"])
-    if len(resultados) != total or any(
-        indice not in resultados for indice in range(total)
-    ):
+    if erro_fatal is not None:
+        raise erro_fatal
+    # Índices são únicos e contíguos (0..total-1, um por item que o
+    # produtor enfileirou) e cada um grava no máximo um resultado:
+    # len == total só acontece com todos presentes.
+    if len(resultados) != total:
         # Defensivo: com o registro de erro fatal isto não acontece;
         # se acontecer, é bug do pool, não KeyError para quem chamou.
         raise RuntimeError(

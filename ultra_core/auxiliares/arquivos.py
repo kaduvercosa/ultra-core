@@ -154,6 +154,7 @@ def atomic_write_json(
     indent: int | None = 2,
     ensure_ascii: bool = False,
     sort_keys: bool = False,
+    separators: tuple[str, str] | None = None,
     default: Any = None,
     fsync: bool = True,
 ) -> None:
@@ -161,12 +162,18 @@ def atomic_write_json(
 
     A serialização acontece ANTES de qualquer arquivo ser tocado: um objeto
     não serializável levanta TypeError sem deixar rastro em disco.
+
+    ``indent=None`` + ``separators=(",", ":")`` grava compacto e, de
+    quebra, usa o encoder C do ``json``: com ``indent`` o CPython cai
+    no encoder Python puro, várias vezes mais lento em documento
+    grande reescrito com frequência (o ``.report.json`` por faixa).
     """
     text = json.dumps(
         data,
         ensure_ascii=ensure_ascii,
         indent=indent,
         sort_keys=sort_keys,
+        separators=separators,
         default=default,
     )
     atomic_write_text(dest, text + "\n", fsync=fsync)

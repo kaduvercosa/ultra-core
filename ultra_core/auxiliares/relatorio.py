@@ -91,6 +91,14 @@ _locks_guard = asyncio.Lock()
 
 async def _get_lock(path: str) -> _ReportLock:
     """Lock local e interprocesso para impedir atualizacoes perdidas."""
+    # Caminho rápido sem o guard: no event loop, dict.get é atômico e
+    # lock já criado nunca é trocado/removido, então devolver direto é
+    # seguro e evita serializar pastas diferentes no guard a cada
+    # faixa. Só a criação (uma vez por pasta) passa pelo guard, com
+    # dupla checagem para duas tasks estreando a mesma pasta.
+    lock = _locks.get(path)
+    if lock is not None:
+        return lock
     async with _locks_guard:
         lock = _locks.get(path)
         if lock is None:
@@ -190,6 +198,49 @@ async def _release_process_lock_async(handle: Any) -> None:
         raise
 
 
+async def _aguardar_inteiro(coro: Any) -> Any:
+    """Aguarda a coroutine (trabalho em thread) terminar, mesmo cancelado.
+
+    Cancelamento/Ctrl+C de quem chama não interrompe o trabalho nem
+    se perde: ele propaga depois que a thread conclui, para o lock da
+    pasta nunca ser liberado com leitura/gravação ainda em andamento
+    (a próxima atualização leria o relatório pela metade e perderia
+    esta). Erro do próprio trabalho propaga como ele mesmo quando não
+    houve interrupção externa.
+    """
+    tarefa = asyncio.create_task(coro)
+    interrupcao: BaseException | None = None
+    while True:
+        try:
+            resultado = await asyncio.shield(tarefa)
+            break
+        except GeneratorExit:
+            raise
+        except BaseException as exc:
+            if tarefa.done():
+                if interrupcao is None:
+                    # Sem interrupção externa, o erro do trabalho (ou o
+                    # cancelamento que chegou junto com o fim dele)
+                    # propaga como ele mesmo.
+                    raise
+                # Já havia interrupção externa registrada: ela manda.
+                # O erro posterior do trabalho é consumido sem
+                # encobri-la (cancelar e depois falhar o disco não
+                # vira OSError para quem chamou), salvo interrupção
+                # nova mais forte (Ctrl+C/SystemExit) que não seja o
+                # próprio erro da tarefa.
+                erro_tarefa = None if tarefa.cancelled() else tarefa.exception()
+                if isinstance(exc, (KeyboardInterrupt, SystemExit)) and exc is not erro_tarefa:
+                    interrupcao = exc
+                resultado = None
+                break
+            if interrupcao is None or isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                interrupcao = exc
+    if interrupcao is not None:
+        raise interrupcao
+    return resultado
+
+
 def _now_iso() -> str:
     """
     Retorna data/hora atual no fuso LOCAL da máquina, em ISO 8601 (com o
@@ -220,8 +271,17 @@ def _load_report(path: str) -> dict:
 
 
 def _atomic_write_json(path: str, data: Any) -> None:
-    """Grava JSON de forma atomica."""
-    atomic_write_json(path, data, ensure_ascii=False, indent=2)
+    """Grava o .report.json de forma atômica, compacto.
+
+    O arquivo é oculto e só é lido de volta por ``json.load`` (a
+    vitrine legível é o report.html): indentar custava o encoder
+    Python puro do ``json`` a cada faixa -- medido 4,9x mais lento
+    que o compacto num relatório de 500 faixas, com arquivo 39%
+    maior para gravar e fsyncar sob o lock da pasta. O conteúdo
+    (dados) é exatamente o mesmo; muda só o espaço em branco.
+    Relatório antigo indentado continua sendo lido normalmente.
+    """
+    atomic_write_json(path, data, ensure_ascii=False, indent=None, separators=(",", ":"))
 
 
 def _norm_id(value: Any) -> str | None:
@@ -558,6 +618,142 @@ async def init_report(
         return path
 
 
+def _atualizar_faixa_sync(
+    path: str,
+    *,
+    numero: Any,
+    item_id: Any,
+    titulo: str,
+    status: str,
+    artista: Any,
+    artista_album: Any,
+    tipo_lancamento: str | None,
+    motivo: str,
+    isrc: str,
+    compositor: Any,
+    checksum: str | None,
+    letras: dict | None,
+    tipo_default: str,
+    titulo_default: str | None,
+    id_default: str,
+) -> dict:
+    """Lê, muta e grava o relatório numa thread só; devolve dados p/ eventos.
+
+    Antes eram dois hops de thread por faixa (ler, depois gravar) com
+    a mutação (sort + recálculos O(n)) rodando no event loop entre
+    eles. Agora o ciclo inteiro roda na thread, sob o mesmo lock por
+    pasta de quem chama: o loop não para na mutação e some um hop.
+    """
+    report = _load_report(path)
+    is_new = not report
+    if is_new:
+        report = _skeleton(
+            tipo=tipo_default,
+            titulo=titulo_default or titulo,
+            artista=artista_album or artista,
+            item_id=id_default,
+            extra=None,
+            qualidade=None,
+            tipo_lancamento=tipo_lancamento,
+        )
+        promovendo = False
+    else:
+        _garantir_estrutura_item(report)
+        promovendo = _TIPO_PRIORIDADE.get(tipo_default, 0) > _TIPO_PRIORIDADE.get(
+            report.get("tipo", ""), 0
+        )
+        if promovendo:
+            report["tipo"] = tipo_default
+
+    _garantir_estrutura_item(report)
+    item_identificacao = report["identificacao"]
+
+    if is_new or promovendo:
+        if titulo_default:
+            item_identificacao["titulo"] = titulo_default
+        if id_default:
+            item_identificacao["id"] = id_default
+    # tipo igual ou "menor": titulo/id do cabecalho mantidos como estao
+    # -- so as faixas e o recalculo dinamico (artista/tipo_lancamento)
+    # continuam de qualquer forma, mais abaixo.
+
+    alvo = _norm_id(item_id)
+    entrada = next(
+        (faixa for faixa in report["faixas"] if _norm_id(faixa.get("id")) == alvo),
+        None,
+    )
+
+    if entrada is None:
+        entrada = _criar_faixa_pendente(
+            {
+                "numero": numero,
+                "id": item_id,
+                "titulo": titulo,
+                "artista": artista,
+                "artista_album": artista_album or "",
+                "album": titulo_default if tipo_default == "faixa" else "",
+                "tipo_lancamento": tipo_lancamento or "",
+                "isrc": isrc,
+                "compositor": compositor,
+            }
+        )
+        report["faixas"].append(entrada)
+
+    _garantir_estrutura_faixa(entrada)
+    entrada["numero"] = numero if numero is not None else entrada.get("numero")
+
+    identificacao = entrada["identificacao"]
+    identificacao["titulo"] = titulo or identificacao.get("titulo", "Faixa")
+
+    if artista:
+        artistas = _lista_artistas(artista)
+        identificacao["main_artists"] = artistas
+        identificacao["artista"] = ", ".join(artistas)
+
+    if artista_album is not None:
+        identificacao["artista_album"] = _formatar_artistas(artista_album)
+
+    # Para faixa avulsa, titulo_default e o album. Para playlist ele e a playlist,
+    # entao nao deve ser repetido como album da faixa.
+    if tipo_default == "faixa" and titulo_default:
+        identificacao["album"] = titulo_default
+
+    if tipo_lancamento is not None:
+        identificacao["tipo_lancamento"] = tipo_lancamento
+    if isrc:
+        identificacao["isrc"] = isrc
+    if compositor:
+        identificacao["compositor"] = _formatar_artistas(compositor)
+
+    download = entrada["download"]
+    download["situacao"] = _normalizar_status(status)
+    download["motivo"] = motivo or ""
+    if checksum is not None:
+        download["checksum"] = checksum
+    download["atualizado_em"] = _now_iso()
+
+    if letras:
+        entrada["letras"] = letras
+
+    report["faixas"].sort(key=_track_sort_key)
+    _atualizar_progresso_item(report)
+    _recalc_cabecalho_dinamico(report)
+    _recalc_resumo(report)
+    _save_report(path, report)
+
+    _ident = report.get("identificacao") or {}
+    return {
+        "is_new": is_new,
+        "tipo": report.get("tipo", tipo_default),
+        "titulo": _ident.get("titulo", ""),
+        "artista_cabecalho": _ident.get("artista", ""),
+        "item_id": _ident.get("id", ""),
+        "faixas": len(report.get("faixas") or []),
+        "artista": entrada["identificacao"].get("artista", ""),
+        "situacao": download["situacao"],
+    }
+
+
 async def update_track_status(
     dirn: str,
     numero: Any,
@@ -596,129 +792,57 @@ async def update_track_status(
     de prioridade MENOR que chegue depois (faixa avulsa do mesmo release).
     Artista e tipo_lancamento do cabecalho nunca sao setados aqui -- sempre
     recalculados a partir de TODAS as faixas por `_recalc_cabecalho_dinamico`.
+
+    Cancelamento durante a atualização: a leitura/mutação/gravação roda
+    inteira numa thread sob o lock da pasta e é aguardada até o fim
+    (shield), só então o cancelamento propaga -- nunca sobra gravação
+    em andamento com o lock já liberado para a próxima faixa ler o
+    relatório pela metade. A faixa atualizada fica registrada mesmo
+    com o cancelamento de quem chamou (ela já terminou de baixar).
     """
     path = os.path.join(dirn, filename)
     lock = await _get_lock(path)
 
     async with lock:
-        # Leitura/gravação em thread: o JSON + o report.html inteiros eram
-        # lidos/regerados a cada faixa com o loop parado (o lock por pasta
-        # continua serializando as atualizações da mesma pasta).
-        report = await asyncio.to_thread(_load_report, path)
-        is_new = not report
-        if is_new:
-            report = _skeleton(
-                tipo=tipo_default,
-                titulo=titulo_default or titulo,
-                artista=artista_album or artista,
-                item_id=id_default,
-                extra=None,
-                qualidade=None,
+        info = await _aguardar_inteiro(
+            asyncio.to_thread(
+                _atualizar_faixa_sync,
+                path,
+                numero=numero,
+                item_id=item_id,
+                titulo=titulo,
+                status=status,
+                artista=artista,
+                artista_album=artista_album,
                 tipo_lancamento=tipo_lancamento,
+                motivo=motivo,
+                isrc=isrc,
+                compositor=compositor,
+                checksum=checksum,
+                letras=letras,
+                tipo_default=tipo_default,
+                titulo_default=titulo_default,
+                id_default=id_default,
             )
-            promovendo = False
-        else:
-            _garantir_estrutura_item(report)
-            promovendo = _TIPO_PRIORIDADE.get(tipo_default, 0) > _TIPO_PRIORIDADE.get(
-                report.get("tipo", ""), 0
-            )
-            if promovendo:
-                report["tipo"] = tipo_default
-
-        _garantir_estrutura_item(report)
-        item_identificacao = report["identificacao"]
-
-        if is_new or promovendo:
-            if titulo_default:
-                item_identificacao["titulo"] = titulo_default
-            if id_default:
-                item_identificacao["id"] = id_default
-        # tipo igual ou "menor": titulo/id do cabecalho mantidos como estao
-        # -- so as faixas e o recalculo dinamico (artista/tipo_lancamento)
-        # continuam de qualquer forma, mais abaixo.
-
-        alvo = _norm_id(item_id)
-        entrada = next(
-            (faixa for faixa in report["faixas"] if _norm_id(faixa.get("id")) == alvo),
-            None,
         )
-
-        if entrada is None:
-            entrada = _criar_faixa_pendente(
-                {
-                    "numero": numero,
-                    "id": item_id,
-                    "titulo": titulo,
-                    "artista": artista,
-                    "artista_album": artista_album or "",
-                    "album": titulo_default if tipo_default == "faixa" else "",
-                    "tipo_lancamento": tipo_lancamento or "",
-                    "isrc": isrc,
-                    "compositor": compositor,
-                }
-            )
-            report["faixas"].append(entrada)
-
-        _garantir_estrutura_faixa(entrada)
-        entrada["numero"] = numero if numero is not None else entrada.get("numero")
-
-        identificacao = entrada["identificacao"]
-        identificacao["titulo"] = titulo or identificacao.get("titulo", "Faixa")
-
-        if artista:
-            artistas = _lista_artistas(artista)
-            identificacao["main_artists"] = artistas
-            identificacao["artista"] = ", ".join(artistas)
-
-        if artista_album is not None:
-            identificacao["artista_album"] = _formatar_artistas(artista_album)
-
-        # Para faixa avulsa, titulo_default e o album. Para playlist ele e a playlist,
-        # entao nao deve ser repetido como album da faixa.
-        if tipo_default == "faixa" and titulo_default:
-            identificacao["album"] = titulo_default
-
-        if tipo_lancamento is not None:
-            identificacao["tipo_lancamento"] = tipo_lancamento
-        if isrc:
-            identificacao["isrc"] = isrc
-        if compositor:
-            identificacao["compositor"] = _formatar_artistas(compositor)
-
-        download = entrada["download"]
-        download["situacao"] = _normalizar_status(status)
-        download["motivo"] = motivo or ""
-        if checksum is not None:
-            download["checksum"] = checksum
-        download["atualizado_em"] = _now_iso()
-
-        if letras:
-            entrada["letras"] = letras
-
-        report["faixas"].sort(key=_track_sort_key)
-        _atualizar_progresso_item(report)
-        _recalc_cabecalho_dinamico(report)
-        _recalc_resumo(report)
-        await asyncio.to_thread(_save_report, path, report)
         if eventos is not None:
-            if is_new:
+            if info["is_new"]:
                 # Faixa avulsa: a pasta nasce aqui (não passou por init_report).
-                _ident = report.get("identificacao") or {}
                 eventos.lancamento_iniciado(
                     dirn,
-                    tipo=report.get("tipo", tipo_default),
-                    titulo=_ident.get("titulo", ""),
-                    artista=_ident.get("artista", ""),
-                    item_id=_ident.get("id", ""),
-                    faixas=len(report.get("faixas") or []),
+                    tipo=info["tipo"],
+                    titulo=info["titulo"],
+                    artista=info["artista_cabecalho"],
+                    item_id=info["item_id"],
+                    faixas=info["faixas"],
                 )
             eventos.faixa(
                 dirn,
                 numero,
                 item_id,
                 titulo,
-                entrada["identificacao"].get("artista", ""),
-                situacao=download["situacao"],
+                info["artista"],
+                situacao=info["situacao"],
                 motivo=motivo,
             )
 

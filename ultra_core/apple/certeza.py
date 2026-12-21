@@ -278,14 +278,24 @@ def posicao_confere(
 _cache_assinaturas: dict = {}
 _CACHE_MAX = 256
 
+# Resolução do Pillow cacheada: sem o extra, o import falho a cada
+# assinatura custava dezenas de µs por imagem (mesmo padrão do
+# rapidfuzz no scan). Resolve uma vez e lembra o resultado.
+_pillow_cache: Any = None
+_pillow_resolvido = False
+
 
 def _pillow() -> Any:
-    try:
-        from PIL import Image
+    global _pillow_cache, _pillow_resolvido
+    if not _pillow_resolvido:
+        try:
+            from PIL import Image
 
-        return Image
-    except Exception:  # pragma: no cover - Pillow é extra opcional
-        return None
+            _pillow_cache = Image
+        except Exception:  # pragma: no cover - Pillow é extra opcional
+            _pillow_cache = None
+        _pillow_resolvido = True
+    return _pillow_cache
 
 
 def _pixels(imagem):

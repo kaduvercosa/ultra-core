@@ -64,6 +64,13 @@ from ultra_core.biblioteca.sentinela import (
 CHAVES_ID_ALBUM_PADRAO = ("QDL_ALBUM_ID", "QOBUZALBUMID", "TIDALALBUMID")
 
 
+# Resolução do rapidfuzz cacheada: sem o pacote (a-Shell), o import
+# falho a cada chamada custava ~46 µs dos ~66 µs de cada _ratio
+# medidos -- mais que o próprio difflib. Resolve uma vez e lembra.
+_fuzz_rapidfuzz: Any = None
+_fuzz_resolvido = False
+
+
 def _ratio(a: str, b: str) -> float:
     """Similaridade 0..1: rapidfuzz se instalado, senão difflib.
 
@@ -71,13 +78,20 @@ def _ratio(a: str, b: str) -> float:
     no a-Shell ele pode não existir); os dois programas já caíam para
     difflib do mesmo jeito.
     """
-    try:
-        from rapidfuzz import fuzz
-    except ImportError:
-        import difflib
+    global _fuzz_rapidfuzz, _fuzz_resolvido
+    if not _fuzz_resolvido:
+        try:
+            from rapidfuzz import fuzz
 
-        return difflib.SequenceMatcher(None, a, b).ratio()
-    return fuzz.ratio(a, b) / 100.0
+            _fuzz_rapidfuzz = fuzz
+        except ImportError:
+            _fuzz_rapidfuzz = None
+        _fuzz_resolvido = True
+    if _fuzz_rapidfuzz is not None:
+        return _fuzz_rapidfuzz.ratio(a, b) / 100.0
+    import difflib
+
+    return difflib.SequenceMatcher(None, a, b).ratio()
 
 
 logger = logging.getLogger(__name__)
@@ -592,6 +606,22 @@ def _review_item(meta: FolderMeta, result: MatchResult) -> dict:
     }
 
 
+def _ler_pasta(
+    folder: Path,
+    vocabulario: VocabularioBiblioteca | None,
+    rescan: bool,
+) -> tuple[bool, FolderMeta | None]:
+    """(pulada por sentinela?, metadados) de uma pasta, síncrono.
+
+    Roda inteiro numa thread do ``run_scan``: sentinela presente sem
+    ``rescan`` pula a pasta sem ler tag nenhuma, igual ao desenho de
+    dois hops que ele substitui.
+    """
+    if not rescan and has_sentinel(folder):
+        return True, None
+    return False, read_folder_metadata(folder, vocabulario)
+
+
 async def run_scan(
     lib: LibraryDB,
     root: str | os.PathLike,
@@ -651,10 +681,16 @@ async def run_scan(
         if progress:
             progress(i, total, folder)
 
-        if not rescan and await asyncio.to_thread(has_sentinel, folder):
+        # Sentinela + metadados no mesmo hop de thread: eram dois
+        # to_thread por pasta (ida e volta ao executor) para duas
+        # leituras síncronas seguidas. A ordem e o curto-circuito são
+        # os mesmos -- com sentinela, nem lê os metadados.
+        pulada_por_sentinela, meta = await asyncio.to_thread(
+            _ler_pasta, folder, vocabulario, rescan
+        )
+        if pulada_por_sentinela:
             report["sentinel_skipped"] += 1
             continue
-        meta = await asyncio.to_thread(read_folder_metadata, folder, vocabulario)
         if meta is None:
             continue
 
