@@ -2,6 +2,26 @@
 
 ## Em desenvolvimento
 
+- **Home inicial do `udl` com logo, no desenho dos programas:** sem
+  argumentos ou com `--help`/`-h` (`udl`, `ultra-dl` e
+  `python3 -m ultra_core`), o orquestrador deixa os painéis de grupos
+  e abre a mesma tela inicial dos irmãos, desenhada pela primitiva
+  compartilhada `render_home`: logo em bloco `ULTRA`/`CORE` em
+  `accent_color` (mesmo traço 5x5 dos logos do qobuz/tidal), versão
+  `ultra-core vX.Y.Z` em cinza logo abaixo, `Uso: udl [FLAGS] COMANDO
+  [ARGUMENTOS]...`, **Início rápido** (`dl <url>` reconhecendo
+  Qobuz/Tidal pela URL, `doctor`, `rotear`, `search`), **Comandos**,
+  **Flags globais** e **Dicas** com o estado dos dois programas, o
+  perfil ativo e o caminho `python3 -m ultra_core`. Só comandos e
+  rótulos antes de `:` em accent; explicações, bordas e títulos na
+  cor padrão. `NO_COLOR`/sem TTY sem ANSI nenhum e legível; terminal
+  de 40/72/80 colunas dentro da largura (abaixo do bloco, o logo
+  degrada para o texto `ULTRA-CORE`; sem Unicode, `#` no lugar de
+  `█`). Na primitiva, a versão da home passa a sair em cinza e
+  `render_home` aceita `texto_versao` (linha pronta) para logo com
+  outro nome que o do uso. Roteamento, flags e códigos de saída
+  intactos. Sem bump de versão nesta fatia.
+
 - **Painel LINKS clicável no a-Shell e COMMENT destrinchado:** a foto
   do inspect no iPad mostrou o clique abrindo link cortado -- a URL
   segmentada da ponte local dependia de cada trecho ser resolvido

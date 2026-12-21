@@ -176,6 +176,125 @@ def test_home_doctor_rotear_completion(ambiente, capsys):
     assert main(["--version"]) == 0
 
 
+@pytest.mark.parametrize("largura", [40, 72, 80])
+def test_home_logo_uso_inicio_rapido_e_comandos(largura):
+    # A home do udl é a tela inicial da família: logo em bloco
+    # ULTRA/CORE, versão logo abaixo, Uso, início rápido, comandos,
+    # flags e dicas -- legível e dentro da largura também no estreito.
+    from ultra_core import __version__
+    from ultra_core.orquestrador.config import Config
+    from ultra_core.orquestrador.home import home_texto
+    from ultra_core.ui import TerminalUI
+    from ultra_core.ui.texto import largura_celulas
+
+    terminal = TerminalUI(cor=False, unicode=True, largura=largura)
+    texto = home_texto(
+        Config(perfil="casa"),
+        [
+            ("qobuz-dl-ultra", "instalado"),
+            ("tidal-dl-ultra", "não instalado (udl doctor mostra como baixar)"),
+        ],
+        largura=largura,
+        terminal=terminal,
+    )
+    assert "\x1b[" not in texto  # sem cor: nenhum ANSI
+    linhas = texto.splitlines()
+    assert all(largura_celulas(linha) <= largura - 1 for linha in linhas)
+    # Logo em bloco nas 10 primeiras linhas, versão logo abaixo dele.
+    assert all("█" in linha for linha in linhas[:10])
+    assert linhas[10].strip() == f"ultra-core v{__version__}"
+    if largura >= 72:
+        assert "Uso: udl [FLAGS] COMANDO [ARGUMENTOS]..." in texto
+    else:
+        assert "Uso: udl <comando>" in texto
+    for trecho in (
+        "Início rápido",
+        "udl dl <url>",
+        "reconhece Qobuz/Tidal pela URL",
+        "udl doctor",
+        "udl rotear <url>",
+        "udl search <termo>",
+        "Comandos",
+        "uso udl dl <url> [url...]",
+        "uso udl fila",
+        "Flags globais",
+        "--em qobuz|tidal|ambos",
+        "--simular",
+        "-h, --help",
+        "Dicas",
+        "qobuz-dl-ultra: instalado",
+        "tidal-dl-ultra: não instalado",
+        "perfil ativo nesta chamada",
+        "python3 -m ultra_core",
+    ):
+        assert trecho in texto, trecho
+
+
+def test_home_so_logo_comandos_e_rotulos_em_accent_versao_cinza():
+    import re
+
+    from ultra_core import __version__
+    from ultra_core.orquestrador.config import Config
+    from ultra_core.orquestrador.home import home_texto
+    from ultra_core.ui import TerminalUI
+
+    terminal = TerminalUI(accent="255;100;100", cor=True, unicode=True, largura=80)
+    texto = home_texto(
+        Config(),
+        [("tidal-dl-ultra", "não instalado (udl doctor mostra como baixar)")],
+        largura=80,
+        terminal=terminal,
+    )
+    trechos = re.findall(r"\033\[([0-9;]*)m([^\033]*)", texto)
+    accent = [trecho for codigo, trecho in trechos if codigo == "38;2;255;100;100"]
+    # Logo, Uso:, comandos e rótulo curto antes de ":" em accent...
+    for esperado in ("█", "Uso:", "udl", "udl dl <url>", "udl doctor", "baixa direto:"):
+        assert any(esperado in trecho for trecho in accent), esperado
+    # ...explicações, bordas e títulos na cor padrão...
+    for proibido in (
+        "reconhece Qobuz/Tidal pela URL e baixa",
+        "diagnóstico dos dois programas",
+        "Início rápido",
+        "Comandos",
+        "não instalado",
+        "╭",
+        "│",
+    ):
+        assert all(proibido not in trecho for trecho in accent), proibido
+    # ...e a versão em cinza, nunca em accent.
+    cinza = [trecho for codigo, trecho in trechos if codigo == "38;5;245"]
+    assert any(f"ultra-core v{__version__}" in trecho for trecho in cinza)
+    assert all(f"ultra-core v{__version__}" not in trecho for trecho in accent)
+
+
+def test_home_sem_args_e_help_iguais_sem_ansi(ambiente, capsys, monkeypatch):
+    # NO_COLOR (fixture) + saída sem TTY (capsys): a mesma home nos
+    # dois caminhos, sem ANSI e com código 0 -- roteamento intacto.
+    monkeypatch.setenv("COLUMNS", "80")
+    assert main([]) == 0
+    sem_args = capsys.readouterr().out
+    assert main(["--help"]) == 0
+    ajuda = capsys.readouterr().out
+    assert sem_args == ajuda
+    assert "\x1b[" not in sem_args
+    assert "█" in sem_args and "Uso: udl" in sem_args
+
+
+def test_home_logo_degrada_no_muito_estreito_e_sem_unicode():
+    from ultra_core.orquestrador.config import Config
+    from ultra_core.orquestrador.home import home_texto, logo_texto
+    from ultra_core.ui import TerminalUI
+    from ultra_core.ui.texto import largura_celulas
+
+    assert logo_texto(23).strip() == "ULTRA-CORE"
+    assert "#" in logo_texto(39, unicode_ligado=False)
+    assert "█" not in logo_texto(39, unicode_ligado=False)
+    terminal = TerminalUI(cor=False, unicode=False, largura=40)
+    texto = home_texto(Config(), largura=40, terminal=terminal)
+    assert "#" in texto and "█" not in texto
+    assert all(largura_celulas(linha) <= 39 for linha in texto.splitlines())
+
+
 def test_config_e_perfis(ambiente, capsys):
     assert main(["config", "set", "isrc_padrao", "tidal"]) == 0
     assert main(["config", "get", "isrc_padrao"]) == 0

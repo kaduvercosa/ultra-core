@@ -93,6 +93,11 @@ class _Estilo:
     def mudo(self, texto: str) -> str:
         return self._envolver(self.term.c(ESMAECIDO), texto)
 
+    def cinza(self, texto: str) -> str:
+        # Cinza fixo (não o DIM, que muda com o tema): é a cor da
+        # versão logo abaixo do logo na home dos programas.
+        return self._envolver(self.term.c(CINZA), texto)
+
     def neg(self, texto: str) -> str:
         return self._envolver(self.term.c(NEGRITO), texto)
 
@@ -297,6 +302,7 @@ def render_home(
     comandos: Any,
     *,
     versao: str = "",
+    texto_versao: str = "",
     logo: str = "",
     flags: Any = (),
     inicio_rapido: Any = (),
@@ -315,7 +321,10 @@ def render_home(
     Cor: só os comandos (nome/aliases, uso/exemplo, flags, dicas), o
     logo e os rótulos curtos antes de ``:`` (``Uso:``, ``Escolha:``...)
     levam accent; bordas, títulos e o texto depois do ``:`` ficam na
-    cor padrão do terminal.
+    cor padrão do terminal. A versão, logo abaixo do logo, vai em
+    cinza: ``versao`` sai como ``<programa> <versao>`` e
+    ``texto_versao`` (quando dado) é a linha pronta, para quem chama
+    com outro nome no logo (ex.: logo ``ULTRA-CORE``, uso ``udl``).
     """
     term, _total, caixa, margem = _terminal(terminal, largura)
     st = _Estilo(term)
@@ -324,8 +333,8 @@ def render_home(
     cabecalho: list[str] = []
     if logo:
         cabecalho += [st.dest(linha) for linha in logo.splitlines()]
-    if versao:
-        cabecalho.append(f"{programa} {versao}")
+    if texto_versao or versao:
+        cabecalho.append(st.cinza(texto_versao or f"{programa} {versao}"))
     uso = f"{st.dest('Uso:')} {st.dest(programa)} [FLAGS] COMANDO [ARGUMENTOS]..."
     if largura_celulas(uso) > caixa - 1:
         uso = f"{st.dest('Uso:')} {st.dest(programa)} <comando>"

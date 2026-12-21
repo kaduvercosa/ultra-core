@@ -14,6 +14,27 @@ point no PATH (por exemplo, no a-Shell antes de reinstalar o pacote
 editável), `python3 -m ultra_core` abre a mesma CLI, com os mesmos
 comandos, flags e códigos de saída do `udl`.
 
+## Home inicial
+
+Sem argumentos ou com `--help`/`-h` (no `udl`, no `ultra-dl` e no
+`python3 -m ultra_core`), o orquestrador abre a mesma tela inicial
+dos programas irmãos: logo em bloco `ULTRA`/`CORE` em
+`accent_color`, a versão (`ultra-core vX.Y.Z`) em cinza logo abaixo,
+`Uso: udl [FLAGS] COMANDO [ARGUMENTOS]...`, o painel **Início
+rápido** (`udl dl <url>` reconhecendo Qobuz/Tidal pela URL,
+`udl doctor`, `udl rotear <url>` e `udl search <termo>`), os
+**Comandos**, as **Flags globais** e as **Dicas** — onde entra o
+estado dos dois programas (instalado/não instalado), o perfil ativo
+quando há um, o caminho `python3 -m ultra_core` e o repasse de flags
+depois das URLs.
+
+Só comandos e rótulos antes de `:` levam `accent_color` (o logo é a
+marca); explicações, bordas e títulos ficam na cor padrão do
+terminal. Com `NO_COLOR` ou saída sem TTY não sai ANSI nenhum e o
+texto continua legível. Em terminal estreito (40 colunas inclusive)
+o logo em bloco ainda cabe e os painéis quebram dentro da largura;
+abaixo disso o logo degrada para o texto `ULTRA-CORE`.
+
 ## Uso
 
 ```text
