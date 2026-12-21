@@ -469,12 +469,20 @@ _RE_PARTE_COMENTARIO = re.compile(rf"^({_ROTULO_COMENTARIO}):(?:\s+(.*))?$")
 # " / " é a massa do inspect (multi-valor fundido); " | " é o
 # separador legado do COMMENT ID3/MP3 antigo, que o leitor de tags e
 # a extração de links do núcleo já reconhecem -- mas só no formato
-# legado de LINHA ÚNICA: em COMMENT multilinha as quebras já separam
-# os campos e "Nota: edição | Mix: original" é valor, não campo novo.
-# Só parte quando o que segue é "Rótulo: " -- "Capa: Apple | 3000x3000"
-# não parte.
+# legado de LINHA ÚNICA e diante de rótulo técnico conhecido do
+# COMMENT: em COMMENT multilinha as quebras já separam os campos, e
+# "Nota: edição | Mix: original" é valor, não campo novo ("Mix" não
+# é rótulo técnico). "Capa: Apple | 3000x3000" também não parte.
 _RE_MASSA_COMENTARIO = re.compile(rf"\s+/\s+(?={_ROTULO_COMENTARIO}:\s)")
-_RE_LEGADO_COMENTARIO = re.compile(rf"\s+[/|]\s+(?={_ROTULO_COMENTARIO}:\s)")
+_ROTULOS_LEGADO = (
+    r"(?:Fonte|Qualidade|Máx\. no (?:Qobuz|Tidal)|Hi-res|Duração|Tipo|"
+    r"Lançamento|Trk ID|Faixa [^:]{0,24}?|Álbum [^:]{0,24}?|"
+    r"Artista [^:]{0,24}?|Capa(?: embutida)?|Letra|Cover[^:]{0,16}?|"
+    r"Track [^:]{0,24}?|Album [^:]{0,24}?|Artist [^:]{0,24}?)"
+)
+_RE_LEGADO_COMENTARIO = re.compile(
+    rf"\s+(?:/\s+(?={_ROTULO_COMENTARIO}:\s)|\|\s+(?={_ROTULOS_LEGADO}:\s))"
+)
 
 
 def partes_comentario(valor: Any) -> list[Par]:

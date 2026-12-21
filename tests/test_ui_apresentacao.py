@@ -950,3 +950,17 @@ def test_comment_lista_valor_legado_com_outro_valor():
     assert all(largura_celulas(linha) == 39 for linha in linhas)
     assert ";https://open.qobuz.com/track/555\x1b\\" in "\n".join(linhas)
     assert "Faixa Qobuz:" in "\n".join(sem_ansi(linha) for linha in linhas)
+
+
+def test_comment_nota_com_pipe_literal_em_lista_nao_vira_campo():
+    # Entrada de linha única não é necessariamente legado MP3: nota
+    # com " | " diante de rótulo não-técnico fica inteira (devin-ai).
+    valores = ["Fonte: Qobuz", "Nota: edição remasterizada | Mix: original"]
+    assert [(p.rotulo, p.valor) for p in partes_comentario(valores)] == [
+        ("Fonte", "Qobuz"),
+        ("Nota", "edição remasterizada | Mix: original"),
+    ]
+    # E o legado de verdade, diante de rótulo técnico, continua partindo.
+    assert [(p.rotulo, p.valor) for p in partes_comentario(
+        "Fonte: Qobuz | Capa: Qobuz | Letra: Genius"
+    )] == [("Fonte", "Qobuz"), ("Capa", "Qobuz"), ("Letra", "Genius")]
