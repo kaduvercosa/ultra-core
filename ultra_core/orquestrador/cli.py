@@ -554,7 +554,18 @@ def _pediu_ajuda(comando: str, resto: list[str]) -> bool:
             depois = depois[2:]
         return depois[:1] in (["--help"], ["-h"])
     if comando in ("fila", "queue") and antes[:1] in (["adicionar"], ["add"]):
-        return antes[1:] in (["--help"], ["-h"])
+        # Opções do orquestrador antes da primeira referência não
+        # escondem o pedido: `adicionar --em tidal --help` é ajuda;
+        # depois da referência, --help é flag guardada do irmão.
+        depois = antes[1:]
+        while depois:
+            if depois[0] == "--em":
+                depois = depois[2:]
+            elif depois[0].startswith("--em=") or depois[0] == "--simular":
+                depois = depois[1:]
+            else:
+                break
+        return depois[:1] in (["--help"], ["-h"])
     return True
 
 

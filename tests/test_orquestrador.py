@@ -336,6 +336,14 @@ def test_ajuda_em_comando_proprio_nao_executa_acao(ambiente, capsys, monkeypatch
     capsys.readouterr()
     assert main(["fila", "listar"]) == 0
     assert "--help" in capsys.readouterr().out
+    # Opção do orquestrador antes da referência não esconde a ajuda.
+    for args in (
+        ["fila", "adicionar", "--em", "tidal", "--help"],
+        ["fila", "adicionar", "--em=tidal", "-h"],
+        ["fila", "adicionar", "--simular", "--help"],
+    ):
+        assert main(args) == 0, args
+        assert "Uso: udl" in capsys.readouterr().out, args
 
 
 def test_config_e_perfis(ambiente, capsys):
