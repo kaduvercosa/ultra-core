@@ -10,9 +10,12 @@ from ultra_core.ui import (
     BlocoItem,
     DiffCampo,
     ItemResumo,
+    LinhaLogica,
     LinhaResumo,
+    LinkPainel,
     TerminalUI,
     colorir_rotulo,
+    hiperlink,
     juntar_blocos,
     parece_rotulo,
 )
@@ -335,6 +338,8 @@ def test_sem_cor_nenhum_ansi_em_nenhum_bloco():
             comando="meu-dl tags",
         ),
         ap.texto("Atenção: confira a pasta."),
+        ap.painel_links([("Álbum", "https://exemplo.invalid/album/123")]),
+        ap.painel_opcao_alterada("accent_color", "95;168;211", "vermelho"),
         ap.lista(["um", "dois"]),
         ap.titulo_secao("CAPAS"),
     )
@@ -490,3 +495,110 @@ def test_resumo_download_itens_tupla_dict_e_texto():
     assert "• [2/3] Segunda" in texto
     assert "• [3/3] Terceira" in texto
     assert ap.resumo_download("RESUMO") == []
+
+
+# -- painel LINKS (OSC 8, linha lógica única) e OPÇÃO ALTERADA -----------------
+
+URL_LONGA = (
+    "https://exemplo.invalid/albuns/mare-alta-edicao-comemorativa"
+    "-de-dez-anos?faixa=1&origem=teste"
+)
+
+
+def test_painel_links_snapshot_40_colunas_sem_cor():
+    linhas = _ap(largura=40).painel_links([("Álbum", "https://exemplo.invalid/a/1")])
+    assert linhas == [
+        "╭─ LINKS " + "─" * 29 + "╮",
+        "│ Álbum:" + " " * 30 + "│",
+        "│    https://exemplo.invalid/a/1" + " " * 4 + "│",
+        "╰" + "─" * 37 + "╯",
+    ]
+    assert all(largura_celulas(linha) == 39 for linha in linhas)
+
+
+def test_painel_links_80_colunas_teto_72_e_descricao():
+    linhas = _ap(largura=80).painel_links(
+        [
+            LinkPainel("Álbum", "https://exemplo.invalid/album/123", "página do álbum"),
+            ("Artista", "https://exemplo.invalid/artista/456"),
+        ]
+    )
+    # Terminal de 80, painel no teto único de 72; URL curta cabe e a
+    # caixa fecha alinhada em todas as linhas.
+    assert all(largura_celulas(linha) == 72 for linha in linhas)
+    texto = "\n".join(linhas)
+    assert "│ Álbum: página do álbum" in texto
+    assert "│    https://exemplo.invalid/album/123" in texto
+    assert "│ Artista:" in texto
+    assert "│    https://exemplo.invalid/artista/456" in texto
+    # Respiro de uma linha entre os links.
+    assert "│" + " " * 70 + "│" in linhas
+
+
+def test_painel_links_url_longa_uma_linha_logica_osc8_40_e_72():
+    for largura_terminal, largura_painel in ((40, 39), (80, 72)):
+        linhas = _ap(cor=True, largura=largura_terminal).painel_links([("Álbum", URL_LONGA)])
+        # Rótulo legível em accent, sozinho na linha dele.
+        assert f"{ACCENT}Álbum:{RESET}" in linhas[1]
+        # A URL inteira (alvo do OSC 8 + texto exibido) numa linha
+        # lógica só: nenhuma quebra/espaço inserido nela.
+        com_url = [linha for linha in linhas if URL_LONGA in linha]
+        assert len(com_url) == 1
+        assert f"\x1b]8;;{URL_LONGA}\x1b\\{URL_LONGA}\x1b]8;;\x1b\\" in com_url[0]
+        assert sem_ansi(com_url[0]) == f"│    {URL_LONGA} │"
+        # Passa da largura do painel de propósito: quem quebra é o
+        # terminal, só visualmente. O resto da caixa fica na largura.
+        assert largura_celulas(com_url[0]) > largura_painel
+        outras = [linha for linha in linhas if linha is not com_url[0]]
+        assert all(largura_celulas(linha) == largura_painel for linha in outras)
+
+
+def test_painel_links_sem_cor_url_integra_sem_ansi():
+    linhas = _ap(cor=False, largura=40).painel_links([("Álbum", URL_LONGA)])
+    texto = "\n".join(linhas)
+    assert "\x1b" not in texto
+    assert [linha for linha in linhas if URL_LONGA in linha] == [f"│    {URL_LONGA} │"]
+
+
+def test_painel_links_no_color_e_sem_tty_degradam_sem_ansi(monkeypatch):
+    monkeypatch.setenv("NO_COLOR", "1")
+    ui = TerminalUI(accent="255;128;0", unicode=True, largura=40)
+    texto = "\n".join(Apresentacao(ui).painel_links([("Álbum", URL_LONGA)]))
+    assert "\x1b" not in texto
+    assert URL_LONGA in texto
+    # Sem NO_COLOR, mas sem TTY (stdout capturado pelo pytest): idem.
+    monkeypatch.delenv("NO_COLOR")
+    monkeypatch.delenv("FORCE_COLOR", raising=False)
+    monkeypatch.setenv("TERM", "xterm-256color")
+    ui = TerminalUI(accent="255;128;0", unicode=True, largura=40)
+    texto = "\n".join(Apresentacao(ui).painel_links([("Álbum", URL_LONGA)]))
+    assert "\x1b" not in texto
+    assert URL_LONGA in texto
+
+
+def test_painel_links_entradas_e_vazios():
+    ap = _ap(largura=80)
+    assert ap.painel_links([]) == []
+    assert ap.painel_links([("Álbum", ""), "  ", ("", None)]) == []
+    linhas = ap.painel_links(
+        [
+            {"rotulo": "Álbum", "url": "https://exemplo.invalid/a/1"},
+            "https://exemplo.invalid/solta/2",
+        ]
+    )
+    texto = "\n".join(linhas)
+    assert "│ Álbum:" in texto
+    assert "│    https://exemplo.invalid/a/1" in texto
+    assert "│    https://exemplo.invalid/solta/2" in texto
+
+
+def test_painel_links_descricao_empilha_no_estreito():
+    linhas = _ap(largura=40).painel_links(
+        [("Álbum", "https://exemplo.invalid/a/1", "página do álbum na loja oficial")]
+    )
+    assert sem_ansi(linhas[1]).startswith("│ Álbum:")
+    assert "página do álbum" not in linhas[1]
+    assert any("página do álbum na loja oficial" in linha for linha in linhas[2:-1])
+    assert "https://exemplo.invalid/a/1" in linhas[-2]
+
+
