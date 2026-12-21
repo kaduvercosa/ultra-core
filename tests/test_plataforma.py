@@ -416,7 +416,7 @@ def test_workflow_colavel_existe_e_nao_finge_ci():
     raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     caminho = os.path.join(raiz, "docs", "ci-colavel", "tests-crossplatform.yml")
     texto = pathlib.Path(caminho).read_text(encoding="utf-8")
-    for trecho in ("windows-latest", "macos-14", '"3.10"', '"3.13"'):
+    for trecho in ("windows-latest", "macos-latest", '"3.10"', '"3.13"'):
         assert trecho in texto
     assert "NÃO roda" in texto  # enquanto não colado, não é CI
     colado = os.path.join(

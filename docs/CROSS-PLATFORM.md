@@ -121,7 +121,7 @@ inteira dentro do retângulo; sem cor/TTY, URL íntegra copiável.
 ## CI Windows/macOS
 
 `.github/workflows/tests-crossplatform.yml` roda Windows + macOS
-arm64 (`macos-14`) em Python 3.10 e 3.13, colado pelo Eduardo em
+arm64 (`macos-latest`) em Python 3.10 e 3.13, colado pelo Eduardo em
 2026-12-21 a partir do modelo em `docs/ci-colavel/` (o app do
 GitHub não grava workflows). Verde no Windows/macOS só vale pelo
 resultado dos jobs na aba Actions.
