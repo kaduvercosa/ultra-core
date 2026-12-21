@@ -1009,7 +1009,7 @@ class TerminalUI:
             # accent -- nunca a massa agarrada com os "\n" colapsados.
             from ultra_core.ui.apresentacao import _destrinchavel
 
-            if _destrinchavel(rotulo, str(valor)):
+            if _destrinchavel(rotulo, valor):
                 linhas.append(f"{self.accent.escape}{rotulo.upper()}{self.c(RESET)}")
                 linhas += self.apresentacao().linhas_comentario(
                     valor, largura_linha=interno, prefixo="   "
@@ -1413,7 +1413,10 @@ class Painel:
         return self._terminal if self._terminal is not None else padrao
 
     def kv(self, rotulo: Any, valor: Any) -> Painel:
-        self._items.append(("kv", str(rotulo), str(valor)))
+        # Valor original preservado: lista de valores do COMMENT
+        # (ler_tags) precisa chegar ao parser sem virar texto com
+        # colchetes/aspas; a formatação genérica converte depois.
+        self._items.append(("kv", str(rotulo), valor))
         return self
 
     def _msg(self, tom: str, texto: Any) -> Painel:

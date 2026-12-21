@@ -17,8 +17,9 @@
   ANSI nenhum e a URL vai pura e íntegra numa linha lógica só,
   copiável; esquema não-web nunca vira clique. E o COMMENT técnico
   não sai mais agarrado numa massa em OUTRAS TAGS: novo parser
-  `partes_comentario` (linhas `Rótulo: valor`, lista multi-valor e
-  massa juntada com ` / `, sem partir o ` / ` de dentro da qualidade)
+  `partes_comentario` (linhas `Rótulo: valor`, lista multi-valor,
+  massa juntada com ` / ` e separador legado ` | ` do MP3 antigo, sem
+  partir o ` / `/` | ` de dentro de um valor)
   + `Apresentacao.linhas_comentario` mostram cada parte
   (`Fonte:`/`Qualidade:`/`Máx. no Tidal:`/`Trk ID:`/links/`Letra:`)
   na própria linha, rótulo em `accent_color` e valor na cor padrão,

@@ -826,3 +826,55 @@ def test_comment_destrinchado_diff_e_valor_comum_intacto():
     # Valor comum de uma linha com ": " dentro não destrincha.
     linhas = ap.painel("X", pares=[("Nota", "a: 1 / b: 2")])
     assert "Nota: a: 1 / b: 2" in "\n".join(sem_ansi(linha) for linha in linhas)
+
+
+def test_comment_legado_mp3_e_lista_de_valores_nos_paineis():
+    # Separador legado " | " do COMMENT ID3/MP3 antigo destrincha e o
+    # link sai clicável para a URL inteira (devin-ai, PR da fatia).
+    legado = "Fonte: Qobuz | Faixa Qobuz: https://open.qobuz.com/track/555 | Capa: Qobuz"
+    assert [(p.rotulo, p.valor) for p in partes_comentario(legado)] == [
+        ("Fonte", "Qobuz"),
+        ("Faixa Qobuz", "https://open.qobuz.com/track/555"),
+        ("Capa", "Qobuz"),
+    ]
+    # " | " dentro do valor, sem rótulo depois, não parte a parte.
+    assert [(p.rotulo, p.valor) for p in partes_comentario("Capa embutida: Apple | 3000x3000")] == [
+        ("Capa embutida", "Apple | 3000x3000")
+    ]
+    linhas = _ap(cor=True, largura=40).painel("OUTRAS TAGS (1)", pares=[("COMMENT", legado)])
+    assert "\x1b]8;;https://open.qobuz.com/track/555\x1b\\" in "\n".join(linhas)
+    # Lista de valores (ler_tags) nos dois painéis, inclusive um único
+    # valor multi-linha: sem colchetes/aspas, com link clicável.
+    valores = [COMMENT_TECNICO]
+    linhas = _ap(cor=True, largura=72).painel("OUTRAS TAGS (1)", pares=[("COMMENT", valores)])
+    texto = "\n".join(sem_ansi(linha) for linha in linhas)
+    assert "['" not in texto and "Fonte: Tidal Qualidade" not in texto
+    assert "\x1b]8;;https://tidal.com/track/123456789\x1b\\" in "\n".join(linhas)
+    ui = TerminalUI(accent="255;128;0", cor=True, unicode=True, largura=72)
+    painel = ui.painel("OUTRAS TAGS (1)")
+    painel.kv("COMMENT", ["Fonte: Tidal", "Faixa Tidal: https://tidal.com/track/123"])
+    linhas = painel.render()
+    texto = "\n".join(sem_ansi(linha) for linha in linhas)
+    assert "['" not in texto and "Fonte" in texto
+    assert "\x1b]8;;https://tidal.com/track/123\x1b\\" in "\n".join(linhas)
+
+
+def test_comment_diff_link_clicavel_e_copiavel_sem_cor():
+    # Link longo do COMMENT no diff: cada segmento OSC 8 aponta para
+    # a URL inteira; sem cor, a URL sai íntegra numa linha só.
+    url = "https://music.apple.com/br/album/mare-alta/1234567890?i=1234567891"
+    linhas = _ap(cor=True, largura=40).bloco_item(
+        "a.flac",
+        status="alterado",
+        diffs=[DiffCampo("COMMENT", antigos=COMMENT_TECNICO, novos="Fonte: Qobuz")],
+    )
+    segmentos = re.findall(r"\x1b\]8;;([^\x1b]*)\x1b\\([^\x1b]*)\x1b\]8;;\x1b\\", "\n".join(linhas))
+    assert {alvo for alvo, _v in segmentos} >= {url}
+    assert "".join(v for a, v in segmentos if a == url) == url
+    linhas = _ap(cor=False, largura=40).bloco_item(
+        "a.flac",
+        status="alterado",
+        diffs=[DiffCampo("COMMENT", antigos=COMMENT_TECNICO, novos="Fonte: Qobuz")],
+    )
+    assert "\x1b" not in "\n".join(linhas)
+    assert any(url in linha for linha in linhas)

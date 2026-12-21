@@ -455,7 +455,11 @@ def _segmentos_url(url: str, largura: int) -> list[str]:
 # livre, e "96 kHz" depois de " / " não vira parte (não tem ":").
 _ROTULO_COMENTARIO = r"[A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ0-9 .'\-]{0,31}?"
 _RE_PARTE_COMENTARIO = re.compile(rf"^({_ROTULO_COMENTARIO}):(?:\s+(.*))?$")
-_RE_MASSA_COMENTARIO = re.compile(rf"\s+/\s+(?={_ROTULO_COMENTARIO}:\s)")
+# " / " é a massa do inspect (multi-valor fundido); " | " é o
+# separador legado do COMMENT ID3/MP3 antigo, que o leitor de tags e
+# a extração de links do núcleo já reconhecem. Só parte quando o que
+# segue é "Rótulo: " -- "Capa: Apple | 3000x3000" não parte.
+_RE_MASSA_COMENTARIO = re.compile(rf"\s+[/|]\s+(?={_ROTULO_COMENTARIO}:\s)")
 
 
 def partes_comentario(valor: Any) -> list[Par]:
@@ -488,19 +492,21 @@ def partes_comentario(valor: Any) -> list[Par]:
     return partes
 
 
-def _destrinchavel(rotulo: str, valor: str) -> list[Par]:
+def _destrinchavel(rotulo: str, valor: Any) -> list[Par]:
     """As partes, se o valor é um COMMENT/massa rotulada; senão ``[]``.
 
     Destrincha quando há 2+ partes rotuladas e o valor veio em linhas
-    (``\\n``), quando o campo é o próprio COMMENT (mesmo juntado com
-    ``" / "``) ou quando a massa tem 3+ partes rotuladas. Valor comum
-    de uma linha com ``": "`` dentro continua valor comum.
+    (``\\n`` ou lista de valores, como ``ler_tags`` devolve), quando o
+    campo é o próprio COMMENT (mesmo juntado com ``" / "``/``" | "``)
+    ou quando a massa tem 3+ partes rotuladas. Valor comum de uma
+    linha com ``": "`` dentro continua valor comum.
     """
     partes = partes_comentario(valor)
     rotuladas = [p for p in partes if p.rotulo]
     if len(rotuladas) < 2:
         return []
-    if "\n" in valor or len(rotuladas) >= 3:
+    texto = "\n".join(str(v) for v in valor) if isinstance(valor, (list, tuple)) else str(valor or "")
+    if "\n" in texto or len(rotuladas) >= 3:
         return partes
     if str(rotulo).strip().upper() in ("COMMENT", "COMENTÁRIO", "COMENTARIO"):
         return partes
@@ -613,14 +619,19 @@ class Apresentacao:
         explicacao = str(par.explicacao or "")
         # COMMENT/massa rotulada nunca sai agarrada: o rótulo do campo
         # ganha a linha e cada parte desce recuada, na própria linha
-        # (ver partes_comentario/linhas_comentario).
-        if _destrinchavel(rotulo, valor):
+        # (ver partes_comentario/linhas_comentario). O valor original
+        # vai ao parser -- lista de valores (ler_tags) convertida em
+        # texto antes esconderia os rótulos atrás de colchetes/aspas.
+        if _destrinchavel(rotulo, par.valor):
             cor_cabeca = self._codigo_tom(par.tom_rotulo) or self.terminal.accent.escape
             cabeca = prefixo + self._pintar(cor_cabeca, f"{rotulo}:")
             if explicacao:
                 cabeca += f"  {explicacao}"
             recuo = " " * largura_celulas(prefixo) + "   "
-            return [cabeca, *self.linhas_comentario(valor, largura_linha=largura_linha, prefixo=recuo)]
+            return [
+                cabeca,
+                *self.linhas_comentario(par.valor, largura_linha=largura_linha, prefixo=recuo),
+            ]
         texto = valor
         if explicacao:
             texto = f"{valor}  {explicacao}" if valor else explicacao
@@ -990,14 +1001,22 @@ class Apresentacao:
                 prefixo = f"          {sinal} "
                 recuo = " " * len(prefixo)
                 # COMMENT no diff também destrincha: uma parte por
-                # linha, em vez da massa com os "\n" colapsados.
+                # linha, em vez da massa com os "\n" colapsados -- e
+                # link vai pelo mesmo renderizador dos painéis
+                # (segmento OSC 8 para a URL inteira; sem clique, URL
+                # íntegra copiável), nunca partido como texto comum.
                 partes = _destrinchavel(diff.campo, texto)
-                textos = (
-                    [f"{p.rotulo}: {p.valor}" if p.rotulo else str(p.valor) for p in partes]
-                    if partes
-                    else [texto]
-                )
-                for item in textos:
+                if not partes:
+                    for segmento in quebrar_com_prefixo(texto, self.largura, prefixo, recuo):
+                        linhas.append(self._pintar(cor, segmento))
+                    continue
+                for parte in partes:
+                    valor_parte = str(parte.valor or "")
+                    if parte.rotulo and _eh_url_web(_url_limpa(valor_parte)) and " " not in valor_parte:
+                        linhas.append(self._pintar(cor, prefixo + f"{parte.rotulo}:"))
+                        linhas += self._linhas_url(valor_parte, self.largura, recuo)
+                        continue
+                    item = f"{parte.rotulo}: {valor_parte}" if parte.rotulo else valor_parte
                     for segmento in quebrar_com_prefixo(item, self.largura, prefixo, recuo):
                         linhas.append(self._pintar(cor, segmento))
         return linhas
