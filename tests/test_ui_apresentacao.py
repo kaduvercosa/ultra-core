@@ -929,3 +929,24 @@ def test_comment_multilinha_pipe_no_valor_e_diff_multivalor():
         "a.flac", status="alterado", diffs=[DiffCampo("COMMENT", antigos="Fonte: Qobuz", novos=novos)]
     )
     assert any(url in linha for linha in linhas)
+
+
+def test_comment_lista_valor_legado_com_outro_valor():
+    # Lista multi-valor: o valor legado de linha única destrincha pelo
+    # " | " mesmo com outro valor ao lado; link clicável inteiro.
+    valores = [
+        "Fonte: Qobuz | Faixa Qobuz: https://open.qobuz.com/track/555",
+        "Letra: Qobuz",
+    ]
+    assert [(p.rotulo, p.valor) for p in partes_comentario(valores)] == [
+        ("Fonte", "Qobuz"),
+        ("Faixa Qobuz", "https://open.qobuz.com/track/555"),
+        ("Letra", "Qobuz"),
+    ]
+    ui = TerminalUI(accent="255;128;0", cor=True, unicode=True, largura=40)
+    painel = ui.painel("OUTRAS TAGS (1)")
+    painel.kv("COMMENT", valores)
+    linhas = painel.render()
+    assert all(largura_celulas(linha) == 39 for linha in linhas)
+    assert ";https://open.qobuz.com/track/555\x1b\\" in "\n".join(linhas)
+    assert "Faixa Qobuz:" in "\n".join(sem_ansi(linha) for linha in linhas)

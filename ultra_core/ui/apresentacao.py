@@ -488,25 +488,35 @@ def partes_comentario(valor: Any) -> list[Par]:
     ``" / "`` dentro de um valor (``FLAC 24-bit / 96 kHz``) não parte
     a parte, porque o que segue não é ``Rótulo:``.
     """
-    if isinstance(valor, (list, tuple)):
-        texto = "\n".join(str(v) for v in valor if v is not None)
-    else:
-        texto = "" if valor is None else str(valor)
-    linhas = texto.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    uma_linha = len([linha for linha in linhas if linha.strip()]) <= 1
-    separador = _RE_LEGADO_COMENTARIO if uma_linha else _RE_MASSA_COMENTARIO
+    # Separador escolhido por valor original: numa lista, um valor
+    # legado de linha única ("Fonte: Qobuz | Faixa Qobuz: https://...")
+    # destrincha pelo " | " mesmo havendo outro valor ao lado, e um
+    # valor já multilinha mantém o " | " dentro do valor.
+    valores = (
+        [str(v) for v in valor if v is not None]
+        if isinstance(valor, (list, tuple))
+        else ["" if valor is None else str(valor)]
+    )
     partes: list[Par] = []
-    for linha in linhas:
-        for trecho in separador.split(linha.strip()):
-            trecho = trecho.strip()
-            if not trecho:
-                continue
-            casamento = _RE_PARTE_COMENTARIO.match(trecho)
-            rotulo = casamento.group(1).strip() if casamento else ""
-            if casamento and rotulo.lower() not in ("http", "https") and largura_celulas(rotulo) <= 32:
-                partes.append(Par(rotulo=rotulo, valor=(casamento.group(2) or "").strip()))
-            else:
-                partes.append(Par(rotulo="", valor=trecho))
+    for texto in valores:
+        linhas = texto.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        uma_linha = len([linha for linha in linhas if linha.strip()]) <= 1
+        separador = _RE_LEGADO_COMENTARIO if uma_linha else _RE_MASSA_COMENTARIO
+        for linha in linhas:
+            for trecho in separador.split(linha.strip()):
+                trecho = trecho.strip()
+                if not trecho:
+                    continue
+                casamento = _RE_PARTE_COMENTARIO.match(trecho)
+                rotulo = casamento.group(1).strip() if casamento else ""
+                if (
+                    casamento
+                    and rotulo.lower() not in ("http", "https")
+                    and largura_celulas(rotulo) <= 32
+                ):
+                    partes.append(Par(rotulo=rotulo, valor=(casamento.group(2) or "").strip()))
+                else:
+                    partes.append(Par(rotulo="", valor=trecho))
     return partes
 
 
