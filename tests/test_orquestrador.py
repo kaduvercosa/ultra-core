@@ -325,6 +325,17 @@ def test_ajuda_em_comando_proprio_nao_executa_acao(ambiente, capsys, monkeypatch
     # No repasse, --help continua sendo do programa irmão.
     assert main(["tidal", "--help"]) == 0
     assert chamadas(ambiente)[-1] == ["tdl", "--help"]
+    # Como valor/dado, --help não é pedido de ajuda: grava e lê.
+    assert main(["config", "set", "--help"]) == 0
+    assert "Uso: udl" in capsys.readouterr().out
+    assert main(["config", "set", "flags_tidal", "--help"]) == 0
+    capsys.readouterr()
+    assert main(["config", "get", "flags_tidal"]) == 0
+    assert capsys.readouterr().out.strip() == "--help"
+    assert main(["fila", "adicionar", "https://qobuz.com/album/a", "--help"]) == 0
+    capsys.readouterr()
+    assert main(["fila", "listar"]) == 0
+    assert "--help" in capsys.readouterr().out
 
 
 def test_config_e_perfis(ambiente, capsys):

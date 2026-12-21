@@ -537,6 +537,27 @@ _PROPRIOS = {
 }
 
 
+def _pediu_ajuda(comando: str, resto: list[str]) -> bool:
+    """``-h``/``--help`` é pedido de ajuda, e não dado, neste comando?
+
+    Valor de ``config set`` (ex.: ``flags_tidal --help``, flag padrão
+    do irmão) e flag guardada no ``fila adicionar <url> --help`` são
+    dado: só é ajuda onde o comando não espera valor -- ``config
+    --help``, ``config set --help``, ``fila limpar --help``.
+    """
+    antes = resto[: resto.index("--")] if "--" in resto else resto
+    if not any(arg in ("--help", "-h") for arg in antes):
+        return False
+    if comando == "config" and antes[:1] == ["set"]:
+        depois = antes[1:]
+        if depois[:1] == ["--perfil"]:
+            depois = depois[2:]
+        return depois[:1] in (["--help"], ["-h"])
+    if comando in ("fila", "queue") and antes[:1] in (["adicionar"], ["add"]):
+        return antes[1:] in (["--help"], ["-h"])
+    return True
+
+
 def _mostrar_home(config: Config) -> int:
     estado = []
     for programa in PROGRAMAS:
@@ -573,10 +594,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"udl (ultra-core {__version__})")
             return 0
         comando, resto = args[0].lower(), args[1:]
-        if comando in _PROPRIOS:
-            antes_do_separador = resto[: resto.index("--")] if "--" in resto else resto
-            if any(arg in ("--help", "-h") for arg in antes_do_separador):
-                return _mostrar_home(config)
+        if comando in _PROPRIOS and _pediu_ajuda(comando, resto):
+            return _mostrar_home(config)
         if comando in ("dl", "download", "baixar"):
             return _baixar(config, resto)
         if comando in ("search", "buscar"):
