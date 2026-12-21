@@ -94,6 +94,12 @@ def test_resolver_executavel_pathext_e_caminho(tmp_path):
     assert resolver_executavel("nada", env=env, windows=True) is None
     assert resolver_executavel(str(bin_dir / "qdl"), env=env, windows=True) == str(bin_dir / "qdl.exe")
     assert resolver_executavel("", env=env, windows=True) is None
+    # Ordem do PATHEXT manda: .EXE antes de .BAT mesmo com as duas
+    # grafias no disco (FS sensível a caixa na simulação).
+    (bin_dir / "ambos.EXE").write_text("x", encoding="utf-8")
+    (bin_dir / "ambos.bat").write_text("x", encoding="utf-8")
+    escolhido = resolver_executavel("ambos", env=env, windows=True)
+    assert escolhido is not None and escolhido.lower().endswith(".exe")
 
 
 def test_flags_config_regra_do_sistema(monkeypatch):
