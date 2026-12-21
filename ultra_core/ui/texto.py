@@ -13,6 +13,7 @@ núcleo não precisa da dependência para medir largura -- ``unicodedata``
 
 from __future__ import annotations
 
+import functools
 import re
 import unicodedata
 from typing import Any
@@ -25,9 +26,15 @@ _ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
 
 def sem_ansi(texto: Any) -> str:
     """O texto sem sequências de escape (para medir/comparar)."""
-    return _ANSI.sub("", str(texto))
+    texto = str(texto)
+    # Atalho: sem ESC não há sequência para remover -- o regex rodava
+    # em toda medição, mesmo no texto puro que é o caso comum.
+    if "\x1b" not in texto:
+        return texto
+    return _ANSI.sub("", texto)
 
 
+@functools.lru_cache(maxsize=4096)
 def _largura_caractere(char: str) -> int:
     if unicodedata.combining(char) or char in "\u200d\ufe0f":
         return 0
@@ -45,6 +52,12 @@ def _largura_caractere(char: str) -> int:
 
 def largura_celulas(texto: Any) -> int:
     """Largura visível em células, ignorando ANSI."""
+    texto = str(texto)
+    # Atalho exato: ASCII sem ESC é 1 célula por caractere (nenhum é
+    # combinante, emoji ou east-asian wide) -- o caminho comum das
+    # caixas/árvores não precisa somar caractere a caractere.
+    if "\x1b" not in texto and texto.isascii():
+        return len(texto)
     return sum(_largura_caractere(c) for c in sem_ansi(texto))
 
 
@@ -58,20 +71,29 @@ def truncar(texto: Any, limite: Any) -> str:
     limite = max(0, int(limite))
     if largura_celulas(texto) <= limite:
         return texto
-    if limite <= 3:
+    alvo = limite if limite <= 3 else limite - 3
+    if "\x1b" in texto:
+        # Com ANSI, a largura do prefixo não é a soma dos caracteres
+        # crus (a sequência só some quando completa): mantém a
+        # medição do prefixo inteiro, como sempre foi.
         resultado = ""
         for char in texto:
-            if largura_celulas(resultado + char) > limite:
+            if largura_celulas(resultado + char) > alvo:
                 break
             resultado += char
-        return resultado
-    alvo = limite - 3
-    resultado = ""
-    for char in texto:
-        if largura_celulas(resultado + char) > alvo:
-            break
-        resultado += char
-    return resultado + "..."
+    else:
+        # Sem ANSI a largura é aditiva: acumula numa passada só, em
+        # vez de remediar o prefixo a cada caractere (O(n²)).
+        partes: list[str] = []
+        largura = 0
+        for char in texto:
+            largura_char = _largura_caractere(char)
+            if largura + largura_char > alvo:
+                break
+            partes.append(char)
+            largura += largura_char
+        resultado = "".join(partes)
+    return resultado if limite <= 3 else resultado + "..."
 
 
 truncate = truncar
@@ -119,6 +141,10 @@ def quebrar_linhas(texto: Any, limite: Any) -> list[str]:
     limite = max(int(limite), 12)
     if not texto:
         return [""]
+    # Larguras acompanhadas de forma incremental: remediar a linha
+    # candidata inteira a cada palavra era O(n²) no tamanho do texto.
+    # A soma é exata porque as palavras vêm de split() (sem ANSI
+    # atravessando o espaço) e a largura é aditiva entre palavras.
     linhas: list[str] = []
     for paragrafo in texto.splitlines() or [""]:
         palavras = paragrafo.split()
@@ -126,26 +152,44 @@ def quebrar_linhas(texto: Any, limite: Any) -> list[str]:
             linhas.append("")
             continue
         atual = ""
+        largura_atual = 0
         for palavra in palavras:
-            if largura_celulas(palavra) > limite:
+            largura_palavra = largura_celulas(palavra)
+            if largura_palavra > limite:
                 if atual:
                     linhas.append(atual)
                     atual = ""
+                    largura_atual = 0
                 pedaco = ""
+                largura_pedaco = 0
                 for char in palavra:
-                    if pedaco and largura_celulas(pedaco + char) > limite:
+                    largura_char = _largura_caractere(char) if "\x1b" not in palavra else None
+                    if pedaco and (
+                        largura_pedaco + largura_char > limite
+                        if largura_char is not None
+                        else largura_celulas(pedaco + char) > limite
+                    ):
                         linhas.append(pedaco)
                         pedaco = char
+                        largura_pedaco = largura_celulas(char)
                     else:
                         pedaco += char
+                        largura_pedaco += largura_char if largura_char is not None else largura_celulas(char)
                 atual = pedaco
+                # Com ANSI cortado no meio do token, a soma por
+                # caractere não é a largura do pedaço: remede só ele.
+                largura_atual = largura_celulas(pedaco) if "\x1b" in palavra else largura_pedaco
                 continue
-            candidata = f"{atual} {palavra}" if atual else palavra
-            if atual and largura_celulas(candidata) > limite:
+            if atual and largura_atual + 1 + largura_palavra > limite:
                 linhas.append(atual)
                 atual = palavra
+                largura_atual = largura_palavra
+            elif atual:
+                atual = f"{atual} {palavra}"
+                largura_atual += 1 + largura_palavra
             else:
-                atual = candidata
+                atual = palavra
+                largura_atual = largura_palavra
         if atual:
             linhas.append(atual)
     return linhas or [""]
@@ -156,30 +200,47 @@ def quebrar_com_prefixo(texto: Any, largura: int, prefixo_primeira: str, prefixo
     linhas: list[str] = []
     prefixo = prefixo_primeira
     atual = ""
-
-    def espaco() -> int:
-        return max(1, int(largura) - largura_celulas(prefixo))
+    largura_atual = 0
+    # Espaço útil de cada prefixo medido uma vez (antes: a cada
+    # palavra e a cada caractere de token longo), e larguras da
+    # linha/palavra acompanhadas sem remediar a candidata inteira.
+    espacos = {
+        prefixo_primeira: max(1, int(largura) - largura_celulas(prefixo_primeira)),
+        prefixo_seguintes: max(1, int(largura) - largura_celulas(prefixo_seguintes)),
+    }
 
     for palavra in str(texto).split():
-        while largura_celulas(palavra) > espaco():
+        largura_palavra = largura_celulas(palavra)
+        # Com ANSI na palavra, a largura visível não é a soma dos
+        # caracteres crus: pedaço e resto são remediados, como antes.
+        tem_ansi = "\x1b" in palavra
+        while largura_palavra > espacos[prefixo]:
             if atual:
                 linhas.append(prefixo + atual)
-                prefixo, atual = prefixo_seguintes, ""
+                prefixo, atual, largura_atual = prefixo_seguintes, "", 0
                 continue
             pedaco = ""
+            largura_pedaco = 0
             for char in palavra:
-                if pedaco and largura_celulas(pedaco + char) > espaco():
+                if pedaco and (
+                    largura_celulas(pedaco + char) > espacos[prefixo]
+                    if tem_ansi
+                    else largura_pedaco + _largura_caractere(char) > espacos[prefixo]
+                ):
                     break
                 pedaco += char
+                largura_pedaco += _largura_caractere(char)
             linhas.append(prefixo + pedaco)
             prefixo = prefixo_seguintes
             palavra = palavra[len(pedaco) :]
-        candidata = f"{atual} {palavra}" if atual else palavra
-        if largura_celulas(candidata) <= espaco():
-            atual = candidata
+            largura_palavra = largura_celulas(palavra) if tem_ansi else largura_palavra - largura_pedaco
+        separador = 1 if atual else 0
+        if largura_atual + separador + largura_palavra <= espacos[prefixo]:
+            atual = f"{atual} {palavra}" if atual else palavra
+            largura_atual += separador + largura_palavra
         else:
             linhas.append(prefixo + atual)
-            prefixo, atual = prefixo_seguintes, palavra
+            prefixo, atual, largura_atual = prefixo_seguintes, palavra, largura_palavra
     if atual:
         linhas.append(prefixo + atual)
     return linhas
@@ -211,17 +272,33 @@ def quebrar_linha_ansi(linha: Any, colunas: int) -> list[str]:
     margem = " " * recuo
     linhas: list[str] = []
     atual, primeira = "", True
+    largura_atual = 0
+    # A largura da candidata é a soma das partes (as sequências ANSI
+    # dos programas não contêm espaço, então nenhuma atravessa a
+    # divisão por " "): acompanhar incrementalmente evita remediar a
+    # linha inteira a cada palavra. Se algum ESC não formar uma
+    # sequência reconhecida (ex.: CSI com espaço), volta à medição
+    # da candidata inteira, que é a referência exata.
+    somavel = linha.count("\x1b") == len(_ANSI.findall(linha))
     for palavra in linha.split(" "):
         if not primeira and not palavra:
             atual += " "  # espaço duplo no meio da linha
+            largura_atual += 1
             continue
+        largura_palavra = largura_celulas(palavra)
         candidata = palavra if primeira else f"{atual} {palavra}"
-        if largura_celulas(candidata) <= limite:
-            atual, primeira = candidata, False
+        largura_candidata = (
+            largura_palavra if primeira else largura_atual + 1 + largura_palavra
+        )
+        if not somavel:
+            largura_candidata = largura_celulas(candidata)
+        if largura_candidata <= limite:
+            atual, primeira, largura_atual = candidata, False, largura_candidata
             continue
         if not primeira:
             linhas.append(atual.rstrip())
         atual, primeira = margem + palavra, False
+        largura_atual = recuo + largura_palavra
     if atual.strip():
         linhas.append(atual)
     return linhas or [linha]

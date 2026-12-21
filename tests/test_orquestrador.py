@@ -148,10 +148,34 @@ def test_repasse_direto_e_compartilhado(ambiente, capsys):
 
 
 def test_busca_nos_dois_e_comparar(ambiente, capsys):
-    assert main(["search", "artista"]) == 0
+    # Sem TTY (teste) não pergunta: busca nos dois. O termo vai ao
+    # tidal; ao qobuz NÃO vai posicional (search dele é interativo e
+    # rejeitava com "Argumentos não reconhecidos").
+    assert main(["search", "the", "weeknd"]) == 0
     assert main(["comparar", "artista", "--em", "qobuz"]) == 0
-    assert [c[0] for c in chamadas(ambiente)] == ["qdl", "tdl", "qdl"]
+    feitas = chamadas(ambiente)
+    assert [c[0] for c in feitas] == ["qdl", "tdl", "qdl"]
+    assert "weeknd" not in feitas[0]
+    assert feitas[1][-2:] == ["the", "weeknd"]
     assert "Comparando" in capsys.readouterr().out
+
+
+def test_busca_sem_plataforma_pergunta_no_painel(ambiente, capsys, monkeypatch):
+    import sys
+
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    respostas = iter(["2"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(respostas))
+    assert main(["search", "the", "weeknd"]) == 0
+    saida = capsys.readouterr().out
+    assert "Buscar onde?" in saida and "1" in saida and "Qobuz" in saida
+    assert "Tidal" in saida and "Ambos" in saida
+    feitas = chamadas(ambiente)
+    assert [c[0] for c in feitas] == ["tdl"]
+    assert feitas[0][-2:] == ["the", "weeknd"]
+    # --em continua sem perguntar.
+    assert main(["search", "the", "weeknd", "--em", "qobuz"]) == 0
+    assert chamadas(ambiente)[-1][0] == "qdl"
 
 
 def test_lista_arquivo(ambiente, tmp_path):
@@ -711,3 +735,164 @@ def test_programa_quebrado_nao_bloqueia_o_outro(ambiente, monkeypatch, capsys):
     assert "tidal-dl-ultra está instalado, mas falhou ao importar" in erro
     assert "tidal-dl-ultra ultra-core" in erro
     assert "Traceback" not in erro
+
+
+def _script(caminho, corpo):
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    caminho.write_text("#!/usr/bin/env python3\n" + corpo, encoding="utf-8")
+    caminho.chmod(caminho.stat().st_mode | stat.S_IEXEC)
+    return caminho
+
+
+def test_reparo_mira_python_do_venv_nao_ativado(tmp_path, monkeypatch):
+    # Regressão (devin-ai PR #27): o irmão mora num venv não ativado e o
+    # udl roda fora dele; o reparo tem de atualizar o Python daquele
+    # venv, nunca o do orquestrador (senão "conserta" o ambiente errado
+    # e o programa continua quebrado).
+    from ultra_core.orquestrador import programas
+    from ultra_core.orquestrador.exceptions import ProgramaQuebrado
+
+    venv = tmp_path / ".venv"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
+    python_venv = _script(venv / "bin" / "python", "")
+    tdl = _script(
+        venv / "bin" / "tdl",
+        "import sys\n"
+        "print(\"ImportError: cannot import name 'Optional'\", file=sys.stderr)\n"
+        "sys.exit(1)\n",
+    )
+    programas._IMPORT_OK.clear()
+    monkeypatch.setattr(programas, "_em_venv", lambda: False)
+    monkeypatch.setattr(programas, "detectar_dispositivo", lambda: "linux")
+    with pytest.raises(ProgramaQuebrado) as excinfo:
+        programas.executar([str(tdl), "dl"], "tidal", base=[str(tdl)])
+    aviso = str(excinfo.value)
+    assert f"{python_venv} -m pip install -U tidal-dl-ultra ultra-core" in aviso
+    assert "--user" not in aviso
+    # Lançador relativo ao venv: o reparo sai com o caminho absoluto do
+    # Python dele, copiável de qualquer pasta.
+    monkeypatch.chdir(tmp_path)
+    aviso_relativo = programas._aviso_quebrado("tidal", "ImportError: x", [".venv/bin/tdl"])
+    assert f"{python_venv} -m pip install -U tidal-dl-ultra ultra-core" in aviso_relativo
+    # Forma ``python -m modulo``: manda no interpretador nomeado, mesmo
+    # sendo outro ambiente que o do orquestrador.
+    aviso_modulo = programas._aviso_quebrado(
+        "tidal", "ImportError: x", ["/opt/ambiente/bin/python", "-m", "tidal_dl"]
+    )
+    assert "/opt/ambiente/bin/python -m pip install -U tidal-dl-ultra ultra-core" in aviso_modulo
+    # Cópia/link fora do bin: o shebang aponta o Python do venv.
+    copia = tmp_path / "tdl-copia"
+    copia.write_text(f"#!{python_venv}\n", encoding="utf-8")
+    copia.chmod(copia.stat().st_mode | stat.S_IEXEC)
+    aviso_shebang = programas._aviso_quebrado("tidal", "ImportError: x", [str(copia)])
+    assert f"{python_venv} -m pip install -U tidal-dl-ultra ultra-core" in aviso_shebang
+
+
+def test_sonda_lancador_relativo_dependente_da_pasta(tmp_path, monkeypatch):
+    # Regressão (devin-ai PR #27): lançador relativo funcional que só
+    # funciona na pasta atual (lê arquivo dela) não pode ser barrado
+    # pela sonda isolada em pasta temporária; quebrado de verdade na
+    # pasta atual continua barrado, com o erro real.
+    from ultra_core.orquestrador import programas
+
+    (tmp_path / "marcador.txt").write_text("ok\n", encoding="utf-8")
+    contador = tmp_path / "sondas.txt"
+    _script(
+        tmp_path / "lancador",
+        "import os, sys\n"
+        f"open({str(contador)!r}, 'a').write('sonda\\n')\n"
+        "if not os.path.exists('marcador.txt'):\n"
+        "    print('ModuleNotFoundError: marcador da pasta atual', file=sys.stderr)\n"
+        "    sys.exit(1)\n"
+        "print('tdl 1.0')\n",
+    )
+    _script(
+        tmp_path / "quebrado",
+        "import sys\n"
+        "print(\"ImportError: cannot import name 'Optional'\", file=sys.stderr)\n"
+        "sys.exit(1)\n",
+    )
+    programas._IMPORT_OK.clear()
+    monkeypatch.chdir(tmp_path)
+    assert programas.falha_importacao("tidal", ["./lancador"]) == ""
+    # Sonda isolada + confirmação na pasta atual; a confirmação fica
+    # em cache, então repetir não sonda de novo.
+    assert programas.falha_importacao("tidal", ["./lancador"]) == ""
+    assert len(contador.read_text().splitlines()) == 2
+    detalhe = programas.falha_importacao("tidal", ["./quebrado"])
+    assert detalhe.startswith("ImportError: cannot import name 'Optional'")
+    # ``python3 -m modulo`` com o módulo só no clone da pasta atual:
+    # a sonda isolada não o acha, a confirmação na pasta acha.
+    pacote = tmp_path / "tidal_dl"
+    pacote.mkdir()
+    (pacote / "__init__.py").write_text("", encoding="utf-8")
+    (pacote / "__main__.py").write_text("print('tdl 1.0')\n", encoding="utf-8")
+    assert programas.falha_importacao("tidal", ["python3", "-m", "tidal_dl"]) == ""
+
+
+def test_sonda_cache_por_caminho_e_mtime_sem_perder_dessincronia(tmp_path, monkeypatch):
+    # Cache da sonda por caminho canônico + mtime: grafias do mesmo
+    # lançador reaproveitam (e o doctor não roda --version duas vezes),
+    # mas arquivo trocado/atualizado (mtime novo) sonda de novo -- a
+    # proteção contra dessincronia não some com o cache.
+    from ultra_core.orquestrador import programas
+
+    contador = tmp_path / "sondas.txt"
+    sonda = _script(
+        tmp_path / "sonda",
+        f"open({str(contador)!r}, 'a').write('sonda\\n')\nprint('tdl 1.0')\n",
+    )
+    programas._IMPORT_OK.clear()
+    monkeypatch.chdir(tmp_path)
+    assert programas.falha_importacao("tidal", [str(sonda)]) == ""
+    assert programas.falha_importacao("tidal", ["./sonda"]) == ""
+    assert programas.versao([str(sonda)]) == "tdl 1.0"
+    assert len(contador.read_text().splitlines()) == 1
+    # Atualização que dessincroniza o irmão: mtime novo revalida.
+    _script(
+        sonda,
+        f"open({str(contador)!r}, 'a').write('sonda\\n')\n"
+        "import sys\n"
+        "print(\"ImportError: cannot import name 'Optional'\", file=sys.stderr)\n"
+        "sys.exit(1)\n",
+    )
+    stat_sonda = sonda.stat()
+    os.utime(sonda, ns=(stat_sonda.st_atime_ns, stat_sonda.st_mtime_ns + 1_000_000_000))
+    detalhe = programas.falha_importacao("tidal", [str(sonda)])
+    assert detalhe.startswith("ImportError: cannot import name 'Optional'")
+    assert len(contador.read_text().splitlines()) == 2
+
+
+def test_sonda_cache_invalida_quando_ambiente_do_venv_muda(tmp_path):
+    # Dessincronia clássica: pip atualiza só o ultra-core dentro do
+    # venv e o lançador nem é tocado. O mtime do site-packages entra
+    # na chave do cache, então a sonda roda de novo.
+    from ultra_core.orquestrador import programas
+
+    contador = tmp_path / "sondas.txt"
+    venv = tmp_path / ".venv"
+    site_packages = venv / "lib" / "python3.12" / "site-packages"
+    site_packages.mkdir(parents=True)
+    (venv / "pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
+    _script(venv / "bin" / "python", "")
+    tdl = _script(
+        venv / "bin" / "tdl",
+        f"open({str(contador)!r}, 'a').write('sonda\\n')\nprint('tdl 1.0')\n",
+    )
+    programas._IMPORT_OK.clear()
+    assert programas.falha_importacao("tidal", [str(tdl)]) == ""
+    assert programas.falha_importacao("tidal", [str(tdl)]) == ""
+    assert len(contador.read_text().splitlines()) == 1
+    stat_site = site_packages.stat()
+    os.utime(site_packages, ns=(stat_site.st_atime_ns, stat_site.st_mtime_ns + 1_000_000_000))
+    assert programas.falha_importacao("tidal", [str(tdl)]) == ""
+    assert len(contador.read_text().splitlines()) == 2
+
+
+def test_busca_ajuda_repasse_sem_termo(ambiente):
+    assert main(["search", "--em", "tidal", "--help"]) == 0
+    assert main(["search", "artista", "--em", "qobuz", "--help"]) == 0
+    feitas = chamadas(ambiente)
+    assert feitas[0][0] == "tdl" and "--help" in feitas[0]
+    assert feitas[1][0] == "qdl" and "--help" in feitas[1]

@@ -27,21 +27,23 @@ o ``db.py`` ANTIGO do qobuz não deve voltar a escrever no banco migrado
 a adoção troca o módulo junto, como nas outras fases.
 
 Só ``sqlite3`` da biblioteca padrão (sem aiosqlite: uma dependência a
-menos no a-Shell). Funções síncronas + wrappers ``a_*`` em thread, como
+menos no a-Shell). Funções síncronas + wrappers ``a_*`` no executor sqlite dedicado, como
 o tidal já fazia.
 """
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import logging
 import os
 import shutil
 import sqlite3
+import threading
 from collections.abc import Iterator
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
+
+from ultra_core.executores import rodar
 
 if TYPE_CHECKING:
     from ultra_core.biblioteca.modelo import VocabularioBiblioteca
@@ -104,8 +106,38 @@ def caminho_dedup(diretorio: str | os.PathLike, vocabulario: VocabularioBibliote
     return os.path.join(os.fspath(diretorio), vocabulario.nome_arquivo_dedup)
 
 
+# Bancos em que este processo já confirmou o WAL ativo (via init_db):
+# só neles synchronous=NORMAL é ajustado nas conexões seguintes. Sem
+# a confirmação, synchronous fica no padrão (FULL) -- nunca mais
+# fraco que o desenho anterior.
+_bancos_wal: set[str] = set()
+_bancos_wal_lock = threading.Lock()
+
+# Bancos já inicializados/migrados neste processo, por (caminho,
+# inode): mark_downloaded chamava init_db a cada faixa -- conexão,
+# PRAGMA table_info, quatro CREATE INDEX IF NOT EXISTS e um
+# PRAGMA user_version= (escrita) por registro. O init_db explícito
+# continua verificando sempre; só o caminho interno do
+# mark_downloaded usa o cache, e qualquer erro de esquema nele
+# invalida o cache, roda o init de verdade e tenta uma vez mais
+# (banco trocado no lugar, inode reaproveitado etc.).
+_bancos_inicializados: set[tuple[str, int]] = set()
+
+
+def _wal_habilitado() -> bool:
+    return (
+        os.environ.get(
+            "ULTRA_CORE_SQLITE_WAL",
+            os.environ.get("QOBUZ_DL_SQLITE_WAL", "1"),
+        )
+        != "0"
+    )
+
+
 @contextlib.contextmanager
-def _conn(path: str, *, readonly: bool = False) -> Iterator[sqlite3.Connection]:
+def _conn(
+    path: str, *, readonly: bool = False, afirmar_wal: bool = False
+) -> Iterator[sqlite3.Connection]:
     if readonly:
         conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30)
     else:
@@ -116,19 +148,31 @@ def _conn(path: str, *, readonly: bool = False) -> Iterator[sqlite3.Connection]:
     conn.row_factory = sqlite3.Row
     try:
         conn.execute("PRAGMA busy_timeout=5000")
-        if not readonly:
-            try:
-                if (
-                    os.environ.get(
-                        "ULTRA_CORE_SQLITE_WAL",
-                        os.environ.get("QOBUZ_DL_SQLITE_WAL", "1"),
-                    )
-                    != "0"
-                ):
-                    conn.execute("PRAGMA journal_mode=WAL")
+        if not readonly and _wal_habilitado():
+            # journal_mode=WAL persiste no arquivo: só o init_db o
+            # (re)afirma. Nas demais conexões curtas ele era uma ida
+            # ao banco por operação sem mudar nada; synchronous é
+            # por conexão e continua sendo ajustado aqui. Se o WAL
+            # não estiver ativo no arquivo (init ainda não rodou ou
+            # falhou), synchronous=NORMAL só afrouxa a durabilidade
+            # do journal comum -- por isso ele acompanha a afirmação
+            # do WAL no init e, fora dele, só vale porque o init já
+            # ligou o WAL neste banco (mark_downloaded garante).
+            if afirmar_wal:
+                try:
+                    linha = conn.execute("PRAGMA journal_mode=WAL").fetchone()
+                except sqlite3.DatabaseError:
+                    logger.debug("WAL indisponível neste armazenamento", exc_info=True)
+                else:
+                    if linha and str(linha[0]).lower() == "wal":
+                        with _bancos_wal_lock:
+                            _bancos_wal.add(os.path.abspath(path))
+                        conn.execute("PRAGMA synchronous=NORMAL")
+            else:
+                with _bancos_wal_lock:
+                    wal_ativo = os.path.abspath(path) in _bancos_wal
+                if wal_ativo:
                     conn.execute("PRAGMA synchronous=NORMAL")
-            except sqlite3.DatabaseError:
-                logger.debug("WAL indisponível neste armazenamento", exc_info=True)
         with conn:
             yield conn
     finally:
@@ -171,7 +215,7 @@ def init_db(
     """
     db_path = os.fspath(path)
     qualidade_legado = vocabulario.qualidade_padrao_legado if vocabulario else 0
-    with _conn(db_path) as conn:
+    with _conn(db_path, afirmar_wal=True) as conn:
         colunas, pk = _esquema_atual(conn)
         if not colunas:
             conn.execute(_DDL)
@@ -221,7 +265,33 @@ def init_db(
         for indice in _INDICES:
             conn.execute(indice)
         conn.execute(f"PRAGMA user_version = {DEDUP_SCHEMA_VERSION}")
+    try:
+        inode = os.stat(db_path).st_ino
+    except OSError:
+        inode = -1
+    with _bancos_wal_lock:
+        _bancos_inicializados.add((os.path.abspath(db_path), inode))
     return db_path
+
+
+def _garantir_init(path: str, vocabulario: VocabularioBiblioteca | None) -> None:
+    """init_db só se este processo ainda não inicializou este arquivo."""
+    try:
+        inode = os.stat(path).st_ino
+    except OSError:
+        inode = -1
+    with _bancos_wal_lock:
+        if (os.path.abspath(path), inode) in _bancos_inicializados and inode != -1:
+            return
+    init_db(path, vocabulario)
+
+
+def _invalidar_init(path: str) -> None:
+    absoluto = os.path.abspath(path)
+    with _bancos_wal_lock:
+        _bancos_inicializados.difference_update(
+            {chave for chave in _bancos_inicializados if chave[0] == absoluto}
+        )
 
 
 # Alias com o nome que o qobuz já usa.
@@ -326,7 +396,7 @@ def mark_downloaded(
     UPSERT estreito, como o do catálogo: campo omitido (None) nunca
     apaga o que já estava gravado. ``downloaded_at`` omitido vira agora.
     """
-    init_db(path, vocabulario)
+    _garantir_init(path, vocabulario)
     valores = {
         "file_format": file_format,
         "quality_met": quality_met,
@@ -345,12 +415,23 @@ def mark_downloaded(
     colunas = ["id", "media_type", "quality", *presentes]
     marcas = ", ".join("?" for _ in colunas)
     atualizacoes = ", ".join(f"{k}=excluded.{k}" for k in presentes)
-    with _conn(path) as conn:
-        conn.execute(
-            f"INSERT INTO downloads ({', '.join(colunas)}) VALUES ({marcas}) "
-            f"ON CONFLICT(id, media_type, quality) DO UPDATE SET {atualizacoes}",
-            [str(item_id), media_type, int(quality), *presentes.values()],
-        )
+    sql = (
+        f"INSERT INTO downloads ({', '.join(colunas)}) VALUES ({marcas}) "
+        f"ON CONFLICT(id, media_type, quality) DO UPDATE SET {atualizacoes}"
+    )
+    parametros = [str(item_id), media_type, int(quality), *presentes.values()]
+    try:
+        with _conn(path) as conn:
+            conn.execute(sql, parametros)
+    except sqlite3.Error:
+        # Banco trocado/migrado por fora desde o init cacheado (ou
+        # inode reaproveitado por arquivo novo): invalida, inicializa
+        # de verdade e tenta uma vez mais. Erro que persistir (disco,
+        # corrupção) propaga da segunda tentativa, como antes.
+        _invalidar_init(path)
+        init_db(path, vocabulario)
+        with _conn(path) as conn:
+            conn.execute(sql, parametros)
 
 
 def _nome_curto_do_caminho(caminho: Any, limite: int = 36) -> str:
@@ -371,12 +452,19 @@ def _consultar_exato(path: str, item_id: Any, media_type: str, quality: int) -> 
     álbum que sumiu é só limpeza silenciosa (o download de álbum confere
     faixa por faixa).
     """
-    rec = get_record(path, item_id, media_type, quality)
-    if rec is None:
-        # Compatibilidade com o banco antigo do qobuz, cuja PK era
-        # (id, quality) sem media_type na chave: a linha pode ter outro
-        # media_type gravado para a mesma qualidade.
-        rec = get_record(path, item_id, None, quality)
+    if not os.path.isfile(path):
+        return None
+    # Uma consulta só, preferindo o media_type pedido: a
+    # compatibilidade com o banco antigo do qobuz (PK (id, quality),
+    # linha com outro media_type na mesma qualidade) é o desempate,
+    # sem a segunda conexão que o fallback fazia.
+    with _conn(path) as conn:
+        row = conn.execute(
+            "SELECT * FROM downloads WHERE id=? AND quality=? "
+            "ORDER BY (media_type=?) DESC LIMIT 1",
+            (str(item_id), int(quality), media_type),
+        ).fetchone()
+    rec = dict(row) if row else None
     if rec is None:
         return None
     saved = rec.get("saved_path") or ""
@@ -428,7 +516,8 @@ async def handle_download_id(
     if not db_path:
         return None
     if add_id:
-        await asyncio.to_thread(
+        await rodar(
+            "sqlite",
             mark_downloaded,
             db_path,
             item_id,
@@ -448,7 +537,7 @@ async def handle_download_id(
             vocabulario=vocabulario,
         )
         return None
-    return await asyncio.to_thread(_consultar_exato, db_path, item_id, media_type, int(quality or 0))
+    return await rodar("sqlite", _consultar_exato, db_path, item_id, media_type, int(quality or 0))
 
 
 def purge(path: str) -> int:
@@ -496,34 +585,55 @@ def get_stats(path: str) -> dict:
     try:
         with _conn(path, readonly=True) as conn:
             c = conn.cursor()
-            total = c.execute("SELECT COUNT(*) FROM downloads").fetchone()[0]
+            # Contagens escalares numa varredura agregada só (eram
+            # onze SELECT COUNT/MIN/MAX separados sobre a tabela).
+            agregado = c.execute(
+                "SELECT COUNT(*), "
+                "COALESCE(SUM(media_type='album'), 0), COALESCE(SUM(media_type='track'), 0), "
+                "COALESCE(SUM(CAST(bit_depth AS INTEGER) >= 24), 0), "
+                "COALESCE(SUM(file_format='FLAC'), 0), COALESCE(SUM(file_format='MP3'), 0), "
+                "COALESCE(SUM(quality_met=1), 0), COALESCE(SUM(quality_met=0), 0), "
+                "COUNT(DISTINCT CASE WHEN artist IS NOT NULL AND artist != '' THEN artist END), "
+                "COUNT(DISTINCT CASE WHEN album IS NOT NULL AND album != '' THEN album END), "
+                "MIN(CASE WHEN release_date IS NOT NULL AND release_date != '' THEN release_date END), "
+                "MAX(CASE WHEN release_date IS NOT NULL AND release_date != '' THEN release_date END) "
+                "FROM downloads"
+            ).fetchone()
+            total = agregado[0]
             if total == 0:
                 return vazio
-
-            def um(sql: str) -> Any:
-                return c.execute(sql).fetchone()[0]
+            (
+                _,
+                albums,
+                tracks,
+                hires,
+                flac,
+                mp3,
+                quality_met,
+                quality_not_met,
+                unique_artists,
+                unique_albums,
+                oldest,
+                newest,
+            ) = agregado
 
             def mapa(sql: str) -> dict:
                 return {(r[0] if r[0] not in (None, "") else "?"): r[1] for r in c.execute(sql)}
 
             return {
                 "total": total,
-                "albums": um("SELECT COUNT(*) FROM downloads WHERE media_type='album'"),
-                "tracks": um("SELECT COUNT(*) FROM downloads WHERE media_type='track'"),
-                "hires": um("SELECT COUNT(*) FROM downloads WHERE CAST(bit_depth AS INTEGER) >= 24"),
+                "albums": albums,
+                "tracks": tracks,
+                "hires": hires,
                 "formats": mapa(
                     "SELECT file_format, COUNT(*) FROM downloads GROUP BY file_format ORDER BY COUNT(*) DESC"
                 ),
-                "flac": um("SELECT COUNT(*) FROM downloads WHERE file_format='FLAC'"),
-                "mp3": um("SELECT COUNT(*) FROM downloads WHERE file_format='MP3'"),
-                "quality_met": um("SELECT COUNT(*) FROM downloads WHERE quality_met=1"),
-                "quality_not_met": um("SELECT COUNT(*) FROM downloads WHERE quality_met=0"),
-                "unique_artists": um(
-                    "SELECT COUNT(DISTINCT artist) FROM downloads WHERE artist IS NOT NULL AND artist != ''"
-                ),
-                "unique_albums": um(
-                    "SELECT COUNT(DISTINCT album) FROM downloads WHERE album IS NOT NULL AND album != ''"
-                ),
+                "flac": flac,
+                "mp3": mp3,
+                "quality_met": quality_met,
+                "quality_not_met": quality_not_met,
+                "unique_artists": unique_artists,
+                "unique_albums": unique_albums,
                 "top_artists": [
                     (r[0], r[1])
                     for r in c.execute(
@@ -542,14 +652,8 @@ def get_stats(path: str) -> dict:
                     "WHERE sampling_rate IS NOT NULL AND sampling_rate != '' "
                     "GROUP BY sampling_rate ORDER BY CAST(sampling_rate AS REAL) DESC"
                 ),
-                "oldest": um(
-                    "SELECT MIN(release_date) FROM downloads "
-                    "WHERE release_date IS NOT NULL AND release_date != ''"
-                ),
-                "newest": um(
-                    "SELECT MAX(release_date) FROM downloads "
-                    "WHERE release_date IS NOT NULL AND release_date != ''"
-                ),
+                "oldest": oldest,
+                "newest": newest,
                 "artist_list": [
                     r[0]
                     for r in c.execute(
@@ -586,8 +690,8 @@ def get_stats(path: str) -> dict:
 async def a_is_downloaded(
     path: str, item_id: Any, media_type: str = "album", quality: int = 0
 ) -> str | None:
-    return await asyncio.to_thread(is_downloaded, path, item_id, media_type, quality)
+    return await rodar("sqlite", is_downloaded, path, item_id, media_type, quality)
 
 
 async def a_mark_downloaded(path: str, item_id: Any, media_type: str, **kw: Any) -> None:
-    await asyncio.to_thread(lambda: mark_downloaded(path, item_id, media_type, **kw))
+    await rodar("sqlite", mark_downloaded, path, item_id, media_type, **kw)

@@ -10,6 +10,7 @@ a-Shell quando o script de entrada não está no PATH.
 
 from __future__ import annotations
 
+import glob
 import importlib.util
 import os
 import shlex
@@ -245,7 +246,170 @@ def exigir(programa: str, config: Config) -> list[str]:
     return comando
 
 
-_IMPORT_OK: set[tuple[str, ...]] = set()
+# Cache da sonda de importação, pela vida do processo: chave ->
+# linha de versão que a sonda viu. A chave é caminho canônico +
+# mtime/tamanho/inode do lançador e do ambiente dele (venv e núcleo),
+# então grafias do mesmo lançador (``./tdl`` x caminho absoluto)
+# reaproveitam uma sonda só, mas arquivo trocado ou ambiente
+# atualizado sondam de novo -- cache nunca esconde dessincronia nova.
+_IMPORT_OK: dict[tuple[object, ...], str] = {}
+
+
+def _caminho_executavel(arg: str) -> str:
+    """Caminho do executável nomeado: relativo vira absoluto na pasta
+    atual, nome pelado resolve pelo PATH (como a execução real)."""
+    expandido = os.path.expanduser(arg)
+    if os.path.sep in expandido or (os.path.altsep and os.path.altsep in expandido):
+        return os.path.abspath(expandido)
+    if os.path.isfile(expandido):
+        return os.path.abspath(expandido)
+    return shutil.which(expandido) or expandido
+
+
+def _raiz_venv(caminho: str) -> str:
+    """Raiz do venv a que o caminho pertence; "" se não for de venv.
+
+    O sinal é o ``pyvenv.cfg`` na pasta do executável ou na mãe dela
+    (``bin/``/``Scripts/``) -- vale com o venv ativado ou não, que é
+    justamente quando o Python do orquestrador não é o do irmão.
+    """
+    expandido = os.path.expanduser(caminho)
+    if not os.path.isabs(expandido):
+        return ""
+    pasta = os.path.dirname(os.path.abspath(expandido))
+    for raiz in (pasta, os.path.dirname(pasta)):
+        if os.path.isfile(os.path.join(raiz, "pyvenv.cfg")):
+            return raiz
+    return ""
+
+
+def _assinatura_arquivo(caminho: str) -> tuple[object, ...]:
+    absoluto = os.path.abspath(os.path.expanduser(caminho))
+    try:
+        estado = os.stat(absoluto)
+    except OSError:
+        return (absoluto, None, None, None)
+    return (absoluto, estado.st_mtime_ns, estado.st_size, estado.st_ino)
+
+
+def _assinatura_ambiente(comando: list[str]) -> tuple[tuple[object, ...], ...]:
+    """Assinatura do ambiente que a sonda exercita, além do lançador.
+
+    A dessincronia clássica atualiza só o ultra-core dentro do venv
+    sem tocar o lançador: mtime do ``site-packages`` (pip mexe nele a
+    cada instalação), dos ``.pth`` de editável e dos ``__init__`` dos
+    pacotes da família entram na chave, e o ``__init__`` do núcleo do
+    orquestrador também. Tudo ``stat`` barato, sem subprocesso.
+    """
+    nucleo = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "__init__.py")
+    partes = [_assinatura_arquivo(nucleo)]
+    raiz = _raiz_venv(_caminho_executavel(comando[0])) if comando else ""
+    if raiz:
+        partes.append(_assinatura_arquivo(os.path.join(raiz, "pyvenv.cfg")))
+        for padrao in (
+            os.path.join("lib", "python*", "site-packages"),
+            os.path.join("lib64", "python*", "site-packages"),
+            os.path.join("Lib", "site-packages"),
+        ):
+            for site in sorted(glob.glob(os.path.join(glob.escape(raiz), padrao))):
+                partes.append(_assinatura_arquivo(site))
+                for pth in sorted(glob.glob(os.path.join(glob.escape(site), "*.pth"))):
+                    partes.append(_assinatura_arquivo(pth))
+                for pacote in ("ultra_core", "qobuz_dl", "tidal_dl"):
+                    inicio = os.path.join(site, pacote, "__init__.py")
+                    if os.path.isfile(inicio):
+                        partes.append(_assinatura_arquivo(inicio))
+    return tuple(partes)
+
+
+def _chave_sonda(
+    comando: list[str], contexto: str, extra: tuple[object, ...] = ()
+) -> tuple[object, ...]:
+    """Chave do cache: contexto (isolado x pasta atual), ambiente de
+    importação herdado e assinatura de cada caminho do comando."""
+    partes: list[object] = [
+        contexto,
+        os.environ.get("PYTHONPATH", ""),
+        os.environ.get("PYTHONSAFEPATH", ""),
+        extra,
+    ]
+    for indice, arg in enumerate(comando):
+        expandido = os.path.expanduser(arg)
+        if indice == 0:
+            partes.append(_assinatura_arquivo(_caminho_executavel(arg)))
+        elif (
+            os.path.sep in expandido
+            or (os.path.altsep and os.path.altsep in expandido)
+            or os.path.isfile(expandido)
+        ):
+            partes.append(_assinatura_arquivo(expandido))
+        else:
+            partes.append(arg)
+    partes.append(_assinatura_ambiente(comando))
+    return tuple(partes)
+
+
+def _depende_da_pasta(comando: list[str]) -> bool:
+    """O lançador é relativo à pasta atual (ou pode depender dela)?
+
+    Caminho relativo em qualquer parte do comando, arquivo da pasta
+    atual como argumento e ``python -m modulo`` com interpretador
+    pelado do PATH (módulo pode vir do clone na pasta atual, sem
+    instalação) só têm o significado certo rodando na pasta atual.
+    """
+    for indice, arg in enumerate(comando):
+        expandido = os.path.expanduser(arg)
+        if os.path.isabs(expandido):
+            continue
+        if os.path.sep in expandido or (os.path.altsep and os.path.altsep in expandido):
+            return True
+        if os.path.isfile(expandido) and (indice > 0 or not shutil.which(expandido)):
+            return True
+    if len(comando) >= 3 and comando[1] == "-m":
+        primeiro = os.path.expanduser(comando[0])
+        if not os.path.isabs(primeiro) and os.path.sep not in primeiro:
+            return True
+    return False
+
+
+def _sondar(
+    argv: list[str], pasta: str, ambiente: Mapping[str, str] | None
+) -> tuple[bool, str, str] | None:
+    """Roda a sonda: (importou, linha do erro, linha de versão).
+
+    ``None`` é inconclusivo (não executou ou estourou o tempo): sonda
+    inconclusiva nunca bloqueia o programa, como já era.
+    """
+    try:
+        resultado = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+            cwd=pasta,
+            env=dict(ambiente) if ambiente is not None else None,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if resultado.returncode == 0 and "Traceback" not in (resultado.stderr or ""):
+        saida = (resultado.stdout or "").strip().splitlines()
+        return (True, "", saida[0].strip() if saida else "")
+    linhas = [linha.strip() for linha in (resultado.stderr or "").splitlines() if linha.strip()]
+    for linha in reversed(linhas):
+        if "Error" in linha:
+            return (False, linha, "")
+    return (False, linhas[-1] if linhas else "", "")
+
+
+def _extra_modulo(modulo: str) -> tuple[object, ...]:
+    """Assinatura da origem do módulo irmão, para a chave do cache."""
+    try:
+        especificacao = importlib.util.find_spec(modulo)
+    except (ImportError, ValueError):
+        return ()
+    origem = getattr(especificacao, "origin", None) if especificacao else None
+    return (_assinatura_arquivo(origem),) if origem else ()
 
 
 def falha_importacao(programa: str, comando: list[str] | None = None) -> str:
@@ -255,68 +419,182 @@ def falha_importacao(programa: str, comando: list[str] | None = None) -> str:
     verdade (``--version`` nele, não import pelo Python do
     orquestrador, que pode ser outro ambiente): sem ela, programa
     dessincronizado do núcleo (editável ou não) despejava o traceback
-    cru no terminal. Roda fora da pasta atual e com PYTHONSAFEPATH,
-    para módulo plantado no cwd não executar. Só a linha do erro é
-    mostrada; resultado bom fica em cache pelo processo.
+    cru no terminal. A sonda principal roda fora da pasta atual e com
+    PYTHONSAFEPATH, para módulo plantado no cwd não executar nem
+    mascarar dessincronia. Lançador relativo que só funciona na pasta
+    atual (devin-ai PR #27) não é barrado por essa sonda: falhando
+    nela, confirma na pasta atual com o argv original e o ambiente
+    herdado -- exatamente como a execução real roda -- e só bloqueia
+    se falhar lá também, com o erro de lá. Só a linha do erro é
+    mostrada; resultado bom fica em cache por caminho/mtime.
     """
-    alvo = tuple(comando) if comando else (str(_INFO[programa]["modulo"]),)
-    if alvo in _IMPORT_OK:
-        return ""
+    extra: tuple[object, ...] = ()
     if comando:
+        base = list(comando)
         argv = [*comando, "--version"]
+        dependente = _depende_da_pasta(comando)
     else:
         modulo = str(_INFO[programa]["modulo"])
         if importlib.util.find_spec(modulo) is None:
             return ""
+        extra = _extra_modulo(modulo)
+        base = [sys.executable, "-m", modulo]
         argv = [sys.executable, "-c", f"import {modulo}.cli"]
+        dependente = False
+    chave_isolada = _chave_sonda(base, "isolado", extra)
+    if chave_isolada in _IMPORT_OK:
+        return ""
+    try:
+        pasta_atual = os.getcwd()
+    except OSError:
+        pasta_atual = ""
+    chave_pasta = (
+        _chave_sonda(base, pasta_atual, extra) if dependente and pasta_atual else None
+    )
+    if chave_pasta is not None and chave_pasta in _IMPORT_OK:
+        return ""
     # Caminhos relativos do comando valem na pasta atual: absolutiza
     # antes de sondar fora dela. A sonda roda num diretório privado
     # recém-criado (nunca o /tmp compartilhado, onde outro usuário
     # poderia plantar módulo no Python 3.10, sem PYTHONSAFEPATH).
-    argv = [
-        os.path.abspath(arg) if os.path.sep in arg and os.path.exists(arg) else arg
+    argv_isolada = [
+        os.path.abspath(os.path.expanduser(arg))
+        if not arg.startswith("-")
+        and os.path.exists(os.path.expanduser(arg))
+        and (os.path.sep in arg or (os.path.altsep and os.path.altsep in arg))
+        else arg
         for arg in argv
     ]
     ambiente = {**os.environ, "PYTHONSAFEPATH": "1"}
+    with tempfile.TemporaryDirectory(prefix="udl-sonda-") as sonda:
+        resultado = _sondar(argv_isolada, sonda, ambiente)
+    if resultado is None:
+        return ""
+    importou, detalhe, linha_versao = resultado
+    if importou:
+        _IMPORT_OK[chave_isolada] = linha_versao
+        return ""
+    if not detalhe or chave_pasta is None or not comando:
+        # Sem linha de erro não bloqueia (como já era); lançador que
+        # não depende da pasta atual bloqueia com o erro da sonda
+        # isolada, sem executar nada plantado no cwd.
+        return detalhe
+    confirmacao = _sondar([*comando, "--version"], pasta_atual, None)
+    if confirmacao is None:
+        return ""
+    importou, detalhe_pasta, linha_versao = confirmacao
+    if importou:
+        _IMPORT_OK[chave_pasta] = linha_versao
+        return ""
+    return detalhe_pasta or detalhe
+
+
+def _eh_python(caminho: str) -> bool:
+    nome = os.path.basename(caminho).lower()
+    return nome in ("py", "py.exe") or nome.startswith("python")
+
+
+def _python_do_comando(comando: list[str]) -> str:
+    """Python do ambiente onde o irmão mora; "" se não der para saber.
+
+    É esse Python que o reparo tem de atualizar -- não o do
+    orquestrador: com o irmão num venv não ativado (devin-ai PR #27),
+    reparar pelo Python de quem chama conserta o ambiente errado e o
+    programa continua quebrado. Sinais, nesta ordem: interpretador
+    nomeado na forma ``python -m modulo``/``python script.py``;
+    ``python`` ao lado do lançador dentro de um venv (``pyvenv.cfg``
+    na raiz); shebang do lançador apontando para o Python de um venv
+    (cópia/link fora do ``bin``). Sem sinal, "" e o aviso volta ao
+    comando de instalação do dispositivo.
+    """
+    if not comando:
+        return ""
+    primeiro = os.path.expanduser(comando[0])
+    if _eh_python(primeiro) and len(comando) > 1 and (
+        comando[1] == "-m"
+        or comando[1].endswith(".py")
+        or os.path.isfile(os.path.expanduser(comando[1]))
+    ):
+        if os.path.sep in primeiro or os.path.isfile(primeiro):
+            return os.path.abspath(primeiro)
+        return shutil.which(primeiro) or primeiro
+    caminho = _caminho_executavel(comando[0])
+    raiz = _raiz_venv(caminho)
+    if raiz:
+        pastas = (
+            os.path.dirname(caminho),
+            os.path.join(raiz, "bin"),
+            os.path.join(raiz, "Scripts"),
+        )
+        for pasta in pastas:
+            for nome in ("python.exe", "python", "python3"):
+                candidato = os.path.join(pasta, nome)
+                if os.path.isfile(candidato):
+                    return candidato
     try:
-        with tempfile.TemporaryDirectory(prefix="udl-sonda-") as sonda:
-            resultado = subprocess.run(
-                argv,
-                capture_output=True,
-                text=True,
-                timeout=30,
-                check=False,
-                cwd=sonda,
-                env=ambiente,
-            )
-    except (OSError, subprocess.TimeoutExpired):
+        with open(caminho, "rb") as arquivo:
+            primeira = arquivo.readline(512).decode("utf-8", errors="ignore").strip()
+    except OSError:
         return ""
-    if resultado.returncode == 0 and "Traceback" not in (resultado.stderr or ""):
-        _IMPORT_OK.add(alvo)
+    if not primeira.startswith("#!"):
         return ""
-    linhas = [linha.strip() for linha in (resultado.stderr or "").splitlines() if linha.strip()]
-    for linha in reversed(linhas):
-        if "Error" in linha:
-            return linha
-    return linhas[-1] if linhas else ""
+    try:
+        partes = shlex.split(primeira[2:].strip())
+    except ValueError:
+        return ""
+    if partes and _eh_python(partes[0]) and os.path.isabs(partes[0]) and _raiz_venv(partes[0]):
+        return partes[0]
+    if (
+        len(partes) > 1
+        and os.path.basename(partes[0]) == "env"
+        and _eh_python(partes[1])
+        and _raiz_venv(partes[0])
+    ):
+        candidato = os.path.join(os.path.dirname(partes[0]), "python")
+        if os.path.isfile(candidato):
+            return candidato
+    return ""
 
 
-def _aviso_quebrado(programa: str, detalhe: str) -> str:
+def _aviso_quebrado(
+    programa: str, detalhe: str, comando: list[str] | None = None
+) -> str:
     dados = _INFO[programa]
     pacote = str(dados["pacote"])
-    # Reparo no mesmo ambiente/dispositivo do aviso de instalação,
-    # atualizando programa e núcleo juntos.
-    reparo = [
-        comando.replace(pacote, f"{pacote} ultra-core")
-        for comando in comandos_instalacao(programa)
-    ]
+    python_irmao = _python_do_comando(comando or [])
+    if python_irmao:
+        # Reparo no Python do irmão (venv ativado ou não), atualizando
+        # programa e núcleo juntos naquele ambiente.
+        if detectar_dispositivo() == "windows" or python_irmao.lower().endswith(".exe"):
+            citado = f'"{python_irmao}"'
+            reparo = [
+                f"CMD: {citado} -m pip install -U {pacote} ultra-core",
+                f"PowerShell: & {citado} -m pip install -U {pacote} ultra-core",
+            ]
+        else:
+            citado = shlex.quote(python_irmao)
+            reparo = [f"{citado} -m pip install -U {pacote} ultra-core"]
+        editavel = (
+            "Em modo editável: git pull nos dois clones e "
+            f"{citado} -m pip install -e . --no-deps em cada um."
+        )
+    else:
+        # Sem saber o ambiente do irmão, reparo no mesmo
+        # ambiente/dispositivo do aviso de instalação.
+        reparo = [
+            comando_instalacao.replace(pacote, f"{pacote} ultra-core")
+            for comando_instalacao in comandos_instalacao(programa)
+        ]
+        editavel = (
+            "Em modo editável: git pull nos dois clones e "
+            "pip install -e . --no-deps em cada um."
+        )
     linhas = [
         f"{dados['nome']} está instalado, mas falhou ao importar: {detalhe}",
         "Provável dessincronia entre o programa e o ultra-core "
         "(editável ou não). Atualize os dois juntos:",
-        *(f"  {comando}" for comando in reparo),
-        "Em modo editável: git pull nos dois clones e "
-        "pip install -e . --no-deps em cada um.",
+        *(f"  {comando_reparo}" for comando_reparo in reparo),
+        editavel,
         "Depois confira com: udl doctor",
     ]
     return "\n".join(linhas)
@@ -331,7 +609,7 @@ def executar(comando: list[str], programa: str = "", base: list[str] | None = No
     if programa:
         detalhe = falha_importacao(programa, base or comando)
         if detalhe:
-            raise ProgramaQuebrado(_aviso_quebrado(programa, detalhe))
+            raise ProgramaQuebrado(_aviso_quebrado(programa, detalhe, base or comando))
     try:
         return subprocess.run(comando, check=False).returncode
     except KeyboardInterrupt:
@@ -341,6 +619,25 @@ def executar(comando: list[str], programa: str = "", base: list[str] | None = No
 
 
 def versao(comando: list[str]) -> str:
+    # A sonda de importação já rodou --version neste comando: a linha
+    # dela sai do cache (mesma chave caminho/mtime), sem subprocesso
+    # novo. Sem cache, roda como antes e guarda o resultado bom na
+    # chave da pasta atual, que é onde esta chamada executa.
+    extra = (
+        _extra_modulo(comando[2])
+        if len(comando) >= 3 and comando[0] == sys.executable and comando[1] == "-m"
+        else ()
+    )
+    chave_isolada = _chave_sonda(comando, "isolado", extra)
+    if chave_isolada in _IMPORT_OK:
+        return _IMPORT_OK[chave_isolada]
+    try:
+        pasta_atual = os.getcwd()
+    except OSError:
+        pasta_atual = ""
+    chave_pasta = _chave_sonda(comando, pasta_atual, extra) if pasta_atual else None
+    if chave_pasta is not None and chave_pasta in _IMPORT_OK:
+        return _IMPORT_OK[chave_pasta]
     try:
         resultado = subprocess.run(
             [*comando, "--version"],
@@ -354,4 +651,7 @@ def versao(comando: list[str]) -> str:
     if resultado.returncode != 0 or "Traceback" in (resultado.stderr or ""):
         return ""
     saida = (resultado.stdout or "").strip().splitlines()
-    return saida[0].strip() if saida else ""
+    linha = saida[0].strip() if saida else ""
+    if chave_pasta is not None:
+        _IMPORT_OK[chave_pasta] = linha
+    return linha

@@ -2,6 +2,48 @@
 
 ## Em desenvolvimento
 
+- **Busca do `udl` pergunta a plataforma e repassa certo:** `udl search
+  the weeknd` sem `--em` abre painel **Buscar onde?** (1 Qobuz, 2 Tidal,
+  3 Ambos); `--em` continua direto e `comparar` segue nos dois. O termo
+  vai posicional ao tidal; ao qobuz não vai (o `search` dele é
+  interativo e rejeitava com "Argumentos não reconhecidos") -- só as
+  flags que ele aceita. Reparo de programa quebrado mira o Python do
+  venv do irmão (não o do shell) e a sonda `--version` não barra mais
+  lançador relativo dependente da pasta atual, com cache por
+  caminho/mtime/ambiente sem mascarar dessincronia.
+- **Relatório com cache/coalescência, SQLite/scan/texto rápidos:**
+  `update_track_status` concorrente na mesma pasta coalesce num lote
+  só (cada chamada retorna após gravação com fsync; sequencial grava
+  na hora), cache validado por assinatura do arquivo e serialização
+  incremental byte-idêntica -- 500 faixas: 7,28 s para 1,44 s
+  sequencial e 6,27 s para 44 ms concorrente. Catálogo ganha
+  `upsert_albums` em lote, dedup não reinicializa o banco por faixa,
+  scan sem stat por filho nem abertura dupla de FLAC, e medição/
+  quebra de texto linear com saída visual idêntica.
+
+- **Executores dedicados e reuso da capa Apple:** o trabalho síncrono
+  do núcleo saiu do executor padrão do asyncio (o mesmo que os
+  programas usam para baixar/gravar) para três executores limitados e
+  nomeados -- `disco` (4 threads: relatório, pastas do scan, diário
+  da capa), `sqlite` (2: dedup e catálogo) e `cpu` (2: assinatura
+  Pillow) -- criados preguiçosamente e preservando o contexto de
+  quem chama. Na capa Apple, pedidos idênticos em voo dividem uma
+  busca só e o resultado fica em cache limitado por sessão/fábrica
+  (positivo 6h, negativo definitivo 15min, erro de rede nunca
+  cacheado; `trace` não reusa; links entregues na captura de cada
+  chamador; `limpar_cache_capa()` para testes/troca de sessão). JSON
+  e HEAD da arte ganharam cache/dedup limitados por sessão (negativo
+  HTTP por 60s) e todas as consultas -- busca principal e lookup
+  exato incluídos -- passam pelo mesmo caminho. JSON (teto de
+  16 MiB) e imagem da prova de identidade (4 MiB) são lidos em
+  streaming e abortados ao passar do teto, sem baixar o corpo
+  inteiro; cliente injetado só com `get`/`head` segue pela interface
+  histórica. A assinatura de imagem ganhou dedup em voo, cache
+  positivo/negativo LRU limitado (negativo por 5min) e as imagens de
+  referência/Apple são comparadas em paralelo. Medição offline no
+  benchmark: 12 pedidos idênticos em paralelo caem de 12 GET+12 HEAD
+  para 1+1. Sem bump de versão nesta fatia.
+
 - **Home inicial do `udl` com logo, no desenho dos programas:** sem
   argumentos ou com `--help`/`-h` (`udl`, `ultra-dl` e
   `python3 -m ultra_core`), o orquestrador deixa os painéis de grupos

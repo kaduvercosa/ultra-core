@@ -13,7 +13,8 @@
 #
 # Só biblioteca padrão (gravação atômica própria). Nunca levanta exceção: o
 # diário é ajuda, nunca pode derrubar uma busca de capa. As funções são
-# síncronas: quem as chama de dentro de `async def` usa `asyncio.to_thread`.
+# síncronas: quem as chama de dentro de `async def` usa o executor
+#   de disco dedicado (`ultra_core.executores.rodar`).
 
 from __future__ import annotations
 

@@ -40,6 +40,7 @@ então a lógica de matching pode ser testada sem mutagen instalado.
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import os
 import re
@@ -59,6 +60,7 @@ from ultra_core.biblioteca.sentinela import (
     remove_sentinel,
     write_sentinel,
 )
+from ultra_core.executores import rodar
 
 # Chaves de ID de álbum lidas sem vocabulário (históricas dos dois).
 CHAVES_ID_ALBUM_PADRAO = ("QDL_ALBUM_ID", "QOBUZALBUMID", "TIDALALBUMID")
@@ -71,13 +73,7 @@ _fuzz_rapidfuzz: Any = None
 _fuzz_resolvido = False
 
 
-def _ratio(a: str, b: str) -> float:
-    """Similaridade 0..1: rapidfuzz se instalado, senão difflib.
-
-    O rapidfuzz é opcional de propósito (não é dependência do núcleo --
-    no a-Shell ele pode não existir); os dois programas já caíam para
-    difflib do mesmo jeito.
-    """
+def _ratio_resolver() -> None:
     global _fuzz_rapidfuzz, _fuzz_resolvido
     if not _fuzz_resolvido:
         try:
@@ -87,11 +83,46 @@ def _ratio(a: str, b: str) -> float:
         except ImportError:
             _fuzz_rapidfuzz = None
         _fuzz_resolvido = True
+
+
+def _ratio(a: str, b: str) -> float:
+    """Similaridade 0..1: rapidfuzz se instalado, senão difflib.
+
+    O rapidfuzz é opcional de propósito (não é dependência do núcleo --
+    no a-Shell ele pode não existir); os dois programas já caíam para
+    difflib do mesmo jeito.
+    """
+    _ratio_resolver()
     if _fuzz_rapidfuzz is not None:
         return _fuzz_rapidfuzz.ratio(a, b) / 100.0
     import difflib
 
     return difflib.SequenceMatcher(None, a, b).ratio()
+
+
+def _ratio_acima(a: str, b: str, limiar: float) -> float | None:
+    """``_ratio(a, b)`` se ela alcança ``limiar``, senão None.
+
+    No caminho difflib (a-Shell sem rapidfuzz), os limites superiores
+    baratos do SequenceMatcher (comprimento e contagem de caracteres)
+    podam a maioria dos candidatos sem calcular a razão completa --
+    o resultado devolvido, quando devolvido, é a razão exata de
+    sempre, e None só sai quando a razão exata ficaria abaixo do
+    limiar.
+    """
+    if a == b:
+        return 1.0 if limiar <= 1.0 else None
+    _ratio_resolver()
+    if _fuzz_rapidfuzz is not None:
+        r = _fuzz_rapidfuzz.ratio(a, b) / 100.0
+        return r if r >= limiar else None
+    import difflib
+
+    matcher = difflib.SequenceMatcher(None, a, b)
+    if matcher.real_quick_ratio() < limiar or matcher.quick_ratio() < limiar:
+        return None
+    r = matcher.ratio()
+    return r if r >= limiar else None
 
 
 logger = logging.getLogger(__name__)
@@ -109,12 +140,17 @@ _STATE_PREFIX_RE = re.compile(r"^\s*\[(IN PROGRESS|INCOMPLETE)\]\s*", re.IGNOREC
 _DISC_DIR_RE = re.compile(r"^(?:cd|dis[ck]o?|dvd)[\s._-]*\d+\b", re.IGNORECASE)
 
 
+@functools.lru_cache(maxsize=16384)
 def normalize(value: str | None) -> str:
     """Dobra um nome de artista/álbum numa chave estável de comparação.
 
     casefold, remove marcador de estado do downloader, remove sufixos
     ``(…)``/``[…]`` repetidamente ("X (Deluxe) [FLAC 24]" → "x"), NFKD sem
     diacríticos, remove um "The " inicial e colapsa espaços.
+
+    Cacheada (limitada): artista/título se repetem entre pastas,
+    candidatos do fuzzy e reconstruções do índice, e a normalização
+    é função pura do texto.
     """
     if not value:
         return ""
@@ -167,15 +203,39 @@ def _is_audio(p: Path) -> bool:
     return p.is_file() and not p.is_symlink() and p.suffix.lower() in AUDIO_EXTENSIONS
 
 
+def _entrada_audio(entry: os.DirEntry) -> bool:
+    """``_is_audio`` sobre DirEntry: o tipo vem do scandir, sem stat.
+
+    ``is_file(follow_symlinks=False)`` já exclui symlink (o tipo da
+    entrada é o link, não o alvo), igual ao par is_file+is_symlink.
+    """
+    return entry.is_file(follow_symlinks=False) and Path(entry.name).suffix.lower() in AUDIO_EXTENSIONS
+
+
+def _audios_de(folder: Path) -> list[Path]:
+    with os.scandir(folder) as entradas:
+        return sorted(folder / e.name for e in entradas if _entrada_audio(e))
+
+
+def _tem_audio(folder: Path) -> bool:
+    with os.scandir(folder) as entradas:
+        return any(_entrada_audio(e) for e in entradas)
+
+
 def audio_files(folder: Path) -> list[Path]:
     """Áudios da pasta; se ela só tem subpastas ``CD N``, junta os dos discos."""
-    direct = sorted(p for p in folder.iterdir() if _is_audio(p))
+    direct = _audios_de(folder)
     if direct:
         return direct
     out: list[Path] = []
-    for d in sorted(p for p in folder.iterdir() if p.is_dir() and not p.is_symlink()):
+    with os.scandir(folder) as entradas:
+        discos = sorted(
+            (folder / e.name for e in entradas if e.is_dir(follow_symlinks=False)),
+            key=lambda p: p.name,
+        )
+    for d in discos:
         if is_disc_folder(d.name):
-            out.extend(sorted(p for p in d.iterdir() if _is_audio(p)))
+            out.extend(_audios_de(d))
     return out
 
 
@@ -225,9 +285,15 @@ def _read_tags(path: Path, chaves_id_album: tuple[str, ...] = CHAVES_ID_ALBUM_PA
     try:
         ext = path.suffix.lower()
         if ext == ".flac":
-            from mutagen.flac import FLAC
+            # O objeto "easy" do FLAC já é o próprio FLAC (Vorbis
+            # comments não têm modo easy separado) e responde pelas
+            # chaves customizadas: reaproveitar evita abrir e parsear
+            # o arquivo uma segunda vez por pasta.
+            f = easy
+            if f is None or not hasattr(f, "get"):
+                from mutagen.flac import FLAC
 
-            f = FLAC(str(path))
+                f = FLAC(str(path))
             for chave in chaves_id_album:
                 out["service_album_id"] = _first(f.get(chave))
                 if out["service_album_id"]:
@@ -340,6 +406,9 @@ class LibraryIndex:
     by_artist: dict[str, list[dict]] = field(default_factory=dict)
     by_source_id: dict[tuple[str, str], dict] = field(default_factory=dict)
     by_upc: dict[str, list[dict]] = field(default_factory=dict)
+    # (artista, título) normalizados por id do álbum: o fuzzy
+    # renormalizava o candidato a cada pasta classificada.
+    normalizados: dict[int, tuple[str, str]] = field(default_factory=dict)
 
 
 def build_library_index(albums: list[dict]) -> LibraryIndex:
@@ -348,16 +417,18 @@ def build_library_index(albums: list[dict]) -> LibraryIndex:
     by_artist: dict[str, list[dict]] = defaultdict(list)
     by_id: dict[tuple[str, str], dict] = {}
     by_upc: dict[str, list[dict]] = defaultdict(list)
+    normalizados: dict[int, tuple[str, str]] = {}
     for a in albums:
         na, nt = normalize(a["artist"]), normalize(a["title"])
         full[(na, nt)].append(a)
         by_album[nt].append(a)
         by_artist[na].append(a)
         by_id[(a["source"], str(a["source_album_id"]))] = a
+        normalizados[a["id"]] = (na, nt)
         upc = (a.get("upc") or "").strip().lstrip("0")
         if upc:
             by_upc[upc].append(a)
-    return LibraryIndex(dict(full), dict(by_album), dict(by_artist), by_id, dict(by_upc))
+    return LibraryIndex(dict(full), dict(by_album), dict(by_artist), by_id, dict(by_upc), normalizados)
 
 
 def _bit_depth_matches(local: int | None, library: int | None) -> bool:
@@ -461,12 +532,21 @@ def classify(
     fuzzy_hits: dict[int, Candidate] = {}
     if na:
         for album in index.by_artist.get(na, []):
-            r = _ratio(nt, normalize(album["title"]))
-            if r >= fuzzy_threshold:
+            normalizado = index.normalizados.get(album["id"])
+            titulo_norm = normalizado[1] if normalizado else normalize(album["title"])
+            r = _ratio_acima(nt, titulo_norm, fuzzy_threshold)
+            if r is not None:
                 fuzzy_hits[album["id"]] = _cand(album, round(r, 3), f"fuzzy: titulo={r:.2f}")
     for album in index.by_album_only.get(nt, []):
-        r = _ratio(na, normalize(album["artist"])) if na else 0.0
-        if r >= fuzzy_threshold and album["id"] not in fuzzy_hits:
+        if not na:
+            # Sem artista local a razão é 0 (só entra com limiar <= 0,
+            # como sempre foi).
+            r = 0.0 if fuzzy_threshold <= 0 else None
+        else:
+            normalizado = index.normalizados.get(album["id"])
+            artista_norm = normalizado[0] if normalizado else normalize(album["artist"])
+            r = _ratio_acima(na, artista_norm, fuzzy_threshold)
+        if r is not None and album["id"] not in fuzzy_hits:
             fuzzy_hits[album["id"]] = _cand(album, round(r, 3), f"fuzzy: artista={r:.2f}")
     if fuzzy_hits:
         ranked = sorted(fuzzy_hits.values(), key=lambda c: c.score, reverse=True)[:5]
@@ -494,25 +574,28 @@ def find_album_folders(root: Path, max_depth: int = 4) -> tuple[list[Path], list
         if depth > max_depth:
             return
         try:
-            children = list(folder.iterdir())
+            with os.scandir(folder) as entradas:
+                children = sorted(entradas, key=lambda e: e.name)
         except OSError as exc:
             logger.warning("scan: pulando pasta ilegível %s: %s", folder, exc)
             skipped.append(str(folder))
             return
-        if any(_is_audio(p) for p in children):
+        # DirEntry traz o tipo do scandir: is_file/is_dir/is_symlink
+        # não viram um stat por filho, como viravam com Path.iterdir.
+        if any(_entrada_audio(e) for e in children):
             results.append(folder)
             return
         subdirs = []
-        for child in sorted(children):
-            if child.is_symlink():
-                skipped.append(str(child))
+        for entry in children:
+            if entry.is_symlink():
+                skipped.append(str(folder / entry.name))
                 continue
-            if child.is_dir() and not child.name.startswith("."):
-                subdirs.append(child)
+            if entry.is_dir(follow_symlinks=False) and not entry.name.startswith("."):
+                subdirs.append(folder / entry.name)
         discs = [d for d in subdirs if is_disc_folder(d.name)]
         if discs and len(discs) == len(subdirs):
             try:
-                if any(any(_is_audio(p) for p in d.iterdir()) for d in discs):
+                if any(_tem_audio(d) for d in discs):
                     results.append(folder)
                     return
             except OSError:
@@ -622,6 +705,26 @@ def _ler_pasta(
     return False, read_folder_metadata(folder, vocabulario)
 
 
+def _ler_e_classificar_pasta(
+    folder: Path,
+    vocabulario: VocabularioBiblioteca | None,
+    rescan: bool,
+    index: LibraryIndex,
+    source: str,
+    fuzzy_threshold: float,
+) -> tuple[bool, FolderMeta | None, MatchResult | None]:
+    """Leitura + classificação da pasta no mesmo hop de thread.
+
+    A classificação (normalização + fuzzy) rodava no event loop a
+    cada pasta; aqui ela acompanha a leitura de tags na thread, e o
+    loop só aplica o resultado.
+    """
+    pulada, meta = _ler_pasta(folder, vocabulario, rescan)
+    if pulada or meta is None:
+        return pulada, meta, None
+    return False, meta, classify(meta, index, source=source, fuzzy_threshold=fuzzy_threshold)
+
+
 async def run_scan(
     lib: LibraryDB,
     root: str | os.PathLike,
@@ -668,8 +771,10 @@ async def run_scan(
         report["status"] = "root_not_found"
         return report
 
-    index = build_library_index(lib.get_all_albums_for_index())
-    folders, skipped = await asyncio.to_thread(find_album_folders, root_path, max_depth)
+    # Consulta do catálogo + montagem do índice fora do event loop
+    # (eram síncronos aqui: um catálogo grande travava a UI do scan).
+    index = await rodar("sqlite", lambda: build_library_index(lib.get_all_albums_for_index()))
+    folders, skipped = await rodar("disco", find_album_folders, root_path, max_depth)
     report["skipped_dirs"] = skipped
     total = len(folders)
 
@@ -681,20 +786,17 @@ async def run_scan(
         if progress:
             progress(i, total, folder)
 
-        # Sentinela + metadados no mesmo hop de thread: eram dois
-        # to_thread por pasta (ida e volta ao executor) para duas
-        # leituras síncronas seguidas. A ordem e o curto-circuito são
-        # os mesmos -- com sentinela, nem lê os metadados.
-        pulada_por_sentinela, meta = await asyncio.to_thread(
-            _ler_pasta, folder, vocabulario, rescan
+        # Sentinela + metadados + classificação no mesmo hop de
+        # thread. A ordem e o curto-circuito são os mesmos -- com
+        # sentinela, nem lê os metadados.
+        pulada_por_sentinela, meta, result = await rodar(
+            "disco", _ler_e_classificar_pasta, folder, vocabulario, rescan, index, source, fuzzy_threshold
         )
         if pulada_por_sentinela:
             report["sentinel_skipped"] += 1
             continue
-        if meta is None:
+        if meta is None or result is None:
             continue
-
-        result = classify(meta, index, source=source, fuzzy_threshold=fuzzy_threshold)
 
         try:
             if result.kind == "auto_match" and result.album_id is not None:
@@ -704,8 +806,8 @@ async def run_scan(
                     "reason": result.reason,
                 }
                 if apply:
-                    album = await asyncio.to_thread(
-                        mark_album_downloaded,
+                    album = await rodar(
+                        "sqlite", mark_album_downloaded,
                         lib,
                         result.album_id,
                         folder=folder,
@@ -729,8 +831,8 @@ async def run_scan(
                         }
                     )
                     if apply:
-                        await asyncio.to_thread(lib.update_status, cand.album_id, STATUS_INCOMPLETE)
-                        await asyncio.to_thread(lib.set_local_folder, cand.album_id, str(folder))
+                        await rodar("sqlite", lib.update_status, cand.album_id, STATUS_INCOMPLETE)
+                        await rodar("sqlite", lib.set_local_folder, cand.album_id, str(folder))
                 else:
                     report["review"].append(_review_item(meta, result))
 
@@ -744,8 +846,8 @@ async def run_scan(
                         "artist": meta.artist,
                     }
                     if apply:
-                        new_id = await asyncio.to_thread(
-                            lib.upsert_album,
+                        new_id = await rodar(
+                            "sqlite", lib.upsert_album,
                             source,
                             meta.service_album_id,
                             meta.album,
@@ -755,8 +857,8 @@ async def run_scan(
                             sample_rate=meta.sample_rate,
                             upc=meta.upc,
                         )
-                        album = await asyncio.to_thread(
-                            mark_album_downloaded,
+                        album = await rodar(
+                            "sqlite", mark_album_downloaded,
                             lib,
                             new_id,
                             folder=folder,

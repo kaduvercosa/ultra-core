@@ -27,10 +27,14 @@ import io
 import logging
 import os
 import re
+import time
+from collections import OrderedDict
 from typing import Any
 
 from ultra_core.apple import capa as _ac
 from ultra_core.apple.vocabulario import VocabularioApple, vocabulario_de
+from ultra_core.executores import rodar
+from ultra_core.http_streaming import get_limitado
 
 logger = logging.getLogger(__name__)
 
@@ -275,8 +279,23 @@ def posicao_confere(
 # Imagem
 # ---------------------------------------------------------------------------
 
-_cache_assinaturas: dict = {}
+# Cache de assinaturas por (URL, headers): positivo sem validade (a
+# arte numa URL de CDN não muda), negativo com validade curta (falha
+# de rede/HTTP/imagem ilegível não deve vetar a prova para sempre,
+# mas também não vale rebaixar a mesma imagem quebrada a cada faixa
+# do álbum). Limitado com LRU: o mais antigo sai.
+_cache_assinaturas: OrderedDict = OrderedDict()
 _CACHE_MAX = 256
+_NEGATIVO_TTL_S = 300.0
+# Dedup em voo: faixas paralelas do mesmo álbum pedem a mesma imagem
+# de referência/Apple ao mesmo tempo -- uma baixa, as outras aguardam
+# a mesma tarefa (shield: cancelar uma não cancela as demais).
+_assinaturas_em_voo: dict = {}
+
+
+def limpar_cache_assinaturas() -> None:
+    """Esvazia o cache de assinaturas (testes; troca de sessão)."""
+    _cache_assinaturas.clear()
 
 # Resolução do Pillow cacheada: sem o extra, o import falho a cada
 # assinatura custava dezenas de µs por imagem (mesmo padrão do
@@ -360,31 +379,75 @@ def url_pequena_apple(url: str) -> str:
 
 
 async def _baixar(client: Any, url: str, headers: dict | None) -> bytes | None:
+    # Streaming com teto: imagem acima do limite é abortada no meio da
+    # leitura, sem baixar o corpo inteiro para só então recusar.
     try:
-        resposta = await client.get(url, headers=headers, timeout=8, follow_redirects=True)
+        status, conteudo = await get_limitado(
+            client,
+            url,
+            _IMAGEM_BYTES_MAX,
+            headers=headers,
+            timeout=8,
+            follow_redirects=True,
+        )
     except Exception as exc:
         logger.debug("Falha ao baixar imagem da prova de identidade: %s", exc)
         return None
-    if getattr(resposta, "status_code", None) != 200:
-        return None
-    conteudo = getattr(resposta, "content", b"") or b""
-    if not conteudo or len(conteudo) > _IMAGEM_BYTES_MAX:
+    if status != 200 or not conteudo:
         return None
     return conteudo
 
 
+def _chave_assinatura(url: str, headers: dict | None) -> tuple:
+    cabecalhos = (
+        tuple(sorted((str(k).lower(), str(v)) for k, v in headers.items())) if headers else ()
+    )
+    return (url, cabecalhos)
+
+
+def _guardar_assinatura(chave: tuple, assinatura: tuple | None) -> None:
+    expira = None if assinatura is not None else time.monotonic() + _NEGATIVO_TTL_S
+    _cache_assinaturas[chave] = (expira, assinatura)
+    _cache_assinaturas.move_to_end(chave)
+    while len(_cache_assinaturas) > _CACHE_MAX:
+        _cache_assinaturas.popitem(last=False)
+
+
+async def _calcular_assinatura(
+    client: Any, url: str, headers: dict | None, chave: tuple
+) -> tuple | None:
+    try:
+        dados = await _baixar(client, url, headers)
+        # Pillow no executor de CPU dedicado: não disputa as threads
+        # padrão do programa nem as de disco/SQLite do núcleo.
+        assinatura = await rodar("cpu", assinatura_imagem, dados) if dados else None
+        _guardar_assinatura(chave, assinatura)
+        return assinatura
+    finally:
+        if _assinaturas_em_voo.get(chave) is asyncio.current_task():
+            del _assinaturas_em_voo[chave]
+
+
 async def _assinatura_de(client: Any, url: str, headers: dict | None) -> tuple | None:
-    if url in _cache_assinaturas:
-        return _cache_assinaturas[url]
-    dados = await _baixar(client, url, headers)
-    if dados is None:
-        return None
-    assinatura = await asyncio.to_thread(assinatura_imagem, dados)
-    if assinatura is not None:
-        if len(_cache_assinaturas) >= _CACHE_MAX:
-            _cache_assinaturas.pop(next(iter(_cache_assinaturas)))
-        _cache_assinaturas[url] = assinatura
-    return assinatura
+    chave = _chave_assinatura(url, headers)
+    entrada = _cache_assinaturas.get(chave)
+    if entrada is not None:
+        expira, assinatura = entrada
+        if expira is None or time.monotonic() < expira:
+            _cache_assinaturas.move_to_end(chave)
+            return assinatura
+        del _cache_assinaturas[chave]
+    tarefa = _assinaturas_em_voo.get(chave)
+    if tarefa is None:
+        tarefa = asyncio.ensure_future(_calcular_assinatura(client, url, headers, chave))
+        # Se todos cancelarem, a exceção não fica "never retrieved".
+        tarefa.add_done_callback(
+            lambda concluida: None if concluida.cancelled() else concluida.exception()
+        )
+        _assinaturas_em_voo[chave] = tarefa
+    # Shield: quem cancela sai sozinho; a baixa compartilhada termina
+    # para as outras faixas e ainda alimenta o cache.
+    return await asyncio.shield(tarefa)
 
 
 async def comparar_imagens(
@@ -401,8 +464,12 @@ async def comparar_imagens(
     """
     if _pillow() is None:
         return None, "Pillow não instalado; imagem não verificada"
-    ref = await _assinatura_de(client, url_pequena_referencia(url_referencia), headers)
-    apple = await _assinatura_de(client, url_pequena_apple(url_apple), headers)
+    # As duas imagens são independentes: baixam/assinam em paralelo
+    # (e, se forem a mesma URL, o dedup em voo baixa uma vez só).
+    ref, apple = await asyncio.gather(
+        _assinatura_de(client, url_pequena_referencia(url_referencia), headers),
+        _assinatura_de(client, url_pequena_apple(url_apple), headers),
+    )
     if ref is None or apple is None:
         return None, "imagem não pôde ser baixada/lida"
     igual, distancia, cor = mesma_arte(ref, apple)
