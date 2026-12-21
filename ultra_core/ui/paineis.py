@@ -93,6 +93,11 @@ class _Estilo:
     def mudo(self, texto: str) -> str:
         return self._envolver(self.term.c(ESMAECIDO), texto)
 
+    def cinza(self, texto: str) -> str:
+        # Cinza fixo (não o DIM, que muda com o tema): é a cor da
+        # versão logo abaixo do logo na home dos programas.
+        return self._envolver(self.term.c(CINZA), texto)
+
     def neg(self, texto: str) -> str:
         return self._envolver(self.term.c(NEGRITO), texto)
 
@@ -297,8 +302,10 @@ def render_home(
     comandos: Any,
     *,
     versao: str = "",
+    texto_versao: str = "",
     logo: str = "",
     flags: Any = (),
+    descricao_ajuda: str = "mostra a ajuda geral (ou de um comando)",
     inicio_rapido: Any = (),
     dicas: Any = (),
     largura: int | None = None,
@@ -310,12 +317,17 @@ def render_home(
     ``comandos`` aceita :class:`ComandoInfo`, dicts ou tuplas; ``flags`` e
     ``dicas`` são pares ``(texto, descrição)``; ``inicio_rapido`` são
     triplas ``(número, comando, nota)``. A flag ``-h, --help`` é
-    acrescentada ao painel de flags, como no qobuz.
+    acrescentada ao painel de flags, como no qobuz; quem não tem
+    ajuda por comando troca o texto com ``descricao_ajuda`` para não
+    anunciar o que não existe.
 
     Cor: só os comandos (nome/aliases, uso/exemplo, flags, dicas), o
     logo e os rótulos curtos antes de ``:`` (``Uso:``, ``Escolha:``...)
     levam accent; bordas, títulos e o texto depois do ``:`` ficam na
-    cor padrão do terminal.
+    cor padrão do terminal. A versão, logo abaixo do logo, vai em
+    cinza: ``versao`` sai como ``<programa> <versao>`` e
+    ``texto_versao`` (quando dado) é a linha pronta, para quem chama
+    com outro nome no logo (ex.: logo ``ULTRA-CORE``, uso ``udl``).
     """
     term, _total, caixa, margem = _terminal(terminal, largura)
     st = _Estilo(term)
@@ -324,8 +336,8 @@ def render_home(
     cabecalho: list[str] = []
     if logo:
         cabecalho += [st.dest(linha) for linha in logo.splitlines()]
-    if versao:
-        cabecalho.append(f"{programa} {versao}")
+    if texto_versao or versao:
+        cabecalho.append(st.cinza(texto_versao or f"{programa} {versao}"))
     uso = f"{st.dest('Uso:')} {st.dest(programa)} [FLAGS] COMANDO [ARGUMENTOS]..."
     if largura_celulas(uso) > caixa - 1:
         uso = f"{st.dest('Uso:')} {st.dest(programa)} <comando>"
@@ -341,7 +353,7 @@ def render_home(
         else:
             paineis.append(_painel_comandos_estreito(term, programa, cmds, caixa, st))
     todas_flags = [(str(f), str(d)) for f, d in flags]
-    todas_flags.append(("-h, --help", "mostra a ajuda geral (ou de um comando)"))
+    todas_flags.append(("-h, --help", descricao_ajuda))
     paineis.append(_painel_flags(term, todas_flags, caixa, st))
     lista_dicas = [(str(c), str(d)) for c, d in dicas]
     if lista_dicas:

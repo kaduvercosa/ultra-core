@@ -358,6 +358,8 @@ def _fila(config: Config, args: list[str]) -> int:
         print(f"{len(refs)} item(ns) na fila unificada (total {total})")
         return 0
     if acao in ("listar", "list", "ls"):
+        if resto:
+            raise ErroUso("uso: udl fila listar (sem argumentos)")
         itens = fila_mod.ler()
         linhas = []
         for i, item in enumerate(itens, 1):
@@ -381,7 +383,9 @@ def _fila(config: Config, args: list[str]) -> int:
         )
         return 0
     if acao in ("rodar", "run"):
-        _em, simular, _resto = _extrair_orquestrador(resto)
+        _em, simular, sobra = _extrair_orquestrador(resto)
+        if sobra:
+            raise ErroUso("uso: udl fila rodar [--simular] (sem outros argumentos)")
         itens = fila_mod.ler()
         if not itens:
             print("Fila vazia: nada para rodar.")
@@ -417,6 +421,10 @@ def _fila(config: Config, args: list[str]) -> int:
         print(f"Removido da fila: {removido['referencia']}")
         return 0
     if acao in ("limpar", "clear"):
+        # Argumento inesperado nunca apaga a fila: --help pede ajuda
+        # (tratado na entrada) e qualquer outra sobra é erro de uso.
+        if resto:
+            raise ErroUso("uso: udl fila limpar (sem argumentos)")
         print(f"Fila limpa ({fila_mod.limpar()} item(ns) removidos).")
         return 0
     raise ErroUso(f"ação de fila desconhecida: {acao!r} (adicionar, listar, rodar, remover, limpar)")
@@ -512,6 +520,75 @@ def _parece_referencia(arg: str) -> bool:
     return True
 
 
+# Comandos próprios do orquestrador (sem repasse ao irmão): neles,
+# -h/--help abre a home em vez de executar a ação -- pedir ajuda
+# nunca pode apagar a fila nem rodar o doctor. Nos comandos de
+# repasse/compartilhados a flag é do programa e vai fiel.
+_PROPRIOS = {
+    "rotear",
+    "doctor",
+    "config",
+    "perfil",
+    "perfis",
+    "fila",
+    "queue",
+    "completion",
+    "update",
+}
+
+
+def _pediu_ajuda(comando: str, resto: list[str]) -> bool:
+    """``-h``/``--help`` é pedido de ajuda, e não dado, neste comando?
+
+    Valor de ``config set`` (ex.: ``flags_tidal --help``, flag padrão
+    do irmão) e flag guardada no ``fila adicionar <url> --help`` são
+    dado: só é ajuda onde o comando não espera valor -- ``config
+    --help``, ``config set --help``, ``fila limpar --help``.
+    """
+    antes = resto[: resto.index("--")] if "--" in resto else resto
+    if not any(arg in ("--help", "-h") for arg in antes):
+        return False
+    if comando == "config" and antes[:1] == ["set"]:
+        depois = antes[1:]
+        if depois[:1] == ["--perfil"]:
+            depois = depois[2:]
+        return depois[:1] in (["--help"], ["-h"])
+    if comando in ("fila", "queue") and antes[:1] in (["adicionar"], ["add"]):
+        # Opções do orquestrador antes da primeira referência não
+        # escondem o pedido: `adicionar --em tidal --help` é ajuda;
+        # depois da referência, --help é flag guardada do irmão.
+        depois = antes[1:]
+        while depois:
+            if depois[0] == "--em":
+                depois = depois[2:]
+            elif depois[0].startswith("--em=") or depois[0] == "--simular":
+                depois = depois[1:]
+            else:
+                break
+        return depois[:1] in (["--help"], ["-h"])
+    return True
+
+
+def _mostrar_home(config: Config) -> int:
+    estado = []
+    for programa in PROGRAMAS:
+        nome = str(programas.info(programa)["nome"])
+        estado.append(
+            (
+                nome,
+                "instalado"
+                if programas.resolver(programa, config)
+                else (
+                    "executável configurado não encontrado (udl doctor)"
+                    if programas.configurado(programa, config)
+                    else "não instalado (udl doctor mostra como baixar)"
+                ),
+            )
+        )
+    print(home_texto(config, estado))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     perfil = ""
@@ -523,27 +600,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         config = ler_config(perfil)
         if not args or args[0] in ("home", "ajuda", "--help", "-h", "help"):
-            estado = []
-            for programa in PROGRAMAS:
-                nome = str(programas.info(programa)["nome"])
-                estado.append(
-                    (
-                        nome,
-                        "instalado"
-                        if programas.resolver(programa, config)
-                        else (
-                            "executável configurado não encontrado (udl doctor)"
-                            if programas.configurado(programa, config)
-                            else "não instalado (udl doctor mostra como baixar)"
-                        ),
-                    )
-                )
-            print(home_texto(config, estado))
-            return 0
+            return _mostrar_home(config)
         if args[0] in ("--version", "-V", "version"):
             print(f"udl (ultra-core {__version__})")
             return 0
         comando, resto = args[0].lower(), args[1:]
+        if comando in _PROPRIOS and _pediu_ajuda(comando, resto):
+            return _mostrar_home(config)
         if comando in ("dl", "download", "baixar"):
             return _baixar(config, resto)
         if comando in ("search", "buscar"):

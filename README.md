@@ -282,10 +282,17 @@ completion. Programa ausente avisa com o dispositivo detectado
 (iOS/a-Shell, Android/Termux, Windows, macOS ou Linux) e o comando
 literal para baixar naquele aparelho, sem bloquear o outro programa.
 Chega junto porque os dois programas já dependem do
-núcleo; `import ultra_core` não carrega a CLI. Detalhes em
+núcleo; `import ultra_core` não carrega a CLI. Sem argumentos ou com
+`--help`, abre a home inicial da família: logo em bloco
+`ULTRA`/`CORE` em `accent_color`, versão em cinza logo abaixo,
+`Uso: udl ...`, início rápido, comandos, flags globais e dicas (com
+o estado dos dois programas) — só comandos e rótulos antes de `:`
+em accent, explicações na cor padrão, sem ANSI com `NO_COLOR`/sem
+TTY e legível em terminal estreito. Detalhes em
 [`docs/ORQUESTRADOR.md`](docs/ORQUESTRADOR.md).
 
 ```text
+udl                                   # home inicial (logo, início rápido, comandos)
 udl https://www.qobuz.com/album/...   # qobuz-dl-ultra
 udl https://tidal.com/album/.../u     # tidal-dl-ultra
 udl dl <url-qobuz> <url-tidal>        # lote misto agrupado
