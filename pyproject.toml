@@ -20,6 +20,8 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Operating System :: OS Independent",
 ]
 
@@ -160,7 +162,7 @@ source = ["ultra_core"]
 # Medido em 2026-12-20 (Python 3.12, suíte completa, já com o teste de
 # sincronia de versão): 75,63% de linhas (487 testes).
 # Piso logo abaixo, com margem para a variação entre Pythons da matriz
-# (3.10--3.13): cair abaixo de 74% derruba a suíte. Subir o piso quando a
+# (3.10--3.15): cair abaixo de 74% derruba a suíte. Subir o piso quando a
 # cobertura medida subir, nunca baixar para acomodar queda.
 fail_under = 74
 # Sem precision, o coverage arredonda para inteiro antes de comparar com

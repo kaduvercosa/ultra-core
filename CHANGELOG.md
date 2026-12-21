@@ -2,6 +2,32 @@
 
 ## Em desenvolvimento
 
+- **Desempenho assíncrono medido, sem mudar comportamento:** o pool
+  troca a `asyncio.Queue` genérica por uma fila limitada interna
+  (deque + futures de espera, mesmos pontos de suspensão e o mesmo
+  contrato de erro fatal/cancelamento da 0.9.1 nos caminhos
+  TaskGroup 3.11+ e manual 3.10); lote de tamanho conhecido
+  (`list`/`tuple`/`range`) vazio volta sem criar task e consumidores
+  além do número de itens não são criados. Medido com
+  `benchmarks/bench_assincrono.py` (Python 3.12, medianas): 10 mil
+  itens triviais com 8 workers de 38,8 ms para 22,0 ms, álbum de 12
+  itens x200 chamadas de 27,4 ms para 20,9 ms, faixa única x200 de
+  19,7 ms para 8,7 ms; com I/O simulado (sleep de 1 ms) o tempo é o
+  do I/O e não muda. O `.report.json` oculto passa a ser gravado
+  compacto (mesmos dados; com `indent` o `json` caía no encoder
+  Python puro a cada faixa) e `update_track_status` roda
+  leitura/mutação/gravação inteiros numa thread sob o lock da pasta
+  (um hop em vez de dois, mutação fora do event loop; cancelamento
+  durante o trabalho aguarda o fim e propaga, sem liberar o lock com
+  gravação em andamento): registrar 500 faixas caiu de 8,75 s para
+  4,46 s e o arquivo de 320 KiB para 197 KiB; relatório antigo
+  indentado continua sendo lido, e o `report.html` não muda. O scan
+  da biblioteca lê sentinela e metadados num hop de thread só e a
+  resolução dos opcionais rapidfuzz/Pillow é cacheada (sem o extra,
+  o import falho a cada chamada era o custo dominante do fuzzy).
+  Classifiers de Python 3.14/3.15 declarados e matriz de testes do
+  CI ampliada para 3.10--3.15. Sem bump de versão nesta fatia.
+
 - **Painel LINKS e OPÇÃO ALTERADA na apresentação unificada:**
   `Apresentacao.painel_links` (com `LinkPainel`/`hiperlink`) desenha
   o painel `LINKS` dos programas: rótulo legível em `accent_color`

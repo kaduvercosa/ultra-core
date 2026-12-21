@@ -140,7 +140,7 @@ print(destino.path, destino.fallback_used, destino.reason)
 O **pool com backpressure** (`ultra_core.pool`, desde a 0.9.0; contrato
 de erro fatal/cancelamento fechado na 0.9.1):
 `run_pool(items, worker, workers=8, queue_size=None, is_fatal=None)` roda
-`workers` consumidores fixos sobre uma `asyncio.Queue` limitada
+`workers` consumidores fixos sobre uma fila limitada interna
 (`queue_size=None` vira `workers * 2`); o produtor espera quando a fila
 enche, então um lote grande nunca vira uma task/coroutine por item --
 entram os itens + a função `worker(indice, item)`, chamada sob demanda.
@@ -160,7 +160,17 @@ Não capture o `CancelledError` do pool como falha comum: relance-o para
 o `asyncio.run` traduzir o Ctrl+C em `KeyboardInterrupt` no topo. Só
 biblioteca padrão: Python 3.11+ (a-Shell inclusive) orquestra com
 `asyncio.TaskGroup` e o Python 3.10 cai para o caminho manual
-equivalente, com o mesmo contrato nos dois.
+equivalente, com o mesmo contrato nos dois (suporte declarado:
+Python 3.10 a 3.15). Lote de tamanho conhecido (`list`/`tuple`/
+`range`) vazio volta sem criar task e não cria consumidores além do
+número de itens. O overhead medido e o benchmark reproduzível estão
+em `benchmarks/bench_assincrono.py`: na fatia de desempenho de
+2026-12-20, 10 mil itens triviais com 8 workers caíram de 38,8 ms
+para 22,0 ms e o registro de 500 faixas no relatório de 8,75 s para
+4,46 s (o `.report.json` oculto passou a ser gravado compacto, com
+os mesmos dados; a vitrine legível continua sendo o `report.html`).
+Em download real quem manda é rede/disco (segundos por faixa): o
+ganho é overhead de lote e de relatório, não velocidade de rede.
 
 ```python
 from ultra_core.pool import run_pool

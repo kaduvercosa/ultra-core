@@ -168,8 +168,9 @@ Ctrl+C genérico, para os programas removerem as proteções locais.
   Sem executável, arquivo decodificável ou medidas úteis, retorna `None`.
 - Pool (`ultra_core.pool`, 0.9.0; contrato fatal/cancelamento 0.9.1):
   `run_pool(items, worker, *, workers=8, queue_size=None,
-  is_fatal=None)` -- consumidores fixos sobre
-  `asyncio.Queue(maxsize=queue_size or workers*2)`, produtor bloqueia
+  is_fatal=None)` -- consumidores fixos sobre fila
+  limitada interna (`queue_size or workers*2`, deque + futures;
+  `asyncio.Queue` saiu do caminho quente medido), produtor bloqueia
   com a fila cheia (backpressure, inclusive gerador preguiçoso), nunca
   task/coroutine por item, sentinela de parada por worker. Resultado
   na ordem original; `Exception` comum do worker volta na posição do
@@ -328,8 +329,8 @@ configurado no `pyproject.toml` e **bloqueante** no CI (sem
 `continue-on-error`). Teste de sincronia de versão
 (`tests/test_sincronia_versao.py`): `__version__` x título do README
 x última seção datada do CHANGELOG x §1 deste arquivo. Workflows em
-`.github/workflows/`: `tests.yml` (matriz Python 3.10--3.13; sem
-3.14 no CI, o classifier 3.14 fica de fora até a matriz incluir;
+`.github/workflows/`: `tests.yml` (matriz Python 3.10--3.15;
+classifiers 3.14/3.15 declarados junto com a matriz;
 gera JUnit XML e sobe como artefato `junit-py<versão>`; a cobertura
 roda nele via `addopts`+extra `dev`, sem flag no workflow),
 `qualidade.yml` (Ruff + mypy + Vulture bloqueantes), `pypi.yml`
@@ -380,3 +381,4 @@ de release são as do changelog automático, sem descrição manual.
 | 2026-12-20 | **`python3 -m ultra_core` igual ao `udl`:** novo `ultra_core/__main__.py` delegando a `ultra_core.orquestrador.cli.main` com `SystemExit`, para o orquestrador funcionar sem entry point no PATH (a-Shell antes de reinstalar o editável); testes em subprocesso real (`rotear`, `--version`, erro de uso com código 2) e propagação do código de saída; sem merge e sem publicação nesta alteração | `ultra_core/__main__.py`, `tests/test_orquestrador.py`, `docs/ORQUESTRADOR.md`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-20 | **Compatibilidade Optional + orquestrador sem traceback:** `Optional` reexportado de `apple.capa`, `apple.links` e `auxiliares.report_viewer` (shims dos programas importam; auditoria de imports dos dois contra o núcleo, único nome ausente); orquestrador pré-verifica importação do irmão e avisa claro sem traceback nem bloquear o outro; doctor mostra quebrado; sem merge e sem publicação nesta alteração | `ultra_core/apple/capa.py`, `ultra_core/apple/links.py`, `ultra_core/auxiliares/report_viewer.py`, `ultra_core/orquestrador/`, `tests/test_orquestrador.py`, `docs/ORQUESTRADOR.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-20 | **Painel LINKS + OPÇÃO ALTERADA (paridade visual, sem bump):** primitiva compartilhada em `Apresentacao.painel_links`/`LinkPainel`/`hiperlink` -- rótulo legível em accent, cada URL como UMA linha lógica clicável via OSC 8, sem quebra nem espaço inserido na URL (nova `LinhaLogica` em `terminal.py`: a caixa não parte a linha; o terminal quebra só visualmente conforme a largura), `NO_COLOR`/sem TTY sem ANSI nenhum com a URL pura e íntegra na mesma linha lógica, escape/controle da plataforma removido da URL e espaço cru como `%20`; `painel_opcao_alterada` (`Opção`/`Antes`/`Agora`, vazio como `(vazio)`); testes em 40 e 80/72 colunas (snapshot, OSC 8, degradação, entradas, sanitização) | `ultra_core/ui/apresentacao.py`, `ultra_core/ui/terminal.py`, `ultra_core/ui/texto.py`, `ultra_core/ui/__init__.py`, `tests/test_ui_apresentacao.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
+| 2026-12-20 | **Desempenho assíncrono medido (sem bump):** pool troca `asyncio.Queue` por fila limitada interna (deque + futures, mesmos pontos de suspensão/cancelamento e contrato fatal da 0.9.1; lote `list`/`tuple`/`range` vazio sem task e consumidores limitados ao nº de itens; estado em variáveis de closure, autocancelamento sem `current_task()`/`getattr` por item) -- 10 mil triviais workers=8: 38,8→22,0 ms, álbum de 12 x200: 27,4→20,9 ms, fallback manual idem; `.report.json` oculto compacto (encoder C do `json`, mesmos dados, arquivo -39% em 500 faixas; legado indentado segue legível) + `update_track_status` inteiro numa thread sob o lock (um hop, mutação fora do loop, cancelamento durante o trabalho aguarda o fim e propaga sem liberar o lock com gravação em andamento) -- 500 faixas: 8,75→4,46 s; scan com sentinela+metadados num hop só e resolução de rapidfuzz/Pillow cacheada (sem o extra, import falho por chamada era o custo: `_ratio` x20000 1361→363 ms); scan paralelo medido e descartado (GIL do mutagen, sem ganho); benchmark reproduzível em `benchmarks/bench_assincrono.py`; classifiers Python 3.14/3.15 e matriz do CI 3.10--3.15 (workflow pronto para colar se a ferramenta não gravar); 6 testes novos; sem publicação nesta alteração | `ultra_core/pool.py`, `ultra_core/auxiliares/relatorio.py`, `ultra_core/auxiliares/arquivos.py`, `ultra_core/biblioteca/scan.py`, `ultra_core/apple/certeza.py`, `benchmarks/bench_assincrono.py`, `tests/test_perf_assincrono.py`, `pyproject.toml`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
