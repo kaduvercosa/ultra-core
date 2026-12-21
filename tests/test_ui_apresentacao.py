@@ -338,6 +338,8 @@ def test_sem_cor_nenhum_ansi_em_nenhum_bloco():
             comando="meu-dl tags",
         ),
         ap.texto("Atenção: confira a pasta."),
+        ap.painel_links([("Álbum", "https://exemplo.invalid/album/123")]),
+        ap.painel_opcao_alterada("accent_color", "95;168;211", "vermelho"),
         ap.lista(["um", "dois"]),
         ap.titulo_secao("CAPAS"),
     )
@@ -508,9 +510,180 @@ def test_painel_links_snapshot_40_colunas_sem_cor():
     assert linhas == [
         "╭─ LINKS " + "─" * 29 + "╮",
         "│ Álbum:" + " " * 30 + "│",
-        "│    https://exemplo.invalid/a/1" + " " * 4 + "│",
+        "│    https://exemplo.invalid/a/1" + " " * 6 + "│",
         "╰" + "─" * 37 + "╯",
     ]
     assert all(largura_celulas(linha) == 39 for linha in linhas)
 
+
+def test_painel_links_80_colunas_teto_72_e_descricao():
+    linhas = _ap(largura=80).painel_links(
+        [
+            LinkPainel("Álbum", "https://exemplo.invalid/album/123", "página do álbum"),
+            ("Artista", "https://exemplo.invalid/artista/456"),
+        ]
+    )
+    # Terminal de 80, painel no teto único de 72; URL curta cabe e a
+    # caixa fecha alinhada em todas as linhas.
+    assert all(largura_celulas(linha) == 72 for linha in linhas)
+    texto = "\n".join(linhas)
+    assert "│ Álbum: página do álbum" in texto
+    assert "│    https://exemplo.invalid/album/123" in texto
+    assert "│ Artista:" in texto
+    assert "│    https://exemplo.invalid/artista/456" in texto
+    # Respiro de uma linha entre os links.
+    assert "│" + " " * 70 + "│" in linhas
+
+
+def test_painel_links_url_longa_uma_linha_logica_osc8_40_e_72():
+    for largura_terminal, largura_painel in ((40, 39), (80, 72)):
+        linhas = _ap(cor=True, largura=largura_terminal).painel_links([("Álbum", URL_LONGA)])
+        # Rótulo legível em accent, sozinho na linha dele.
+        assert f"{ACCENT}Álbum:{RESET}" in linhas[1]
+        # A URL inteira (alvo do OSC 8 + texto exibido) numa linha
+        # lógica só: nenhuma quebra/espaço inserido nela.
+        com_url = [linha for linha in linhas if URL_LONGA in linha]
+        assert len(com_url) == 1
+        assert f"\x1b]8;;{URL_LONGA}\x1b\\{URL_LONGA}\x1b]8;;\x1b\\" in com_url[0]
+        assert sem_ansi(com_url[0]) == f"│    {URL_LONGA} │"
+        # Passa da largura do painel de propósito: quem quebra é o
+        # terminal, só visualmente. O resto da caixa fica na largura.
+        assert largura_celulas(com_url[0]) > largura_painel
+        outras = [linha for linha in linhas if linha is not com_url[0]]
+        assert all(largura_celulas(linha) == largura_painel for linha in outras)
+
+
+def test_painel_links_sem_cor_url_integra_sem_ansi():
+    linhas = _ap(cor=False, largura=40).painel_links([("Álbum", URL_LONGA)])
+    texto = "\n".join(linhas)
+    assert "\x1b" not in texto
+    assert [linha for linha in linhas if URL_LONGA in linha] == [f"│    {URL_LONGA} │"]
+
+
+def test_painel_links_no_color_e_sem_tty_degradam_sem_ansi(monkeypatch):
+    monkeypatch.setenv("NO_COLOR", "1")
+    ui = TerminalUI(accent="255;128;0", unicode=True, largura=40)
+    texto = "\n".join(Apresentacao(ui).painel_links([("Álbum", URL_LONGA)]))
+    assert "\x1b" not in texto
+    assert URL_LONGA in texto
+    # Sem NO_COLOR, mas sem TTY (stdout capturado pelo pytest): idem.
+    monkeypatch.delenv("NO_COLOR")
+    monkeypatch.delenv("FORCE_COLOR", raising=False)
+    monkeypatch.setenv("TERM", "xterm-256color")
+    ui = TerminalUI(accent="255;128;0", unicode=True, largura=40)
+    texto = "\n".join(Apresentacao(ui).painel_links([("Álbum", URL_LONGA)]))
+    assert "\x1b" not in texto
+    assert URL_LONGA in texto
+
+
+def test_painel_links_entradas_e_vazios():
+    ap = _ap(largura=80)
+    assert ap.painel_links([]) == []
+    assert ap.painel_links([("Álbum", ""), "  ", ("", None)]) == []
+    linhas = ap.painel_links(
+        [
+            {"rotulo": "Álbum", "url": "https://exemplo.invalid/a/1"},
+            "https://exemplo.invalid/solta/2",
+        ]
+    )
+    texto = "\n".join(linhas)
+    assert "│ Álbum:" in texto
+    assert "│    https://exemplo.invalid/a/1" in texto
+    assert "│    https://exemplo.invalid/solta/2" in texto
+
+
+def test_painel_links_descricao_empilha_no_estreito():
+    linhas = _ap(largura=40).painel_links(
+        [("Álbum", "https://exemplo.invalid/a/1", "página do álbum na loja oficial")]
+    )
+    assert sem_ansi(linhas[1]).startswith("│ Álbum:")
+    assert "página do álbum" not in linhas[1]
+    assert any("página do álbum na loja oficial" in linha for linha in linhas[2:-1])
+    assert "https://exemplo.invalid/a/1" in linhas[-2]
+
+
+def test_hiperlink_osc8_sem_cor_e_sanitizacao():
+    ui_cor = TerminalUI(cor=True, unicode=True, largura=80)
+    ui_sem = TerminalUI(cor=False, unicode=True, largura=80)
+    url = "https://exemplo.invalid/a/1"
+    assert hiperlink(url, terminal=ui_cor) == f"\x1b]8;;{url}\x1b\\{url}\x1b]8;;\x1b\\"
+    assert hiperlink(url, terminal=ui_sem) == url
+    assert hiperlink(url, "abrir", terminal=ui_cor) == (
+        f"\x1b]8;;{url}\x1b\\abrir\x1b]8;;\x1b\\"
+    )
+    # Medição por células enxerga só o texto exibido do OSC 8 (o alvo
+    # não conta, e o exibido não some): é o que alinha a caixa.
+    assert sem_ansi(hiperlink(url, terminal=ui_cor)) == url
+    assert largura_celulas(hiperlink(url, terminal=ui_cor)) == len(url)
+    # Escape/controle vindos da plataforma não injetam ANSI; espaço
+    # cru vira %20 em vez de quebrar a URL ao copiar.
+    suja = "https://exemplo.invalid/a b\x1b[31m\x07"
+    limpa = hiperlink(suja, terminal=ui_sem)
+    assert limpa == "https://exemplo.invalid/a%20b"
+    assert "\x1b" not in hiperlink(suja, terminal=ui_cor).replace(
+        "\x1b]8;;", ""
+    ).replace("\x1b\\", "")
+
+
+def test_caixa_nao_parte_linha_logica():
+    ui = TerminalUI(cor=False, unicode=True, largura=40)
+    linhas = ui.caixa("X", [LinhaLogica("a" * 50)], largura_exata=39)
+    assert len(linhas) == 3
+    assert "a" * 50 in linhas[1]
+    # Linha comum continua quebrando na largura interna.
+    linhas = ui.caixa("X", ["a" * 50], largura_exata=39)
+    assert len(linhas) > 3
+
+
+def test_painel_opcao_alterada_40_e_80():
+    for largura_terminal, largura_painel in ((40, 39), (80, 72)):
+        linhas = _ap(largura=largura_terminal).painel_opcao_alterada(
+            "accent_color", "95;168;211", "vermelho"
+        )
+        assert linhas[0].startswith("╭─ OPÇÃO ALTERADA ")
+        assert all(largura_celulas(linha) == largura_painel for linha in linhas)
+        texto = "\n".join(linhas)
+        assert "Opção" in texto and "accent_color" in texto
+        assert "Antes" in texto and "95;168;211" in texto
+        assert "Agora" in texto and "vermelho" in texto
+    com_cor = _ap(cor=True, largura=80).painel_opcao_alterada("directory", "", "/tmp/Musica")
+    texto = "\n".join(com_cor)
+    assert f"{ACCENT}Opção:{RESET} directory" in texto
+    assert f"{ACCENT}Antes:{RESET} (vazio)" in texto
+    assert f"{ACCENT}Agora:{RESET} /tmp/Musica" in texto
+    assert _ap().painel_opcao_alterada("", "a", "b") == []
+
+
+def test_painel_opcao_alterada_preserva_espacos_do_valor():
+    # Caminho com dois espaços não pode sair com um só no recibo:
+    # Antes e Agora pareceriam iguais, embora o gravado seja outro.
+    linhas = _ap(largura=80).painel_opcao_alterada(
+        "directory", "/tmp/Musica ao vivo", "/tmp/Musica  ao vivo"
+    )
+    texto = "\n".join(linhas)
+    assert "Antes: /tmp/Musica ao vivo" in texto
+    assert "Agora: /tmp/Musica  ao vivo" in texto
+    # Valor longo desce recuado, exato, numa linha lógica só.
+    longo = "/tmp/uma pasta bem comprida/com  dois espacos/e mais um trecho final"
+    linhas = _ap(largura=40).painel_opcao_alterada("directory", "/tmp/a", longo)
+    assert [linha for linha in linhas if longo in linha] == [f"│    {longo} │"]
+
+
+def test_painel_links_rotulo_longo_e_descricao_sem_rotulo():
+    linhas = _ap(largura=40).painel_links(
+        [
+            ("Um rótulo bem comprido para a caixa estreita", "https://exemplo.invalid/a/1"),
+            LinkPainel("", "https://exemplo.invalid/b/2", "só a descrição"),
+            ("https://exemplo.invalid/c/3",),
+        ]
+    )
+    texto = "\n".join(sem_ansi(linha) for linha in linhas)
+    assert "Um rótulo bem comprido" in texto
+    assert "só a descrição" in texto
+    for url in (
+        "https://exemplo.invalid/a/1",
+        "https://exemplo.invalid/b/2",
+        "https://exemplo.invalid/c/3",
+    ):
+        assert url in texto
 
