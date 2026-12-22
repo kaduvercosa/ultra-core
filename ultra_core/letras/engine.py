@@ -1801,6 +1801,11 @@ class LyricsEngine:
         quer_traducao = bool(getattr(self.settings, "lyrics_translation_lang", ""))
         tipo_atual = self._tipo_atual(current_translation_kind)
         reserva: Any = None
+        # O que a reserva fez pular/descartar: se ela for rejeitada na
+        # entrega (desempate do retroativo não confirmado), a cascata
+        # retoma daqui, sem repetir consulta já feita.
+        descartadas: list[Any] = []
+        puladas: list[str] = []
 
         def _entregar(candidate: Any) -> Any:
             # Tradução automática opt-in só aqui, no ponto de entrega: a
@@ -1820,13 +1825,10 @@ class LyricsEngine:
                 (file_path, embed_lyrics, save_lrc, dry_run),
             )  # fmt: skip
 
-        for provider_name in self._provedores_ativos():
-            if not self._provedor_pode_melhorar(provider_name, better_than, tipo_atual):
-                continue
-            if reserva is not None and provider_name not in self.TRANSLATING_PROVIDERS:
-                continue  # com letra de reserva, so' interessa quem pode traduzir
+        def _consultar(provider_name: str) -> Any:
+            nonlocal last_error
             try:
-                candidate = self._consultar_fonte(provider_name, query, network_budget)
+                return self._consultar_fonte(provider_name, query, network_budget)
             except HttpBudgetExceeded as e:
                 # Fonte em cooldown (429) ou sem prazo: pula para a proxima em
                 # vez de esperar. Nao conta como erro da faixa.
@@ -1834,13 +1836,20 @@ class LyricsEngine:
                 if rotulo not in limitadas:
                     limitadas.append(rotulo)
                 logger.debug(f"fonte {provider_name} pulada para {track}: {e}")
-                continue
+                return None
             except Exception as e:
                 # Uma fonte com problema nao pode impedir as seguintes.
                 last_error = e
                 logger.debug(f"fonte {provider_name} falhou para {track}: {e}", exc_info=True)
-                continue
+                return None
 
+        for provider_name in self._provedores_ativos():
+            if not self._provedor_pode_melhorar(provider_name, better_than, tipo_atual):
+                continue
+            if reserva is not None and provider_name not in self.TRANSLATING_PROVIDERS:
+                puladas.append(provider_name)
+                continue  # com letra de reserva, so' interessa quem pode traduzir
+            candidate = _consultar(provider_name)
             if candidate is not None and not self._candidata_melhor(
                 candidate, provider_name, better_than, tipo_atual
             ):
@@ -1850,6 +1859,8 @@ class LyricsEngine:
             if acao == "reserva":
                 reserva = candidate
             if acao != "entregar":
+                if acao == "seguir" and reserva is not None and candidate is not None:
+                    descartadas.append(candidate)
                 continue
             # Achou: grava e encerra (nao tenta as fontes seguintes), salvo
             # se o desempate do retroativo não se confirmar na entrega.
@@ -1861,6 +1872,22 @@ class LyricsEngine:
             entrega = _entregar(reserva)
             if entrega is not None:
                 return entrega
+            # Reserva rejeitada na entrega: retoma a cascata com as
+            # candidatas descartadas por causa dela e as fontes puladas,
+            # na ordem da cascata e sem repetir consulta já feita.
+            for candidate in descartadas:
+                entrega = _entregar(candidate)
+                if entrega is not None:
+                    return entrega
+            for provider_name in puladas:
+                candidate = _consultar(provider_name)
+                if candidate is None or not self._candidata_melhor(
+                    candidate, provider_name, better_than, tipo_atual
+                ):
+                    continue
+                entrega = _entregar(candidate)
+                if entrega is not None:
+                    return entrega
 
         self._avisar_sem_letra(result, _tw, _ident, last_error, limitadas)
         return result

@@ -90,6 +90,14 @@ class SessaoGoogle:
         return _Resposta(dados=dados)
 
 
+class SessaoMista(SessaoGoogle):
+    """Detecta português quando o payload tem o verso em português."""
+
+    def get(self, url, params=None, headers=None, timeout=None):
+        self.detectado = "pt" if "Eu sei" in (params or {})["q"] else "en"
+        return super().get(url, params=params, headers=headers, timeout=timeout)
+
+
 def _engine(sessao, **opcoes):
     opcoes.setdefault("lyrics_translation_lang", "pt")
     opcoes.setdefault("lyrics_auto_translation", True)
@@ -518,11 +526,6 @@ def test_retroativo_empate_sem_traducao_nova_nao_sobrescreve():
 def test_retroativo_empate_nao_confirmado_continua_a_busca():
     # LyricsPlus rank 3 em português não confirma o desempate; a busca
     # continua e o SimpMusic em inglês ganha a automática de verdade.
-    class SessaoMista(SessaoGoogle):
-        def get(self, url, params=None, headers=None, timeout=None):
-            self.detectado = "pt" if "Eu sei" in (params or {})["q"] else "en"
-            return super().get(url, params=params, headers=headers, timeout=timeout)
-
     sessao = SessaoMista()
     eng = _engine(sessao)
     eng._provider_lyricsplus = MagicMock(
@@ -536,6 +539,45 @@ def test_retroativo_empate_nao_confirmado_continua_a_busca():
     resultado = _rodar(eng, better_than=3, current_translation_kind="nenhuma")
     assert resultado["source"] == "SimpMusic"
     assert resultado["translation_kind"] == "automatica"
+
+
+def test_reserva_rejeitada_retoma_fontes_puladas():
+    # BetterLyrics de reserva (parcial, em português) não confirma o
+    # desempate; a LyricsPlus, pulada por causa da reserva, é consultada
+    # na retomada e a letra completa dela ganha a automática.
+    sessao = SessaoMista()
+    eng = _engine(sessao)
+    eng._provider_betterlyrics = MagicMock(
+        return_value=_candidata(
+            "BetterLyrics",
+            text="[00:01.00]Eu sei que você é a pessoa certa",
+            language="unknown",
+        )
+    )
+    eng._provider_lyricsplus = MagicMock(return_value=_candidata("LyricsPlus"))
+    resultado = _rodar(eng, better_than=3, current_translation_kind="nenhuma")
+    assert resultado["source"] == "LyricsPlus"
+    assert resultado["translation_kind"] == "automatica"
+    assert eng._provider_betterlyrics.call_count == 1  # sem repetir consulta
+
+
+def test_reserva_rejeitada_retoma_candidata_descartada():
+    # A candidata do BiniLyrics foi descartada porque havia reserva; com a
+    # reserva rejeitada, ela entra sem nova consulta à fonte.
+    sessao = SessaoMista()
+    eng = _engine(sessao)
+    eng._provider_betterlyrics = MagicMock(
+        return_value=_candidata(
+            "BetterLyrics",
+            text="[00:01.00]Eu sei que você é a pessoa certa",
+            language="unknown",
+        )
+    )
+    eng._provider_binilyrics = MagicMock(return_value=_candidata("BiniLyrics"))
+    resultado = _rodar(eng, better_than=3, current_translation_kind="nenhuma")
+    assert resultado["source"] == "BiniLyrics"
+    assert resultado["translation_kind"] == "automatica"
+    assert eng._provider_binilyrics.call_count == 1
 
 
 def test_offset_pausa_vazia_e_texto_igual_longe_sao_preservados():
