@@ -11,8 +11,9 @@ melhorias à mão de um para o outro.
 
 > **Estado:** a 0.9.3 está **preparada para release** (2026-12-22):
 > o cross-platform (Windows/macOS/Linux/Termux), a caça a bugs do
-> PR #36 e as utilidades puras (`httpx[http2,socks]`, `aiolimiter`,
-> `filelock`, `wcwidth`) saem nela. Publicada no PyPI segue a 0.9.2
+> PR #36, as utilidades puras (`httpx[http2,socks]`, `aiolimiter`,
+> `filelock`, `wcwidth`) e a tradução automática opt-in das letras
+> (`lyrics_auto_translation`, desligada por padrão) saem nela. Publicada no PyPI segue a 0.9.2
 > (2026-12-21) até a release `v0.9.3` — quem instala do PyPI ainda
 > não recebe o acumulado até essa publicação. As seções
 > **Orquestrador `udl`** e **Cross-platform** abaixo descrevem a
