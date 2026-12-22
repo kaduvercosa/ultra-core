@@ -29,9 +29,15 @@
   como automático também é nomeado assim), o COMMENT grava
   `Letra: LrcRed (sincronizada, bilíngue EN+PT, tradução automática)` no
   FLAC e no MP3, e `lyrics_source_rank` não dá à automática o impulso da
-  humana (Musixmatch automática continua 4, Unison 5, Qobuz 2), para o
-  retroativo trocar automática por humana, nunca o contrário. Sem bump,
-  sem tag/release nesta alteração.
+  humana (Musixmatch automática continua 4, Unison 5, Qobuz 2). O
+  retroativo (`better_than` + novo `current_translation_kind`, lido do
+  COMMENT pelos programas) compara rank e tipo: humana gravada nunca é
+  substituída por automática nem por letra sem tradução, e
+  automática/sem tradução pode virar humana mesmo no empate de rank da
+  mesma fonte (LrcRed automática -> LrcRed humana). Intercalar preserva
+  `[offset:]` e pausa vazia da original, e tradução igual a verso
+  original de outro horário não some. Sem bump, sem tag/release nesta
+  alteração.
 
 ## 0.9.3 - 2026-12-22
 

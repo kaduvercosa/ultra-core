@@ -144,9 +144,13 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   (`""`/`"humana"`/`"automatica"`, TTML marcado como automático inclusive)
   vai na candidata, no resultado e no COMMENT
   (`... bilíngue EN+PT, tradução automática`); rank de bilíngue automática
-  não ganha o impulso da humana (Musixmatch 4, Unison 5, Qobuz 2), para o
-  retroativo trocar automática por humana, nunca o contrário. Sem
-  dependência nova (sessão httpx existente; a-Shell ok).
+  não ganha o impulso da humana (Musixmatch 4, Unison 5, Qobuz 2) e o
+  retroativo (`better_than` + `current_translation_kind` do COMMENT)
+  compara rank e tipo: humana gravada nunca perde para automática/sem
+  tradução, automática/sem tradução pode virar humana no empate de rank
+  (LrcRed inclusive). Intercalar preserva `[offset:]`/pausa vazia e
+  tradução igual a verso de outro horário. Sem dependência nova (sessão
+  httpx existente; a-Shell ok).
 - Biblioteca (Fase 3): schema único do `library.db` é a v6 (base: v5 do
   qobuz); banco tidal v1 e qobuz v5 migram de forma aditiva sem perda e
   o programa antigo continua abrindo o banco migrado -- não regredir a

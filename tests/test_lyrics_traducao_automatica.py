@@ -424,7 +424,7 @@ def test_retroativo_automatica_pode_ser_trocada_por_humana():
     )
     eng._provider_binilyrics = MagicMock(return_value=humana)
     atual = lyrics_source_rank("Musixmatch", bilingual=True, translation_kind="automatica")
-    resultado = _rodar(eng, better_than=atual)
+    resultado = _rodar(eng, better_than=atual, current_translation_kind="automatica")
     assert resultado["source"] == "BiniLyrics"
     assert resultado["translation_kind"] == "humana"
 
@@ -443,9 +443,79 @@ def test_retroativo_nunca_troca_humana_por_automatica():
     )
     eng._provider_unison = MagicMock(return_value=automatica)
     atual = lyrics_source_rank("Unison", bilingual=True, translation_kind="humana")
-    resultado = _rodar(eng, better_than=atual)
+    resultado = _rodar(eng, better_than=atual, current_translation_kind="humana")
     assert resultado["success"] is False
     assert sessao.chamadas == []
+
+
+def test_retroativo_humana_gravada_nao_perde_para_qobuz_com_google():
+    # Unison humana vale 3; Qobuz sem tradução vale 2 e ganharia automática
+    # na entrega -- humana gravada nunca é substituída por automática.
+    sessao = SessaoGoogle()
+    eng = _engine(sessao)
+    eng._provider_qobuz = MagicMock(return_value=_candidata("Qobuz"))
+    resultado = _rodar(eng, better_than=3, current_translation_kind="humana")
+    assert resultado["success"] is False  # arquivo não é tocado
+    assert sessao.chamadas == []
+
+
+def test_retroativo_lrcred_automatica_vira_humana_no_empate():
+    # LrcRed automática e humana valem 3: o tipo desempata e a humana entra.
+    sessao = SessaoGoogle()
+    eng = _engine(sessao)
+    humana = _candidata(
+        "LrcRed",
+        text="[00:01.00]I know\n[00:01.00]Eu sei",
+        language="en+pt",
+        bilingual=True,
+        translation_kind="humana",
+    )
+    eng._provider_lrcred = MagicMock(return_value=humana)
+    resultado = _rodar(eng, better_than=3, current_translation_kind="automatica")
+    assert resultado["source"] == "LrcRed"
+    assert resultado["translation_kind"] == "humana"
+    assert sessao.chamadas == []
+
+
+def test_retroativo_automatica_vira_humana_do_musixmatch():
+    # Musixmatch vale 4 sem tradução e 3 com a humana: é consultado mesmo
+    # com better_than=3 quando a gravada é automática.
+    sessao = SessaoGoogle()
+    eng = _engine(sessao)
+    eng._provider_lrcred = MagicMock(return_value=_candidata("LrcRed"))
+    humana = _candidata(
+        "Musixmatch",
+        text="[00:01.00]I know\n[00:01.00]Eu sei",
+        language="en+pt",
+        bilingual=True,
+        translation_kind="humana",
+    )
+    eng._provider_musixmatch = MagicMock(return_value=humana)
+    resultado = _rodar(eng, better_than=3, current_translation_kind="automatica")
+    assert resultado["source"] == "Musixmatch"
+    assert resultado["translation_kind"] == "humana"
+    assert sessao.chamadas == []
+
+
+def test_offset_pausa_vazia_e_texto_igual_longe_sao_preservados():
+    sessao = SessaoGoogle()
+    eng = _engine(sessao)
+    texto = (
+        "[offset:+500]\n"
+        "[00:01.00]I know that you are the one\n"
+        "[00:03.00]\n"
+        "[00:05.00]Eu sei que você é a pessoa certa\n"
+        "[00:09.00]And I will never let you go"
+    )
+    eng._provider_lrcred = MagicMock(return_value=_candidata("LrcRed", text=texto))
+    resultado = _rodar(eng)
+    assert resultado["translation_kind"] == "automatica"
+    linhas = _texto_gravado(eng).splitlines()
+    assert linhas[0] == "[offset:+500]"  # ajuste de sincronia preservado
+    assert "[00:03.00]" in linhas  # pausa vazia não cancela nem some
+    # Tradução igual a um verso original de outro horário fica no horário dela.
+    assert "[00:01.00]Eu sei que você é a pessoa certa" in linhas
+    assert "[00:05.00]Eu sei que você é a pessoa certa" in linhas
 
 
 # ------------------------------------------------------------------ COMMENT
