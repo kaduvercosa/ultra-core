@@ -399,17 +399,23 @@ configurado no `pyproject.toml` e **bloqueante** no CI (sem
 (`tests/test_sincronia_versao.py`): `__version__` x título do README
 x última seção datada do CHANGELOG x §1 deste arquivo. Workflows em
 `.github/workflows/`: `tests.yml` (matriz Python 3.10--3.15;
-classifiers 3.14/3.15 declarados junto com a matriz;
-gera JUnit XML e sobe como artefato `junit-py<versão>`; a cobertura
-roda nele via `addopts`+extra `dev`, sem flag no workflow),
-`qualidade.yml` (Ruff + mypy + Vulture bloqueantes),
+classifiers 3.14/3.15 declarados junto com a matriz; instalação só
+com o necessário para testar -- `pytest`/`pytest-cov`, sem
+ruff/mypy/vulture do extra `dev` --, `concurrency` só em PR e JUnit
+XML como artefato `junit-py<versão>` só na falha; a cobertura roda
+nele via `addopts`, sem flag no workflow),
+`qualidade.yml` (Ruff + mypy + Vulture bloqueantes, com cache pip),
 `tests-crossplatform.yml` (Windows em push/PR + macOS arm64 só
 semanal/manual, Python 3.10 e 3.13, ativo desde 2026-12-21; modelo
-em `docs/ci-colavel/` idêntico ao ativo colado em 2026-12-22), `publicar-wiki.yml` (manual, `workflow_dispatch`:
-publica `wiki-temp/` da branch `wiki-publicacao-temp` na wiki e
-apaga a branch após o sucesso), `pypi.yml`
+em `docs/ci-colavel/` idêntico ao ativo mínimo colado em
+2026-12-22, com a mesma instalação enxuta e JUnit só na falha nos
+3 jobs), `publicar-wiki.yml` (manual, `workflow_dispatch`: sparse
+checkout só de `wiki-temp/` da branch `wiki-publicacao-temp`,
+publica na wiki com clone `--depth 1` e apaga a branch após o
+sucesso), `pypi.yml`
 (publica no PyPI ao sair uma release, via trusted publishing,
-environment `pypi`; **falha antes do build se a tag não for
+environment `pypi`, sem `--upgrade pip` e sem cache pip de
+propósito; **falha antes do build se a tag não for
 `v<__version__>`**, e disparo manual sem tag também falha) e
 `changelog.yml` (changelog automático da release em tag, chamando o
 workflow reutilizável do qobuz-dl-ultra **fixado por SHA**, não
@@ -467,3 +473,4 @@ de release são as do changelog automático, sem descrição manual.
 | 2026-12-22 | **Docs vencidos corrigidos (sem publicar):** §1 deste SKILL.md com a 0.9.2 publicada no PyPI em 2026-12-21, cross-platform da `main` e registro do PR #36; README com a ressalva `main` × 0.9.2 do PyPI (cross-platform e caça a bugs mergeados, ainda não publicados) e os quatro achados do PR #36; `docs/CROSS-PLATFORM.md`/`docs/ORQUESTRADOR.md` com sem-extensão via `PATHEXT`, guarda do `find_spec`, `128 + sinal` e dica com interpretador; `docs/ci-colavel/README.md` com o estado ativo desde 2026-12-21 e cabeçalho do modelo `tests-crossplatform.yml` corrigido igual ao tidal PR #122 -- o app não grava em `.github/workflows/`, então até Eduardo colar o modelo no ativo a divergência é só o comentário do cabeçalho, registrada no README do ci-colavel, e `test_workflow_colavel_existe_e_nao_finge_ci` passou a exigir nome + conteúdo que roda idênticos byte a byte aceitando só essa divergência; `docs/wiki/Cross-platform.md` conferida contra `wiki-temp/Cross-platform.md` da branch `wiki-publicacao-temp` e acrescida do parágrafo do PR #36 (branch temporária ainda sem ele; publicação da wiki segue manual a partir dela) | `SKILL.md`, `README.md`, `CHANGELOG.md`, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md`, `docs/ci-colavel/`, `docs/wiki/Cross-platform.md`, `tests/test_plataforma.py` |
 | 2026-12-22 | **Pacotes PyPI prioridade 1+2 + macOS semanal/manual (sem publicar):** `httpx[http2,socks]>=0.24` declarado (h2/socksio Python puro, proxy socks5 sem instalar nada a mais, degradação HTTP/1.1 sem h2); novo `ultra_core/utilidades.py` com os nomes que a ponte do qobuz PR #86 procura (`AsyncLimiter`/`LimitadorAssincrono`/`criar_limitador`, `FileLock`/`TravaArquivo`/`criar_trava`/`trava_de_arquivo`, `largura_celulas`/`largura_texto`/`wcswidth` + origens) -- aiolimiter com uso real no MusicBrainz (1 req/s no lugar do sleep(1.0) segurando o semaphore), filelock com uso real na trava do `.report.json` (timeout vira TimeoutError, .lock órfão não bloqueia nem é apagado ao liberar, degradação flock/msvcrt e depois thread com aviso), wcwidth com uso real em `ui/texto.py` (painéis/árvore/resumo, símbolos do desenho aprovado seguem valendo 2); pisos `aiolimiter>=1.1`/`filelock>=3.13`/`wcwidth>=0.2.5`, só API antiga, reserva só-stdlib de cada um testada; docs do a-Shell conferidas (holzschu/a-shell: pip só pacote puro); macOS fora do CI de PR/push (fila cancelava sem rodar) -- modelo `docs/ci-colavel/tests-crossplatform.yml` com Windows push/PR e macOS semanal segunda 06:00 UTC/manual, arquivo colável entregue e colado pelo Eduardo na main em 2026-12-22 (8b2f1a4; app não grava `.github/workflows/`), modelo alinhado byte a byte ao ativo; README/SKILL/CHANGELOG/`docs/CROSS-PLATFORM.md`/`docs/wiki/Cross-platform.md` e wiki-temp atualizados sem rodar Publicar wiki; sem bump/tag/release/PyPI | `pyproject.toml`, `ultra_core/utilidades.py`, `ultra_core/musicbrainz.py`, `ultra_core/auxiliares/relatorio.py`, `ultra_core/ui/texto.py`, `ultra_core/http_cliente.py`, `tests/test_utilidades.py`, `tests/test_plataforma.py`, `docs/`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-22 | **Fechamento da 0.9.3 (preparada para release):** bump `0.9.2` -> `0.9.3` em `ultra_core/__init__.py`, título/estado do README e §1 deste SKILL.md (teste de sincronia de versão); seção "Em desenvolvimento" do CHANGELOG fechada como `0.9.3 - 2026-12-22` com todo o acumulado desde a 0.9.2 (cross-platform do núcleo, caça a bugs do PR #36, docs vencidos corrigidos e pacotes PyPI prioridade 1+2/utilidades puras com macOS só semanal/manual), removidas as frases "sem publicar" dos itens que agora saem na 0.9.3 e corrigida a menção à colagem do workflow macOS (colada em 2026-12-22); `docs/wiki/Cross-platform.md` com o estado da 0.9.3, sem rodar Publicar wiki; documentação do a-Shell conferida antes da alteração (holzschu/a-shell: pip só pacote Python puro e escrita só em `~/Documents`, `~/Library` e `~/tmp` -- bump sem mudança de comportamento, nada a ajustar); sem tag, sem release e sem PyPI nesta fatia -- publicado segue a 0.9.2 até a release | `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/wiki/Cross-platform.md` |
+| 2026-12-22 | **Workflows mínimos colados + modelo sincronizado (sem publicar):** Eduardo colou na `main` os 5 workflows mínimos entregues (só baixar o necessário, sem enfraquecer portão nem cortar matriz) -- `tests.yml` (`2a811a4`), `tests-crossplatform.yml` (`9f7f72a`), `qualidade.yml` (`683240a`), `pypi.yml` (`c72ae23`) e `publicar-wiki.yml` (`f60eb17`) --, conferidos byte a byte contra o entregue; modelo `docs/ci-colavel/tests-crossplatform.yml` sincronizado com o ativo e README do ci-colavel corrigido (JUnit só na falha, não mais `always()`; instalação só com dependências de teste); `pypi.yml`/`publicar-wiki.yml` não foram disparados manualmente para testar (prova no próximo uso real: próxima release/publicação da wiki que o Eduardo decidir); sem bump/tag/release/PyPI nesta fatia | `docs/ci-colavel/`, `SKILL.md` |
