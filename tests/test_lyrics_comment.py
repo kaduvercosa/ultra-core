@@ -16,6 +16,20 @@ class TestBuildLine:
         linha = lc.build_line("BiniLyrics", language="en")
         assert linha == "Letra: BiniLyrics (sincronizada, EN)"
 
+    def test_traducao_automatica_e_nomeada(self):
+        esperado = "Letra: LrcRed (sincronizada, bilíngue EN+PT, tradução automática)"
+        linha = lc.build_line(
+            "LrcRed", bilingual=True, language="en+pt", translation_kind="automatica"
+        )
+        assert linha == esperado
+        assert lc.build_line("LrcRed", bilingual=True, language="en+pt", automatica=True) == esperado
+
+    def test_traducao_humana_mantem_formato_antigo(self):
+        linha = lc.build_line(
+            "Qobuz", bilingual=True, language="en+pt", translation_kind="humana"
+        )
+        assert linha == "Letra: Qobuz (sincronizada, bilíngue EN+PT)"
+
     def test_idioma_desconhecido_e_omitido(self):
         assert lc.build_line("LRCLIB", language="unknown") == ("Letra: LRCLIB (sincronizada)")
 

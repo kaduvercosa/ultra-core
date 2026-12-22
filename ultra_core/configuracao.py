@@ -202,6 +202,20 @@ CHAVES_COMUNS: tuple[ChaveConfig, ...] = (
     ChaveConfig("lyrics_providers", "texto", ""),
     ChaveConfig("lyrics_word_sync", "bool", "false"),
     ChaveConfig("lyrics_translation_lang", "texto", "pt"),
+    # Tradução automática é opt-in e vem desligada: ligada, quando nenhuma
+    # fonte traz tradução humana, as linhas da letra são enviadas ao Google
+    # Tradutor web não oficial (pode limitar/mudar sem aviso; falha mantém
+    # só a original). O assistente dos programas pergunta antes, com o
+    # aviso explícito; aqui mora só nome/polaridade/default únicos.
+    ChaveConfig(
+        "lyrics_auto_translation",
+        "bool",
+        "false",
+        descricao=(
+            "tradução automática opt-in pelo Google Tradutor web não oficial "
+            "(linhas da letra enviadas ao Google) sem tradução humana"
+        ),
+    ),
     # Estado/biblioteca
     ChaveConfig("no_database", "bool", "false"),
     ChaveConfig("write_sentinel", "bool", "true"),
