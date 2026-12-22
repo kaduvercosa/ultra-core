@@ -78,13 +78,28 @@ só no a-Shell/Termux), arquivo sem extensão não sombreando o `.exe`
 do `PATHEXT` no Windows, `find_spec` com guarda (`__spec__` None
 vira "não instalado"/HTTP/2 desligado, sem traceback) e filho morto
 por sinal entregando `128 + sinal`, nunca código de saída negativo.
+Depois, também sem bump e sem publicar, a fatia de pacotes PyPI
+prioridade 1+2 no núcleo: `httpx[http2,socks]` declarado e novo
+`ultra_core.utilidades` (`aiolimiter` no MusicBrainz a 1 req/s e
+para as APIs dos programas, `filelock` na trava do `.report.json`
+com timeout/órfão/degradação, `wcwidth` na largura de
+painéis/árvore/resumo sem mudar o desenho; todos Python puro com
+reserva só-stdlib) -- é a fatia que a ponte
+`auxiliares/utilidades.py` do qobuz (PR #86) esperava, procurando
+`AsyncLimiter`/`FileLock`/`largura_celulas` neste módulo. Na mesma
+fatia, macOS saiu do CI de PR/push (fila do GitHub cancelava sem
+rodar): modelo em `docs/ci-colavel/` com macOS só semanal/manual e
+Windows em push/PR, aguardando colagem no workflow ativo.
 
 ## 2. Regras que não se quebram
 
-- Só dependências Python puras que os dois programas já usam: `httpx`,
-  `mutagen`, `tqdm`, com pisos conservadores abaixo das versões do
-  a-Shell (`httpx>=0.24`, `mutagen>=1.45`, `tqdm>=4.62`). Nada que
-  quebre o a-Shell. FFmpeg é opcional em `ultra_core.replaygain`,
+- Só dependências Python puras: `httpx[http2,socks]`, `aiolimiter`,
+  `filelock`, `wcwidth`, `mutagen`, `tqdm`, com pisos conservadores
+  (`httpx[http2,socks]>=0.24`, `aiolimiter>=1.1`, `filelock>=3.13`,
+  `wcwidth>=0.2.5`, `mutagen>=1.45`, `tqdm>=4.62`) -- a
+  documentação do a-Shell (holzschu/a-shell) só permite pacote puro
+  via pip, e os três de `ultra_core.utilidades` ainda degradam para
+  reserva só-stdlib sem o pacote. Nada que quebre o a-Shell. FFmpeg é opcional em `ultra_core.replaygain`,
   injetável e não é dependência Python; sem ele, a análise retorna
   `None`. Recursos compilados só como extras opcionais com degradação
   elegante, nos nomes dos programas e sem piso de versão:
@@ -388,10 +403,10 @@ classifiers 3.14/3.15 declarados junto com a matriz;
 gera JUnit XML e sobe como artefato `junit-py<versão>`; a cobertura
 roda nele via `addopts`+extra `dev`, sem flag no workflow),
 `qualidade.yml` (Ruff + mypy + Vulture bloqueantes),
-`tests-crossplatform.yml` (Windows + macOS arm64, Python 3.10 e
-3.13, ativo desde 2026-12-21; modelo em `docs/ci-colavel/`, com o
-cabeçalho de comentário corrigido em 2026-12-22 aguardando colagem
-no ativo), `publicar-wiki.yml` (manual, `workflow_dispatch`:
+`tests-crossplatform.yml` (Windows em push/PR + macOS arm64 só
+semanal/manual, Python 3.10 e 3.13, ativo desde 2026-12-21; modelo
+novo em `docs/ci-colavel/` aguardando colagem no ativo, que ainda
+chama macOS em PR), `publicar-wiki.yml` (manual, `workflow_dispatch`:
 publica `wiki-temp/` da branch `wiki-publicacao-temp` na wiki e
 apaga a branch após o sucesso), `pypi.yml`
 (publica no PyPI ao sair uma release, via trusted publishing,
@@ -451,3 +466,4 @@ de release são as do changelog automático, sem descrição manual.
 | 2026-12-21 | **6 falhas Windows do PR #35:** destino com caminho puro no `reason`/erro (repr escapava barras e escondia o caminho), testes de nomes normalizando `os.sep`, `.bat` relativo absolutizado antes do `cmd.exe` (sonda de lançador dependente da pasta) e teste do batch aceitando `COMSPEC` absoluto; sem publicar | `ultra_core/auxiliares/destinos.py`, `ultra_core/orquestrador/programas.py`, `tests/` |
 | 2026-12-22 | **Caça a bugs do orquestrador/plataforma (PR #36, mergeado sem publicar):** os quatro achados reproduzidos e corrigidos -- dica de reparo editável com o interpretador do dispositivo quando o Python do irmão é desconhecido (`py -m pip` Windows na forma do shell/PowerShell, `python3 -m pip` macOS/Linux, interpretador atual em venv; `pip` pelado só no a-Shell/Termux, conferido em holzschu/a-shell); no Windows, nome sem extensão só casa via `PATHEXT`, arquivo pelado não sombreia mais o `.exe` (caminho explícito configurado segue aceito); `find_spec` com guarda (`__spec__` None em `sys.modules` vira "não instalado"/HTTP/2 desligado em `resolver`/`falha_importacao`/fábrica HTTP, sem traceback); filho morto por sinal entrega `128 + sinal` (143/137) de `executar`/`executar_capturado`, nunca código negativo, e sinal só no filho não cancela lote nem fila; 663 testes locais no PR, CI 11/11 incluindo Windows 3.10/3.13, apontamentos devin-ai resolvidos; sem bump e sem publicar | `ultra_core/orquestrador/programas.py`, `ultra_core/orquestrador/cli.py`, `ultra_core/plataforma.py`, `ultra_core/http_cliente.py`, `tests/test_orquestrador.py`, `tests/test_plataforma.py`, `CHANGELOG.md` |
 | 2026-12-22 | **Docs vencidos corrigidos (sem publicar):** §1 deste SKILL.md com a 0.9.2 publicada no PyPI em 2026-12-21, cross-platform da `main` e registro do PR #36; README com a ressalva `main` × 0.9.2 do PyPI (cross-platform e caça a bugs mergeados, ainda não publicados) e os quatro achados do PR #36; `docs/CROSS-PLATFORM.md`/`docs/ORQUESTRADOR.md` com sem-extensão via `PATHEXT`, guarda do `find_spec`, `128 + sinal` e dica com interpretador; `docs/ci-colavel/README.md` com o estado ativo desde 2026-12-21 e cabeçalho do modelo `tests-crossplatform.yml` corrigido igual ao tidal PR #122 -- o app não grava em `.github/workflows/`, então até Eduardo colar o modelo no ativo a divergência é só o comentário do cabeçalho, registrada no README do ci-colavel, e `test_workflow_colavel_existe_e_nao_finge_ci` passou a exigir nome + conteúdo que roda idênticos byte a byte aceitando só essa divergência; `docs/wiki/Cross-platform.md` conferida contra `wiki-temp/Cross-platform.md` da branch `wiki-publicacao-temp` e acrescida do parágrafo do PR #36 (branch temporária ainda sem ele; publicação da wiki segue manual a partir dela) | `SKILL.md`, `README.md`, `CHANGELOG.md`, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md`, `docs/ci-colavel/`, `docs/wiki/Cross-platform.md`, `tests/test_plataforma.py` |
+| 2026-12-22 | **Pacotes PyPI prioridade 1+2 + macOS semanal/manual (sem publicar):** `httpx[http2,socks]>=0.24` declarado (h2/socksio Python puro, proxy socks5 sem instalar nada a mais, degradação HTTP/1.1 sem h2); novo `ultra_core/utilidades.py` com os nomes que a ponte do qobuz PR #86 procura (`AsyncLimiter`/`LimitadorAssincrono`/`criar_limitador`, `FileLock`/`TravaArquivo`/`criar_trava`/`trava_de_arquivo`, `largura_celulas`/`largura_texto`/`wcswidth` + origens) -- aiolimiter com uso real no MusicBrainz (1 req/s no lugar do sleep(1.0) segurando o semaphore), filelock com uso real na trava do `.report.json` (timeout vira TimeoutError, .lock órfão não bloqueia nem é apagado ao liberar, degradação flock/msvcrt e depois thread com aviso), wcwidth com uso real em `ui/texto.py` (painéis/árvore/resumo, símbolos do desenho aprovado seguem valendo 2); pisos `aiolimiter>=1.1`/`filelock>=3.13`/`wcwidth>=0.2.5`, só API antiga, reserva só-stdlib de cada um testada; docs do a-Shell conferidas (holzschu/a-shell: pip só pacote puro); macOS fora do CI de PR/push (fila cancelava sem rodar) -- modelo `docs/ci-colavel/tests-crossplatform.yml` com Windows push/PR e macOS semanal segunda 07:00 UTC/manual, arquivo colável entregue ao Eduardo (app não grava `.github/workflows/`), teste aceitando só o ativo antigo conhecido por hash até a colagem; README/SKILL/CHANGELOG/`docs/CROSS-PLATFORM.md`/`docs/wiki/Cross-platform.md` e wiki-temp atualizados sem rodar Publicar wiki; sem bump/tag/release/PyPI | `pyproject.toml`, `ultra_core/utilidades.py`, `ultra_core/musicbrainz.py`, `ultra_core/auxiliares/relatorio.py`, `ultra_core/ui/texto.py`, `ultra_core/http_cliente.py`, `tests/test_utilidades.py`, `tests/test_plataforma.py`, `docs/`, `README.md`, `CHANGELOG.md`, `SKILL.md` |

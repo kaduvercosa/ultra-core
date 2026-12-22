@@ -8,23 +8,26 @@ idênticos; divergência entre os dois é defeito de documentação.
 
 ## `tests-crossplatform.yml`
 
-Roda a suíte em Windows (`windows-latest`) e macOS arm64
-(`macos-latest`), Python 3.10 e 3.13 — os extremos que importam (piso
-suportado e o Python do a-Shell). O `tests.yml` continua cobrindo
-3.10–3.15 no Linux. O passo de testes usa `-ra --tb=short` (nome e
-erro de cada falha no log) e o artefato JUnit sobe com `always()`.
+Roda a suíte em Windows (`windows-latest`) em push/PR e macOS arm64
+(`macos-latest`) só no semanal (segunda 07:00 UTC) e no botão manual
+— decisão de 2026-12-22: os jobs macOS ficavam na fila do GitHub e
+cancelavam sem rodar, travando merge; o botão manual
+(`workflow_dispatch`) roda Windows e macOS. Python 3.10 e 3.13 — os
+extremos que importam (piso suportado e o Python do a-Shell). O
+`tests.yml` continua cobrindo 3.10–3.15 no Linux. O passo de testes
+usa `-ra --tb=short` (nome e erro de cada falha no log) e o artefato
+JUnit sobe com `always()`.
 
 **Estado:** colado e ativo desde 2026-12-21
 (`.github/workflows/tests-crossplatform.yml`, criado no commit
-`644c9df`; conteúdo atual colado em `4477df5`). O modelo desta pasta
-é idêntico ao ativo no conteúdo que roda (`macos-latest`,
-`-ra --tb=short`, `always()`); só o cabeçalho de comentário do modelo
-foi corrigido em 2026-12-22 (o antigo dizia "enquanto não colar, ele
-NÃO roda") e falta colar esse cabeçalho no workflow ativo para voltar
-a ficar byte a byte — passo abaixo, só comentário, sem mudar nenhum
-job. O teste `test_workflow_colavel_existe_e_nao_finge_ci` exige o
-conteúdo que roda idêntico e aceita só essa divergência de cabeçalho
-até a colagem.
+`644c9df`; conteúdo atual colado em `4477df5`), mas o ativo ainda é
+a versão antiga, com macOS em PR/push. O modelo desta pasta já traz
+o macOS só semanal/manual e falta colar o conteúdo inteiro dele no
+workflow ativo — passo abaixo. Até colar, PR continua chamando os
+jobs macOS antigos. O teste
+`test_workflow_colavel_existe_e_nao_finge_ci` aceita só o arquivo
+antigo conhecido (hash exato) ou o modelo idêntico; qualquer outra
+divergência derruba o teste.
 
 Para atualizar, Eduardo:
 
@@ -34,8 +37,9 @@ Para atualizar, Eduardo:
    ele deixar de existir).
 2. Cole o conteúdo inteiro de `tests-crossplatform.yml` desta pasta.
 3. **Commit changes** direto na `main` (ou numa branch + PR).
-4. Aba **Actions** → **Tests cross-platform** deve rodar com 4 jobs
-   (windows/macos × 3.10/3.13). Verde só vale depois disso.
+4. Aba **Actions** → **Tests cross-platform** → **Run workflow**
+   deve rodar com 4 jobs (windows/macos × 3.10/3.13); em PR/push
+   rodam só os 2 de Windows. Verde só vale depois disso.
 
 Se um job falhar, o relatório JUnit de cada job fica como artefato da
 execução (`junit-<os>-py<versão>`).

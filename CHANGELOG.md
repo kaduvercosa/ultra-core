@@ -2,6 +2,19 @@
 
 ## Em desenvolvimento
 
+- **Pacotes PyPI prioridade 1+2 no núcleo:** `httpx[http2,socks]`
+  declarado (HTTP/2 e proxy `socks5://` sem instalar nada a mais) e
+  novo `ultra_core.utilidades` com `aiolimiter` (limitador do
+  MusicBrainz, 1 req/s, no lugar do `sleep(1.0)`; os programas usam
+  o mesmo nas APIs deles), `filelock` (trava entre processos do
+  `.report.json`, com timeout virando `TimeoutError`, lock órfão sem
+  bloquear e degradação com aviso) e `wcwidth` (largura em células
+  de painéis/árvore/resumo, sem mudar o desenho aprovado) — todos
+  Python puro, com reserva só-stdlib quando o pacote falta. É a
+  fatia que a ponte `auxiliares/utilidades.py` do qobuz esperava.
+  macOS fora do CI de PR/push (fila cancelava sem rodar): modelo em
+  `docs/ci-colavel/` com macOS só semanal/manual e Windows em
+  push/PR, aguardando colagem no workflow ativo. Sem publicar.
 - **Docs vencidos corrigidos:** `SKILL.md` §1 com a 0.9.2 publicada
   no PyPI, cross-platform da `main` e registro do PR #36; README com
   a ressalva `main` × 0.9.2 do PyPI; `docs/CROSS-PLATFORM.md` e

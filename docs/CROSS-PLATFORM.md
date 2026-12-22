@@ -138,17 +138,16 @@ inteira dentro do retângulo; sem cor/TTY, URL íntegra copiável.
 
 ## CI Windows/macOS
 
-`.github/workflows/tests-crossplatform.yml` roda Windows + macOS
-arm64 (`macos-latest`) em Python 3.10 e 3.13, colado pelo Eduardo em
-2026-12-21 a partir do modelo em `docs/ci-colavel/` (o app do
-GitHub não grava workflows). Verde no Windows/macOS só vale pelo
-resultado dos jobs na aba Actions. O cabeçalho de comentário do
-modelo foi corrigido em 2026-12-22 (o antigo dizia "enquanto não
-colar, ele NÃO roda"); até Eduardo colar o modelo de novo no
-workflow ativo, a divergência entre modelo e ativo é só esse
-cabeçalho — o conteúdo que roda é idêntico, e o teste
-`test_workflow_colavel_existe_e_nao_finge_ci` exige isso byte a
-byte a partir de `on:`.
+`.github/workflows/tests-crossplatform.yml` roda Windows em push/PR
+e macOS arm64 (`macos-latest`) só no semanal (segunda 07:00 UTC) e
+no botão manual, em Python 3.10 e 3.13 — decisão de 2026-12-22,
+porque os jobs macOS ficavam na fila do GitHub e cancelavam sem
+rodar, travando merge. O modelo novo está em `docs/ci-colavel/` (o
+app do GitHub não grava workflows) aguardando Eduardo colar no
+workflow ativo, que ainda é a versão antiga com macOS em PR; o
+teste `test_workflow_colavel_existe_e_nao_finge_ci` aceita só esse
+arquivo antigo conhecido (hash exato) ou o modelo idêntico. Verde
+no Windows/macOS só vale pelo resultado dos jobs na aba Actions.
 A primeira execução Windows (2026-12-21) falhou e cortou o log sem
 nomes; o modelo foi atualizado com `pytest -ra --tb=short` e upload
 do JUnit com `if: always()` -- recolando o arquivo, cada falha sai

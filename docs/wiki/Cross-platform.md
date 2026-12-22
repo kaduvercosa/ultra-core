@@ -44,9 +44,21 @@ a-Shell/Termux); programa com `__spec__` None conta como não
 instalado, sem traceback; filho morto por sinal entrega
 `128 + sinal` (143/137), nunca código de saída negativo.
 
-**CI:** Ubuntu testa Python 3.10–3.15; Windows e macOS arm64 testam
-3.10 e 3.13 (`tests-crossplatform.yml`, 4 jobs). iOS/a-Shell e
-Termux não têm matriz no CI: validação é no aparelho real.
+**CI:** Ubuntu testa Python 3.10–3.15; Windows testa 3.10 e 3.13 em
+push/PR e macOS arm64 testa 3.10 e 3.13 só no semanal (segunda
+07:00 UTC) e no botão manual (`tests-crossplatform.yml`; os jobs
+macOS em PR ficavam na fila do GitHub e cancelavam sem rodar).
+iOS/a-Shell e Termux não têm matriz no CI: validação é no aparelho
+real.
+
+**Utilidades puras (na `main`, sem publicar):** `httpx[http2,socks]`
+declarado (HTTP/2 e proxy `socks5://` sem instalar nada a mais) e
+`ultra_core.utilidades` com limitador de taxa (`aiolimiter`, usado
+no MusicBrainz a 1 req/s), trava entre processos (`filelock`, no
+`.report.json`, com timeout, lock órfão sem bloquear e degradação
+com aviso) e largura em células (`wcwidth`, painéis/árvore/resumo
+sem mudar o desenho) — todos Python puro, com reserva só-stdlib
+quando o pacote falta.
 
 Detalhe completo: `docs/CROSS-PLATFORM.md` no repositório. Veja
 também [[Instalação e uso]] e [[Desenvolvimento e versões]].

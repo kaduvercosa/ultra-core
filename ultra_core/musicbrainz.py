@@ -17,7 +17,9 @@ MusicBrainz. Isso ativa matching automático no Beets, MusicBrainz Picard,
 Navidrome e Plex sem qualquer intervenção manual.
 
 Rate limit: MusicBrainz permite 1 req/s sem autenticação. O semaphore
-_MB_SEM garante que nunca disparamos mais que isso, mesmo com max_workers
+_MB_SEM serializa as consultas e o limitador de
+``ultra_core.utilidades`` (aiolimiter declarado, reserva local sem o
+pacote) impõe o intervalo de 1 s entre inícios, mesmo com max_workers
 alto. Resultados ficam em _MB_CACHE (dict em memória) para a sessão
 inteira -- um álbum de 12 faixas com os mesmos artistas/álbum dispara
 apenas as consultas necessárias, sem repetição.
@@ -34,6 +36,7 @@ import httpx
 from ultra_core import __version__ as _versao_nucleo
 from ultra_core.http_cliente import make_async_client as make_client
 from ultra_core.http_resiliente import request_async
+from ultra_core.utilidades import criar_limitador
 
 logger = logging.getLogger(__name__)
 
@@ -57,9 +60,15 @@ _MB_HEADERS = _headers()
 # Cache global por sessao: ISRC → (track_mbid, album_mbid, artist_mbid)
 _MB_CACHE: dict[str, tuple] = {}
 
-# Semaphore de 1 slot: garante no maximo 1 req/s ao MusicBrainz globalmente,
-# independente de quantas faixas estao baixando em paralelo.
+# Semaphore de 1 slot: serializa as consultas ao MusicBrainz
+# globalmente, independente de quantas faixas estao baixando em
+# paralelo. O intervalo de 1 req/s quem impõe é o limitador abaixo
+# (aiolimiter via ultra_core.utilidades): antes era um sleep(1.0) no
+# finally segurando o semaphore, que atrasava até quando a requisição
+# já tinha levado mais de 1 s.
 _MB_SEM: asyncio.Semaphore | None = None
+_MB_LIMITADOR: Any = None
+_MB_LIMITADOR_LOOP: asyncio.AbstractEventLoop | None = None
 
 
 def _get_sem() -> asyncio.Semaphore:
@@ -68,6 +77,16 @@ def _get_sem() -> asyncio.Semaphore:
     if _MB_SEM is None:
         _MB_SEM = asyncio.Semaphore(1)
     return _MB_SEM
+
+
+def _get_limitador() -> Any:
+    """Limitador 1 req/s do MusicBrainz, recriado se o loop trocar."""
+    global _MB_LIMITADOR, _MB_LIMITADOR_LOOP
+    loop = asyncio.get_running_loop()
+    if _MB_LIMITADOR is None or _MB_LIMITADOR_LOOP is not loop:
+        _MB_LIMITADOR = criar_limitador(1, 1.0)
+        _MB_LIMITADOR_LOOP = loop
+    return _MB_LIMITADOR
 
 
 async def lookup_by_isrc(
@@ -116,6 +135,7 @@ async def lookup_by_isrc(
             )
 
             try:
+                await _get_limitador().acquire()
                 resp = await request_async(
                     client,
                     "GET",
@@ -158,18 +178,6 @@ async def lookup_by_isrc(
             finally:
                 if own_session:
                     await client.aclose()
-                # Throttle: 1 req/s conforme guidelines do MusicBrainz.
-                # ANTES este sleep ficava DEPOIS do bloco try/finally --
-                # como todo caminho normal do try acima termina em
-                # `return`, aquele sleep era código morto: nunca
-                # executava, e o throttle real dependia só do semaphore
-                # de 1 slot (que serializa requisições, mas não impõe
-                # nenhum intervalo mínimo entre elas). Movido pra dentro
-                # do `finally` pra rodar sempre que uma requisição foi de
-                # fato tentada, ainda segurando o semaphore -- é isso que
-                # garante o intervalo de verdade antes da próxima task
-                # conseguir o slot.
-                await asyncio.sleep(1.0)
 
         except httpx.HTTPStatusError as e:
             logger.debug(f"MusicBrainz HTTP error para {isrc}: {e}")
@@ -400,6 +408,7 @@ async def lookup_matching(
                 max_keepalive_connections=1,
             )
             try:
+                await _get_limitador().acquire()
                 resp = await request_async(
                     client,
                     "GET",
@@ -411,7 +420,6 @@ async def lookup_matching(
             finally:
                 if own_session:
                     await client.aclose()
-                await asyncio.sleep(1.0)
 
             recordings = dados.get("recordings") or []
             if int(dados.get("count", len(recordings))) > len(recordings):

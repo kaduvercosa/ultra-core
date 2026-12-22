@@ -330,11 +330,12 @@ permissão privada 0600/ACL, notificação opt-in e SIGTERM repassado
 ao filho. Escrita atômica em todos os escritores do núcleo, OSC 8 só
 com esquema seguro e cache compartilhado com TTL. Detalhes em
 [`docs/CROSS-PLATFORM.md`](docs/CROSS-PLATFORM.md); CI
-Windows/macOS arm64 (Python 3.10+3.13) ativo em
-`.github/workflows/tests-crossplatform.yml` (colado em 2026-12-21;
-modelo em [`docs/ci-colavel/`](docs/ci-colavel/README.md), com o
-cabeçalho de comentário corrigido em 2026-12-22 — falta colar só
-esse cabeçalho no workflow ativo para voltar a ficar byte a byte).
+Windows (Python 3.10+3.13) em push/PR e macOS arm64 só no semanal
+(segunda 07:00 UTC) e no botão manual — os jobs macOS ficavam na
+fila do GitHub e cancelavam sem rodar. O workflow ativo
+(`.github/workflows/tests-crossplatform.yml`, colado em 2026-12-21)
+ainda é a versão antiga com macOS em PR; o modelo novo está em
+[`docs/ci-colavel/`](docs/ci-colavel/README.md) aguardando colagem.
 
 ## Uso
 
@@ -356,8 +357,12 @@ faixas, resolve a própria configuração e entrega `OpcoesLetra` prontas
 
 ## Regras
 
-- Só dependências Python puras (`httpx`, `mutagen`, `tqdm` — as que os dois
-  programas já usam): instala no a-Shell (iOS/iPadOS) sem compilar nada.
+- Só dependências Python puras (`httpx[http2,socks]`, `aiolimiter`,
+  `filelock`, `wcwidth`, `mutagen`, `tqdm`): instala no a-Shell
+  (iOS/iPadOS) sem compilar nada. As três utilidades novas moram em
+  `ultra_core.utilidades` (limitador de taxa, trava entre processos
+  e largura em células de painéis/árvore/resumo), cada uma com
+  reserva só-stdlib quando o pacote falta.
 - O núcleo não lê `config.ini` nem credenciais por conta própria: a
   base de configuração recebe caminho/seção de quem chama, e
   credenciais ficam fora da tabela e do `set` genérico. Variáveis de ambiente
