@@ -825,6 +825,80 @@ def test_reparo_mira_python_do_venv_nao_ativado(tmp_path, monkeypatch):
     assert f"{python_venv} -m pip install -U tidal-dl-ultra ultra-core" in aviso_shebang
 
 
+@pytest.mark.parametrize(
+    ("dispositivo", "editavel"),
+    [
+        ("windows", "py -m pip install -e . --no-deps"),
+        ("macos", "python3 -m pip install -e . --no-deps"),
+        ("linux", "python3 -m pip install -e . --no-deps"),
+        ("outro", "python -m pip install -e . --no-deps"),
+        # a-Shell/Termux têm pip próprio: pelado é o comando do aparelho.
+        ("ios", "pip install -e . --no-deps"),
+        ("termux", "pip install -e . --no-deps"),
+    ],
+)
+def test_aviso_quebrado_editavel_com_interpretador(monkeypatch, dispositivo, editavel):
+    # Sem saber o Python do irmão, a dica editável espelha o comando de
+    # instalação do dispositivo: pip pelado fora do a-Shell/Termux pode
+    # ser de outro Python e repararia o ambiente errado.
+    from ultra_core.orquestrador import programas
+
+    monkeypatch.setattr(programas, "_python_do_comando", lambda comando: "")
+    monkeypatch.setattr(programas, "_em_venv", lambda: False)
+    monkeypatch.setattr(programas, "detectar_dispositivo", lambda: dispositivo)
+    aviso = programas._aviso_quebrado("tidal", "ImportError: x", ["tdl"])
+    assert f"git pull nos dois clones e {editavel} em cada um." in aviso
+
+
+def test_aviso_quebrado_editavel_em_venv_usa_interpretador_atual(monkeypatch):
+    from ultra_core.orquestrador import programas
+
+    monkeypatch.setattr(programas, "_python_do_comando", lambda comando: "")
+    monkeypatch.setattr(programas, "_em_venv", lambda: True)
+    monkeypatch.setattr(programas, "detectar_dispositivo", lambda: "linux")
+    aviso = programas._aviso_quebrado("tidal", "ImportError: x", ["tdl"])
+    assert f"{sys.executable} -m pip install -e . --no-deps em cada um." in aviso
+
+
+def test_find_spec_que_levanta_vira_nao_instalado(tmp_path, monkeypatch):
+    # Módulo com __spec__ None em sys.modules faz find_spec levantar
+    # ValueError: resolver/falha_importacao tratam como ausente, sem
+    # traceback; o cliente HTTP só desliga o HTTP/2.
+    from ultra_core.orquestrador import programas
+    from ultra_core.orquestrador.config import Config
+
+    def levanta(nome):
+        raise ValueError(f"{nome}.__spec__ is None")
+
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(programas.importlib.util, "find_spec", levanta)
+    assert programas.resolver("tidal", Config(valores={})) is None
+    assert programas.falha_importacao("tidal") == ""
+
+    import importlib.util
+
+    from ultra_core.http_cliente import make_async_client
+
+    monkeypatch.setattr(importlib.util, "find_spec", levanta)
+    cliente = make_async_client(trust_env=False)
+    assert cliente is not None
+    import asyncio
+
+    asyncio.run(cliente.aclose())
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="sinal POSIX vira -N no wait")
+def test_codigo_saida_filho_morto_por_sinal_nao_e_negativo():
+    # wait POSIX devolve -sinal; o orquestrador entrega 128+sinal,
+    # nunca negativo (SystemExit(-15) viraria 241 no shell).
+    from ultra_core.orquestrador import programas
+
+    mata = "import os, signal; os.kill(os.getpid(), signal.SIGTERM)"
+    assert programas.executar([sys.executable, "-c", mata]) == 143
+    codigo, _saida, _erro = programas.executar_capturado([sys.executable, "-c", mata])
+    assert codigo == 143
+
+
 def test_sonda_lancador_relativo_dependente_da_pasta(tmp_path, monkeypatch):
     # Regressão (devin-ai PR #27): lançador relativo funcional que só
     # funciona na pasta atual (lê arquivo dela) não pode ser barrado

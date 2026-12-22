@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import glob
+import importlib.machinery
 import importlib.util
 import ntpath
 import os
@@ -56,6 +57,17 @@ _INFO: dict[str, dict[str, str | tuple[str, ...]]] = {
 
 def info(programa: str) -> dict[str, str | tuple[str, ...]]:
     return _INFO[programa]
+
+
+def _spec_modulo(modulo: str) -> importlib.machinery.ModuleSpec | None:
+    """``find_spec`` sem levantar: módulo com ``__spec__`` None em
+    ``sys.modules`` (ou pai sem ``__path__``) levanta ``ValueError``/
+    ``ModuleNotFoundError`` -- para o orquestrador isso é "não
+    instalado", não um traceback na cara do usuário."""
+    try:
+        return importlib.util.find_spec(modulo)
+    except (ImportError, ValueError):
+        return None
 
 
 def _em_venv() -> bool:
@@ -207,7 +219,7 @@ def resolver(programa: str, config: Config) -> list[str] | None:
         caminho = resolver_executavel(str(comando)) or shutil.which(str(comando))
         if caminho:
             return [caminho]
-    if importlib.util.find_spec(str(dados["modulo"])) is not None:
+    if _spec_modulo(str(dados["modulo"])) is not None:
         return [sys.executable, "-m", str(dados["modulo"])]
     return None
 
@@ -378,10 +390,7 @@ def _sondar(
 
 def _extra_modulo(modulo: str) -> tuple[object, ...]:
     """Assinatura da origem do módulo irmão, para a chave do cache."""
-    try:
-        especificacao = importlib.util.find_spec(modulo)
-    except (ImportError, ValueError):
-        return ()
+    especificacao = _spec_modulo(modulo)
     origem = getattr(especificacao, "origin", None) if especificacao else None
     return (_assinatura_arquivo(origem),) if origem else ()
 
@@ -409,7 +418,7 @@ def falha_importacao(programa: str, comando: list[str] | None = None) -> str:
         dependente = _depende_da_pasta(comando)
     else:
         modulo = str(_INFO[programa]["modulo"])
-        if importlib.util.find_spec(modulo) is None:
+        if _spec_modulo(modulo) is None:
             return ""
         extra = _extra_modulo(modulo)
         base = [sys.executable, "-m", modulo]
@@ -530,6 +539,30 @@ def _python_do_comando(comando: list[str]) -> str:
     return ""
 
 
+def _pip_editavel() -> str:
+    """Comando editável com o interpretador certo deste dispositivo.
+
+    Espelha :func:`comandos_instalacao`: ``pip`` pelado só onde ele é
+    o comando do aparelho (a-Shell e Termux têm ``pip`` próprio);
+    nos demais, ``<python> -m pip`` -- ``pip`` solto pode ser de
+    outro Python e o reparo instalaria no ambiente errado.
+    """
+    aparelho = detectar_dispositivo()
+    if aparelho in ("ios", "termux"):
+        return "pip install -e . --no-deps"
+    if _em_venv():
+        if aparelho == "windows":
+            citado = citar_argumento(sys.executable, windows=True)
+        else:
+            citado = shlex.quote(sys.executable)
+        return f"{citado} -m pip install -e . --no-deps"
+    if aparelho == "windows":
+        return "py -m pip install -e . --no-deps"
+    if aparelho in ("macos", "linux"):
+        return "python3 -m pip install -e . --no-deps"
+    return "python -m pip install -e . --no-deps"
+
+
 def _aviso_quebrado(
     programa: str, detalhe: str, comando: list[str] | None = None
 ) -> str:
@@ -561,7 +594,7 @@ def _aviso_quebrado(
         ]
         editavel = (
             "Em modo editável: git pull nos dois clones e "
-            "pip install -e . --no-deps em cada um."
+            f"{_pip_editavel()} em cada um."
         )
     linhas = [
         f"{dados['nome']} está instalado, mas falhou ao importar: {detalhe}",
@@ -602,6 +635,14 @@ def _argv_executavel(comando: list[str], *, windows: bool | None = None) -> list
     return list(comando)
 
 
+def _codigo_saida(codigo: int) -> int:
+    """Código de saída nunca negativo: filho morto por sinal volta
+    ``-N`` do ``wait`` POSIX, e ``SystemExit(-N)`` viraria 256-N no
+    shell. A convenção é ``128 + sinal`` (SIGTERM 143, SIGKILL 137),
+    a mesma que :func:`executar` já usa para o sinal recebido."""
+    return 128 - codigo if codigo < 0 else codigo
+
+
 def executar(comando: list[str], programa: str = "", base: list[str] | None = None) -> int:
     """Roda herdando o terminal; Ctrl+C vira 130, SIGTERM vira 143.
 
@@ -635,7 +676,7 @@ def executar(comando: list[str], programa: str = "", base: list[str] | None = No
         return 130
     if recebido:
         return 128 + recebido[0]
-    return codigo
+    return _codigo_saida(codigo)
 
 
 def executar_capturado(comando: list[str], *, timeout: float = 60) -> tuple[int, str, str]:
@@ -657,7 +698,7 @@ def executar_capturado(comando: list[str], *, timeout: float = 60) -> tuple[int,
         return 124, str(saida_parcial or ""), f"tempo esgotado ({timeout:g}s)"
     except OSError as erro:
         return 1, "", str(erro)
-    return resultado.returncode, resultado.stdout or "", resultado.stderr or ""
+    return _codigo_saida(resultado.returncode), resultado.stdout or "", resultado.stderr or ""
 
 def versao(comando: list[str]) -> str:
     # A sonda de importação já rodou --version neste comando: a linha

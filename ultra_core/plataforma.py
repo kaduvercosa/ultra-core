@@ -315,7 +315,10 @@ def resolver_executavel(
     as extensões do ``PATHEXT`` seguro quando ele vem sem extensão.
     Nome pelado procura no ``PATH`` do ambiente dado -- no Windows
     também com ``.EXE``/``.BAT``/``.CMD``/``.COM`` (o ``qdl`` do pip é
-    ``qdl.exe``; procurar só ``qdl`` dizia "não instalado").
+    ``qdl.exe``; procurar só ``qdl`` dizia "não instalado"). No
+    Windows, nome sem extensão só casa via ``PATHEXT``: arquivo
+    pelado ao lado (sobra de clone/shebang) não é executável pelo
+    ``cmd``/``CreateProcess`` e não pode sombrear o ``.exe``.
     """
     ambiente = os.environ if env is None else env
     win = eh_windows() if windows is None else windows
@@ -336,7 +339,7 @@ def resolver_executavel(
         variantes = tuple(
             dict.fromkeys(var for ext in seguras for var in (ext.lower(), ext))
         )
-        extensoes = ("", *variantes) if not os.path.splitext(bruto)[1] else ("",)
+        extensoes = variantes if not os.path.splitext(bruto)[1] else ("",)
     if os.path.sep in bruto or (win and ("\\" in bruto or "/" in bruto)):
         for ext in extensoes:
             candidato = bruto + ext

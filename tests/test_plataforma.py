@@ -100,6 +100,15 @@ def test_resolver_executavel_pathext_e_caminho(tmp_path):
     (bin_dir / "ambos.bat").write_text("x", encoding="utf-8")
     escolhido = resolver_executavel("ambos", env=env, windows=True)
     assert escolhido is not None and escolhido.lower().endswith(".exe")
+    # Arquivo pelado (sobra de clone/shebang) não sombreia o .exe no
+    # Windows: sem extensão ele nem executaria pelo cmd/CreateProcess.
+    (bin_dir / "qdl").write_text("x", encoding="utf-8")
+    assert resolver_executavel("qdl", env=env, windows=True) == str(bin_dir / "qdl.exe")
+    assert resolver_executavel(str(bin_dir / "qdl"), env=env, windows=True) == str(
+        bin_dir / "qdl.exe"
+    )
+    (bin_dir / "so-pelado").write_text("x", encoding="utf-8")
+    assert resolver_executavel("so-pelado", env=env, windows=True) is None
 
 
 def test_flags_config_regra_do_sistema(monkeypatch):
