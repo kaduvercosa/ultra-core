@@ -1487,6 +1487,41 @@ class LyricsEngine:
             self._PENALIDADE_TIPO[tipo_atual],
         )
 
+    def _candidata_final_melhor(
+        self, candidate: Any, better_than: Any, tipo_atual: str
+    ) -> bool:
+        """Confere o desempate na entrega, com o tipo REAL da candidata.
+
+        A seleção assume que a automática vai entrar; se o Google detectar
+        o próprio idioma de destino (ou falhar), a candidata volta
+        monolíngue e o empate de rank não se confirma: não grava por cima
+        da letra atual sem trazer tradução nenhuma.
+        """
+        if better_than is None or not tipo_atual:
+            return True
+        rank = lyrics_source_rank(
+            candidate.source,
+            bilingual=candidate.bilingual,
+            translation_kind=getattr(candidate, "translation_kind", ""),
+        )
+        if rank is None:
+            rank = better_than
+        if getattr(candidate, "bilingual", False):
+            tipo_bruto = str(getattr(candidate, "translation_kind", "") or "").strip().lower()
+            tipo = (
+                "automatica"
+                if tipo_bruto in {"automatica", "automática", "automatic"}
+                else "humana"
+            )
+        else:
+            tipo = "nenhuma"
+        if tipo_atual == "humana" and tipo != "humana":
+            return False
+        return (rank, self._PENALIDADE_TIPO[tipo]) < (
+            better_than,
+            self._PENALIDADE_TIPO[tipo_atual],
+        )
+
     def _acao_da_candidata(
         self, candidate: Any, provider_name: str, quer_traducao: bool, tem_reserva: bool
     ) -> str:
@@ -1771,7 +1806,15 @@ class LyricsEngine:
             # Tradução automática opt-in só aqui, no ponto de entrega: a
             # reserva já esperou as fontes humanas seguintes e quem não
             # traduz só é entregue após a cascata humana anterior.
+            # Devolve None quando o desempate do retroativo não se confirma
+            # com o tipo real (automática assumida que não entrou): nada é
+            # gravado e a busca pode continuar nas fontes seguintes.
             candidate = self._com_traducao_automatica(candidate, network_budget)
+            if not self._candidata_final_melhor(candidate, better_than, tipo_atual):
+                logger.debug(
+                    "retroativo: candidata não supera a gravada sem a tradução assumida"
+                )
+                return None
             return self._entregar_letra(
                 candidate, result, _tw, _ident, track, limitadas,
                 (file_path, embed_lyrics, save_lrc, dry_run),
@@ -1808,11 +1851,16 @@ class LyricsEngine:
                 reserva = candidate
             if acao != "entregar":
                 continue
-            # Achou: grava e encerra (nao tenta as fontes seguintes).
-            return _entregar(candidate)
+            # Achou: grava e encerra (nao tenta as fontes seguintes), salvo
+            # se o desempate do retroativo não se confirmar na entrega.
+            entrega = _entregar(candidate)
+            if entrega is not None:
+                return entrega
 
         if reserva is not None:
-            return _entregar(reserva)
+            entrega = _entregar(reserva)
+            if entrega is not None:
+                return entrega
 
         self._avisar_sem_letra(result, _tw, _ident, last_error, limitadas)
         return result

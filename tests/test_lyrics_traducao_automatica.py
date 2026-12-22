@@ -497,6 +497,47 @@ def test_retroativo_automatica_vira_humana_do_musixmatch():
     assert sessao.chamadas == []
 
 
+def test_retroativo_empate_sem_traducao_nova_nao_sobrescreve():
+    # Gravada LrcRed rank 3 sem tradução; candidata rank 3 em português sem
+    # idioma declarado: o Google detecta pt, a automática assumida não
+    # entra e o empate não sobrescreve a gravada.
+    sessao = SessaoGoogle(detectado="pt")
+    eng = _engine(sessao)
+    portuguesa = _candidata(
+        "BetterLyrics",
+        text="[00:01.00]Eu sei que você é a pessoa certa",
+        language="unknown",
+    )
+    eng._provider_betterlyrics = MagicMock(return_value=portuguesa)
+    resultado = _rodar(eng, better_than=3, current_translation_kind="nenhuma")
+    assert resultado["success"] is False
+    eng._save_lrc_file.assert_not_called()
+    eng._inject_metadata.assert_not_called()
+
+
+def test_retroativo_empate_nao_confirmado_continua_a_busca():
+    # LyricsPlus rank 3 em português não confirma o desempate; a busca
+    # continua e o SimpMusic em inglês ganha a automática de verdade.
+    class SessaoMista(SessaoGoogle):
+        def get(self, url, params=None, headers=None, timeout=None):
+            self.detectado = "pt" if "Eu sei" in (params or {})["q"] else "en"
+            return super().get(url, params=params, headers=headers, timeout=timeout)
+
+    sessao = SessaoMista()
+    eng = _engine(sessao)
+    eng._provider_lyricsplus = MagicMock(
+        return_value=_candidata(
+            "LyricsPlus",
+            text="[00:01.00]Eu sei que você é a pessoa certa",
+            language="unknown",
+        )
+    )
+    eng._provider_simpmusic = MagicMock(return_value=_candidata("SimpMusic"))
+    resultado = _rodar(eng, better_than=3, current_translation_kind="nenhuma")
+    assert resultado["source"] == "SimpMusic"
+    assert resultado["translation_kind"] == "automatica"
+
+
 def test_offset_pausa_vazia_e_texto_igual_longe_sao_preservados():
     sessao = SessaoGoogle()
     eng = _engine(sessao)
