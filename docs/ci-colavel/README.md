@@ -15,8 +15,9 @@ cancelavam sem rodar, travando merge; o botão manual
 (`workflow_dispatch`) roda Windows e macOS. Python 3.10 e 3.13 — os
 extremos que importam (piso suportado e o Python do a-Shell). O
 `tests.yml` continua cobrindo 3.10–3.15 no Linux. O passo de testes
-usa `-ra --tb=short` (nome e erro de cada falha no log) e o artefato
-JUnit sobe com `always()`.
+usa `-ra --tb=short` (nome e erro de cada falha no log), instala só o
+necessário para testar (sem ruff/mypy/vulture do extra dev) e o
+artefato JUnit sobe só na falha (`failure()`).
 
 **Estado:** colado e ativo desde 2026-12-21
 (`.github/workflows/tests-crossplatform.yml`, criado no commit
