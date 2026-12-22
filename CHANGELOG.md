@@ -1,6 +1,6 @@
 # Changelog
 
-## Em desenvolvimento
+## 0.9.3 - 2026-12-22
 
 - **Tradução automática opt-in das letras (desligada por padrão):** nova
   chave comum `lyrics_auto_translation = false` e
@@ -40,11 +40,11 @@
   retoma candidatas descartadas e fontes puladas sem repetir consultas.
   Intercalar preserva
   `[offset:]` e pausa vazia da original, e tradução igual a verso
-  original de outro horário não some. Sem bump, sem tag/release nesta
-  alteração.
-
-## 0.9.3 - 2026-12-22
-
+  original de outro horário não some.
+- **Workflows mínimos e modelo `docs/ci-colavel/` sincronizado:** os
+  workflows ativos colados na `main` em 2026-12-22 (só baixar o
+  necessário, sem enfraquecer portão; macOS só semanal/manual) e o
+  modelo em `docs/ci-colavel/` idêntico ao ativo, conferido por teste.
 - **Pacotes PyPI prioridade 1+2 no núcleo:** `httpx[http2,socks]`
   declarado (HTTP/2 e proxy `socks5://` sem instalar nada a mais) e
   novo `ultra_core.utilidades` com `aiolimiter` (limitador do

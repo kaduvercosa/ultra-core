@@ -1,12 +1,11 @@
 # Cross-platform (Windows, macOS, Linux, iOS e Termux)
 
-> Página preparada para a wiki do ultra-core. A base veio de
+> Página preparada para a wiki do ultra-core, espelhada em
 > `wiki-temp/Cross-platform.md` da branch `wiki-publicacao-temp`
-> (conferida em 2026-12-22); esta cópia acrescenta o parágrafo da
-> caça a bugs do PR #36, que a branch temporária ainda não tem.
-> Publicação é manual: atualizar a branch temporária com este
-> conteúdo (sem esta nota) e rodar o workflow **Publicar wiki**,
-> que publica a partir dela e a apaga após o sucesso.
+> (staging atualizado em 2026-12-22 com a 0.9.3 preparada e a
+> tradução automática opt-in, sem esta nota). Publicação é manual:
+> rodar o workflow **Publicar wiki**, que publica a partir da
+> branch temporária e a apaga após o sucesso.
 
 > Estado: o cross-platform do núcleo sai na **0.9.3**, preparada
 > para release em 2026-12-22; publicada no PyPI segue a 0.9.2
