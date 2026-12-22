@@ -461,7 +461,10 @@ def test_workflow_colavel_existe_e_nao_finge_ci():
         # antigo conhecido (hash abaixo, macOS ainda em PR) -- nem um
         # byte a mais: qualquer outra divergência derruba o teste, e
         # depois da colagem modelo e ativo voltam a ser idênticos.
-        ativo = pathlib.Path(colado).read_bytes()
+        # Checkout no Windows pode converter para CRLF (autocrlf):
+        # normaliza a quebra antes de comparar/hash, senão o teste
+        # quebra só lá mesmo com o arquivo certo.
+        ativo = pathlib.Path(colado).read_bytes().replace(b"\r\n", b"\n")
         hash_antigo = "33e3df2235642e1c3dab6c8cc0bfb1c5682393b702ab5972b7c65feb41715cc5"
         assert ativo == texto.encode("utf-8") or (
             hashlib.sha256(ativo).hexdigest() == hash_antigo
