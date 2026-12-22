@@ -125,12 +125,18 @@ class ExtraLyricsProviders:
         language = str(doc.language or "unknown").lower()
         if bilingual:
             language = f"{language}+{trans_lang.lower()}"
+        # TTML marcado como automático é nomeado como tal (COMMENT e rank);
+        # o resto é tradução da fonte, humana.
+        automatica = bool(
+            bilingual and trans_lang and binilyrics.translation_is_automatic(doc, trans_lang)
+        )
         return self.candidate_factory(
             original,
             source,
             True,
             language=language,
             bilingual=bilingual,
+            translation_kind="automatica" if automatica else "humana" if bilingual else "",
         )
 
     @staticmethod

@@ -48,6 +48,8 @@ def test_leitura_defaults_unificados(tmp_path):
     assert valores["lyrics"] is True
     assert valores["save_lrc"] is True
     assert valores["lyrics_translation_lang"] == "pt"
+    # Tradução automática é opt-in: desligada por padrão.
+    assert valores["lyrics_auto_translation"] is False
     assert valores["embedded_art_size"] == "org"
     assert "quality" not in valores  # default é do serviço
 
