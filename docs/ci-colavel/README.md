@@ -1,24 +1,42 @@
 # Workflows coláveis
 
 O app do GitHub usado pela Muse **não grava** em `.github/workflows/`.
-Arquivo nesta pasta é só o modelo pronto: ele não roda, não aparece na
-aba Actions e nenhum CI deve ser dado como verde por causa dele.
+Arquivo nesta pasta é o modelo pronto para colar: ele, sozinho, não
+roda nem aparece na aba Actions — quem roda é a cópia colada em
+`.github/workflows/`. Modelo e workflow ativo precisam ficar
+idênticos; divergência entre os dois é defeito de documentação.
 
 ## `tests-crossplatform.yml`
 
-Roda a suíte em Windows e macOS arm64 (`macos-latest`), Python 3.10 e
-3.13 — os extremos que importam (piso suportado e o Python do
-a-Shell). O `tests.yml` atual continua cobrindo 3.10–3.15 no Linux.
+Roda a suíte em Windows (`windows-latest`) em push/PR e macOS arm64
+(`macos-latest`) só no semanal (segunda 06:00 UTC) e no botão manual
+— decisão de 2026-12-22: os jobs macOS ficavam na fila do GitHub e
+cancelavam sem rodar, travando merge; o botão manual
+(`workflow_dispatch`) roda Windows e macOS. Python 3.10 e 3.13 — os
+extremos que importam (piso suportado e o Python do a-Shell). O
+`tests.yml` continua cobrindo 3.10–3.15 no Linux. O passo de testes
+usa `-ra --tb=short` (nome e erro de cada falha no log) e o artefato
+JUnit sobe com `always()`.
 
-Para ativar, Eduardo:
+**Estado:** colado e ativo desde 2026-12-21
+(`.github/workflows/tests-crossplatform.yml`, criado no commit
+`644c9df`); a versão com macOS só semanal/manual foi colada na
+`main` em 2026-12-22 (`8b2f1a4`). O modelo desta pasta é idêntico
+ao ativo; o teste `test_workflow_colavel_existe_e_nao_finge_ci`
+exige isso (aceitando só o arquivo antigo conhecido por hash em
+branch anterior à colagem).
 
-1. No GitHub, abra o repositório `ultra-core` → **Add file** →
-   **Create new file**.
-2. Nome exato: `.github/workflows/tests-crossplatform.yml`
-3. Cole o conteúdo inteiro de `tests-crossplatform.yml` desta pasta.
-4. **Commit changes** direto na `main` (ou numa branch + PR).
-5. Aba **Actions** → **Tests cross-platform** deve rodar com 4 jobs
-   (windows/macos × 3.10/3.13). Verde só vale depois disso.
+Para atualizar, Eduardo:
+
+1. No GitHub, abra o repositório `ultra-core` →
+   `.github/workflows/tests-crossplatform.yml` → **Edit** (ou
+   **Add file** → **Create new file** com esse nome exato, se um dia
+   ele deixar de existir).
+2. Cole o conteúdo inteiro de `tests-crossplatform.yml` desta pasta.
+3. **Commit changes** direto na `main` (ou numa branch + PR).
+4. Aba **Actions** → **Tests cross-platform** → **Run workflow**
+   deve rodar com 4 jobs (windows/macos × 3.10/3.13); em PR/push
+   rodam só os 2 de Windows. Verde só vale depois disso.
 
 Se um job falhar, o relatório JUnit de cada job fica como artefato da
 execução (`junit-<os>-py<versão>`).

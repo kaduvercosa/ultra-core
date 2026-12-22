@@ -6,17 +6,19 @@ ANSI valem 0), nunca em caracteres -- o ``textwrap`` da stdlib conta
 caracteres e deixava a linha passar da tela (divergência do tidal na
 auditoria, seção 3.3).
 
-Sem prompt_toolkit: o ``get_cwidth`` dele fazia isto no qobuz, mas o
-núcleo não precisa da dependência para medir largura -- ``unicodedata``
-+ as faixas de emoji abaixo cobrem os glifos que os programas usam.
+Sem prompt_toolkit: o ``get_cwidth`` dele fazia isto no qobuz. A
+medida de cada caractere mora em ``ultra_core.utilidades``
+(``largura_caractere``, base ``wcwidth`` declarado + as faixas de
+emoji do desenho aprovado; reserva ``unicodedata`` sem o pacote) --
+painéis, árvore e resumo medem todos pela mesma primitiva.
 """
 
 from __future__ import annotations
 
-import functools
 import re
-import unicodedata
 from typing import Any
+
+from ultra_core.utilidades import largura_caractere as _largura_caractere
 
 # OSC (ex.: hiperlink OSC 8) termina em BEL ou ST (ESC \); o conteúdo
 # não pode conter ESC, senão o [^\x07]* guloso engoliria o texto exibido
@@ -32,22 +34,6 @@ def sem_ansi(texto: Any) -> str:
     if "\x1b" not in texto:
         return texto
     return _ANSI.sub("", texto)
-
-
-@functools.lru_cache(maxsize=4096)
-def _largura_caractere(char: str) -> int:
-    if unicodedata.combining(char) or char in "\u200d\ufe0f":
-        return 0
-    codigo = ord(char)
-    # Faixas de emoji/pictogramas que o east_asian_width marca como
-    # neutras mas os terminais desenham com 2 células.
-    if (
-        0x1F300 <= codigo <= 0x1FAFF  # emoticons, pictogramas, símbolos
-        or 0x2600 <= codigo <= 0x27BF  # símbolos diversos e dingbats (✔ ✖ ♪)
-        or codigo in (0x2B50, 0x2B55)
-    ):
-        return 2
-    return 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
 
 
 def largura_celulas(texto: Any) -> int:

@@ -15,8 +15,11 @@ permite testar Windows/Termux rodando no Linux.
   `--simular` e avisos de instalação/reparo.
 - `resolver_executavel`: expande `%USERPROFILE%`/`~`, aceita caminho
   entre aspas com espaço e procura `qdl.exe`/`.bat`/`.cmd`/`.com`
-  pelo `PATHEXT` seguro. Lançador `.bat`/`.cmd` roda via `cmd /c`
-  (o `CreateProcess` não executa batch direto).
+  pelo `PATHEXT` seguro. No Windows, nome **sem extensão só casa via
+  `PATHEXT`**: um arquivo pelado `qdl` ao lado não sombreia mais o
+  `qdl.exe` (PR #36; caminho explícito configurado continua aceito
+  pelo fallback do orquestrador). Lançador `.bat`/`.cmd` roda via
+  `cmd /c` (o `CreateProcess` não executa batch direto).
 
 ## Caminho: orçamento total, bytes e colisão
 
@@ -113,18 +116,37 @@ inteira dentro do retângulo; sem cor/TTY, URL íntegra copiável.
   backoff exponencial (teto de 300s); falha registra
   `tentativas`/`ultimo_erro` no item, que continua na fila.
 - SIGTERM/SIGINT durante programa irmão: repassa `terminate` ao
-  filho e sai 143/130 — sem download órfão.
+  filho e sai 143/130 — sem download órfão. Filho morto por sinal
+  entrega `128 + sinal` (143 no SIGTERM, 137 no SIGKILL), nunca
+  código de saída negativo (`-15`/`-9`); sinal só no filho não
+  cancela o lote nem a fila (PR #36).
 - Notificação é **opt-in**: `udl config set notificar true` liga o
   aviso de fim de fila (`termux-notification`/`osascript`/
   `notify-send`/toast do PowerShell, best-effort). Padrão: desligada.
 
+## Programa irmão: detecção e reparo (PR #36)
+
+- `find_spec` com guarda: módulo com `__spec__` None em
+  `sys.modules` levantava `ValueError` na detecção do irmão e na
+  fábrica HTTP (`h2`); agora vira "não instalado"/HTTP/2 desligado,
+  sem traceback.
+- Dica de reparo editável cita o interpretador do dispositivo
+  quando o Python do irmão é desconhecido: `py -m pip` no Windows
+  (na forma do shell, PowerShell inclusive), `python3 -m pip` no
+  macOS/Linux, o interpretador atual em venv; `pip` pelado só no
+  a-Shell/Termux, que têm pip próprio.
+
 ## CI Windows/macOS
 
-`.github/workflows/tests-crossplatform.yml` roda Windows + macOS
-arm64 (`macos-latest`) em Python 3.10 e 3.13, colado pelo Eduardo em
-2026-12-21 a partir do modelo em `docs/ci-colavel/` (o app do
-GitHub não grava workflows). Verde no Windows/macOS só vale pelo
-resultado dos jobs na aba Actions.
+`.github/workflows/tests-crossplatform.yml` roda Windows em push/PR
+e macOS arm64 (`macos-latest`) só no semanal (segunda 06:00 UTC) e
+no botão manual, em Python 3.10 e 3.13 — decisão de 2026-12-22,
+porque os jobs macOS ficavam na fila do GitHub e cancelavam sem
+rodar, travando merge. Eduardo colou o modelo novo no workflow
+ativo em 2026-12-22 (main `8b2f1a4`; o app do GitHub não grava
+workflows) e o modelo em `docs/ci-colavel/` fica idêntico a ele; o
+teste `test_workflow_colavel_existe_e_nao_finge_ci` exige isso. Verde
+no Windows/macOS só vale pelo resultado dos jobs na aba Actions.
 A primeira execução Windows (2026-12-21) falhou e cortou o log sem
 nomes; o modelo foi atualizado com `pytest -ra --tb=short` e upload
 do JUnit com `if: always()` -- recolando o arquivo, cada falha sai

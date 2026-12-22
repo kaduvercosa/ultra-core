@@ -1,15 +1,25 @@
 # Cross-platform (Windows, macOS, Linux, iOS e Termux)
 
-> Página preparada para a wiki do ultra-core. Publicação é manual
-> (workflow **Publicar wiki**); esta cópia em `docs/wiki/` é a fonte
-> pronta para colar, sem tocar na branch `wiki-publicacao-temp`.
+> Página preparada para a wiki do ultra-core. A base veio de
+> `wiki-temp/Cross-platform.md` da branch `wiki-publicacao-temp`
+> (conferida em 2026-12-22); esta cópia acrescenta o parágrafo da
+> caça a bugs do PR #36, que a branch temporária ainda não tem.
+> Publicação é manual: atualizar a branch temporária com este
+> conteúdo (sem esta nota) e rodar o workflow **Publicar wiki**,
+> que publica a partir dela e a apaga após o sucesso.
+
+> Estado: o cross-platform do núcleo está na branch `main`, ainda
+> **não publicado** no PyPI (publicada é a 0.9.2, anterior a ele).
+> Quem usa o núcleo editável já o tem; quem instala do PyPI recebe
+> numa publicação futura.
 
 O núcleo trata todo sistema do mesmo jeito, divergindo só onde a
 plataforma impõe:
 
 - **Windows**: executável/flags sem perder as barras de
-  `C:\Users\...`, `qdl.exe`/`.bat` achados pelo `PATHEXT`, caminho
-  total dentro de 260 caracteres e componente em 255 bytes, config em
+  `C:\Users\...`, `qdl.exe`/`.bat` achados pelo `PATHEXT` (arquivo
+  sem extensão não sombreia o `.exe`), caminho total dentro de 260
+  caracteres e componente em 255 bytes, config em
   `%APPDATA%\ultra-dl`, cache em `%LOCALAPPDATA%`, completion do
   PowerShell (`udl completion powershell`), UTF-8 + VT no console.
 - **macOS**: config em `~/Library/Application Support/ultra-dl`,
@@ -27,4 +37,28 @@ estruturado; `udl config backup` gera backup sem segredos;
 crescente; notificação de fim de fila é opt-in
 (`udl config set notificar true`).
 
-Detalhe completo: `docs/CROSS-PLATFORM.md` no repositório.
+Caça a bugs do PR #36 (na `main`, sem publicar): a dica de reparo
+editável cita o interpretador do dispositivo (`py -m pip` no
+Windows, `python3 -m pip` no macOS/Linux; `pip` pelado só no
+a-Shell/Termux); programa com `__spec__` None conta como não
+instalado, sem traceback; filho morto por sinal entrega
+`128 + sinal` (143/137), nunca código de saída negativo.
+
+**CI:** Ubuntu testa Python 3.10–3.15; Windows testa 3.10 e 3.13 em
+push/PR e macOS arm64 testa 3.10 e 3.13 só no semanal (segunda
+06:00 UTC) e no botão manual (`tests-crossplatform.yml`; os jobs
+macOS em PR ficavam na fila do GitHub e cancelavam sem rodar).
+iOS/a-Shell e Termux não têm matriz no CI: validação é no aparelho
+real.
+
+**Utilidades puras (na `main`, sem publicar):** `httpx[http2,socks]`
+declarado (HTTP/2 e proxy `socks5://` sem instalar nada a mais) e
+`ultra_core.utilidades` com limitador de taxa (`aiolimiter`, usado
+no MusicBrainz a 1 req/s), trava entre processos (`filelock`, no
+`.report.json`, com timeout, lock órfão sem bloquear e degradação
+com aviso) e largura em células (`wcwidth`, painéis/árvore/resumo
+sem mudar o desenho) — todos Python puro, com reserva só-stdlib
+quando o pacote falta.
+
+Detalhe completo: `docs/CROSS-PLATFORM.md` no repositório. Veja
+também [[Instalação e uso]] e [[Desenvolvimento e versões]].

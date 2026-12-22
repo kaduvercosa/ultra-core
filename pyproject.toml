@@ -25,21 +25,33 @@ classifiers = [
     "Operating System :: OS Independent",
 ]
 
-# Decisão documentada: o núcleo só depende de pacotes Python puros que os
-# dois programas já usam (instalam no a-Shell sem compilar nada).
+# Decisão documentada: o núcleo só depende de pacotes Python puros
+# (instalam no a-Shell sem compilar nada -- a documentação do a-Shell,
+# holzschu/a-shell, só permite pacote puro via pip).
 # - mutagen: gravar a letra e as tags/metadados (FLAC/MP3/M4A);
-# - httpx: cliente HTTP padrão da busca de letras (injetável);
+# - httpx[http2,socks]: cliente HTTP padrão da busca de letras
+#   (injetável), com HTTP/2 (h2) e proxy socks5:// (socksio) sem
+#   instalar nada a mais, inclusive no a-Shell;
+# - aiolimiter/filelock/wcwidth: as primitivas de
+#   ultra_core.utilidades (limitador de taxa do MusicBrainz e das
+#   APIs dos programas, trava entre processos do .report.json e
+#   largura em células de painéis/árvore/resumo), cada uma com
+#   reserva só-stdlib quando o pacote falta (instalação --no-deps);
 # - tqdm: escrita das linhas de progresso sem quebrar barras (a UI do
 #   núcleo usa o tqdm.write; sem ele, cai para print).
-# A UI (ultra_core.ui) e a configuração (ultra_core.configuracao) são só
-# biblioteca padrão: nada de colorama/prompt_toolkit no núcleo -- o tema
-# do seletor sai como dict e quem chama monta o Style do prompt_toolkit.
+# Nada de colorama/prompt_toolkit no núcleo -- o tema do seletor sai
+# como dict e quem chama monta o Style do prompt_toolkit.
 # Pisos conservadores, todos abaixo das versões observadas no
 # a-Shell/iPad (httpx 0.28.1, mutagen 1.48.1, tqdm 4.67.1 no
 # constraints-ashell.txt do qobuz-dl-ultra): documentam o mínimo que o
-# código usa sem forçar upgrade no aparelho.
+# código usa sem forçar upgrade no aparelho. Os três novos só usam a
+# API antiga e estável de cada pacote (AsyncLimiter(taxa, periodo),
+# FileLock(caminho, timeout=...), wcwidth(caractere)).
 dependencies = [
-    "httpx>=0.24",
+    "httpx[http2,socks]>=0.24",
+    "aiolimiter>=1.1",
+    "filelock>=3.13",
+    "wcwidth>=0.2.5",
     "mutagen>=1.45",
     "tqdm>=4.62",
 ]
@@ -148,6 +160,12 @@ module = [
     "PIL.*",
     "rapidfuzz",
     "rapidfuzz.*",
+    "aiolimiter",
+    "aiolimiter.*",
+    "filelock",
+    "filelock.*",
+    "wcwidth",
+    "wcwidth.*",
 ]
 ignore_missing_imports = true
 

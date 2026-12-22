@@ -123,6 +123,12 @@ Chaves: `accent_color`, `programa_padrao`, `isrc_padrao`,
 4. módulo Python instalado (`python -m qobuz_dl`/`tidal_dl`), caminho
    do a-Shell quando o script de entrada não está no PATH.
 
+No Windows, nome sem extensão só casa via `PATHEXT`: um arquivo
+pelado `qdl`/`tdl` não sombreia mais o `qdl.exe`/`tdl.exe` (PR #36;
+caminho explícito configurado continua aceito). A detecção do módulo
+usa `find_spec` com guarda: `__spec__` None conta como não
+instalado, sem traceback.
+
 ## Programa não instalado
 
 Se o programa do link não estiver instalado, o `udl` avisa nomeando o
@@ -162,7 +168,12 @@ Se o programa da URL está instalado mas falha ao importar
 (dessincronia com o ultra-core, em modo editável ou não), o `udl`
 avisa nomeando o erro e como atualizar os dois juntos, sem
 traceback cru e sem bloquear o outro programa no lote misto. O
-`udl doctor` mostra esse estado.
+`udl doctor` mostra esse estado. A dica de reparo editável cita o
+interpretador do dispositivo quando o Python do irmão é
+desconhecido (PR #36): `py -m pip` no Windows (na forma do shell,
+PowerShell inclusive), `python3 -m pip` no macOS/Linux, o
+interpretador atual em venv; `pip` pelado só no a-Shell/Termux, que
+têm pip próprio.
 
 ## Doctor, completion, hooks e fila com retry
 
@@ -176,3 +187,6 @@ traceback cru e sem bloquear o outro programa no lote misto. O
 - `udl fila rodar --tentativas N --espera SEGUNDOS`: retry com
   backoff exponencial; falha registra tentativas/erro e o item fica.
 - SIGTERM/SIGINT são repassados ao programa irmão (sai 143/130).
+  Filho morto por sinal entrega `128 + sinal` (143/137), nunca
+  código de saída negativo; sinal só no filho não cancela o lote
+  nem a fila (PR #36).

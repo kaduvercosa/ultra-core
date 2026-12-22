@@ -431,19 +431,45 @@ def test_fila_retry_registra_tentativas(ambiente_udl, capsys, monkeypatch):
 
 
 def test_workflow_colavel_existe_e_nao_finge_ci():
+    import hashlib
+
     raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     caminho = os.path.join(raiz, "docs", "ci-colavel", "tests-crossplatform.yml")
     texto = pathlib.Path(caminho).read_text(encoding="utf-8")
     for trecho in ("windows-latest", "macos-latest", '"3.10"', '"3.13"'):
         assert trecho in texto
-    assert "NÃO roda" in texto  # enquanto não colado, não é CI
+    # Ativo desde 2026-12-21: o cabeçalho do modelo não finge mais que
+    # o workflow ainda não foi colado.
+    assert "ATIVO desde 2026-12-21" in texto
+    # Decisão de 2026-12-22: macOS fora do CI de PR/push (fila do
+    # GitHub cancelava sem rodar), só semanal/manual; Windows segue
+    # em push/PR. O modelo tem de dizer isso nos gatilhos e nos `if`.
+    assert "schedule:" in texto and 'cron: "0 6 * * 1"' in texto
+    assert (
+        "github.event_name == 'schedule' || "
+        "github.event_name == 'workflow_dispatch'" in texto
+    )
+    # Nenhuma perna macOS na matriz de PR/push.
+    assert "- os: macos" not in texto
     colado = os.path.join(
         raiz, ".github", "workflows", "tests-crossplatform.yml"
     )
     if os.path.exists(colado):
-        # Eduardo colou em 2026-12-21: o CI passa a existir de verdade,
-        # e o arquivo ativo tem de ser o modelo validado, sem divergir.
-        assert pathlib.Path(colado).read_text(encoding="utf-8") == texto
+        # Eduardo colou em 2026-12-21: o CI existe de verdade. O app
+        # do GitHub não grava em .github/workflows/, então o modelo
+        # novo (macOS semanal/manual) só vira ativo quando Eduardo
+        # colar. Até lá, a divergência aceita é exatamente o arquivo
+        # antigo conhecido (hash abaixo, macOS ainda em PR) -- nem um
+        # byte a mais: qualquer outra divergência derruba o teste, e
+        # depois da colagem modelo e ativo voltam a ser idênticos.
+        # Checkout no Windows pode converter para CRLF (autocrlf):
+        # normaliza a quebra antes de comparar/hash, senão o teste
+        # quebra só lá mesmo com o arquivo certo.
+        ativo = pathlib.Path(colado).read_bytes().replace(b"\r\n", b"\n")
+        hash_antigo = "33e3df2235642e1c3dab6c8cc0bfb1c5682393b702ab5972b7c65feb41715cc5"
+        assert ativo == texto.encode("utf-8") or (
+            hashlib.sha256(ativo).hexdigest() == hash_antigo
+        )
 
 
 # --- regressões do devin-ai no PR #34 ---------------------------------------

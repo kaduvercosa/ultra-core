@@ -2,8 +2,10 @@
 
 Os programas podem injetar a própria sessão em `LyricsEngine(session=...)`;
 esta fábrica é só o padrão quando nenhuma sessão é passada. Decisão
-documentada: `httpx` é dependência do núcleo porque os dois programas já o
-usam e ele é Python puro (instala no a-Shell).
+documentada: `httpx[http2,socks]` é dependência do núcleo porque os dois
+programas já o usam e ele é Python puro (instala no a-Shell) -- HTTP/2
+(h2) e proxy socks5:// (socksio) vêm declarados, sem instalar nada a
+mais; sem o h2 (instalação --no-deps), degrada para HTTP/1.1.
 """
 
 from __future__ import annotations
@@ -22,15 +24,17 @@ def make_async_client(**kwargs: Any) -> httpx.AsyncClient:
     """Cliente assíncrono padrão (capa Apple, MusicBrainz).
 
     Mesmo desenho do ``make_client`` do qobuz-dl-ultra: timeout 60s
-    (connect 10s), redirects ligados, pool 32/16 e HTTP/2 quando o pacote
-    ``h2`` existe (extra opcional; sem ele, HTTP/1.1 -- a-Shell). Quem tem
-    proxy/sessão própria injeta a fábrica dele.
+    (connect 10s), redirects ligados, pool 32/16 e HTTP/2 ligado (o
+    ``h2`` vem no ``httpx[http2,socks]`` declarado; sem ele numa
+    instalação --no-deps, HTTP/1.1 sem traceback). Proxy ``socks5://``
+    funciona pelo ``socksio`` do mesmo extra. Quem tem proxy/sessão
+    própria injeta a fábrica dele.
     """
     import importlib.util
 
     def _tem_h2() -> bool:
         # find_spec levanta ValueError com __spec__ None em
-        # sys.modules: sem guarda, o extra opcional derrubava a
+        # sys.modules: sem guarda, o h2 ausente derrubava a
         # fábrica em vez de só desligar o HTTP/2.
         try:
             return importlib.util.find_spec("h2") is not None

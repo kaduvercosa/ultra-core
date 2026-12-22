@@ -19,7 +19,6 @@ gera-lo nunca derruba o download em si (so' loga e segue).
 
 import asyncio
 import copy
-import errno
 import json
 import logging
 import os
@@ -32,6 +31,7 @@ from typing import Any
 
 from ultra_core.auxiliares.arquivos import anexar_texto, atomic_write_json, atomic_write_text
 from ultra_core.executores import rodar
+from ultra_core.utilidades import TravaArquivo
 
 logger = logging.getLogger(__name__)
 
@@ -133,45 +133,23 @@ async def _get_lock(path: str) -> _ReportLock:
 
 
 def _try_acquire_process_lock(path: str) -> Any:
-    """Tenta adquirir lock exclusivo sem bloquear a thread do event loop."""
-    lock_path = f"{path}.lock"
+    """Tenta adquirir a trava entre processos sem bloquear o event loop.
+
+    A primitiva é ``ultra_core.utilidades.TravaArquivo`` (filelock
+    declarado, reserva flock/msvcrt, degradação com aviso): aqui só o
+    contrato do relatório -- ``None`` quando outro processo segura a
+    trava (quem chama tenta de novo), ``_NO_PROCESS_LOCK`` quando nem
+    degradando dá para travar, e o objeto da trava quando adquiriu.
+    """
+    trava = TravaArquivo(f"{path}.lock", timeout=0)
     try:
-        os.makedirs(os.path.dirname(os.path.abspath(lock_path)), exist_ok=True)
-        # O handle é o lock: vive até _release_process_lock fechar.
-        handle = open(lock_path, "a+b")  # noqa: SIM115
+        return trava.acquire()
+    except TimeoutError:
+        return None
     except OSError as exc:
         logger.debug(
-            "Lock interprocesso indisponível em %s; usando lock local: %s",
-            lock_path,
-            exc,
-        )
-        return _NO_PROCESS_LOCK
-    try:
-        if os.name == "nt":
-            import msvcrt
-
-            handle.seek(0, os.SEEK_END)
-            if handle.tell() == 0:
-                handle.write(b"\0")
-                handle.flush()
-            handle.seek(0)
-            locking_name = "locking"
-            lock_mode_name = "LK_NBLCK"
-            locking = getattr(msvcrt, locking_name)
-            lock_mode = getattr(msvcrt, lock_mode_name)
-            locking(handle.fileno(), lock_mode, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return handle
-    except OSError as exc:
-        handle.close()
-        if exc.errno in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
-            return None
-        logger.debug(
-            "Lock interprocesso indisponível em %s; usando lock local: %s",
-            lock_path,
+            "Lock interprocesso indisponível em %s.lock; usando lock local: %s",
+            path,
             exc,
         )
         return _NO_PROCESS_LOCK
@@ -180,22 +158,7 @@ def _try_acquire_process_lock(path: str) -> Any:
 def _release_process_lock(handle: Any) -> None:
     if handle is _NO_PROCESS_LOCK:
         return
-    try:
-        if os.name == "nt":
-            import msvcrt
-
-            handle.seek(0)
-            locking_name = "locking"
-            lock_mode_name = "LK_UNLCK"
-            locking = getattr(msvcrt, locking_name)
-            lock_mode = getattr(msvcrt, lock_mode_name)
-            locking(handle.fileno(), lock_mode, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-    finally:
-        handle.close()
+    handle.release()
 
 
 async def _acquire_process_lock(path: str) -> Any:
