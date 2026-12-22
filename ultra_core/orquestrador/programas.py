@@ -539,6 +539,17 @@ def _python_do_comando(comando: list[str]) -> str:
     return ""
 
 
+def _editavel_windows(citado: str) -> str:
+    """Editável no Windows nas duas formas: caminho entre aspas no
+    PowerShell exige o operador de chamada ``&`` (sem ele, a string
+    citada não executa); no CMD o ``&`` quebraria. Um para cada shell,
+    como no reparo principal."""
+    return (
+        f"CMD: {citado} -m pip install -e . --no-deps; "
+        f"PowerShell: & {citado} -m pip install -e . --no-deps"
+    )
+
+
 def _pip_editavel() -> str:
     """Comando editável com o interpretador certo deste dispositivo.
 
@@ -552,10 +563,8 @@ def _pip_editavel() -> str:
         return "pip install -e . --no-deps"
     if _em_venv():
         if aparelho == "windows":
-            citado = citar_argumento(sys.executable, windows=True)
-        else:
-            citado = shlex.quote(sys.executable)
-        return f"{citado} -m pip install -e . --no-deps"
+            return _editavel_windows(citar_argumento(sys.executable, windows=True))
+        return f"{shlex.quote(sys.executable)} -m pip install -e . --no-deps"
     if aparelho == "windows":
         return "py -m pip install -e . --no-deps"
     if aparelho in ("macos", "linux"):
@@ -578,12 +587,14 @@ def _aviso_quebrado(
                 f"CMD: {citado} -m pip install -U {pacote} ultra-core",
                 f"PowerShell: & {citado} -m pip install -U {pacote} ultra-core",
             ]
+            comando_editavel = _editavel_windows(citado)
         else:
             citado = shlex.quote(python_irmao)
             reparo = [f"{citado} -m pip install -U {pacote} ultra-core"]
+            comando_editavel = f"{citado} -m pip install -e . --no-deps"
         editavel = (
             "Em modo editável: git pull nos dois clones e "
-            f"{citado} -m pip install -e . --no-deps em cada um."
+            f"{comando_editavel} em cada um."
         )
     else:
         # Sem saber o ambiente do irmão, reparo no mesmo

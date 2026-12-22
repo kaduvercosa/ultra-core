@@ -877,6 +877,21 @@ def test_aviso_quebrado_editavel_em_venv_usa_interpretador_atual(monkeypatch):
     assert f"{sys.executable} -m pip install -e . --no-deps em cada um." in aviso
 
 
+def test_aviso_quebrado_editavel_windows_venv_com_espacos(monkeypatch):
+    # Caminho citado no PowerShell exige o operador de chamada &; a
+    # dica editável traz a forma de cada shell (devin-ai PR #36).
+    from ultra_core.orquestrador import programas
+
+    interpretador = r"C:\Users\Ana Silva\projeto\.venv\Scripts\python.exe"
+    monkeypatch.setattr(programas, "_python_do_comando", lambda comando: "")
+    monkeypatch.setattr(programas, "_em_venv", lambda: True)
+    monkeypatch.setattr(programas, "detectar_dispositivo", lambda: "windows")
+    monkeypatch.setattr(programas.sys, "executable", interpretador)
+    aviso = programas._aviso_quebrado("tidal", "ImportError: x", ["tdl"])
+    assert f'CMD: "{interpretador}" -m pip install -e . --no-deps' in aviso
+    assert f'PowerShell: & "{interpretador}" -m pip install -e . --no-deps' in aviso
+
+
 def test_find_spec_que_levanta_vira_nao_instalado(tmp_path, monkeypatch):
     # Módulo com __spec__ None em sys.modules faz find_spec levantar
     # ValueError: resolver/falha_importacao tratam como ausente, sem
