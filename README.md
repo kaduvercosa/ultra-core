@@ -9,6 +9,14 @@ melhorias à mão de um para o outro.
 
 ## O que tem aqui (0.9.2)
 
+> **Estado:** a 0.9.2 é a versão publicada no PyPI (2026-12-21) e a
+> do código na `main`, mas a `main` está à frente dela, sem bump: o
+> cross-platform (Windows/macOS/Linux/Termux) e a caça a bugs do
+> PR #36 (2026-12-22) estão mergeados e **ainda não publicados** —
+> quem instala do PyPI não os recebe até a próxima publicação. As
+> seções **Orquestrador `udl`** e **Cross-platform** abaixo descrevem
+> a `main`.
+
 A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a **base de configuração unificada** (`ultra_core.configuracao`): o mesmo terminal nos dois programas -- caixas coloridas com `accent_color` (`R;G;B` ou nome de cor, ex.: `red`/`vermelho`; inválido degrada para o padrão com aviso, sem bloquear comando), árvore de downloads paralelos com bloco atômico, home/help/doctor em painéis -- e uma tabela única de chaves de `config.ini` com migração das chaves antigas dos dois. O específico de cada serviço (nome do programa, comandos, qualidade, métricas, env de caixa) entra como parâmetro; o núcleo não lê env de programa nem ganha dependência nova (sem colorama/prompt_toolkit: ANSI à mão, tema do seletor como dict).
 
 ```python
@@ -76,7 +84,7 @@ ap.emitir(
 )
 ```
 
-A **qualidade real do conteúdo** (`ultra_core.qualidade`, desde a 0.8.0): bits/taxa/bitrate só aparecem quando são reais e conhecidos -- nunca o teto do nível configurado como se fosse do conteúdo; sem fonteconfiável, `qualidade desconhecida` e pasta sem qualidade falsa. `QualidadeReal` traz os rótulos únicos dos dois programas (`rotulo_curto` `24bit/96kHz`/`AAC 320 kbps`/`Dolby Atmos` para
+A **qualidade real do conteúdo** (`ultra_core.qualidade`, desde a 0.8.0): bits/taxa/bitrate só aparecem quando são reais e conhecidos -- nunca o teto do nível configurado como se fosse do conteúdo; sem fonte confiável, `qualidade desconhecida` e pasta sem qualidade falsa. `QualidadeReal` traz os rótulos únicos dos dois programas (`rotulo_curto` `24bit/96kHz`/`AAC 320 kbps`/`Dolby Atmos` para
 terminal/resumo, `rotulo_longo` `FLAC 24-bit / 96 kHz` para tags/COMMENT,  
 `rotulo_pasta` `FLAC 24/96` com ponto decimal), `agregar_qualidades` junta álbum/playlist misto sem mentir (`[FLAC 24/96 · 16/44.1]` até 3 distintas, `[FLAC misto]`/`[misto]` acima disso, resumo agrupado `FLAC 24bit/96kHz · 10 faixas`, bits/taxa uniformes só quando uniforme de verdade) e `sondar_qualidade` lê a qualidade do arquivo real com mutagen (sem ffprobe; ilegível devolve `None`). O probe nunca deduz Atmos do contêiner: `ec-3` volta `EAC3`, porque o mutagen não distingue Dolby Digital Plus comum de Atmos/JOC -- quem sabe pela API constrói `QualidadeReal(atmos=True)`.
 
@@ -283,6 +291,13 @@ de cada sistema (com backup sem segredos) e completion
 (bash/zsh/fish/PowerShell). Programa ausente avisa com o dispositivo detectado
 (iOS/a-Shell, Android/Termux, Windows, macOS ou Linux) e o comando
 literal para baixar naquele aparelho, sem bloquear o outro programa.
+Programa instalado mas quebrado (import falhando, inclusive módulo
+com `__spec__` None, que conta como não instalado sem traceback)
+avisa com a dica de reparo citando o interpretador do dispositivo
+(`py -m pip` no Windows, `python3 -m pip` no macOS/Linux, o
+interpretador atual em venv; `pip` pelado só no a-Shell/Termux) —
+caça a bugs do PR #36. Filho morto por sinal entrega `128 + sinal`
+(143/137), nunca código de saída negativo.
 Chega junto porque os dois programas já dependem do
 núcleo; `import ultra_core` não carrega a CLI. Sem argumentos ou com
 `--help`, abre a home inicial da família: logo em bloco
@@ -305,8 +320,9 @@ python3 -m ultra_core doctor          # mesma CLI, sem entry point no PATH
 ## Cross-platform
 
 `ultra_core.plataforma` concentra o que muda por sistema: comando em
-texto/executável do Windows (`C:\...`, `PATHEXT`, `.bat` via
-`cmd /c`), orçamento de caminho total (260 no Windows, componente em
+texto/executável do Windows (`C:\...`, `PATHEXT` — nome sem
+extensão só casa via `PATHEXT`, arquivo pelado não sombreia o
+`.exe` —, `.bat` via `cmd /c`), orçamento de caminho total (260 no Windows, componente em
 255 bytes), colisão case-insensitive/NFC-NFD, pastas nativas de
 config/cache (Windows `%APPDATA%`, macOS Application Support, Linux
 XDG, Termux, iOS Documents) com migração sem perda, UTF-8/VT,
@@ -316,7 +332,9 @@ com esquema seguro e cache compartilhado com TTL. Detalhes em
 [`docs/CROSS-PLATFORM.md`](docs/CROSS-PLATFORM.md); CI
 Windows/macOS arm64 (Python 3.10+3.13) ativo em
 `.github/workflows/tests-crossplatform.yml` (colado em 2026-12-21;
-modelo em [`docs/ci-colavel/`](docs/ci-colavel/README.md)).
+modelo em [`docs/ci-colavel/`](docs/ci-colavel/README.md), com o
+cabeçalho de comentário corrigido em 2026-12-22 — falta colar só
+esse cabeçalho no workflow ativo para voltar a ficar byte a byte).
 
 ## Uso
 

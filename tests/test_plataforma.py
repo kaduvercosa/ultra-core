@@ -436,14 +436,41 @@ def test_workflow_colavel_existe_e_nao_finge_ci():
     texto = pathlib.Path(caminho).read_text(encoding="utf-8")
     for trecho in ("windows-latest", "macos-latest", '"3.10"', '"3.13"'):
         assert trecho in texto
-    assert "NÃO roda" in texto  # enquanto não colado, não é CI
+    # Ativo desde 2026-12-21: o cabeçalho do modelo não finge mais que
+    # o workflow ainda não foi colado.
+    assert "ATIVO desde 2026-12-21" in texto
+    assert "NÃO roda" not in texto
     colado = os.path.join(
         raiz, ".github", "workflows", "tests-crossplatform.yml"
     )
     if os.path.exists(colado):
-        # Eduardo colou em 2026-12-21: o CI passa a existir de verdade,
-        # e o arquivo ativo tem de ser o modelo validado, sem divergir.
-        assert pathlib.Path(colado).read_text(encoding="utf-8") == texto
+        # Eduardo colou em 2026-12-21: o CI existe de verdade. O
+        # cabeçalho de comentário do modelo foi corrigido em
+        # 2026-12-22 e o app do GitHub não grava em
+        # .github/workflows/, então até Eduardo colar o modelo de
+        # novo a divergência permitida é só esse cabeçalho: o nome e
+        # todo o conteúdo que roda (de "on:" em diante, comentários
+        # dos jobs inclusive) têm de ser idênticos byte a byte.
+        ativo = pathlib.Path(colado).read_text(encoding="utf-8")
+        cabecalho = texto[: texto.index("\non:")]
+        cabecalho_ativo = ativo[: ativo.index("\non:")]
+        # Só dois cabeçalhos são aceitos no ativo: o do modelo ou o
+        # antigo conhecido, ainda não recolado. Qualquer outra
+        # divergência de cabeçalho derruba o teste.
+        cabecalho_antigo = (
+            "name: Tests cross-platform\n\n"
+            "# Workflow COLÁVEL: o app do GitHub não grava em "
+            ".github/workflows/,\n"
+            "# então este arquivo mora em docs/ci-colavel/ até o "
+            "Eduardo colar em\n"
+            "# .github/workflows/tests-crossplatform.yml. Enquanto "
+            "não colar, ele\n"
+            "# NÃO roda e nenhum CI Windows/macOS deve ser dado como "
+            "verde.\n"
+            "# Destino: .github/workflows/tests-crossplatform.yml\n"
+        )
+        assert cabecalho_ativo in (cabecalho, cabecalho_antigo)
+        assert ativo[ativo.index("\non:") :] == texto[texto.index("\non:") :]
 
 
 # --- regressões do devin-ai no PR #34 ---------------------------------------

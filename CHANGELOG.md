@@ -2,6 +2,17 @@
 
 ## Em desenvolvimento
 
+- **Docs vencidos corrigidos:** `SKILL.md` §1 com a 0.9.2 publicada
+  no PyPI, cross-platform da `main` e registro do PR #36; README com
+  a ressalva `main` × 0.9.2 do PyPI; `docs/CROSS-PLATFORM.md` e
+  `docs/ORQUESTRADOR.md` com os quatro achados do PR #36;
+  `docs/ci-colavel/` com o estado ativo desde 2026-12-21 e o
+  cabeçalho do modelo corrigido (divergência só de comentário até
+  colar no workflow ativo, com o teste exigindo o conteúdo que roda
+  idêntico); `docs/wiki/Cross-platform.md` conferida contra a
+  branch `wiki-publicacao-temp` e acrescida do parágrafo do PR #36
+  (a branch temporária ainda não o tem; publicar a wiki segue
+  manual). Sem publicar.
 - **Caça a bugs do orquestrador/plataforma:** dica de reparo editável
   com o interpretador do dispositivo (`py`/`python3`/venv; `pip`
   pelado só no a-Shell/Termux) quando o Python do irmão é
