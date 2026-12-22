@@ -157,6 +157,14 @@ def _rodar(config: Config, programa: str, args: list[str], *, simular: bool = Fa
     return programas.executar(completo, programa, base=comando)
 
 
+def _cancelado(resultado: int) -> bool:
+    """Cancelamento do lote: 130/143 só param tudo quando o sinal
+    chegou no próprio udl; filho morto sozinho por SIGINT/SIGTERM
+    entrega o mesmo código, mas é falha dele (lote continua, fila
+    repete e registra)."""
+    return resultado in (130, 143) and programas.cancelado_por_sinal()
+
+
 def _baixar(config: Config, args: list[str]) -> int:
     em, simular, resto = _extrair_orquestrador(args)
     if em == "ambos":
@@ -180,7 +188,7 @@ def _baixar(config: Config, args: list[str]) -> int:
         except ProgramaAusente as erro:
             print(f"[!] {erro}", file=sys.stderr)
             resultado = 1
-        if resultado in (130, 143):
+        if _cancelado(resultado):
             return resultado
         if resultado and not codigo:
             codigo = resultado
@@ -309,7 +317,7 @@ def _buscar(config: Config, args: list[str], *, comparar: bool) -> int:
         except ProgramaAusente as erro:
             print(f"[!] {erro}", file=sys.stderr)
             resultado = 1
-        if resultado in (130, 143):
+        if _cancelado(resultado):
             return resultado
         if resultado and not codigo:
             codigo = resultado
@@ -326,7 +334,7 @@ def _compartilhado(config: Config, comando: str, args: list[str]) -> int:
             except ProgramaAusente as erro:
                 print(f"[!] {erro}", file=sys.stderr)
                 resultado = 1
-            if resultado in (130, 143):
+            if _cancelado(resultado):
                 return resultado
             if resultado and not codigo:
                 codigo = resultado
@@ -649,13 +657,13 @@ def _fila(config: Config, args: list[str]) -> int:
             resultado = 1
             for tentativa in range(1, tentativas_max + 1):
                 resultado = _baixar(config, args_item)
-                if resultado in (0, 130, 143) or simular:
+                if resultado == 0 or _cancelado(resultado) or simular:
                     break
                 if tentativa < tentativas_max:
                     # Backoff exponencial com teto: rede fora não vira
                     # martelo, e o item continua na fila se desistir.
                     time.sleep(min(espera * (2 ** (tentativa - 1)), 300.0))
-            if resultado in (130, 143):
+            if _cancelado(resultado):
                 if not simular:
                     fila_mod.concluir(concluidos)
                 return resultado

@@ -28,10 +28,19 @@ def make_async_client(**kwargs: Any) -> httpx.AsyncClient:
     """
     import importlib.util
 
+    def _tem_h2() -> bool:
+        # find_spec levanta ValueError com __spec__ None em
+        # sys.modules: sem guarda, o extra opcional derrubava a
+        # fábrica em vez de só desligar o HTTP/2.
+        try:
+            return importlib.util.find_spec("h2") is not None
+        except (ImportError, ValueError):
+            return False
+
     http2 = kwargs.pop("http2", None)
     if http2 is None:
-        http2 = importlib.util.find_spec("h2") is not None
-    elif http2 and importlib.util.find_spec("h2") is None:
+        http2 = _tem_h2()
+    elif http2 and not _tem_h2():
         http2 = False
     max_conn = kwargs.pop("max_connections", 32)
     max_keep = kwargs.pop("max_keepalive_connections", 16)

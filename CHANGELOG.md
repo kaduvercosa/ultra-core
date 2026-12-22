@@ -2,6 +2,13 @@
 
 ## Em desenvolvimento
 
+- **Caça a bugs do orquestrador/plataforma:** dica de reparo editável
+  com o interpretador do dispositivo (`py`/`python3`/venv; `pip`
+  pelado só no a-Shell/Termux) quando o Python do irmão é
+  desconhecido; no Windows, arquivo sem extensão não sombreia mais
+  o `.exe` do `PATHEXT`; `find_spec` com guarda (`__spec__` None vira
+  "não instalado"/HTTP/2 desligado, sem traceback); filho morto por
+  sinal entrega `128 + sinal`, nunca código de saída negativo.
 - **Cross-platform do núcleo (Windows/macOS/Linux/iOS/Termux):**
   novo `ultra_core.plataforma` -- comando em texto na regra do
   Windows (executável/flags sem perder `C:\\...`, `PATHEXT`

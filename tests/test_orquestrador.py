@@ -566,10 +566,27 @@ def test_fila_concluir_preserva_adicao_concorrente(ambiente):
 
 def test_ctrl_c_para_o_lote_e_ausente_nao_bloqueia(ambiente, monkeypatch):
     import ultra_core.orquestrador.cli as cli
+    from ultra_core.orquestrador import programas
 
     codigos = iter([130, 0])
-    monkeypatch.setattr(cli, "_rodar", lambda *a, **k: next(codigos))
+
+    def ctrl_c(*_a, **_k):
+        # Sinal chegou no próprio udl: executar() marca o cancelamento.
+        programas._CANCELADO_POR_SINAL = True
+        return next(codigos)
+
+    monkeypatch.setattr(cli, "_rodar", ctrl_c)
     assert main(["dl", "https://qobuz.com/album/a", "https://tidal.com/album/1"]) == 130
+    # Filho morto sozinho por SIGTERM entrega 143 sem marca de
+    # cancelamento: é falha dele, o lote segue para o próximo.
+    codigos = iter([143, 0])
+
+    def filho_morto(*_a, **_k):
+        programas._CANCELADO_POR_SINAL = False
+        return next(codigos)
+
+    monkeypatch.setattr(cli, "_rodar", filho_morto)
+    assert main(["dl", "https://qobuz.com/album/a", "https://tidal.com/album/1"]) == 143
 
     def ausente_qobuz(config, programa, args, *, simular=False):
         if programa == "qobuz":
@@ -823,6 +840,100 @@ def test_reparo_mira_python_do_venv_nao_ativado(tmp_path, monkeypatch):
     copia.chmod(copia.stat().st_mode | stat.S_IEXEC)
     aviso_shebang = programas._aviso_quebrado("tidal", "ImportError: x", [str(copia)])
     assert f"{python_venv} -m pip install -U tidal-dl-ultra ultra-core" in aviso_shebang
+
+
+@pytest.mark.parametrize(
+    ("dispositivo", "editavel"),
+    [
+        ("windows", "py -m pip install -e . --no-deps"),
+        ("macos", "python3 -m pip install -e . --no-deps"),
+        ("linux", "python3 -m pip install -e . --no-deps"),
+        ("outro", "python -m pip install -e . --no-deps"),
+        # a-Shell/Termux têm pip próprio: pelado é o comando do aparelho.
+        ("ios", "pip install -e . --no-deps"),
+        ("termux", "pip install -e . --no-deps"),
+    ],
+)
+def test_aviso_quebrado_editavel_com_interpretador(monkeypatch, dispositivo, editavel):
+    # Sem saber o Python do irmão, a dica editável espelha o comando de
+    # instalação do dispositivo: pip pelado fora do a-Shell/Termux pode
+    # ser de outro Python e repararia o ambiente errado.
+    from ultra_core.orquestrador import programas
+
+    monkeypatch.setattr(programas, "_python_do_comando", lambda comando: "")
+    monkeypatch.setattr(programas, "_em_venv", lambda: False)
+    monkeypatch.setattr(programas, "detectar_dispositivo", lambda: dispositivo)
+    aviso = programas._aviso_quebrado("tidal", "ImportError: x", ["tdl"])
+    assert f"git pull nos dois clones e {editavel} em cada um." in aviso
+
+
+def test_aviso_quebrado_editavel_em_venv_usa_interpretador_atual(monkeypatch):
+    from ultra_core.orquestrador import programas
+
+    monkeypatch.setattr(programas, "_python_do_comando", lambda comando: "")
+    monkeypatch.setattr(programas, "_em_venv", lambda: True)
+    monkeypatch.setattr(programas, "detectar_dispositivo", lambda: "linux")
+    aviso = programas._aviso_quebrado("tidal", "ImportError: x", ["tdl"])
+    # shlex.quote: no Windows o caminho com \ sai entre aspas simples.
+    import shlex
+
+    assert f"{shlex.quote(sys.executable)} -m pip install -e . --no-deps em cada um." in aviso
+
+
+def test_aviso_quebrado_editavel_windows_venv_com_espacos(monkeypatch):
+    # Caminho citado no PowerShell exige o operador de chamada &; a
+    # dica editável traz a forma de cada shell (devin-ai PR #36).
+    from ultra_core.orquestrador import programas
+
+    interpretador = r"C:\Users\Ana Silva\projeto\.venv\Scripts\python.exe"
+    monkeypatch.setattr(programas, "_python_do_comando", lambda comando: "")
+    monkeypatch.setattr(programas, "_em_venv", lambda: True)
+    monkeypatch.setattr(programas, "detectar_dispositivo", lambda: "windows")
+    monkeypatch.setattr(programas.sys, "executable", interpretador)
+    aviso = programas._aviso_quebrado("tidal", "ImportError: x", ["tdl"])
+    assert f'CMD: "{interpretador}" -m pip install -e . --no-deps' in aviso
+    assert f'PowerShell: & "{interpretador}" -m pip install -e . --no-deps' in aviso
+
+
+def test_find_spec_que_levanta_vira_nao_instalado(tmp_path, monkeypatch):
+    # Módulo com __spec__ None em sys.modules faz find_spec levantar
+    # ValueError: resolver/falha_importacao tratam como ausente, sem
+    # traceback; o cliente HTTP só desliga o HTTP/2.
+    from ultra_core.orquestrador import programas
+    from ultra_core.orquestrador.config import Config
+
+    def levanta(nome):
+        raise ValueError(f"{nome}.__spec__ is None")
+
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(programas.importlib.util, "find_spec", levanta)
+    assert programas.resolver("tidal", Config(valores={})) is None
+    assert programas.falha_importacao("tidal") == ""
+
+    import importlib.util
+
+    from ultra_core.http_cliente import make_async_client
+
+    monkeypatch.setattr(importlib.util, "find_spec", levanta)
+    cliente = make_async_client(trust_env=False)
+    assert cliente is not None
+    import asyncio
+
+    asyncio.run(cliente.aclose())
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="sinal POSIX vira -N no wait")
+def test_codigo_saida_filho_morto_por_sinal_nao_e_negativo():
+    # wait POSIX devolve -sinal; o orquestrador entrega 128+sinal,
+    # nunca negativo (SystemExit(-15) viraria 241 no shell).
+    from ultra_core.orquestrador import programas
+
+    mata = "import os, signal; os.kill(os.getpid(), signal.SIGTERM)"
+    assert programas.executar([sys.executable, "-c", mata]) == 143
+    # Sinal só no filho não é cancelamento do orquestrador.
+    assert programas.cancelado_por_sinal() is False
+    codigo, _saida, _erro = programas.executar_capturado([sys.executable, "-c", mata])
+    assert codigo == 143
 
 
 def test_sonda_lancador_relativo_dependente_da_pasta(tmp_path, monkeypatch):
