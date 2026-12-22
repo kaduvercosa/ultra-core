@@ -84,6 +84,19 @@ def http_budget(seconds: float, *, max_cooldown_wait: float = 5.0) -> Iterator[N
         _budget.reset(token)
 
 
+def tempo_restante_orcamento() -> float | None:
+    """Segundos até o prazo do ``http_budget`` aberto; None sem orçamento.
+
+    Para quem espera por um recurso local antes de requisitar (ex.: o
+    semáforo da tradução automática): a espera na fila também tem de caber
+    no prazo, senão a faixa fica presa além do orçamento mesmo sem rede.
+    """
+    budget = _budget.get()
+    if budget is None:
+        return None
+    return budget.deadline - time.monotonic()
+
+
 def _check_budget(host: str, delay: float = 0.0) -> None:
     """Levanta ``HttpBudgetExceeded`` se dormir ``delay`` s não cabe no orçamento."""
     budget = _budget.get()

@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
 
-from ultra_core.http_resiliente import request_sync
+from ultra_core.http_resiliente import request_sync, tempo_restante_orcamento
 
 logger = logging.getLogger(__name__)
 
@@ -293,45 +293,56 @@ def traduzir_lrc_automatico(
     headers = {"User-Agent": user_agent} if user_agent else {}
     traducoes: dict[str, str] = {}
     detectados: list[str] = []
+    # A fila do semáforo também cabe no orçamento: sem vaga dentro do
+    # prazo, desiste e a original segue sozinha, sem segurar o download
+    # além do combinado esperando por traduções de outras faixas.
+    espera = tempo_restante_orcamento()
+    if espera is not None and espera <= 0:
+        return None
+    adquiriu = _semaforo.acquire(timeout=espera) if espera is not None else _semaforo.acquire()
+    if not adquiriu:
+        logger.debug("tradução automática: sem vaga no prazo; mantendo a original")
+        return None
     try:
-        with _semaforo:
-            # Outra thread pode ter traduzido a mesma letra enquanto esta
-            # esperava o semáforo: não repetir a consulta.
-            em_cache = _cache_buscar(chave)
-            if em_cache is not None:
-                return em_cache
-            for lote in lotes:
-                resposta = request_sync(
-                    session,
-                    "GET",
-                    URL_GOOGLE_TRADUTOR,
-                    params={
-                        "client": "dict-chrome-ex",
-                        "sl": "auto",
-                        "tl": destino,
-                        "dt": "t",
-                        "q": _payload(lote),
-                    },
-                    headers=headers,
-                    timeout=timeout,
-                    max_attempts=1,  # 429/erro: manter a original, sem insistir
+        # Outra thread pode ter traduzido a mesma letra enquanto esta
+        # esperava o semáforo: não repetir a consulta.
+        em_cache = _cache_buscar(chave)
+        if em_cache is not None:
+            return em_cache
+        for lote in lotes:
+            resposta = request_sync(
+                session,
+                "GET",
+                URL_GOOGLE_TRADUTOR,
+                params={
+                    "client": "dict-chrome-ex",
+                    "sl": "auto",
+                    "tl": destino,
+                    "dt": "t",
+                    "q": _payload(lote),
+                },
+                headers=headers,
+                timeout=timeout,
+                max_attempts=1,  # 429/erro: manter a original, sem insistir
+            )
+            if getattr(resposta, "status_code", None) != 200:
+                logger.debug(
+                    "tradução automática: Google respondeu HTTP %s; mantendo a original",
+                    getattr(resposta, "status_code", "?"),
                 )
-                if getattr(resposta, "status_code", None) != 200:
-                    logger.debug(
-                        "tradução automática: Google respondeu HTTP %s; mantendo a original",
-                        getattr(resposta, "status_code", "?"),
-                    )
-                    return None
-                extraido = _extrair_lote(resposta.json(), lote)
-                if extraido is None:
-                    logger.debug("tradução automática: resposta fora do formato; descartada")
-                    return None
-                textos, detectado = extraido
-                detectados.append(detectado)
-                traducoes.update(zip(lote, textos, strict=True))
+                return None
+            extraido = _extrair_lote(resposta.json(), lote)
+            if extraido is None:
+                logger.debug("tradução automática: resposta fora do formato; descartada")
+                return None
+            textos, detectado = extraido
+            detectados.append(detectado)
+            traducoes.update(zip(lote, textos, strict=True))
     except Exception as erro:  # fail-open total: rede, orçamento, formato...
         logger.debug("tradução automática falhou (%s); mantendo a original", type(erro).__name__)
         return None
+    finally:
+        _semaforo.release()
 
     base_destino = _base_idioma(destino)
     if all(_base_idioma(detectado) == base_destino for detectado in detectados):
@@ -353,6 +364,12 @@ def traduzir_lrc_automatico(
         if entrada.enviavel is None:
             continue
         traduzido = traducoes[entrada.enviavel]
+        # Verso que voltou igual ao texto limpo que o originou não entra:
+        # comparando aqui, com a origem conhecida, a sincronia por palavra
+        # da original (<00:05.000>Maria) não esconde a duplicata, e nenhuma
+        # tolerância de horário é aplicada a verso diferente próximo.
+        if _comparavel(traduzido) == _comparavel(entrada.enviavel):
+            continue
         if entrada.secao and not (traduzido.startswith("[") and traduzido.endswith("]")):
             traduzido = f"[{traduzido}]"
         linhas.extend(f"{tag}{traduzido}" for tag in entrada.tags)

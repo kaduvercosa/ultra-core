@@ -8,13 +8,15 @@ fixo, para o mapeamento linha a linha ser conferido de verdade.
 from __future__ import annotations
 
 import re
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
-from ultra_core.http_resiliente import _reset_state_for_tests
+from ultra_core.http_resiliente import _reset_state_for_tests, http_budget
 from ultra_core.letras import engine as engine_mod
+from ultra_core.letras import traducao_automatica as traducao_mod
 from ultra_core.letras.engine import LyricsCandidate, LyricsEngine, lyrics_source_rank
 from ultra_core.letras.provedores import OpcoesLetra
 from ultra_core.letras.traducao_automatica import (
@@ -599,6 +601,63 @@ def test_offset_pausa_vazia_e_texto_igual_longe_sao_preservados():
     # Tradução igual a um verso original de outro horário fica no horário dela.
     assert "[00:01.00]Eu sei que você é a pessoa certa" in linhas
     assert "[00:05.00]Eu sei que você é a pessoa certa" in linhas
+
+
+def test_traducao_igual_a_verso_proximo_nao_some():
+    # Música que alterna idiomas: "Volte" já é verso original 0,7 s depois;
+    # a tradução de "Come back" no horário dela não é duplicata dele.
+    traducoes = dict(TRADUCOES, **{"Come back": "Volte"})
+    sessao = SessaoGoogle(traducoes=traducoes)
+    eng = _engine(sessao)
+    texto = (
+        "[00:01.00]Come back\n"
+        "[00:01.70]Volte\n"
+        "[00:05.00]I know that you are the one\n"
+        "[00:09.00]And I will never let you go\n"
+        "[00:13.00]You are all that I need tonight"
+    )
+    resultado = eng._com_traducao_automatica(_candidata(text=texto))
+    linhas = resultado.text.splitlines()
+    assert "[00:01.00]Volte" in linhas  # tradução no horário do verso dela
+    assert "[00:01.70]Volte" in linhas  # verso original próximo fica
+
+
+def test_verso_inalterado_com_word_sync_nao_duplica():
+    # "Maria" volta igual; as marcas de sincronia por palavra da original
+    # não podem esconder a duplicata do próprio verso.
+    traducoes = dict(TRADUCOES, Maria="Maria")
+    sessao = SessaoGoogle(traducoes=traducoes)
+    eng = _engine(sessao)
+    texto = (
+        "[00:01.00]I know that you are the one\n"
+        "[00:05.000]<00:05.000>Maria\n"
+        "[00:09.00]And I will never let you go\n"
+        "[00:13.00]You are all that I need tonight\n"
+        "[00:17.00]Hello brave new world"
+    )
+    resultado = eng._com_traducao_automatica(_candidata(text=texto))
+    linhas = resultado.text.splitlines()
+    assert linhas.count("[00:05.000]<00:05.000>Maria") == 1
+    assert "[00:05.000]Maria" not in linhas
+
+
+def test_fila_do_semaforo_respeita_o_orcamento():
+    # Duas vagas ocupadas: a terceira faixa desiste dentro do prazo do
+    # http_budget, sem consultar o Google e sem segurar o download.
+    sessao = SessaoGoogle()
+    assert traducao_mod._semaforo.acquire(blocking=False)
+    assert traducao_mod._semaforo.acquire(blocking=False)
+    try:
+        inicio = time.monotonic()
+        with http_budget(0.2, max_cooldown_wait=0.2):
+            resultado = traduzir_lrc_automatico(sessao, ORIGINAL, "pt")
+        decorrido = time.monotonic() - inicio
+    finally:
+        traducao_mod._semaforo.release()
+        traducao_mod._semaforo.release()
+    assert resultado is None
+    assert sessao.chamadas == []
+    assert decorrido < 2.0
 
 
 # ------------------------------------------------------------------ COMMENT

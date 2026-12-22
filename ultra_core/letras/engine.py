@@ -618,8 +618,17 @@ class LyricsEngine:
 
         return result
 
-    def _build_bilingual_lrc(self, original_lrc: str, translated_lrc: str) -> str:
-        """Combina letras originais e traduzidas com o mesmo timestamp."""
+    def _build_bilingual_lrc(
+        self, original_lrc: str, translated_lrc: str, *, filtrar_duplicatas: bool = True
+    ) -> str:
+        """Combina letras originais e traduzidas com o mesmo timestamp.
+
+        ``filtrar_duplicatas=False`` é para a tradução automática, cujas
+        linhas nascem do verso exato que as originou (inalteradas já foram
+        filtradas na origem): a tolerância de 1 s abaixo confundiria a
+        tradução com outro verso próximo de mesmo texto em música que
+        alterna idiomas. Fontes com horários independentes mantêm o filtro.
+        """
         if not original_lrc:
             return translated_lrc or ""
         if not translated_lrc:
@@ -671,9 +680,13 @@ class LyricsEngine:
 
         combined = []
         for tag, text, is_trans in orig_lines + trans_lines:
-            if is_trans and any(
-                abs(tag_to_ms(tag) - instante) <= 1000
-                for instante in originais_por_texto.get(text, [])
+            if (
+                is_trans
+                and filtrar_duplicatas
+                and any(
+                    abs(tag_to_ms(tag) - instante) <= 1000
+                    for instante in originais_por_texto.get(text, [])
+                )
             ):
                 continue
             combined.append((tag_to_ms(tag), tag, text, is_trans))
@@ -1585,7 +1598,9 @@ class LyricsEngine:
             return candidate
         if traducao is None:
             return candidate
-        texto = self._build_bilingual_lrc(candidate.text, traducao.lrc)
+        texto = self._build_bilingual_lrc(
+            candidate.text, traducao.lrc, filtrar_duplicatas=False
+        )
         if not texto or texto == candidate.text:
             return candidate
         # Intercalar nunca pode apagar linha original (formato de timestamp
