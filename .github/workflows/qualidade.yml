@@ -13,10 +13,21 @@ on:
 permissions:
   contents: read
 
+# Push novo no mesmo PR cancela o run do head substituído (ele só
+# baixaria/instalaria tudo de novo para um commit que ninguém vai
+# mergear); push na branch padrão, schedule semanal e
+# workflow_dispatch nunca cancelam (grupo único por run). Mesmo desenho
+# já ativo no tests-crossplatform.yml.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   qualidade:
     name: Ruff + mypy + código sem uso (vulture)
     runs-on: ubuntu-latest
+    # Teto finito (o padrão é 360 min): job travado libera o runner.
+    timeout-minutes: 60
     steps:
       - name: Checkout do código
         uses: actions/checkout@v7
@@ -25,7 +36,16 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+          # Cache pip (antes baixava tudo do zero a cada run). As
+          # ferramentas seguem sem pin de propósito: o pip continua
+          # consultando o índice e instala versão mais nova se houver;
+          # o cache só evita rebaixar wheel já baixada.
+          cache: pip
+          cache-dependency-path: pyproject.toml
 
+      # httpx/mutagen/tqdm ficam: são os imports que o mypy precisa
+      # resolver (aiolimiter/filelock/wcwidth/Pillow/rapidfuzz já têm
+      # ignore_missing_imports no pyproject e não são instalados).
       - name: Instala as ferramentas
         run: pip install ruff mypy "vulture>=2.11" httpx mutagen tqdm
 
