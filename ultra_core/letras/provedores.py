@@ -99,8 +99,9 @@ class OpcoesLetra:
     """Contrato de opções da pilha de letras (duck-typed).
 
     É tudo que `LyricsEngine` e `ExtraLyricsProviders` leem de um objeto de
-    configurações: qualquer objeto com estes três atributos serve (o
-    `QobuzDLSettings` do qobuz-dl-ultra já os tem, com os mesmos padrões).
+    configurações: qualquer objeto com estes atributos serve (o
+    `QobuzDLSettings` do qobuz-dl-ultra já os tem, com os mesmos padrões;
+    atributo ausente cai no padrão via `getattr`).
     Quem chama resolve config.ini/CLI e entrega as opções prontas; a pilha
     de letras não lê arquivo de configuração. Este é o contrato que o
     futuro pacote `ultra-core` vai expor para os dois programas.
@@ -112,3 +113,8 @@ class OpcoesLetra:
     lyrics_word_sync: bool = False
     # Idioma da tradução pedida ("pt", "en"...); "" = sem tradução.
     lyrics_translation_lang: str = "pt"
+    # Tradução automática opt-in (padrão desligado): sem tradução humana de
+    # nenhuma fonte, traduzir a melhor letra pelo Google Tradutor web não
+    # oficial, enviando as linhas da letra ao Google. Ver
+    # ultra_core.letras.traducao_automatica.
+    lyrics_auto_translation: bool = False

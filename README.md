@@ -276,6 +276,14 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
   sincronizada é aceita; letra plana é sempre descartada.
 - Traduções TTML associadas às linhas (BiniLyrics e afins) e tradução do
   Musixmatch com checagens de completude, versão e idioma.
+- Tradução automática **opt-in** (`lyrics_auto_translation`, desligada por
+  padrão): sem tradução humana de nenhuma fonte, a melhor letra ganha
+  tradução do Google Tradutor web não oficial -- as linhas da letra são
+  enviadas ao Google, original e tradução vão no mesmo timestamp, o
+  COMMENT nomeia `tradução automática` e qualquer falha/429 mantém só a
+  original, sem travar o download. Música já no idioma de destino não
+  duplica, e a automática não ganha o rank da humana (o retroativo pode
+  trocá-la por uma humana depois).
 - Gravação no metadata (FLAC/MP3/M4A, idioma correto no frame USLT,
   preservando o frame `UNSYNCEDLYRICS` de outro programa) e em
   arquivo `.lrc`, com pausas instrumentais `♪ ♪ ♪`.
@@ -345,6 +353,8 @@ ele.
 from ultra_core.letras import LyricsEngine, OpcoesLetra
 
 engine = LyricsEngine(
+    # lyrics_auto_translation=True liga a tradução automática opt-in
+    # (Google Tradutor web não oficial; padrão é desligado).
     settings=OpcoesLetra(lyrics_translation_lang="pt"),
     user_agent="meu-programa/1.0 (https://exemplo.invalid)",
     # terminal=meu_modulo_de_ui,  # opcional; padrão é um terminal neutro

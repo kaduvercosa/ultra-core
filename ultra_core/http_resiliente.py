@@ -84,6 +84,19 @@ def http_budget(seconds: float, *, max_cooldown_wait: float = 5.0) -> Iterator[N
         _budget.reset(token)
 
 
+def tempo_restante_orcamento() -> float | None:
+    """Segundos até o prazo do ``http_budget`` aberto; None sem orçamento.
+
+    Para quem espera por um recurso local antes de requisitar (ex.: o
+    semáforo da tradução automática): a espera na fila também tem de caber
+    no prazo, senão a faixa fica presa além do orçamento mesmo sem rede.
+    """
+    budget = _budget.get()
+    if budget is None:
+        return None
+    return budget.deadline - time.monotonic()
+
+
 def _check_budget(host: str, delay: float = 0.0) -> None:
     """Levanta ``HttpBudgetExceeded`` se dormir ``delay`` s não cabe no orçamento."""
     budget = _budget.get()
@@ -149,12 +162,23 @@ def request_sync(
     client: httpx.Client,
     method: str,
     url: str,
+    *,
+    max_attempts: int | None = None,
     **kwargs: Any,
 ) -> httpx.Response:
-    """Executa request síncrona resiliente; falhas finais são propagadas."""
+    """Executa request síncrona resiliente; falhas finais são propagadas.
+
+    ``max_attempts=1`` é para quem prefere desistir na hora a insistir
+    (ex.: tradução automática opt-in diante de um 429): a espera de
+    cooldown já publicada e o orçamento de ``http_budget`` continuam
+    valendo antes da única tentativa, e um 429/503 publica o cooldown
+    para as próximas chamadas ao mesmo host.
+    """
     method = method.upper()
     host = _host(url)
     attempts = _MAX_ATTEMPTS if method in {"GET", "HEAD"} else 1
+    if max_attempts is not None:
+        attempts = max(1, min(int(max_attempts), attempts))
     for attempt in range(1, attempts + 1):
         _wait_host(host)
         try:
@@ -164,6 +188,10 @@ def request_sync(
             if not retryable:
                 return response
             if attempt == attempts:
+                if response.status_code in {429, 503}:
+                    # Mesmo desistindo, o host pediu pausa: publica para as
+                    # próximas chamadas não baterem nele durante o cooldown.
+                    _publish_cooldown(host, _delay(attempt, _retry_after(response.headers)))
                 logger.debug(
                     "HTTP %s %s continuou retornando %s após %d tentativas",
                     method,
@@ -202,12 +230,19 @@ async def request_async(
     client: httpx.AsyncClient,
     method: str,
     url: str,
+    *,
+    max_attempts: int | None = None,
     **kwargs: Any,
 ) -> httpx.Response:
-    """Executa request assíncrona resiliente sem bloquear o event loop."""
+    """Executa request assíncrona resiliente sem bloquear o event loop.
+
+    ``max_attempts`` tem a mesma semântica de ``request_sync``.
+    """
     method = method.upper()
     host = _host(url)
     attempts = _MAX_ATTEMPTS if method in {"GET", "HEAD"} else 1
+    if max_attempts is not None:
+        attempts = max(1, min(int(max_attempts), attempts))
     for attempt in range(1, attempts + 1):
         await _await_host(host)
         try:
@@ -222,6 +257,10 @@ async def request_async(
             if not retryable:
                 return response
             if attempt == attempts:
+                if response.status_code in {429, 503}:
+                    # Mesmo desistindo, o host pediu pausa: publica para as
+                    # próximas chamadas não baterem nele durante o cooldown.
+                    _publish_cooldown(host, _delay(attempt, _retry_after(response.headers)))
                 logger.debug(
                     "HTTP %s %s continuou retornando %s após %d tentativas",
                     method,

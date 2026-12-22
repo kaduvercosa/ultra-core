@@ -129,6 +129,28 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   Gravar a letra no MP3 apaga só os frames USLT alvo (letra antiga de
   outra fonte); o frame `UNSYNCEDLYRICS` é preservado (mesma
   semântica de `ultra_core.tags`).
+- Tradução automática das letras é opt-in e vem desligada
+  (`lyrics_auto_translation = false` na tabela comum e em
+  `OpcoesLetra`): ligada pelo usuário (assistente dos programas pergunta
+  com aviso explícito), só entra no ponto de entrega, quando nenhuma
+  fonte trouxe tradução humana -- a reserva continua buscando humana e
+  humana sempre vence, sem chamar o Google. O serviço é o Google Tradutor
+  web **não oficial** (`translate_a/single`, `client=dict-chrome-ex`,
+  `sl=auto`), com as linhas da letra enviadas ao Google; original +
+  tradução no mesmo timestamp, sem trocar letra/tempos, música já no
+  idioma de destino não duplica e falha/429/timeout mantém só a original
+  (fail-open, tentativa única respeitando cooldown/orçamento de rede,
+  nunca trava o download). `translation_kind`
+  (`""`/`"humana"`/`"automatica"`, TTML marcado como automático inclusive)
+  vai na candidata, no resultado e no COMMENT
+  (`... bilíngue EN+PT, tradução automática`); rank de bilíngue automática
+  não ganha o impulso da humana (Musixmatch 4, Unison 5, Qobuz 2) e o
+  retroativo (`better_than` + `current_translation_kind` do COMMENT)
+  compara rank e tipo: humana gravada nunca perde para automática/sem
+  tradução, automática/sem tradução pode virar humana no empate de rank
+  (LrcRed inclusive). Intercalar preserva `[offset:]`/pausa vazia e
+  tradução igual a verso de outro horário. Sem dependência nova (sessão
+  httpx existente; a-Shell ok).
 - Biblioteca (Fase 3): schema único do `library.db` é a v6 (base: v5 do
   qobuz); banco tidal v1 e qobuz v5 migram de forma aditiva sem perda e
   o programa antigo continua abrindo o banco migrado -- não regredir a
@@ -270,6 +292,12 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   LyricsPlus, SimpMusic, KuGou, Megalobiz.
 - `ultra_core/letras/binilyrics.py`: parser TTML com traduções por linha.
 - `ultra_core/letras/mxm_traducao.py`: checagens da tradução do Musixmatch.
+- `ultra_core/letras/traducao_automatica.py`: tradução automática opt-in
+  pelo Google Tradutor web não oficial (lotes ~3000 caracteres com
+  sentinelas e validação dura, dedup de linhas repetidas, seção sem
+  colchetes/reembrulhada, word-sync fora do envio, mesmo idioma e
+  proporção inalterada alta descartam, semáforo global 2, cache em
+  memória limitado thread-safe, fail-open total).
 - `ultra_core/letras/provedores.py`: nomes/rótulos das fontes e
   `OpcoesLetra`.
 - `ultra_core/letras/comentario.py`, `idiomas.py`, `terminal.py`
@@ -474,3 +502,4 @@ de release são as do changelog automático, sem descrição manual.
 | 2026-12-22 | **Pacotes PyPI prioridade 1+2 + macOS semanal/manual (sem publicar):** `httpx[http2,socks]>=0.24` declarado (h2/socksio Python puro, proxy socks5 sem instalar nada a mais, degradação HTTP/1.1 sem h2); novo `ultra_core/utilidades.py` com os nomes que a ponte do qobuz PR #86 procura (`AsyncLimiter`/`LimitadorAssincrono`/`criar_limitador`, `FileLock`/`TravaArquivo`/`criar_trava`/`trava_de_arquivo`, `largura_celulas`/`largura_texto`/`wcswidth` + origens) -- aiolimiter com uso real no MusicBrainz (1 req/s no lugar do sleep(1.0) segurando o semaphore), filelock com uso real na trava do `.report.json` (timeout vira TimeoutError, .lock órfão não bloqueia nem é apagado ao liberar, degradação flock/msvcrt e depois thread com aviso), wcwidth com uso real em `ui/texto.py` (painéis/árvore/resumo, símbolos do desenho aprovado seguem valendo 2); pisos `aiolimiter>=1.1`/`filelock>=3.13`/`wcwidth>=0.2.5`, só API antiga, reserva só-stdlib de cada um testada; docs do a-Shell conferidas (holzschu/a-shell: pip só pacote puro); macOS fora do CI de PR/push (fila cancelava sem rodar) -- modelo `docs/ci-colavel/tests-crossplatform.yml` com Windows push/PR e macOS semanal segunda 06:00 UTC/manual, arquivo colável entregue e colado pelo Eduardo na main em 2026-12-22 (8b2f1a4; app não grava `.github/workflows/`), modelo alinhado byte a byte ao ativo; README/SKILL/CHANGELOG/`docs/CROSS-PLATFORM.md`/`docs/wiki/Cross-platform.md` e wiki-temp atualizados sem rodar Publicar wiki; sem bump/tag/release/PyPI | `pyproject.toml`, `ultra_core/utilidades.py`, `ultra_core/musicbrainz.py`, `ultra_core/auxiliares/relatorio.py`, `ultra_core/ui/texto.py`, `ultra_core/http_cliente.py`, `tests/test_utilidades.py`, `tests/test_plataforma.py`, `docs/`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-22 | **Fechamento da 0.9.3 (preparada para release):** bump `0.9.2` -> `0.9.3` em `ultra_core/__init__.py`, título/estado do README e §1 deste SKILL.md (teste de sincronia de versão); seção "Em desenvolvimento" do CHANGELOG fechada como `0.9.3 - 2026-12-22` com todo o acumulado desde a 0.9.2 (cross-platform do núcleo, caça a bugs do PR #36, docs vencidos corrigidos e pacotes PyPI prioridade 1+2/utilidades puras com macOS só semanal/manual), removidas as frases "sem publicar" dos itens que agora saem na 0.9.3 e corrigida a menção à colagem do workflow macOS (colada em 2026-12-22); `docs/wiki/Cross-platform.md` com o estado da 0.9.3, sem rodar Publicar wiki; documentação do a-Shell conferida antes da alteração (holzschu/a-shell: pip só pacote Python puro e escrita só em `~/Documents`, `~/Library` e `~/tmp` -- bump sem mudança de comportamento, nada a ajustar); sem tag, sem release e sem PyPI nesta fatia -- publicado segue a 0.9.2 até a release | `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/wiki/Cross-platform.md` |
 | 2026-12-22 | **Workflows mínimos colados + modelo sincronizado (sem publicar):** Eduardo colou na `main` os 5 workflows mínimos entregues (só baixar o necessário, sem enfraquecer portão nem cortar matriz) -- `tests.yml` (`2a811a4`), `tests-crossplatform.yml` (`9f7f72a`), `qualidade.yml` (`683240a`), `pypi.yml` (`c72ae23`) e `publicar-wiki.yml` (`f60eb17`) --, conferidos byte a byte contra o entregue; modelo `docs/ci-colavel/tests-crossplatform.yml` sincronizado com o ativo e README do ci-colavel corrigido (JUnit só na falha, não mais `always()`; instalação só com dependências de teste); `pypi.yml`/`publicar-wiki.yml` não foram disparados manualmente para testar (prova no próximo uso real: próxima release/publicação da wiki que o Eduardo decidir); sem bump/tag/release/PyPI nesta fatia | `docs/ci-colavel/`, `SKILL.md` |
+| 2026-12-22 | **Tradução automática opt-in das letras (sem bump, sem publicar):** desenho aprovado por Eduardo -- assistente pergunta "Tradução automática: [ Não ] Sim", padrão desligado, aviso explícito do Google Tradutor web não oficial com as linhas enviadas ao Google; chave comum `lyrics_auto_translation = false` + `OpcoesLetra.lyrics_auto_translation=False`; novo `ultra_core/letras/traducao_automatica.py` (reimplementação limpa, inspiração BitChord sem copiar código, sem dependência nova -- sessão httpx existente, a-Shell ok): endpoint `translate.googleapis.com/translate_a/single` `client=dict-chrome-ex` `sl=auto` `tl=<destino>` `dt=t`, lotes ~3000 caracteres com sentinelas próprias e validação dura (contagem/ordem, branco, vazamento de marcador descartam tudo), dedup de repetidas, vazias/`♪ ♪ ♪`/vocalizações fora, seção sem colchetes e reembrulhada, word-sync fora do envio, detectado == destino (base) não traduz, proporção inalterada alta descarta, fail-open total (erro/429/timeout -> original, tentativa única via `request_sync(max_attempts=1)` respeitando cooldown/orçamento), semáforo global 2, cache em memória limitado thread-safe (hash letra+idioma); engine aplica só no ponto de entrega/reserva (humana seguinte ainda vence, Google nem é chamado; vale para a melhor letra inclusive LrcRed; original+tradução mesmo timestamp via `_build_bilingual_lrc`, que passou a aceitar `[0:01]`/`[00:01]` sem apagar linha); `LyricsCandidate`/`LyricsResult.translation_kind` (`""`/`"humana"`/`"automatica"`, TTML automático nomeado e ficando de reserva à espera de humana), COMMENT `Letra: LrcRed (sincronizada, bilíngue EN+PT, tradução automática)` em FLAC/MP3 preservando o formato humano, rank automática sem impulso (Musixmatch 4, Unison 5, Qobuz 2) para retroativo trocar automática por humana e nunca o contrário; testes novos com HTTP mockado; `docs/wiki/` só tem a página Cross-platform (sem página de letras no repo, nada a atualizar lá); sem tag/release/PyPI -- versão segue 0.9.3 preparada, lançamento só quando Eduardo disser | `ultra_core/letras/traducao_automatica.py`, `ultra_core/letras/engine.py`, `ultra_core/letras/comentario.py`, `ultra_core/letras/provedores.py`, `ultra_core/letras/provedores_extra.py`, `ultra_core/configuracao.py`, `ultra_core/http_resiliente.py`, `tests/test_lyrics_traducao_automatica.py`, `tests/test_lyrics_comment.py`, `tests/test_configuracao.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |

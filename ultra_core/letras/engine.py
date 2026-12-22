@@ -35,6 +35,10 @@ from ultra_core.letras import terminal as _ui_padrao
 from ultra_core.letras.idiomas import uslt_lang
 from ultra_core.letras.provedores import OpcoesLetra
 from ultra_core.letras.provedores_extra import ExtraLyricsProviders
+from ultra_core.letras.traducao_automatica import (
+    normalizar_idioma_destino,
+    traduzir_lrc_automatico,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +85,10 @@ def has_lrc_timestamps(text: Any) -> bool:
 #   3. Provedores TTML sincronizados (ou Musixmatch bilingue, com tradução verificada)
 #   4. Musixmatch sincronizada
 #   5. LRCLIB e fontes sincronizadas de reserva
+# Bilíngue com tradução AUTOMÁTICA (Google opt-in ou TTML marcado como
+# automático) não ganha o impulso da humana: vale o rank da letra sem
+# tradução, para o retroativo poder trocá-la por uma humana depois -- nunca
+# o contrário.
 # ---------------------------------------------------------------------------
 RANK_QOBUZ_BILINGUAL = 1
 RANK_QOBUZ_SYNCED = 2
@@ -90,28 +98,41 @@ RANK_LRCLIB = 5
 RANK_PLAIN = 99  # letra sem marcas de tempo: pior que qualquer sincronizada
 
 
-def lyrics_source_rank(source: Any, bilingual: bool = False) -> Any:
+def lyrics_source_rank(
+    source: Any,
+    bilingual: bool = False,
+    translation_kind: Any = "",
+) -> Any:
     """Prioridade (1 a 5) de uma letra sincronizada, pelo nome da fonte.
 
     None quando a fonte e' desconhecida/nao registrada (arquivos antigos).
+    ``translation_kind="automatica"`` não ganha o impulso de bilíngue
+    humana (Musixmatch automática continua 4, Unison 5, Qobuz 2): assim o
+    retroativo troca automática por humana, nunca o contrário.
     """
     nome = str(source or "").strip().lower()
     if not nome:
         return None
+    automatica = str(translation_kind or "").strip().lower() in {
+        "automatica",
+        "automática",
+        "automatic",
+    }
+    bilingue_humana = bool(bilingual) and not automatica
     if "qobuz" in nome:
-        return RANK_QOBUZ_BILINGUAL if bilingual else RANK_QOBUZ_SYNCED
+        return RANK_QOBUZ_BILINGUAL if bilingue_humana else RANK_QOBUZ_SYNCED
     if "binilyrics" in nome:
         return RANK_BINILYRICS
     if any(provider in nome for provider in ("lrcred", "lrc.red", "betterlyrics")):
         return RANK_BINILYRICS
     if "unison" in nome:
-        return RANK_BINILYRICS if bilingual else RANK_LRCLIB
+        return RANK_BINILYRICS if bilingue_humana else RANK_LRCLIB
     if any(provider in nome for provider in ("lyricsplus", "simpmusic")):
         return RANK_BINILYRICS
     if "musixmatch" in nome or "musicmatch" in nome:
         # Musixmatch COM traducao verificada vale como o BiniLyrics: assim o
         # `lyrics` nao troca uma letra bilingue dele por uma sem traducao.
-        return RANK_BINILYRICS if bilingual else RANK_MUSIXMATCH
+        return RANK_BINILYRICS if bilingue_humana else RANK_MUSIXMATCH
     if "lrclib" in nome:
         return RANK_LRCLIB
     if any(provider in nome for provider in ("kugou", "megalobiz")):
@@ -271,13 +292,30 @@ class LyricsQuery:
 
 @dataclass
 class LyricsCandidate:
-    """Letra encontrada por uma fonte, pronta para ser gravada."""
+    """Letra encontrada por uma fonte, pronta para ser gravada.
+
+    ``translation_kind`` é ``""`` sem tradução, ``"humana"`` quando a
+    tradução veio da fonte (Qobuz/Musixmatch/TTML não automático) e
+    ``"automatica"`` quando foi gerada (Google opt-in ou TTML marcado
+    como automático). Bilíngue sem tipo informado conta como humana, o
+    comportamento histórico das fontes; sem bilíngue, o tipo é limpo.
+    """
 
     text: str
     source: str
     synchronized: bool
     language: str = "unknown"
     bilingual: bool = False
+    translation_kind: str = ""
+
+    def __post_init__(self) -> None:
+        tipo = str(self.translation_kind or "").strip().lower()
+        if not self.bilingual:
+            self.translation_kind = ""
+        elif tipo in {"automatica", "automática", "automatic"}:
+            self.translation_kind = "automatica"
+        else:
+            self.translation_kind = "humana"
 
 
 class LyricsResult(TypedDict):
@@ -288,6 +326,7 @@ class LyricsResult(TypedDict):
     language: str | None
     synchronized: bool
     bilingual: bool
+    translation_kind: str
     embedded: bool
     saved_external: bool
     error: str | None
@@ -390,8 +429,10 @@ class LyricsEngine:
 
         `settings` é duck-typed: basta ter `lyrics_providers`,
         `lyrics_word_sync` e `lyrics_translation_lang` (ver
-        `provedores_letra.OpcoesLetra`); sem ele, valem os padrões de
-        `OpcoesLetra`. `user_agent` troca a identificação HTTP e
+        `provedores_letra.OpcoesLetra`); `lyrics_auto_translation`
+        (tradução automática opt-in, padrão desligado) é lido via
+        `getattr`, então objeto antigo sem ele continua servindo. Sem
+        `settings`, valem os padrões de `OpcoesLetra`. `user_agent` troca a identificação HTTP e
         `terminal` troca o módulo de UI (precisa de `tree_last`,
         `tree_mid`, `tail`, `join_meta`, `tagged_lines` e `print_lock`).
         """
@@ -577,25 +618,38 @@ class LyricsEngine:
 
         return result
 
-    def _build_bilingual_lrc(self, original_lrc: str, translated_lrc: str) -> str:
-        """Combina letras originais e traduzidas com o mesmo timestamp."""
+    def _build_bilingual_lrc(
+        self, original_lrc: str, translated_lrc: str, *, filtrar_duplicatas: bool = True
+    ) -> str:
+        """Combina letras originais e traduzidas com o mesmo timestamp.
+
+        ``filtrar_duplicatas=False`` é para a tradução automática, cujas
+        linhas nascem do verso exato que as originou (inalteradas já foram
+        filtradas na origem): a tolerância de 1 s abaixo confundiria a
+        tradução com outro verso próximo de mesmo texto em música que
+        alterna idiomas. Fontes com horários independentes mantêm o filtro.
+        """
         if not original_lrc:
             return translated_lrc or ""
         if not translated_lrc:
             return original_lrc
 
-        tags_re = re.compile(r"\[\d{2,}:\d{2}\.\d{2,3}\]")
+        # Aceita também [0:01], [00:01] e [00:01.5]: intercalar tradução
+        # nunca pode apagar linha original só pelo formato do timestamp.
+        tags_re = re.compile(r"\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]")
 
         def parse_lrc(lrc_text: Any, is_translation: bool = False) -> Any:
-            # Só entram linhas com timestamp e texto: metadados LRC ([ti:],
-            # [ar:]...) e linhas vazias são descartados, já que o cabeçalho é
-            # gerado separadamente. Várias tags na mesma linha viram várias
-            # entradas, uma por timestamp.
+            # Só entram linhas com timestamp: metadados LRC ([ti:], [ar:]...)
+            # são descartados, já que o cabeçalho é gerado separadamente --
+            # menos o [offset:], que ajusta a sincronia e é preservado
+            # abaixo. Linha original só com horário é pausa vazia e fica;
+            # tradução vazia não entra. Várias tags na mesma linha viram
+            # várias entradas, uma por timestamp.
             lines = []
             for line in lrc_text.splitlines():
                 tags = tags_re.findall(line)
                 text = tags_re.sub("", line).strip()
-                if not tags or not text:
+                if not tags or (is_translation and not text):
                     continue
                 for tag in tags:
                     lines.append((tag, text, is_translation))
@@ -603,23 +657,37 @@ class LyricsEngine:
 
         orig_lines = parse_lrc(original_lrc, is_translation=False)
         trans_lines = parse_lrc(translated_lrc, is_translation=True)
-        # Alguns provedores repetem na resposta traduzida uma linha que não
-        # precisou ser traduzida. Compare o texto completo já sem timestamp e
-        # espaços externos; assim, diferenças de horário não duplicam a linha,
-        # mas uma linha apenas parcialmente igual continua visível.
-        original_texts = {text for _, text, _ in orig_lines}
 
         def tag_to_ms(tag: Any) -> int:
             if not tag:
                 return -1
-            m = re.match(r"\[(\d{2,}):(\d{2})\.(\d{2,3})\]", tag)
+            m = re.match(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]", tag)
             if not m:
                 return -1
-            return int(m.group(1)) * 60000 + int(m.group(2)) * 1000 + int(m.group(3).ljust(3, "0")[:3])
+            fracao = (m.group(3) or "0").ljust(3, "0")[:3]
+            return int(m.group(1)) * 60000 + int(m.group(2)) * 1000 + int(fracao)
+
+        # Alguns provedores repetem na resposta traduzida uma linha que não
+        # precisou ser traduzida: texto idêntico a um verso original no
+        # mesmo instante (ou a até 1 s dele, deriva de timestamp da fonte)
+        # é duplicata e sai. O mesmo texto longe dali é outro verso --
+        # música que alterna idiomas pode ter a tradução igual a um verso
+        # original de outro horário, e ela fica no horário dela.
+        originais_por_texto: dict[str, list[int]] = {}
+        for tag, text, _ in orig_lines:
+            if text:
+                originais_por_texto.setdefault(text, []).append(tag_to_ms(tag))
 
         combined = []
         for tag, text, is_trans in orig_lines + trans_lines:
-            if is_trans and text in original_texts:
+            if (
+                is_trans
+                and filtrar_duplicatas
+                and any(
+                    abs(tag_to_ms(tag) - instante) <= 1000
+                    for instante in originais_por_texto.get(text, [])
+                )
+            ):
                 continue
             combined.append((tag_to_ms(tag), tag, text, is_trans))
 
@@ -627,9 +695,18 @@ class LyricsEngine:
         combined.sort(key=lambda x: (x[0], x[3]))
 
         result = []
+        # [offset:] da original ajusta todos os horários no player:
+        # descartá-lo dessincronizaria original e tradução juntas.
+        offset = re.search(
+            r"^\[offset:\s*[+-]?\d+\s*\]\s*$",
+            original_lrc,
+            flags=re.IGNORECASE | re.MULTILINE,
+        )
+        if offset:
+            result.append(offset.group(0).strip())
         pausas_emitidas = set()
         for timestamp_ms, tag, text, _is_trans in combined:
-            if not tag or not text:
+            if not tag:
                 continue
 
             # A Qobuz pode enviar a linha vazia de pausa tanto na letra original
@@ -860,6 +937,7 @@ class LyricsEngine:
             True,
             language=f"{origem}+{base}",
             bilingual=True,
+            translation_kind="humana",
         )
 
     # ------------------------------------------------------------------
@@ -906,6 +984,7 @@ class LyricsEngine:
             True,
             language=lang_tag,
             bilingual=bool(best),
+            translation_kind="humana" if best else "",
         )
 
     def _provider_binilyrics(self, query: Any) -> Any:
@@ -981,12 +1060,18 @@ class LyricsEngine:
             return None
         if bilingual:
             language = f"{language}+{trans_lang.lower()}"
+        # TTML marcado como automático é nomeado como tal (COMMENT e rank);
+        # o resto é tradução da fonte, humana.
+        automatica = bool(
+            bilingual and trans_lang and binilyrics.translation_is_automatic(doc, trans_lang)
+        )
         return LyricsCandidate(
             text,
             binilyrics.SOURCE_LABEL,
             True,
             language=language,
             bilingual=bilingual,
+            translation_kind="automatica" if automatica else "humana" if bilingual else "",
         )
 
     # Provedores BitChord cuja resposta não depende do token Musixmatch.
@@ -1182,6 +1267,7 @@ class LyricsEngine:
         """
         result["synchronized"] = candidate.synchronized
         result["bilingual"] = candidate.bilingual
+        result["translation_kind"] = getattr(candidate, "translation_kind", "") or ""
         result["language"] = candidate.language
 
         if dry_run:
@@ -1198,6 +1284,7 @@ class LyricsEngine:
                 source=candidate.source,
                 language=candidate.language,
                 bilingual=candidate.bilingual,
+                translation_kind=getattr(candidate, "translation_kind", "") or "",
             )
         if save_lrc:
             result["saved_external"] = self._save_lrc_file(
@@ -1227,6 +1314,7 @@ class LyricsEngine:
         duration: Any = None,
         quiet: bool = False,
         better_than: Any = None,
+        current_translation_kind: Any = "",
         buffer_output: bool = False,
         network_budget: Any = None,
         dry_run: bool = False,
@@ -1259,6 +1347,12 @@ class LyricsEngine:
         `better_than` (prioridade, 1 a 5): so consulta fontes MELHORES que ela.
         Usado pelo comando `lyrics` para trocar uma letra de fonte inferior sem
         nunca gravar uma pior; sem resultado, o arquivo nao e' tocado.
+        `current_translation_kind` ("humana"/"automatica"/"nenhuma", lido do
+        COMMENT gravado) refina a comparação: tradução humana gravada nunca
+        é substituída por automática (nem por letra sem tradução), e
+        automática/sem tradução pode ser trocada por humana mesmo no empate
+        de rank da mesma fonte (LrcRed automática -> LrcRed humana). Sem ele,
+        vale a comparação histórica só por rank.
 
         `buffer_output=True` (modo paralelo): guarda as linhas desta faixa e as
         escreve juntas, de uma vez, no fim -- sem ficar segurando o
@@ -1295,6 +1389,7 @@ class LyricsEngine:
                 duration=duration,
                 quiet=quiet,
                 better_than=better_than,
+                current_translation_kind=current_translation_kind,
                 dry_run=dry_run,
                 upc=upc,
                 video_id=video_id,
@@ -1329,6 +1424,117 @@ class LyricsEngine:
         candidate.text = self._inject_instrumental_pauses(candidate.text)
         return candidate
 
+    # Retroativo (`better_than` + tipo da tradução já gravada): rank manda,
+    # tipo desempata -- humana < automática < nenhuma. Humana gravada é
+    # barreira absoluta: candidata que não seja humana nunca a substitui,
+    # mesmo vindo de fonte de rank melhor e ganhando tradução automática
+    # na entrega. Automática/nenhuma pode virar humana no empate de rank.
+    _PENALIDADE_TIPO: ClassVar[dict[str, int]] = {"humana": 0, "automatica": 1, "nenhuma": 2}
+
+    @staticmethod
+    def _tipo_atual(valor: Any) -> str:
+        tipo = str(valor or "").strip().lower()
+        if tipo in {"automatica", "automática", "automatic"}:
+            return "automatica"
+        if tipo in {"humana", "human"}:
+            return "humana"
+        if tipo in {"nenhuma", "sem", "sem traducao", "sem tradução", "none"}:
+            return "nenhuma"
+        return ""  # desconhecido: comparação histórica só por rank
+
+    def _tipo_assumido(self, candidate: Any) -> str:
+        """Tipo com que a candidata seria entregue (automática entra na entrega)."""
+        if getattr(candidate, "bilingual", False):
+            tipo = str(getattr(candidate, "translation_kind", "") or "").strip().lower()
+            return "automatica" if tipo in {"automatica", "automática", "automatic"} else "humana"
+        if getattr(self.settings, "lyrics_auto_translation", False):
+            destino = normalizar_idioma_destino(
+                getattr(self.settings, "lyrics_translation_lang", "")
+            )
+            idioma = str(getattr(candidate, "language", "") or "").strip().lower()
+            if destino and not (
+                idioma and idioma != "unknown" and idioma.split("-")[0] == destino.split("-")[0]
+            ):
+                return "automatica"
+        return "nenhuma"
+
+    def _provedor_pode_melhorar(
+        self, provider_name: str, better_than: Any, tipo_atual: str
+    ) -> bool:
+        """Vale consultar esta fonte no retroativo?"""
+        if better_than is None:
+            return True
+        if not tipo_atual:
+            return self.PROVIDER_RANKS.get(provider_name, RANK_PLAIN) < better_than
+        # Melhor rank que a fonte pode entregar (bilíngue humana): o
+        # Musixmatch, por exemplo, vale 4 sem tradução e 3 com a humana.
+        rotulo = self.PROVIDER_LABELS.get(provider_name, "")
+        melhor = lyrics_source_rank(rotulo, bilingual=True, translation_kind="humana")
+        if melhor is None:
+            melhor = self.PROVIDER_RANKS.get(provider_name, RANK_PLAIN)
+        melhor = min(melhor, self.PROVIDER_RANKS.get(provider_name, RANK_PLAIN))
+        if tipo_atual == "humana":
+            return melhor < better_than
+        return melhor <= better_than  # empate pode desempatar pelo tipo
+
+    def _candidata_melhor(
+        self, candidate: Any, provider_name: str, better_than: Any, tipo_atual: str
+    ) -> bool:
+        """A candidata supera a letra gravada (rank + tipo da tradução)?"""
+        if better_than is None:
+            return True
+        rank = lyrics_source_rank(
+            candidate.source,
+            bilingual=candidate.bilingual,
+            translation_kind=getattr(candidate, "translation_kind", ""),
+        )
+        if rank is None:
+            rank = self.PROVIDER_RANKS.get(provider_name, RANK_PLAIN)
+        if not tipo_atual:
+            return rank < better_than
+        tipo = self._tipo_assumido(candidate)
+        if tipo_atual == "humana" and tipo != "humana":
+            return False
+        return (rank, self._PENALIDADE_TIPO[tipo]) < (
+            better_than,
+            self._PENALIDADE_TIPO[tipo_atual],
+        )
+
+    def _candidata_final_melhor(
+        self, candidate: Any, better_than: Any, tipo_atual: str
+    ) -> bool:
+        """Confere o desempate na entrega, com o tipo REAL da candidata.
+
+        A seleção assume que a automática vai entrar; se o Google detectar
+        o próprio idioma de destino (ou falhar), a candidata volta
+        monolíngue e o empate de rank não se confirma: não grava por cima
+        da letra atual sem trazer tradução nenhuma.
+        """
+        if better_than is None or not tipo_atual:
+            return True
+        rank = lyrics_source_rank(
+            candidate.source,
+            bilingual=candidate.bilingual,
+            translation_kind=getattr(candidate, "translation_kind", ""),
+        )
+        if rank is None:
+            rank = better_than
+        if getattr(candidate, "bilingual", False):
+            tipo_bruto = str(getattr(candidate, "translation_kind", "") or "").strip().lower()
+            tipo = (
+                "automatica"
+                if tipo_bruto in {"automatica", "automática", "automatic"}
+                else "humana"
+            )
+        else:
+            tipo = "nenhuma"
+        if tipo_atual == "humana" and tipo != "humana":
+            return False
+        return (rank, self._PENALIDADE_TIPO[tipo]) < (
+            better_than,
+            self._PENALIDADE_TIPO[tipo_atual],
+        )
+
     def _acao_da_candidata(
         self, candidate: Any, provider_name: str, quer_traducao: bool, tem_reserva: bool
     ) -> str:
@@ -1336,17 +1542,106 @@ class LyricsEngine:
 
         Letra sem traducao vinda de uma fonte de TRANSLATION_SEEKERS (BiniLyrics),
         com traducao pedida, fica de reserva para o Musixmatch tentar a bilingue.
-        Com reserva, so' uma letra bilingue a substitui.
+        Bilíngue com tradução automática (TTML marcado) também fica de
+        reserva: uma humana seguinte ainda vence. Com reserva, so' uma letra
+        bilingue humana a substitui.
         """
         if not candidate or not candidate.text:
             return "seguir"
-        if candidate.bilingual:
+        if candidate.bilingual and getattr(candidate, "translation_kind", "") != "automatica":
             return "entregar"
         if tem_reserva:
             return "seguir"
         if quer_traducao and provider_name in self.TRANSLATION_SEEKERS:
             return "reserva"
         return "entregar"
+
+    def _com_traducao_automatica(self, candidate: Any, network_budget: Any = None) -> Any:
+        """Acrescenta tradução automática opt-in à candidata que vai ser entregue.
+
+        Só no ponto de entrega: a reserva já esperou as fontes humanas
+        seguintes e a candidata de fonte que não traduz só chega aqui depois
+        da cascata humana anterior, então humana sempre vence e o Google só
+        é chamado quando nenhuma fonte trouxe tradução. Desligado por
+        padrão (``lyrics_auto_translation``), sem idioma de destino, já
+        bilíngue ou já no idioma de destino: devolve a candidata como veio,
+        sem tocar a rede. Falha/429 mantém a original (fail-open do módulo).
+        A letra e os tempos não mudam: só intercala a tradução nos mesmos
+        timestamps via ``_build_bilingual_lrc``.
+        """
+        if candidate is None or getattr(candidate, "bilingual", False):
+            return candidate
+        if not getattr(self.settings, "lyrics_auto_translation", False):
+            return candidate
+        destino = normalizar_idioma_destino(
+            getattr(self.settings, "lyrics_translation_lang", "")
+        )
+        if not destino:
+            return candidate
+        idioma = str(getattr(candidate, "language", "") or "").strip().lower()
+        if idioma and idioma != "unknown" and idioma.split("-")[0] == destino.split("-")[0]:
+            return candidate  # música já no idioma de destino: não duplicar
+        orcamento_valor = network_budget or LYRICS_NETWORK_BUDGET
+        try:
+            with http_budget(
+                orcamento_valor,
+                max_cooldown_wait=min(LYRICS_MAX_COOLDOWN_WAIT, orcamento_valor),
+            ):
+                traducao = traduzir_lrc_automatico(
+                    self.session,
+                    candidate.text,
+                    destino,
+                    user_agent=self.user_agent,
+                )
+        except Exception as erro:  # orçamento/cooldown: original segue sozinha
+            logger.debug(f"tradução automática pulada: {erro}")
+            return candidate
+        if traducao is None:
+            return candidate
+        texto = self._build_bilingual_lrc(
+            candidate.text, traducao.lrc, filtrar_duplicatas=False
+        )
+        if not texto or texto == candidate.text:
+            return candidate
+        # Intercalar nunca pode apagar linha original (formato de timestamp
+        # estranho, pausa duplicada à parte): se apagou, fica só a original.
+        def _normalizar(linha: str) -> str:
+            return re.sub(r"^((?:\[[^\]]+\])+)\s+", r"\1", linha.strip())
+
+        originais = {
+            _normalizar(linha)
+            for linha in candidate.text.splitlines()
+            if linha.strip()
+            and has_lrc_timestamps(linha)
+            # Pausa vazia (só horário) não é verso: não cancela a tradução.
+            and re.sub(r"\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]", "", linha).strip()
+        }
+        entregues = {_normalizar(linha) for linha in texto.splitlines() if linha.strip()}
+        # Linha com várias tags vira uma por tag no bilíngue; a comparação
+        # direta só vale para as de uma tag (as demais já foram expandidas
+        # a partir do mesmo texto, sem perda de verso).
+        if any(
+            len(re.findall(r"\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]", linha)) == 1
+            and linha not in entregues
+            for linha in originais
+        ):
+            logger.debug("tradução automática descartada: intercalar apagaria linha original")
+            return candidate
+        # E alguma linha traduzida precisa ter entrado de fato: sem isso,
+        # marcar bilíngue seria promessa vazia.
+        traduzidas = {
+            _normalizar(linha) for linha in traducao.lrc.splitlines() if linha.strip()
+        }
+        if not (traduzidas & entregues) - originais:
+            return candidate
+        return LyricsCandidate(
+            texto,
+            candidate.source,
+            candidate.synchronized,
+            language=f"{traducao.idioma_origem}+{traducao.idioma_destino}",
+            bilingual=True,
+            translation_kind="automatica",
+        )
 
     def _entregar_letra(
         self,
@@ -1462,6 +1757,7 @@ class LyricsEngine:
         duration: Any = None,
         quiet: bool = False,
         better_than: Any = None,
+        current_translation_kind: Any = "",
         dry_run: bool = False,
         upc: Any = None,
         video_id: Any = None,
@@ -1488,6 +1784,7 @@ class LyricsEngine:
             "language": None,
             "synchronized": False,
             "bilingual": False,
+            "translation_kind": "",
             "embedded": False,
             "saved_external": False,
             "error": None,
@@ -1517,21 +1814,36 @@ class LyricsEngine:
         # (TRANSLATING_PROVIDERS, o Musixmatch) tentam achar a versao bilingue.
         # So' vale se o usuario pediu traducao.
         quer_traducao = bool(getattr(self.settings, "lyrics_translation_lang", ""))
+        tipo_atual = self._tipo_atual(current_translation_kind)
         reserva: Any = None
+        # O que a reserva fez pular/descartar: se ela for rejeitada na
+        # entrega (desempate do retroativo não confirmado), a cascata
+        # retoma daqui, sem repetir consulta já feita.
+        descartadas: list[Any] = []
+        puladas: list[str] = []
 
         def _entregar(candidate: Any) -> Any:
+            # Tradução automática opt-in só aqui, no ponto de entrega: a
+            # reserva já esperou as fontes humanas seguintes e quem não
+            # traduz só é entregue após a cascata humana anterior.
+            # Devolve None quando o desempate do retroativo não se confirma
+            # com o tipo real (automática assumida que não entrou): nada é
+            # gravado e a busca pode continuar nas fontes seguintes.
+            candidate = self._com_traducao_automatica(candidate, network_budget)
+            if not self._candidata_final_melhor(candidate, better_than, tipo_atual):
+                logger.debug(
+                    "retroativo: candidata não supera a gravada sem a tradução assumida"
+                )
+                return None
             return self._entregar_letra(
                 candidate, result, _tw, _ident, track, limitadas,
                 (file_path, embed_lyrics, save_lrc, dry_run),
             )  # fmt: skip
 
-        for provider_name in self._provedores_ativos():
-            if better_than is not None and self.PROVIDER_RANKS.get(provider_name, RANK_PLAIN) >= better_than:
-                continue
-            if reserva is not None and provider_name not in self.TRANSLATING_PROVIDERS:
-                continue  # com letra de reserva, so' interessa quem pode traduzir
+        def _consultar(provider_name: str) -> Any:
+            nonlocal last_error
             try:
-                candidate = self._consultar_fonte(provider_name, query, network_budget)
+                return self._consultar_fonte(provider_name, query, network_budget)
             except HttpBudgetExceeded as e:
                 # Fonte em cooldown (429) ou sem prazo: pula para a proxima em
                 # vez de esperar. Nao conta como erro da faixa.
@@ -1539,30 +1851,58 @@ class LyricsEngine:
                 if rotulo not in limitadas:
                     limitadas.append(rotulo)
                 logger.debug(f"fonte {provider_name} pulada para {track}: {e}")
-                continue
+                return None
             except Exception as e:
                 # Uma fonte com problema nao pode impedir as seguintes.
                 last_error = e
                 logger.debug(f"fonte {provider_name} falhou para {track}: {e}", exc_info=True)
-                continue
+                return None
 
-            if better_than is not None and candidate is not None:
-                candidate_rank = lyrics_source_rank(candidate.source, bilingual=candidate.bilingual)
-                if candidate_rank is None:
-                    candidate_rank = self.PROVIDER_RANKS.get(provider_name, RANK_PLAIN)
-                if candidate_rank >= better_than:
-                    continue
+        for provider_name in self._provedores_ativos():
+            if not self._provedor_pode_melhorar(provider_name, better_than, tipo_atual):
+                continue
+            if reserva is not None and provider_name not in self.TRANSLATING_PROVIDERS:
+                puladas.append(provider_name)
+                continue  # com letra de reserva, so' interessa quem pode traduzir
+            candidate = _consultar(provider_name)
+            if candidate is not None and not self._candidata_melhor(
+                candidate, provider_name, better_than, tipo_atual
+            ):
+                continue
 
             acao = self._acao_da_candidata(candidate, provider_name, quer_traducao, reserva is not None)
             if acao == "reserva":
                 reserva = candidate
             if acao != "entregar":
+                if acao == "seguir" and reserva is not None and candidate is not None:
+                    descartadas.append(candidate)
                 continue
-            # Achou: grava e encerra (nao tenta as fontes seguintes).
-            return _entregar(candidate)
+            # Achou: grava e encerra (nao tenta as fontes seguintes), salvo
+            # se o desempate do retroativo não se confirmar na entrega.
+            entrega = _entregar(candidate)
+            if entrega is not None:
+                return entrega
 
         if reserva is not None:
-            return _entregar(reserva)
+            entrega = _entregar(reserva)
+            if entrega is not None:
+                return entrega
+            # Reserva rejeitada na entrega: retoma a cascata com as
+            # candidatas descartadas por causa dela e as fontes puladas,
+            # na ordem da cascata e sem repetir consulta já feita.
+            for candidate in descartadas:
+                entrega = _entregar(candidate)
+                if entrega is not None:
+                    return entrega
+            for provider_name in puladas:
+                candidate = _consultar(provider_name)
+                if candidate is None or not self._candidata_melhor(
+                    candidate, provider_name, better_than, tipo_atual
+                ):
+                    continue
+                entrega = _entregar(candidate)
+                if entrega is not None:
+                    return entrega
 
         self._avisar_sem_letra(result, _tw, _ident, last_error, limitadas)
         return result
@@ -1611,6 +1951,7 @@ class LyricsEngine:
         source: Any = None,
         language: Any = None,
         bilingual: bool = False,
+        translation_kind: Any = "",
     ) -> bool:
         """
         FLAC usa campos Vorbis; MP3 usa USLT e TXXX para idioma/bilinguismo.
@@ -1636,7 +1977,12 @@ class LyricsEngine:
                     # Origem tambem no COMMENT (junto do Trk ID e da capa).
                     audio["COMMENT"] = lyrics_comment.merge_flac(
                         audio.get("COMMENT"),
-                        lyrics_comment.build_line(source, bilingual=bilingual, language=language),
+                        lyrics_comment.build_line(
+                            source,
+                            bilingual=bilingual,
+                            language=language,
+                            translation_kind=translation_kind,
+                        ),
                     )
                 audio.save()
             elif ext == ".mp3":
@@ -1668,7 +2014,12 @@ class LyricsEngine:
                     )
                 )
                 if source:
-                    linha_letra = lyrics_comment.build_line(source, bilingual=bilingual, language=language)
+                    linha_letra = lyrics_comment.build_line(
+                        source,
+                        bilingual=bilingual,
+                        language=language,
+                        translation_kind=translation_kind,
+                    )
                     comm = next(
                         (f for f in audio_id3.getall("COMM") if any(str(t).strip() for t in (f.text or []))),
                         None,

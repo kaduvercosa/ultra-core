@@ -1,5 +1,48 @@
 # Changelog
 
+## Em desenvolvimento
+
+- **Tradução automática opt-in das letras (desligada por padrão):** nova
+  chave comum `lyrics_auto_translation = false` e
+  `OpcoesLetra.lyrics_auto_translation=False`. Ligada pelo usuário (o
+  assistente dos programas pergunta antes, com aviso explícito), quando
+  nenhuma fonte traz tradução humana a melhor letra sincronizada --
+  inclusive LrcRed -- ganha tradução do Google Tradutor web **não
+  oficial** (`translate.googleapis.com/translate_a/single`,
+  `client=dict-chrome-ex`, `sl=auto`), com as linhas da letra enviadas ao
+  Google; original e tradução intercaladas no mesmo timestamp, sem trocar
+  letra nem tempos. Novo `ultra_core/letras/traducao_automatica.py`
+  (reimplementação limpa, sem dependência nova): lotes de ~3000 caracteres
+  com sentinelas próprias e validação dura (contagem/ordem, branco e
+  vazamento de marcador descartam tudo), linhas repetidas deduplicadas,
+  vazias/pausa `♪ ♪ ♪`/vocalizações fora do envio, cabeçalho de seção sem
+  colchetes e reembrulhado, tags word-sync fora do texto enviado, idioma
+  detectado igual ao destino não traduz (música já em português não
+  duplica), proporção alta de linhas inalteradas descarta, semáforo global
+  de 2 e cache em memória limitado por hash da letra + idioma. Fail-open
+  total: erro/429/timeout mantém só a original e nunca trava o download
+  (tentativa única via `request_sync(max_attempts=1)`, respeitando
+  cooldown/orçamento de rede). A automática só entra no ponto de entrega,
+  depois da cascata humana (reserva continua buscando humana; humana
+  sempre vence e o Google nem é chamado). `LyricsCandidate`/`LyricsResult`
+  ganham `translation_kind` (`""`/`"humana"`/`"automatica"`; TTML marcado
+  como automático também é nomeado assim), o COMMENT grava
+  `Letra: LrcRed (sincronizada, bilíngue EN+PT, tradução automática)` no
+  FLAC e no MP3, e `lyrics_source_rank` não dá à automática o impulso da
+  humana (Musixmatch automática continua 4, Unison 5, Qobuz 2). O
+  retroativo (`better_than` + novo `current_translation_kind`, lido do
+  COMMENT pelos programas) compara rank e tipo: humana gravada nunca é
+  substituída por automática nem por letra sem tradução, e
+  automática/sem tradução pode virar humana mesmo no empate de rank da
+  mesma fonte (LrcRed automática -> LrcRed humana); o desempate é
+  conferido de novo na entrega com o tipo real (automática assumida que
+  não entrou não sobrescreve) e, se a reserva for rejeitada, a cascata
+  retoma candidatas descartadas e fontes puladas sem repetir consultas.
+  Intercalar preserva
+  `[offset:]` e pausa vazia da original, e tradução igual a verso
+  original de outro horário não some. Sem bump, sem tag/release nesta
+  alteração.
+
 ## 0.9.3 - 2026-12-22
 
 - **Pacotes PyPI prioridade 1+2 no núcleo:** `httpx[http2,socks]`

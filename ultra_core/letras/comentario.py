@@ -7,6 +7,7 @@ com o Trk ID e a capa. Exemplos:
 
     Letra: Qobuz (sincronizada, bilíngue EN+PT)
     Letra: BiniLyrics (sincronizada, EN)
+    Letra: LrcRed (sincronizada, bilíngue EN+PT, tradução automática)
 
 No FLAC o COMMENT tem uma linha por item. No MP3 também é uma linha por item
 (arquivos novos); os MP3 gravados antes dessa mudança têm uma linha única
@@ -34,8 +35,16 @@ def build_line(
     *,
     bilingual: bool = False,
     language: object = None,
+    translation_kind: object = None,
+    automatica: bool = False,
 ) -> str:
-    """'Letra: Qobuz (sincronizada, bilíngue EN+PT)'."""
+    """'Letra: Qobuz (sincronizada, bilíngue EN+PT)'.
+
+    Tradução automática (``translation_kind="automatica"`` ou
+    ``automatica=True``) é nomeada como tal, para ninguém confundir com
+    tradução humana da fonte: 'Letra: LrcRed (sincronizada, bilíngue
+    EN+PT, tradução automática)'. Sem ela, o formato é o de sempre.
+    """
     idioma = str(language or "").strip()
     if idioma.lower() == "unknown":
         idioma = ""
@@ -44,6 +53,9 @@ def build_line(
         detalhes.append(f"bilíngue {idioma.upper()}" if idioma else "bilíngue")
     elif idioma:
         detalhes.append(idioma.upper())
+    tipo = str(translation_kind or "").strip().lower()
+    if automatica or tipo in {"automatica", "automática", "automatic"}:
+        detalhes.append("tradução automática")
     return f"{PREFIX} {str(source).strip()} ({', '.join(detalhes)})"
 
 
