@@ -643,6 +643,20 @@ def _codigo_saida(codigo: int) -> int:
     return 128 - codigo if codigo < 0 else codigo
 
 
+# A última chamada de executar() terminou porque o sinal chegou no
+# orquestrador (não só no filho)? Filho morto sozinho por SIGTERM
+# também entrega 143, mas isso é falha dele: o lote continua e a fila
+# repete/registra, em vez de cancelar tudo como se fosse Ctrl+C no udl.
+_CANCELADO_POR_SINAL = False
+
+
+def cancelado_por_sinal() -> bool:
+    """``True`` se o último :func:`executar` foi cancelado por sinal
+    recebido pelo próprio orquestrador (130/143 de cancelamento, não
+    do filho morto sozinho)."""
+    return _CANCELADO_POR_SINAL
+
+
 def executar(comando: list[str], programa: str = "", base: list[str] | None = None) -> int:
     """Roda herdando o terminal; Ctrl+C vira 130, SIGTERM vira 143.
 
@@ -651,6 +665,8 @@ def executar(comando: list[str], programa: str = "", base: list[str] | None = No
     SIGINT são repassados ao filho (``terminate``) em vez de deixar
     download órfão rodando depois que o orquestrador morreu.
     """
+    global _CANCELADO_POR_SINAL
+    _CANCELADO_POR_SINAL = False
     if programa:
         detalhe = falha_importacao(programa, base or comando)
         if detalhe:
@@ -673,8 +689,10 @@ def executar(comando: list[str], programa: str = "", base: list[str] | None = No
         with contextlib.suppress(OSError):
             processo.terminate()
         processo.wait()
+        _CANCELADO_POR_SINAL = True
         return 130
     if recebido:
+        _CANCELADO_POR_SINAL = True
         return 128 + recebido[0]
     return _codigo_saida(codigo)
 

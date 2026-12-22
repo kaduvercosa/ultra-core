@@ -477,11 +477,15 @@ def test_backup_destino_explicito_nao_sobrescreve(tmp_path):
 
 def test_lote_para_em_143_sem_chamar_o_segundo(ambiente_udl, monkeypatch):
     from ultra_core.orquestrador import cli as cli_mod
+    from ultra_core.orquestrador import programas
 
     chamadas = []
 
     def falso_rodar(config, programa, args, *, simular=False):
+        # SIGTERM chegou no próprio udl: executar() marca o
+        # cancelamento e entrega 143; o lote para sem chamar o segundo.
         chamadas.append(programa)
+        programas._CANCELADO_POR_SINAL = True
         return 143
 
     monkeypatch.setattr(cli_mod, "_rodar", falso_rodar)

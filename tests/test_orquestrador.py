@@ -566,10 +566,27 @@ def test_fila_concluir_preserva_adicao_concorrente(ambiente):
 
 def test_ctrl_c_para_o_lote_e_ausente_nao_bloqueia(ambiente, monkeypatch):
     import ultra_core.orquestrador.cli as cli
+    from ultra_core.orquestrador import programas
 
     codigos = iter([130, 0])
-    monkeypatch.setattr(cli, "_rodar", lambda *a, **k: next(codigos))
+
+    def ctrl_c(*_a, **_k):
+        # Sinal chegou no próprio udl: executar() marca o cancelamento.
+        programas._CANCELADO_POR_SINAL = True
+        return next(codigos)
+
+    monkeypatch.setattr(cli, "_rodar", ctrl_c)
     assert main(["dl", "https://qobuz.com/album/a", "https://tidal.com/album/1"]) == 130
+    # Filho morto sozinho por SIGTERM entrega 143 sem marca de
+    # cancelamento: é falha dele, o lote segue para o próximo.
+    codigos = iter([143, 0])
+
+    def filho_morto(*_a, **_k):
+        programas._CANCELADO_POR_SINAL = False
+        return next(codigos)
+
+    monkeypatch.setattr(cli, "_rodar", filho_morto)
+    assert main(["dl", "https://qobuz.com/album/a", "https://tidal.com/album/1"]) == 143
 
     def ausente_qobuz(config, programa, args, *, simular=False):
         if programa == "qobuz":
@@ -895,6 +912,8 @@ def test_codigo_saida_filho_morto_por_sinal_nao_e_negativo():
 
     mata = "import os, signal; os.kill(os.getpid(), signal.SIGTERM)"
     assert programas.executar([sys.executable, "-c", mata]) == 143
+    # Sinal só no filho não é cancelamento do orquestrador.
+    assert programas.cancelado_por_sinal() is False
     codigo, _saida, _erro = programas.executar_capturado([sys.executable, "-c", mata])
     assert codigo == 143
 
