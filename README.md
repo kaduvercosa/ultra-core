@@ -7,15 +7,16 @@ Núcleo compartilhado do **qobuz-dl-ultra** e do **tidal-dl-ultra**: o código
 que os dois programas têm em comum, num pacote só, para parar de portar
 melhorias à mão de um para o outro.
 
-## O que tem aqui (0.9.2)
+## O que tem aqui (0.9.3)
 
-> **Estado:** a 0.9.2 é a versão publicada no PyPI (2026-12-21) e a
-> do código na `main`, mas a `main` está à frente dela, sem bump: o
-> cross-platform (Windows/macOS/Linux/Termux) e a caça a bugs do
-> PR #36 (2026-12-22) estão mergeados e **ainda não publicados** —
-> quem instala do PyPI não os recebe até a próxima publicação. As
-> seções **Orquestrador `udl`** e **Cross-platform** abaixo descrevem
-> a `main`.
+> **Estado:** a 0.9.3 está **preparada para release** (2026-12-22):
+> o cross-platform (Windows/macOS/Linux/Termux), a caça a bugs do
+> PR #36 e as utilidades puras (`httpx[http2,socks]`, `aiolimiter`,
+> `filelock`, `wcwidth`) saem nela. Publicada no PyPI segue a 0.9.2
+> (2026-12-21) até a release `v0.9.3` — quem instala do PyPI ainda
+> não recebe o acumulado até essa publicação. As seções
+> **Orquestrador `udl`** e **Cross-platform** abaixo descrevem a
+> 0.9.3.
 
 A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a **base de configuração unificada** (`ultra_core.configuracao`): o mesmo terminal nos dois programas -- caixas coloridas com `accent_color` (`R;G;B` ou nome de cor, ex.: `red`/`vermelho`; inválido degrada para o padrão com aviso, sem bloquear comando), árvore de downloads paralelos com bloco atômico, home/help/doctor em painéis -- e uma tabela única de chaves de `config.ini` com migração das chaves antigas dos dois. O específico de cada serviço (nome do programa, comandos, qualidade, métricas, env de caixa) entra como parâmetro; o núcleo não lê env de programa nem ganha dependência nova (sem colorama/prompt_toolkit: ANSI à mão, tema do seletor como dict).
 
