@@ -6,9 +6,15 @@ jobs:
   publicar:
     runs-on: ubuntu-latest
     steps:
+      # Sparse: só wiki-temp/ é usado; o resto da branch temporária
+      # não é baixado. As guardas abaixo (Home.md + >=5 páginas)
+      # rodam antes do rsync --delete: se o sparse falhar, o job
+      # falha sem tocar na wiki e a branch temporária é mantida
+      # (o passo de apagar só roda após sucesso).
       - uses: actions/checkout@v4
         with:
           ref: wiki-publicacao-temp
+          sparse-checkout: wiki-temp
       - name: Publicar páginas na wiki
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -25,7 +31,9 @@ jobs:
           # Home, porque o rsync --delete apagaria a wiki inteira.
           test -f wiki-temp/Home.md
           test "$(find wiki-temp -name '*.md' | wc -l)" -ge 5
-          git clone "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.wiki.git" wiki
+          # --depth 1: só o HEAD da wiki importa (rsync/commit/push);
+          # o histórico inteiro não é baixado.
+          git clone --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.wiki.git" wiki
           rsync -a --delete --exclude .git wiki-temp/ wiki/
           cd wiki
           git config user.name "github-actions[bot]"
