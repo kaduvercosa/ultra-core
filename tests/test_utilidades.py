@@ -219,3 +219,28 @@ def test_dependencias_declaradas_no_pyproject():
         '"wcwidth>=0.2.5"',
     ):
         assert trecho in texto
+
+
+def test_trava_contencao_permissionerror_vira_timeout(monkeypatch, tmp_path):
+    # No Windows, contenção pode vir como PermissionError do filelock
+    # em vez da exceção Timeout dele: não pode degradar (quebraria a
+    # exclusão), tem de esperar até o timeout e levantar TimeoutError.
+    import errno as errno_mod
+    import types
+
+    class FileLockFalso:
+        def __init__(self, caminho, timeout=-1, **opcoes):
+            self.is_locked = False
+
+        def acquire(self, timeout=None):
+            raise PermissionError(errno_mod.EACCES, "ocupada")
+
+        def release(self):
+            pass
+
+    falso = types.SimpleNamespace(FileLock=FileLockFalso)
+    monkeypatch.setitem(utilidades._sondado, "filelock", falso)
+    inicio = time.monotonic()
+    with pytest.raises(TimeoutError):
+        utilidades.TravaArquivo(str(tmp_path / "x.lock"), timeout=0.2).acquire()
+    assert time.monotonic() - inicio >= 0.2

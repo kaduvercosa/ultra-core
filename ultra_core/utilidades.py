@@ -258,15 +258,38 @@ class TravaArquivo:
             opcoes["preserve_lock_file"] = True
         if "fallback_to_soft" in parametros:
             opcoes["fallback_to_soft"] = False
-        trava = pacote.FileLock(self.caminho, timeout=espera, **opcoes)
-        try:
-            trava.acquire(timeout=espera)
-        except Exception as exc:
-            if exc.__class__.__name__ == "Timeout":
-                raise TimeoutError(f"trava de arquivo ocupada: {self.caminho}") from exc
-            if isinstance(exc, OSError):
-                return self._degradar(espera, exc)
-            raise
+        limite = None if espera < 0 else time.monotonic() + espera
+        while True:
+            trava = pacote.FileLock(self.caminho, timeout=espera, **opcoes)
+            try:
+                trava.acquire(timeout=espera)
+                break
+            except Exception as exc:
+                if exc.__class__.__name__ == "Timeout":
+                    raise TimeoutError(
+                        f"trava de arquivo ocupada: {self.caminho}"
+                    ) from exc
+                if isinstance(exc, OSError) and exc.errno in (
+                    errno.EAGAIN,
+                    errno.EACCES,
+                    errno.EDEADLK,
+                    errno.EPERM,
+                ):
+                    # Contenção: no Windows o filelock pode entregar
+                    # PermissionError em vez da exceção Timeout dele
+                    # quando outro processo (ou outra instância)
+                    # segura a trava. Isso não é indisponibilidade --
+                    # degradar aqui quebraria a exclusão. Espera até
+                    # o timeout, como a reserva local faz.
+                    if limite is not None and time.monotonic() >= limite:
+                        raise TimeoutError(
+                            f"trava de arquivo ocupada: {self.caminho}"
+                        ) from exc
+                    time.sleep(0.05)
+                    continue
+                if isinstance(exc, OSError):
+                    return self._degradar(espera, exc)
+                raise
         self._filelock = trava
         return self
 
