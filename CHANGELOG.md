@@ -34,7 +34,11 @@
   COMMENT pelos programas) compara rank e tipo: humana gravada nunca é
   substituída por automática nem por letra sem tradução, e
   automática/sem tradução pode virar humana mesmo no empate de rank da
-  mesma fonte (LrcRed automática -> LrcRed humana). Intercalar preserva
+  mesma fonte (LrcRed automática -> LrcRed humana); o desempate é
+  conferido de novo na entrega com o tipo real (automática assumida que
+  não entrou não sobrescreve) e, se a reserva for rejeitada, a cascata
+  retoma candidatas descartadas e fontes puladas sem repetir consultas.
+  Intercalar preserva
   `[offset:]` e pausa vazia da original, e tradução igual a verso
   original de outro horário não some. Sem bump, sem tag/release nesta
   alteração.
