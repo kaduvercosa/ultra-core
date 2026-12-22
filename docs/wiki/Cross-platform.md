@@ -46,7 +46,7 @@ instalado, sem traceback; filho morto por sinal entrega
 
 **CI:** Ubuntu testa Python 3.10–3.15; Windows testa 3.10 e 3.13 em
 push/PR e macOS arm64 testa 3.10 e 3.13 só no semanal (segunda
-07:00 UTC) e no botão manual (`tests-crossplatform.yml`; os jobs
+06:00 UTC) e no botão manual (`tests-crossplatform.yml`; os jobs
 macOS em PR ficavam na fila do GitHub e cancelavam sem rodar).
 iOS/a-Shell e Termux não têm matriz no CI: validação é no aparelho
 real.

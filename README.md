@@ -331,11 +331,12 @@ ao filho. Escrita atômica em todos os escritores do núcleo, OSC 8 só
 com esquema seguro e cache compartilhado com TTL. Detalhes em
 [`docs/CROSS-PLATFORM.md`](docs/CROSS-PLATFORM.md); CI
 Windows (Python 3.10+3.13) em push/PR e macOS arm64 só no semanal
-(segunda 07:00 UTC) e no botão manual — os jobs macOS ficavam na
+(segunda 06:00 UTC) e no botão manual — os jobs macOS ficavam na
 fila do GitHub e cancelavam sem rodar. O workflow ativo
 (`.github/workflows/tests-crossplatform.yml`, colado em 2026-12-21)
-ainda é a versão antiga com macOS em PR; o modelo novo está em
-[`docs/ci-colavel/`](docs/ci-colavel/README.md) aguardando colagem.
+já traz o macOS só semanal/manual (colado em 2026-12-22); o modelo
+em [`docs/ci-colavel/`](docs/ci-colavel/README.md) fica idêntico a
+ele.
 
 ## Uso
 

@@ -9,7 +9,7 @@ idênticos; divergência entre os dois é defeito de documentação.
 ## `tests-crossplatform.yml`
 
 Roda a suíte em Windows (`windows-latest`) em push/PR e macOS arm64
-(`macos-latest`) só no semanal (segunda 07:00 UTC) e no botão manual
+(`macos-latest`) só no semanal (segunda 06:00 UTC) e no botão manual
 — decisão de 2026-12-22: os jobs macOS ficavam na fila do GitHub e
 cancelavam sem rodar, travando merge; o botão manual
 (`workflow_dispatch`) roda Windows e macOS. Python 3.10 e 3.13 — os
@@ -20,14 +20,11 @@ JUnit sobe com `always()`.
 
 **Estado:** colado e ativo desde 2026-12-21
 (`.github/workflows/tests-crossplatform.yml`, criado no commit
-`644c9df`; conteúdo atual colado em `4477df5`), mas o ativo ainda é
-a versão antiga, com macOS em PR/push. O modelo desta pasta já traz
-o macOS só semanal/manual e falta colar o conteúdo inteiro dele no
-workflow ativo — passo abaixo. Até colar, PR continua chamando os
-jobs macOS antigos. O teste
-`test_workflow_colavel_existe_e_nao_finge_ci` aceita só o arquivo
-antigo conhecido (hash exato) ou o modelo idêntico; qualquer outra
-divergência derruba o teste.
+`644c9df`); a versão com macOS só semanal/manual foi colada na
+`main` em 2026-12-22 (`8b2f1a4`). O modelo desta pasta é idêntico
+ao ativo; o teste `test_workflow_colavel_existe_e_nao_finge_ci`
+exige isso (aceitando só o arquivo antigo conhecido por hash em
+branch anterior à colagem).
 
 Para atualizar, Eduardo:
 

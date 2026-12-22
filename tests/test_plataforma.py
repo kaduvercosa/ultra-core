@@ -444,12 +444,13 @@ def test_workflow_colavel_existe_e_nao_finge_ci():
     # Decisão de 2026-12-22: macOS fora do CI de PR/push (fila do
     # GitHub cancelava sem rodar), só semanal/manual; Windows segue
     # em push/PR. O modelo tem de dizer isso nos gatilhos e nos `if`.
-    assert "schedule:" in texto and 'cron: "0 7 * * 1"' in texto
-    assert "github.event_name != 'schedule'" in texto
+    assert "schedule:" in texto and 'cron: "0 6 * * 1"' in texto
     assert (
         "github.event_name == 'schedule' || "
         "github.event_name == 'workflow_dispatch'" in texto
     )
+    # Nenhuma perna macOS na matriz de PR/push.
+    assert "- os: macos" not in texto
     colado = os.path.join(
         raiz, ".github", "workflows", "tests-crossplatform.yml"
     )
