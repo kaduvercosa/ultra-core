@@ -874,7 +874,10 @@ def test_aviso_quebrado_editavel_em_venv_usa_interpretador_atual(monkeypatch):
     monkeypatch.setattr(programas, "_em_venv", lambda: True)
     monkeypatch.setattr(programas, "detectar_dispositivo", lambda: "linux")
     aviso = programas._aviso_quebrado("tidal", "ImportError: x", ["tdl"])
-    assert f"{sys.executable} -m pip install -e . --no-deps em cada um." in aviso
+    # shlex.quote: no Windows o caminho com \ sai entre aspas simples.
+    import shlex
+
+    assert f"{shlex.quote(sys.executable)} -m pip install -e . --no-deps em cada um." in aviso
 
 
 def test_aviso_quebrado_editavel_windows_venv_com_espacos(monkeypatch):
