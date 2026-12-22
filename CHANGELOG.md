@@ -1,6 +1,6 @@
 # Changelog
 
-## Em desenvolvimento
+## 0.9.3 - 2026-12-22
 
 - **Pacotes PyPI prioridade 1+2 no núcleo:** `httpx[http2,socks]`
   declarado (HTTP/2 e proxy `socks5://` sem instalar nada a mais) e
@@ -14,7 +14,7 @@
   fatia que a ponte `auxiliares/utilidades.py` do qobuz esperava.
   macOS fora do CI de PR/push (fila cancelava sem rodar): modelo em
   `docs/ci-colavel/` com macOS só semanal/manual e Windows em
-  push/PR, aguardando colagem no workflow ativo. Sem publicar.
+  push/PR, colado no workflow ativo em 2026-12-22.
 - **Docs vencidos corrigidos:** `SKILL.md` §1 com a 0.9.2 publicada
   no PyPI, cross-platform da `main` e registro do PR #36; README com
   a ressalva `main` × 0.9.2 do PyPI; `docs/CROSS-PLATFORM.md` e
@@ -25,7 +25,7 @@
   idêntico); `docs/wiki/Cross-platform.md` conferida contra a
   branch `wiki-publicacao-temp` e acrescida do parágrafo do PR #36
   (a branch temporária ainda não o tem; publicar a wiki segue
-  manual). Sem publicar.
+  manual).
 - **Caça a bugs do orquestrador/plataforma:** dica de reparo editável
   com o interpretador do dispositivo (`py`/`python3`/venv; `pip`
   pelado só no a-Shell/Termux) quando o Python do irmão é
@@ -72,7 +72,7 @@
   absoluto. Docs em
   `docs/CROSS-PLATFORM.md` e página de wiki preparada em
   `docs/wiki/Cross-platform.md` (publicação manual, sem tocar na
-  branch da wiki). Sem publicar.
+  branch da wiki).
 
 ## 0.9.2 - 2026-12-21
 

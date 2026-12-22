@@ -8,10 +8,11 @@
 > conteúdo (sem esta nota) e rodar o workflow **Publicar wiki**,
 > que publica a partir dela e a apaga após o sucesso.
 
-> Estado: o cross-platform do núcleo está na branch `main`, ainda
-> **não publicado** no PyPI (publicada é a 0.9.2, anterior a ele).
-> Quem usa o núcleo editável já o tem; quem instala do PyPI recebe
-> numa publicação futura.
+> Estado: o cross-platform do núcleo sai na **0.9.3**, preparada
+> para release em 2026-12-22; publicada no PyPI segue a 0.9.2
+> (anterior a ele) até a release `v0.9.3`. Quem usa o núcleo
+> editável já o tem; quem instala do PyPI recebe na publicação da
+> 0.9.3.
 
 O núcleo trata todo sistema do mesmo jeito, divergindo só onde a
 plataforma impõe:
@@ -37,7 +38,7 @@ estruturado; `udl config backup` gera backup sem segredos;
 crescente; notificação de fim de fila é opt-in
 (`udl config set notificar true`).
 
-Caça a bugs do PR #36 (na `main`, sem publicar): a dica de reparo
+Caça a bugs do PR #36 (na 0.9.3): a dica de reparo
 editável cita o interpretador do dispositivo (`py -m pip` no
 Windows, `python3 -m pip` no macOS/Linux; `pip` pelado só no
 a-Shell/Termux); programa com `__spec__` None conta como não
@@ -51,7 +52,7 @@ macOS em PR ficavam na fila do GitHub e cancelavam sem rodar).
 iOS/a-Shell e Termux não têm matriz no CI: validação é no aparelho
 real.
 
-**Utilidades puras (na `main`, sem publicar):** `httpx[http2,socks]`
+**Utilidades puras (na 0.9.3):** `httpx[http2,socks]`
 declarado (HTTP/2 e proxy `socks5://` sem instalar nada a mais) e
 `ultra_core.utilidades` com limitador de taxa (`aiolimiter`, usado
 no MusicBrainz a 1 req/s), trava entre processos (`filelock`, no

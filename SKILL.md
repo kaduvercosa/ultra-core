@@ -6,10 +6,10 @@
 
 ## 1. O que é
 
-Pacote `ultra-core` (versão `0.9.2` no código, publicada no PyPI em
-2026-12-21, release `v0.9.2` -- antes, 0.9.1 e 0.9.0 publicadas em
-2026-12-20; a `main` segue à frente da 0.9.2, sem bump, com o
-cross-platform e a caça a bugs do PR #36 ainda não publicados),
+Pacote `ultra-core` (versão `0.9.3` no código, preparada para
+release em 2026-12-22 -- antes, 0.9.2 publicada no PyPI em
+2026-12-21, release `v0.9.2`, e 0.9.1/0.9.0 publicadas em
+2026-12-20; publicada segue a 0.9.2 até a release `v0.9.3`),
 núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra. Nasceu na
 Fase 1 do plano do núcleo compartilhado (2026-12-13), com a pilha de
 letras extraída do qobuz-dl-ultra; a Fase 2a (2026-12-13) acrescentou o
@@ -55,9 +55,9 @@ destrinchado e painel OPÇÃO ALTERADA; compatibilidade dos shims;
 portões de qualidade bloqueantes com matriz CI Python 3.10--3.15; e o
 desempenho medido (pool com fila interna, executores dedicados,
 relatório com cache/coalescência, capa Apple com dedup/cache e teto
-em streaming, SQLite/scan/texto rápidos). Depois da 0.9.2, sem bump
-e sem publicar, a `main` ganhou o cross-platform do núcleo
-(mergeado em 2026-12-21): `ultra_core/plataforma.py` +
+em streaming, SQLite/scan/texto rápidos). A 0.9.3 (preparada para
+release em 2026-12-22) reúne o acumulado desde a 0.9.2: o
+cross-platform do núcleo (mergeado em 2026-12-21): `ultra_core/plataforma.py` +
 `ultra_core/cache.py` para Windows/macOS/Linux/iOS-a-Shell/Termux --
 comando/executável na regra do Windows (`PATHEXT`, `.bat` via
 `cmd /c`), orçamento de caminho total/bytes e colisão
@@ -67,19 +67,19 @@ expandido (`--json`/`--completo`), OSC 8 completo, escrita atômica
 em todos os escritores, cache compartilhado com TTL, fila com retry,
 SIGTERM repassado e notificação opt-in; CI Windows/macOS arm64
 Python 3.10+3.13 ativo em `.github/workflows/tests-crossplatform.yml`
-desde 2026-12-21 (modelo em `docs/ci-colavel/`; cabeçalho do modelo
-corrigido em 2026-12-22, divergência só de comentário até Eduardo
-colar no ativo). Quem instala do PyPI (0.9.2) ainda não recebe o
-cross-platform. A caça a bugs do PR #36 (mergeado em 2026-12-22,
-também sem publicar) corrigiu quatro achados: dica de reparo
+desde 2026-12-21 (modelo em `docs/ci-colavel/`, alinhado byte a
+byte ao ativo após a colagem de 2026-12-22). Quem instala do PyPI
+(0.9.2) ainda não recebe o cross-platform até a release `v0.9.3`.
+A caça a bugs do PR #36 (mergeado em 2026-12-22) corrigiu quatro
+achados: dica de reparo
 editável com o interpretador do dispositivo (`py` no Windows,
 `python3` no macOS/Linux, interpretador atual em venv; `pip` pelado
 só no a-Shell/Termux), arquivo sem extensão não sombreando o `.exe`
 do `PATHEXT` no Windows, `find_spec` com guarda (`__spec__` None
 vira "não instalado"/HTTP/2 desligado, sem traceback) e filho morto
 por sinal entregando `128 + sinal`, nunca código de saída negativo.
-Depois, também sem bump e sem publicar, a fatia de pacotes PyPI
-prioridade 1+2 no núcleo: `httpx[http2,socks]` declarado e novo
+Depois, a fatia de pacotes PyPI prioridade 1+2 no núcleo:
+`httpx[http2,socks]` declarado e novo
 `ultra_core.utilidades` (`aiolimiter` no MusicBrainz a 1 req/s e
 para as APIs dos programas, `filelock` na trava do `.report.json`
 com timeout/órfão/degradação, `wcwidth` na largura de
@@ -466,3 +466,4 @@ de release são as do changelog automático, sem descrição manual.
 | 2026-12-22 | **Caça a bugs do orquestrador/plataforma (PR #36, mergeado sem publicar):** os quatro achados reproduzidos e corrigidos -- dica de reparo editável com o interpretador do dispositivo quando o Python do irmão é desconhecido (`py -m pip` Windows na forma do shell/PowerShell, `python3 -m pip` macOS/Linux, interpretador atual em venv; `pip` pelado só no a-Shell/Termux, conferido em holzschu/a-shell); no Windows, nome sem extensão só casa via `PATHEXT`, arquivo pelado não sombreia mais o `.exe` (caminho explícito configurado segue aceito); `find_spec` com guarda (`__spec__` None em `sys.modules` vira "não instalado"/HTTP/2 desligado em `resolver`/`falha_importacao`/fábrica HTTP, sem traceback); filho morto por sinal entrega `128 + sinal` (143/137) de `executar`/`executar_capturado`, nunca código negativo, e sinal só no filho não cancela lote nem fila; 663 testes locais no PR, CI 11/11 incluindo Windows 3.10/3.13, apontamentos devin-ai resolvidos; sem bump e sem publicar | `ultra_core/orquestrador/programas.py`, `ultra_core/orquestrador/cli.py`, `ultra_core/plataforma.py`, `ultra_core/http_cliente.py`, `tests/test_orquestrador.py`, `tests/test_plataforma.py`, `CHANGELOG.md` |
 | 2026-12-22 | **Docs vencidos corrigidos (sem publicar):** §1 deste SKILL.md com a 0.9.2 publicada no PyPI em 2026-12-21, cross-platform da `main` e registro do PR #36; README com a ressalva `main` × 0.9.2 do PyPI (cross-platform e caça a bugs mergeados, ainda não publicados) e os quatro achados do PR #36; `docs/CROSS-PLATFORM.md`/`docs/ORQUESTRADOR.md` com sem-extensão via `PATHEXT`, guarda do `find_spec`, `128 + sinal` e dica com interpretador; `docs/ci-colavel/README.md` com o estado ativo desde 2026-12-21 e cabeçalho do modelo `tests-crossplatform.yml` corrigido igual ao tidal PR #122 -- o app não grava em `.github/workflows/`, então até Eduardo colar o modelo no ativo a divergência é só o comentário do cabeçalho, registrada no README do ci-colavel, e `test_workflow_colavel_existe_e_nao_finge_ci` passou a exigir nome + conteúdo que roda idênticos byte a byte aceitando só essa divergência; `docs/wiki/Cross-platform.md` conferida contra `wiki-temp/Cross-platform.md` da branch `wiki-publicacao-temp` e acrescida do parágrafo do PR #36 (branch temporária ainda sem ele; publicação da wiki segue manual a partir dela) | `SKILL.md`, `README.md`, `CHANGELOG.md`, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md`, `docs/ci-colavel/`, `docs/wiki/Cross-platform.md`, `tests/test_plataforma.py` |
 | 2026-12-22 | **Pacotes PyPI prioridade 1+2 + macOS semanal/manual (sem publicar):** `httpx[http2,socks]>=0.24` declarado (h2/socksio Python puro, proxy socks5 sem instalar nada a mais, degradação HTTP/1.1 sem h2); novo `ultra_core/utilidades.py` com os nomes que a ponte do qobuz PR #86 procura (`AsyncLimiter`/`LimitadorAssincrono`/`criar_limitador`, `FileLock`/`TravaArquivo`/`criar_trava`/`trava_de_arquivo`, `largura_celulas`/`largura_texto`/`wcswidth` + origens) -- aiolimiter com uso real no MusicBrainz (1 req/s no lugar do sleep(1.0) segurando o semaphore), filelock com uso real na trava do `.report.json` (timeout vira TimeoutError, .lock órfão não bloqueia nem é apagado ao liberar, degradação flock/msvcrt e depois thread com aviso), wcwidth com uso real em `ui/texto.py` (painéis/árvore/resumo, símbolos do desenho aprovado seguem valendo 2); pisos `aiolimiter>=1.1`/`filelock>=3.13`/`wcwidth>=0.2.5`, só API antiga, reserva só-stdlib de cada um testada; docs do a-Shell conferidas (holzschu/a-shell: pip só pacote puro); macOS fora do CI de PR/push (fila cancelava sem rodar) -- modelo `docs/ci-colavel/tests-crossplatform.yml` com Windows push/PR e macOS semanal segunda 06:00 UTC/manual, arquivo colável entregue e colado pelo Eduardo na main em 2026-12-22 (8b2f1a4; app não grava `.github/workflows/`), modelo alinhado byte a byte ao ativo; README/SKILL/CHANGELOG/`docs/CROSS-PLATFORM.md`/`docs/wiki/Cross-platform.md` e wiki-temp atualizados sem rodar Publicar wiki; sem bump/tag/release/PyPI | `pyproject.toml`, `ultra_core/utilidades.py`, `ultra_core/musicbrainz.py`, `ultra_core/auxiliares/relatorio.py`, `ultra_core/ui/texto.py`, `ultra_core/http_cliente.py`, `tests/test_utilidades.py`, `tests/test_plataforma.py`, `docs/`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
+| 2026-12-22 | **Fechamento da 0.9.3 (preparada para release):** bump `0.9.2` -> `0.9.3` em `ultra_core/__init__.py`, título/estado do README e §1 deste SKILL.md (teste de sincronia de versão); seção "Em desenvolvimento" do CHANGELOG fechada como `0.9.3 - 2026-12-22` com todo o acumulado desde a 0.9.2 (cross-platform do núcleo, caça a bugs do PR #36, docs vencidos corrigidos e pacotes PyPI prioridade 1+2/utilidades puras com macOS só semanal/manual), removidas as frases "sem publicar" dos itens que agora saem na 0.9.3 e corrigida a menção à colagem do workflow macOS (colada em 2026-12-22); `docs/wiki/Cross-platform.md` com o estado da 0.9.3, sem rodar Publicar wiki; documentação do a-Shell conferida antes da alteração (holzschu/a-shell: pip só pacote Python puro e escrita só em `~/Documents`, `~/Library` e `~/tmp` -- bump sem mudança de comportamento, nada a ajustar); sem tag, sem release e sem PyPI nesta fatia -- publicado segue a 0.9.2 até a release | `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/wiki/Cross-platform.md` |
