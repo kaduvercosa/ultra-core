@@ -602,7 +602,9 @@ def truncar_componente_bytes(nome: str, limite: int = LIMITE_COMPONENTE_BYTES) -
         raiz, ext = texto, ""
     orcamento = limite - _bytes(ext) - 3  # "..."
     if orcamento < 8:
-        return _cortar_bytes(texto, limite) or "_"
+        # Limite zero/negativo não admite nem o "_": devolve vazio em
+        # vez de um componente maior que o orçamento pedido.
+        return _cortar_bytes(texto, limite) or ("_" if limite >= 1 else "")
     inicio = _cortar_bytes(raiz, (orcamento * 2) // 3)
     resto = orcamento - _bytes(inicio)
     fim_bruto = raiz.encode("utf-8")[-resto:].decode("utf-8", errors="ignore") if resto > 0 else ""
@@ -654,14 +656,28 @@ def resolver_colisao(
     if alvo not in ocupados:
         return destino
     raiz, ext = os.path.splitext(destino)
+    pasta, nome_raiz = os.path.split(raiz)
     for numero in range(2, 1000):
-        candidato = f"{raiz} ({numero}){ext}"
+        sufixo = f" ({numero})"
+        # O sufixo não pode estourar o teto de bytes do componente:
+        # corta a raiz (nunca o sufixo nem a extensão) e só então
+        # confere a colisão do candidato final, já cortado.
+        orcamento = LIMITE_COMPONENTE_BYTES - _bytes(sufixo) - _bytes(ext)
+        if orcamento < 1:  # "extensão" gigante: o teto de bytes manda
+            nome = truncar_componente_bytes(f"{nome_raiz}{sufixo}{ext}")
+        else:
+            nome = f"{_cortar_bytes(nome_raiz, orcamento)}{sufixo}{ext}"
+        candidato = os.path.join(pasta, nome) if pasta else nome
         chaves = {chave_colisao(candidato), chave_colisao(os.path.basename(candidato))}
         if not chaves & ocupados:
-            if "/" not in candidato and "\\" not in candidato:
-                return truncar_componente_bytes(os.path.basename(candidato))
             return candidato
-    return f"{raiz} ({uuid.uuid4().hex[:8]}){ext}"
+    sufixo = f" ({uuid.uuid4().hex[:8]})"
+    orcamento = LIMITE_COMPONENTE_BYTES - _bytes(sufixo) - _bytes(ext)
+    if orcamento < 1:
+        nome = truncar_componente_bytes(f"{nome_raiz}{sufixo}{ext}")
+    else:
+        nome = f"{_cortar_bytes(nome_raiz, orcamento)}{sufixo}{ext}"
+    return os.path.join(pasta, nome) if pasta else nome
 
 
 def ajustar_caminho_total(
@@ -705,20 +721,66 @@ def ajustar_caminho_total(
         )
     while len(montar()) > teto:
         # Trunca o componente relativo mais longo (em caracteres, que é
-        # a unidade do limite total), um passo por vez.
-        indice = max(range(len(partes)), key=lambda i: len(partes[i]))
-        atual = partes[indice]
-        if len(atual) <= 8:
+        # a unidade do limite total), um passo por vez. Cada passo tem
+        # de encolher o componente em caracteres -- sem isso o laço
+        # gira para sempre recalculando o mesmo caminho (componente
+        # multibyte com ponto: preservar a "extensão" longa fazia o
+        # corte forçado sair igual ou maior que o original).
+        # Piso de cada componente: o último reserva 1 caractere de
+        # nome + a extensão curta (.flac) -- cortar a faixa até
+        # perder a extensão quando a pasta ainda pode ceder é erro.
+        def piso(indice_parte: int) -> int:
+            if indice_parte != len(partes) - 1:
+                return 1
+            raiz_parte, ext_parte = os.path.splitext(partes[indice_parte])
+            if ext_parte and raiz_parte and _bytes(ext_parte) <= 16:
+                return 1 + len(ext_parte)
+            return 1
+
+        candidatos = [i for i in range(len(partes)) if len(partes[i]) > piso(i)]
+        if not candidatos:
             raise ValueError(
-                f"caminho não cabe em {teto} caracteres mesmo truncando: {montar()!r}"
+                f"caminho não cabe em {teto} caracteres mesmo truncando: {montar()!r}; "
+                "escolha uma pasta base mais curta"
             )
+        indice = max(candidatos, key=lambda i: len(partes[i]) - piso(i))
+        atual = partes[indice]
         excesso = len(montar()) - teto
+        raiz, ext = os.path.splitext(atual)
+        ext_curta = bool(ext and raiz and _bytes(ext) <= 16)
         novo_limite_bytes = max(8, _bytes(atual) - excesso)
         novo = truncar_componente_bytes(atual, novo_limite_bytes)
-        if len(novo) >= len(atual):  # bytes x caracteres: força corte
-            raiz, ext = os.path.splitext(atual)
-            corte = max(4, len(raiz) - excesso - 3)
-            novo = f"{raiz[:corte]}...{ext}" if ext else f"{atual[: max(4, len(atual) - excesso - 3)]}..."
+        # O passo em bytes também não pode furar o piso nem comer a
+        # extensão da faixa: se furar, o corte forçado abaixo decide.
+        if (
+            len(novo) >= len(atual)
+            or len(novo) < piso(indice)
+            or (indice == len(partes) - 1 and ext_curta and not novo.endswith(ext))
+        ):
+            # Bytes x caracteres: força redução estrita em caracteres.
+            # Extensão curta de verdade (.flac) é preservada quando
+            # isso encolhe; sufixo de pasta pontuada (raiz de 1
+            # caractere) não é extensão e cai no corte genérico.
+            alvo = max(piso(indice), len(atual) - excesso)
+            novo = ""
+            if ext_curta:
+                corte = alvo - len(ext) - 3
+                candidato = f"{raiz[:corte]}...{ext}" if corte >= 1 else ""
+                minimo = raiz[: max(1, alvo - len(ext))] + ext
+                if candidato and len(candidato) < len(atual):
+                    novo = candidato
+                elif len(minimo) < len(atual):
+                    novo = minimo
+            if not novo:
+                corte = max(1, alvo - 3)
+                novo = f"{atual[:corte]}..."
+                if len(novo) >= len(atual):
+                    novo = atual[: max(1, alvo)]
+        if len(novo) >= len(atual):  # rede de segurança: nunca girar
+            raise ValueError(
+                f"caminho não cabe em {teto} caracteres mesmo truncando: {montar()!r}; "
+                "escolha uma pasta base mais curta"
+            )
         partes[indice] = novo
     return montar()
 

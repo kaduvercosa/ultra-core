@@ -271,6 +271,9 @@ def test_truncamento_no_meio_do_qobuz():
     assert len(com_ext) + len(".flac") <= 180
     # Nome curto não muda.
     assert truncar_nome_faixa("01. Curta") == "01. Curta"
+    # Limite menor que começo+fim: os lados encolhem, o limite manda.
+    assert len(truncar_nome_faixa("C" * 300, limite=20)) <= 20
+    assert len(truncar_nome_faixa("C" * 300, extensao=".complete")) + len(".complete") <= 180
 
 
 def test_release_type_heuristica_com_type_da_api():

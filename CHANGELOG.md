@@ -1,5 +1,27 @@
 # Changelog
 
+## Em desenvolvimento
+
+- **Raiz dos contornos dos irmãos corrigida (sem bump, sem
+  publicar):** `ajustar_caminho_total` não entra mais em laço
+  infinito com componente multibyte com ponto (ex.:
+  `夜に駆ける.完全生産限定盤` em base longa): cada passo do corte
+  encolhe o componente em caracteres, extensão curta de verdade
+  (`.flac`) continua preservada, sufixo longo depois do ponto é
+  tratado como nome, e componente curto ainda pode ceder antes do
+  erro claro. `backup_sem_segredos` adota o contrato dos programas:
+  `config.ini.backup.ini` ao lado do config, sufixo ` (2)` sem
+  sobrescrever (criação exclusiva), `proxy`/`webhook_url`/`ntfy`
+  redigidos, separador `:` do INI, continuação multilinha com recuo
+  maior que o da chave virando `<redacted>` legível e branco/
+  comentário no meio sem encerrar a continuação. Mesma classe:
+  `definir_no_texto` não apaga mais a opção recuada seguinte nem
+  deixa continuação órfã após branco/comentário;
+  `resolver_colisao` respeita os 255 bytes com o sufixo ` (2)`;
+  `truncar_meio`/`truncar_nome_faixa` respeitam o limite pedido e
+  `truncar_componente_bytes` com limite zero devolve vazio. É a
+  correção que permite aos irmãos aposentar as reservas locais.
+
 ## 0.9.3 - 2026-12-22
 
 - **Tradução automática opt-in das letras (desligada por padrão):** nova

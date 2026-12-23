@@ -31,10 +31,11 @@ Regras que não se quebram:
 from __future__ import annotations
 
 import configparser
-import datetime
+import contextlib
 import logging
 import os
 import re
+import uuid
 from collections.abc import Container, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -46,7 +47,11 @@ from ultra_core.biblioteca.nomes import (
     DEFAULT_TRACK,
     TEMPLATE_PASTA_PLAYLIST,
 )
-from ultra_core.plataforma import migrar_arquivo_sem_perda, pasta_config_nativa
+from ultra_core.plataforma import (
+    aplicar_permissao_privada,
+    migrar_arquivo_sem_perda,
+    pasta_config_nativa,
+)
 from ultra_core.ui.cor import ACCENT_PADRAO, analisar_rgb, formatar_rgb
 from ultra_core.ui.terminal import LAYOUTS_INTERATIVOS
 
@@ -477,12 +482,47 @@ def definir_no_texto(
         casamento_chave = _LINHA_CHAVE.match(linha)
         if casamento_chave and casamento_chave.group("chave").strip().lower() == chave.lower():
             antigo = casamento_chave.group("valor").rstrip()
+            # Continuação do INI é recuo MAIOR que o da chave; opção
+            # seguinte com o mesmo recuo é preferência, não valor, e
+            # não pode sumir junto. Linha em branco/comentário no meio
+            # não encerra a continuação (o ConfigParser segue lendo o
+            # valor depois deles): só sai junto se houver continuação
+            # de verdade depois, senão fica onde estava.
+            recuo_chave = len(casamento_chave.group("recuo"))
+            # Só as linhas de continuação saem: branco/comentário no
+            # meio fica no arquivo (comentário do usuário não é valor).
+            remover: set[int] = set()
             fim = i + 1
-            while fim < len(linhas) and linhas[fim][:1] in (" ", "\t") and linhas[fim].strip():
-                fim += 1
-            linhas[i:fim] = [
+            while fim < len(linhas):
+                seguinte = linhas[fim]
+                if not seguinte.strip() or seguinte.lstrip(" \t")[:1] in ("#", ";"):
+                    adiante = fim + 1
+                    while adiante < len(linhas) and (
+                        not linhas[adiante].strip()
+                        or linhas[adiante].lstrip(" \t")[:1] in ("#", ";")
+                    ):
+                        adiante += 1
+                    if (
+                        adiante < len(linhas)
+                        and len(linhas[adiante]) - len(linhas[adiante].lstrip(" \t")) > recuo_chave
+                    ):
+                        remover.add(adiante)
+                        fim = adiante + 1
+                        continue
+                    break
+                if len(seguinte) - len(seguinte.lstrip(" \t")) > recuo_chave:
+                    remover.add(fim)
+                    fim += 1
+                    continue
+                break
+            nova_linha = (
                 f"{casamento_chave.group('recuo')}{casamento_chave.group('chave')}"
                 f"{casamento_chave.group('sep')}{valor}"
+            )
+            linhas = [
+                nova_linha if indice == i else linha_atual
+                for indice, linha_atual in enumerate(linhas)
+                if indice not in remover
             ]
             return _juntar(linhas, texto), antigo
     if not achou_secao:
@@ -522,22 +562,38 @@ def migrar_config_legada(origem: str, destino: str) -> bool:
 
 
 _RE_SENSIVEL_BACKUP = re.compile(
-    r"(token|password|senha|secret|cookie|auth|credential|api[_-]?key)", re.IGNORECASE
+    r"(token|password|senha|secret|cookie|auth|credential|api[_-]?key|"
+    r"^\s*(proxy|webhook_url|webhook_secret|ntfy|ntfy_token|app_id|"
+    r"secrets|email)\s*$)",
+    re.IGNORECASE,
 )
-
 
 def texto_sem_segredos(texto: str, sensiveis: Container[str] = CHAVES_SENSIVEIS) -> str:
     """Texto do INI com valor de chave sensível trocado por ``<redacted>``.
 
-    Vale a tabela :data:`CHAVES_SENSIVEIS` e qualquer chave cujo nome
-    pareça credencial (``*_token``, ``*_secret``...): backup é para
-    compartilhar/restaurar preferência, nunca sessão.
+    Contrato dos programas: vale a tabela :data:`CHAVES_SENSIVEIS`,
+    qualquer chave cujo nome pareça credencial (``*_token``,
+    ``*_secret``...) e os destinos secretos dos hooks (``proxy`` com
+    senha na URL, ``webhook_url``, ``ntfy``). Separador ``:`` do INI
+    também redige. Continuação multilinha (recuo maior que o da
+    chave) vira ``<redacted>`` recuado da chave + 4 -- o backup
+    continua um INI legível -- e linha em branco/comentário no meio
+    não encerra a continuação, como no ``ConfigParser``. Recuo maior
+    é continuação mesmo se a linha parecer opção conhecida: no
+    backup, não vazar manda mais que preservar preferência recuada.
     """
     linhas: list[str] = []
     redigindo = False
+    recuo_chave = 0
     for linha in texto.splitlines():
-        # Continuação recuada de valor sensível também é segredo.
-        if redigindo and linha[:1] in (" ", "\t") and linha.strip():
+        recuo = len(linha) - len(linha.lstrip(" \t"))
+        if redigindo and (not linha.strip() or linha.lstrip(" \t")[:1] in ("#", ";")):
+            # Branco/comentário não encerra valor multilinha: mantém
+            # a redação aberta para a continuação que vem depois.
+            linhas.append(linha)
+            continue
+        if redigindo and recuo > recuo_chave:
+            linhas.append(f"{' ' * (recuo_chave + 4)}<redacted>")
             continue
         redigindo = False
         casamento = _LINHA_CHAVE.match(linha)
@@ -545,6 +601,7 @@ def texto_sem_segredos(texto: str, sensiveis: Container[str] = CHAVES_SENSIVEIS)
             chave = casamento.group("chave").strip().lower()
             if chave in sensiveis or _RE_SENSIVEL_BACKUP.search(chave):
                 redigindo = True
+                recuo_chave = len(casamento.group("recuo"))
                 if casamento.group("valor").strip():
                     linha = (
                         f"{casamento.group('recuo')}{casamento.group('chave')}"
@@ -556,28 +613,85 @@ def texto_sem_segredos(texto: str, sensiveis: Container[str] = CHAVES_SENSIVEIS)
     return "\n".join(linhas) + ("\n" if texto.endswith("\n") else "")
 
 
-def backup_sem_segredos(caminho: str, destino: str | None = None) -> str:
-    """Backup do config sem segredos, atômico e privado; devolve o destino.
+def _gravar_backup_exclusivo(candidato: str, conteudo: str) -> None:
+    """Grava ``conteudo`` em ``candidato`` sem sobrescrever nem deixar parcial.
 
-    Sem ``destino``, grava ao lado como
-    ``config-backup-AAAAMMDD-HHMMSS.ini`` (colisão ganha sufixo
-    numérico). Destino explícito que já existe -- inclusive o próprio
-    config ativo -- é ``FileExistsError``: backup nunca sobrescreve.
+    Temporário privado na mesma pasta, flush+fsync e publicação com
+    ``os.link`` (falha se o destino já existe): o nome final só
+    aparece com o conteúdo completo. Sistema de arquivos sem link
+    (ex.: FAT) cai para criação exclusiva direta, apagando o parcial
+    se a gravação falhar -- repetir o comando nunca encontra um
+    backup incompleto ocupando o nome.
+    """
+    pasta = os.path.dirname(os.path.abspath(candidato))
+    os.makedirs(pasta, exist_ok=True)
+    temporario = os.path.join(pasta, f".backup-{os.getpid()}-{uuid.uuid4().hex}.tmp")
+    try:
+        fd = os.open(temporario, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as arquivo:
+                arquivo.write(conteudo)
+                arquivo.flush()
+                os.fsync(arquivo.fileno())
+        except BaseException:
+            # fdopen pode ter falhado antes de assumir o descritor.
+            with contextlib.suppress(OSError):
+                os.close(fd)
+            raise
+        try:
+            os.link(temporario, candidato)
+        except OSError as erro_link:
+            if isinstance(erro_link, FileExistsError):
+                raise
+            # Sem hard link neste sistema de arquivos: exclusivo direto.
+            fd = os.open(candidato, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as arquivo:
+                    arquivo.write(conteudo)
+                    arquivo.flush()
+                    os.fsync(arquivo.fileno())
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    os.close(fd)
+                with contextlib.suppress(OSError):
+                    os.unlink(candidato)
+                raise
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(temporario)
+    aplicar_permissao_privada(candidato)
+
+
+def backup_sem_segredos(caminho: str, destino: str | None = None) -> str:
+    """Backup do config sem segredos, privado; devolve o destino.
+
+    Sem ``destino``, grava ao lado como ``config.ini.backup.ini``
+    (o contrato dos programas); ocupado, ganha sufixo `` (2)``,
+    `` (3)``... sem sobrescrever anterior. Destino explícito que já
+    existe -- inclusive o próprio config ativo -- é
+    ``FileExistsError``: backup nunca sobrescreve, nem em corrida
+    (publicação exclusiva) nem deixa parcial em falha de gravação.
     """
     with open(caminho, encoding="utf-8") as arquivo:
         texto = arquivo.read()
-    if destino is None:
-        carimbo = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-        pasta = os.path.dirname(os.path.abspath(caminho))
-        destino = os.path.join(pasta, f"config-backup-{carimbo}.ini")
-        numero = 2
-        while os.path.exists(destino):
-            destino = os.path.join(pasta, f"config-backup-{carimbo}-{numero}.ini")
-            numero += 1
-    if os.path.exists(destino):
-        raise FileExistsError(f"o destino do backup já existe: {destino}")
-    atomic_write_text(destino, texto_sem_segredos(texto), privada=True)
-    return destino
+    conteudo = texto_sem_segredos(texto)
+    if destino is not None:
+        if os.path.exists(destino):
+            raise FileExistsError(f"o destino do backup já existe: {destino}")
+        candidatos = [destino]
+    else:
+        alvo = f"{caminho}.backup.ini"
+        raiz, ext = os.path.splitext(alvo)
+        candidatos = [alvo] + [f"{raiz} ({numero}){ext}" for numero in range(2, 1000)]
+    for candidato in candidatos:
+        try:
+            _gravar_backup_exclusivo(candidato, conteudo)
+        except FileExistsError:
+            if destino is not None:
+                raise
+            continue
+        return candidato
+    raise FileExistsError(f"sem nome livre para o backup de {caminho}")
 
 
 def definir(

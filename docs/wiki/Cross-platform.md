@@ -7,11 +7,10 @@
 > rodar o workflow **Publicar wiki**, que publica a partir da
 > branch temporária e a apaga após o sucesso.
 
-> Estado: o cross-platform do núcleo sai na **0.9.3**, preparada
-> para release em 2026-12-22; publicada no PyPI segue a 0.9.2
-> (anterior a ele) até a release `v0.9.3`. Quem usa o núcleo
-> editável já o tem; quem instala do PyPI recebe na publicação da
-> 0.9.3.
+> Estado: o cross-platform do núcleo saiu na **0.9.3**, publicada
+> no PyPI em 2026-12-22. A `main` segue à frente sem bump, com a
+> correção da raiz do caminho multibyte e do contrato de backup
+> sem segredos em desenvolvimento, ainda não publicada.
 
 O núcleo trata todo sistema do mesmo jeito, divergindo só onde a
 plataforma impõe:
@@ -32,7 +31,9 @@ plataforma impõe:
 
 Migração do config antigo (`~/.config/ultra-dl`) é automática, uma
 vez, sem apagar a origem. `udl doctor --json` mostra o diagnóstico
-estruturado; `udl config backup` gera backup sem segredos;
+estruturado; `udl config backup` gera `config.ini.backup.ini` sem
+segredos (proxy/webhook/ntfy e continuação multilinha redigidos,
+sem sobrescrever backup anterior);
 `udl fila rodar --tentativas N` repete item que falhou com espera
 crescente; notificação de fim de fila é opt-in
 (`udl config set notificar true`).

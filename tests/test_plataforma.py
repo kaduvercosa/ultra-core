@@ -204,9 +204,12 @@ def test_config_nativa_e_backup_sem_segredos(tmp_path):
     config = tmp_path / "config.ini"
     config.write_text(texto, encoding="utf-8")
     destino = backup_sem_segredos(str(config))
+    # Contrato dos programas: ao lado do config, sem carimbo.
+    assert destino.endswith("config.ini.backup.ini")
     assert os.path.isfile(destino)
     assert "segredo" not in pathlib.Path(destino).read_text(encoding="utf-8")
     outro = backup_sem_segredos(str(config))
+    assert outro.endswith("config.ini.backup (2).ini")
     assert outro != destino  # nunca sobrescreve backup anterior
 
 
@@ -258,6 +261,165 @@ def test_ajustar_caminho_total_windows_260():
     assert ajustar_caminho_total(
         "/home/e/Music", "Album/01. Faixa.flac", sistema="linux"
     ).replace("\\", "/") == "/home/e/Music/Album/01. Faixa.flac"
+
+
+def test_ajustar_caminho_multibyte_nao_trava():
+    # Regressão: base longa + componente multibyte com ponto. O corte
+    # forçado preservava a "extensão" longa, o componente saía igual
+    # ou maior e o laço nunca terminava (travou o CI do qobuz).
+    base = "C:\\" + "x" * 246
+    caminho = ajustar_caminho_total(base, "夜に駆ける.完全生産限定盤", sistema="win32")
+    assert len(caminho) <= 260
+    assert caminho.startswith(base)
+
+
+def test_ajustar_caminho_componentes_curtos_e_impossivel():
+    # Componentes de 8 caracteres ainda podem ceder: erro só quando
+    # nem 1 caractere por componente cabe no orçamento.
+    base = "C:\\" + "x" * 246
+    caminho = ajustar_caminho_total(base, "aaaaaaaa/bbbbbbbb", sistema="win32")
+    assert len(caminho) <= 260
+    with pytest.raises(ValueError, match="não cabe"):
+        ajustar_caminho_total("C:\\" + "x" * 254, "a/b", sistema="win32")
+
+
+def test_ajustar_caminho_pasta_pontuada_nao_rejeita():
+    # Pasta curta pontuada (raiz de 1 caractere): preservar o sufixo
+    # como "extensão" não encolhe; o corte genérico resolve e a
+    # faixa mantém a extensão (devin-ai).
+    base = "C:\\" + "x" * 245
+    caminho = ajustar_caminho_total(base, "A.1234567890/faixa.flac", sistema="win32")
+    assert len(caminho) <= 260
+    assert caminho.endswith(".flac")
+
+
+def test_truncar_componente_bytes_limite_zero():
+    assert truncar_componente_bytes("abc", 0) == ""
+    assert len(truncar_componente_bytes("Ｍ" * 10, 8).encode("utf-8")) <= 8
+
+
+def test_colisao_componente_longo_respeita_bytes():
+    # O sufixo " (2)" não pode estourar os 255 bytes do componente,
+    # com ou sem pasta no caminho.
+    nome = "Ｍ" * 100 + ".flac"
+    resolvido = resolver_colisao(nome, existentes=[nome])
+    assert len(resolvido.encode("utf-8")) <= 255
+    assert resolvido.endswith(" (2).flac")
+    com_pasta = resolver_colisao(f"pasta/{nome}", existentes=[f"pasta/{nome}"])
+    # No Windows o separador volta como barra invertida.
+    normalizado = com_pasta.replace("\\", "/")
+    assert normalizado.startswith("pasta/")
+    assert len(normalizado.split("/")[-1].encode("utf-8")) <= 255
+    assert normalizado.endswith(" (2).flac")
+
+
+def test_backup_contrato_proxy_webhook_ntfy_e_continuacao(tmp_path):
+    # Contrato que o qobuz contornava com reserva local: proxy com
+    # senha, webhook/ntfy e continuação multilinha redigidos.
+    config = tmp_path / "config.ini"
+    config.write_text(
+        "[qobuz]\nproxy = http://user:pass@host:8080\n"
+        "webhook_url = https://hooks.example/segredo\n"
+        "ntfy = topico-secreto\n"
+        "user_auth_token = parte1\n    parte2-secreta\n"
+        "quality = 27\n",
+        encoding="utf-8",
+    )
+    destino = backup_sem_segredos(str(config))
+    texto = pathlib.Path(destino).read_text(encoding="utf-8")
+    for segredo in ("pass@host", "hooks.example", "topico-secreto", "parte1", "parte2"):
+        assert segredo not in texto
+    assert "quality = 27" in texto
+
+
+def test_backup_continuacao_chave_recuada_continua_legivel(tmp_path):
+    # Chave sensível recuada 4 espaços + continuação: o backup tem de
+    # continuar um INI legível (recuo da continuação > o da chave).
+    import configparser
+
+    config = tmp_path / "config.ini"
+    config.write_text(
+        "[qobuz]\n    user_auth_token = parte1\n        parte2\nquality = 27\n",
+        encoding="utf-8",
+    )
+    destino = backup_sem_segredos(str(config))
+    texto = pathlib.Path(destino).read_text(encoding="utf-8")
+    assert "parte1" not in texto and "parte2" not in texto
+    leitor = configparser.ConfigParser()
+    leitor.read(destino, encoding="utf-8")
+    assert leitor.get("qobuz", "quality") == "27"
+
+
+def test_backup_redige_segredo_com_dois_pontos_e_apos_branco(tmp_path):
+    # INI aceita ":" como separador; e linha em branco/comentário no
+    # meio não encerra a continuação do segredo (ConfigParser).
+    texto = (
+        "[qobuz]\nuser_auth_token: segredo\n\n    parte2-secreta\n"
+        "# comentário\n    parte3-secreta\nquality: 27\n"
+    )
+    limpo = texto_sem_segredos(texto)
+    for segredo in ("segredo", "parte2", "parte3"):
+        assert segredo not in limpo
+    assert "quality: 27" in limpo
+
+
+def test_backup_continuacao_parecendo_opcao_nao_vaza():
+    # Recuo maior é continuação mesmo parecendo opção conhecida: o
+    # trecho da credencial não pode ficar no backup (devin-ai).
+    # Opção com o mesmo recuo da chave não é continuação e fica.
+    texto = (
+        "[qobuz]\n    user_auth_token = segredo\n    quality = 27\n"
+        "password = outro\n        accent_color = red\n"
+    )
+    limpo = texto_sem_segredos(texto)
+    assert "segredo" not in limpo and "outro" not in limpo
+    assert "quality = 27" in limpo
+    assert "accent_color" not in limpo
+
+
+def test_ajustar_caminho_preserva_extensao_cortando_pasta():
+    # Base de 248: Album/A.flac estoura por 1; quem cede é a pasta,
+    # nunca a extensão da faixa (devin-ai).
+    base = "C:\\" + "x" * 245
+    caminho = ajustar_caminho_total(base, "Album/A.flac", sistema="win32")
+    assert len(caminho) <= 260
+    assert caminho.endswith("A.flac")
+
+
+def test_backup_falha_de_gravacao_nao_deixa_parcial(tmp_path, monkeypatch):
+    # Falha ao gravar não deixa backup incompleto ocupando o nome:
+    # repetir o comando depois de liberar espaço funciona.
+    config = tmp_path / "config.ini"
+    config.write_text("[qobuz]\npassword = segredo\n", encoding="utf-8")
+    fdopen_real = os.fdopen
+
+    def fdopen_quebrado(*args, **kwargs):
+        raise OSError("disco cheio simulado")
+
+    monkeypatch.setattr(os, "fdopen", fdopen_quebrado)
+    with pytest.raises(OSError, match="disco cheio"):
+        backup_sem_segredos(str(config))
+    monkeypatch.setattr(os, "fdopen", fdopen_real)
+    assert list(tmp_path.glob("config.ini.backup*")) == []
+    assert list(tmp_path.glob(".backup-*")) == []
+    destino = backup_sem_segredos(str(config))
+    assert destino.endswith("config.ini.backup.ini")
+
+
+def test_backup_sem_hard_link_usa_exclusivo_direto(tmp_path, monkeypatch):
+    # Sistema de arquivos sem hard link: reserva exclusiva direta,
+    # sem sobrescrever e sem deixar temporário para trás.
+    config = tmp_path / "config.ini"
+    config.write_text("[qobuz]\npassword = segredo\n", encoding="utf-8")
+
+    def link_quebrado(*args, **kwargs):
+        raise PermissionError("sem hard link simulado")
+
+    monkeypatch.setattr(os, "link", link_quebrado)
+    destino = backup_sem_segredos(str(config))
+    assert destino.endswith("config.ini.backup.ini")
+    assert "segredo" not in pathlib.Path(destino).read_text(encoding="utf-8")
+    assert list(tmp_path.glob(".backup-*")) == []
 
 
 def test_colisao_case_insensitive_nfc_nfd(tmp_path):
