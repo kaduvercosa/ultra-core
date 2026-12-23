@@ -53,7 +53,18 @@ jobs:
         run: python -m pip install -e . "pytest>=8" pytest-cov
 
       - name: Testes
+        if: matrix.python-version != '3.12'
         run: python -m pytest -q --junitxml=test-results.xml
+
+      # Igual ao qobuz-dl-ultra: só a perna Ubuntu + Python 3.12
+      # gera o coverage.xml que sobe para o Codecov (este job já é
+      # só ubuntu-latest; o runner.os mantém isso se a matriz
+      # ganhar outro sistema um dia). O addopts do pyproject já
+      # traz --cov=ultra_core e --cov-report=term; o
+      # --cov-report=xml daqui soma a ele, não substitui.
+      - name: Testes com cobertura XML
+        if: ${{ runner.os == 'Linux' && matrix.python-version == '3.12' }}
+        run: python -m pytest -q --cov-report=xml --junitxml=test-results.xml
 
       # Artefato só quando algo falha (é para diagnóstico da falha;
       # em run verde o log já basta): não sobe 6 JUnit por push/PR.
@@ -64,3 +75,26 @@ jobs:
           name: junit-py${{ matrix.python-version }}
           path: test-results.xml
           if-no-files-found: ignore
+
+      # codecov/test-results-action está deprecated; o envio de
+      # resultados de teste é o codecov-action com report_type
+      # (igual ao qobuz-dl-ultra).
+      - name: Upload test results to Codecov
+        if: ${{ !cancelled() && runner.os == 'Linux' && matrix.python-version == '3.12' }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          report_type: test_results
+          files: ./test-results.xml
+
+      # !cancelled() aqui também: no qobuz o pytest tem
+      # continue-on-error, então a cobertura sobe mesmo com teste
+      # falhando; sem isso, neste workflow o upload seria pulado
+      # justamente na falha (o if ganharia success() implícito).
+      - name: Envia cobertura para o Codecov
+        if: ${{ !cancelled() && runner.os == 'Linux' && matrix.python-version == '3.12' }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage.xml
+          fail_ci_if_error: false
