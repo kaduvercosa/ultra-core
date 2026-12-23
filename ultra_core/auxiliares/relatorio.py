@@ -328,6 +328,7 @@ class _CacheRelatorio:
         "indice",
         "journal_bytes",
         "journal_entradas",
+        "journal_seq",
         "report",
     )
 
@@ -339,6 +340,7 @@ class _CacheRelatorio:
         fragmentos: dict | None = None,
         journal_bytes: int = 0,
         journal_entradas: int = 0,
+        journal_seq: int = 0,
     ):
         self.report = report
         self.indice = indice
@@ -348,6 +350,7 @@ class _CacheRelatorio:
         self.fragmentos = fragmentos if fragmentos is not None else {}
         self.journal_bytes = journal_bytes
         self.journal_entradas = journal_entradas
+        self.journal_seq = journal_seq
 
 
 _cache_relatorios: OrderedDict[str, _CacheRelatorio] = OrderedDict()
@@ -401,6 +404,7 @@ def _cache_guardar(
     fragmentos: dict | None = None,
     journal_bytes: int = 0,
     journal_entradas: int = 0,
+    journal_seq: int = 0,
 ) -> None:
     entrada = _CacheRelatorio(
         report,
@@ -409,6 +413,7 @@ def _cache_guardar(
         fragmentos,
         journal_bytes,
         journal_entradas,
+        journal_seq,
     )
     with _cache_lock:
         _cache_relatorios[path] = entrada
@@ -438,9 +443,16 @@ def _json_seguro(valor: Any) -> Any:
     return str(valor)
 
 
-def _linha_journal(pedidos: list[dict[str, Any]], progresso_em: str) -> bytes:
-    """Uma linha do diário: pedidos do lote + checksum do conteúdo."""
-    corpo = {"v": 1, "progresso_em": progresso_em, "pedidos": pedidos}
+def _linha_journal(pedidos: list[dict[str, Any]], progresso_em: str, seq: int) -> bytes:
+    """Uma linha do diário: pedidos do lote + sequência + checksum.
+
+    ``seq`` é monotônica por relatório: o snapshot compactado grava
+    ``_diario_seq`` com a última sequência já incorporada, e a
+    leitura ignora entradas até ela -- queda entre trocar o
+    snapshot e apagar o diário não reaplica lote antigo por cima
+    de estado mais novo.
+    """
+    corpo = {"v": 1, "seq": seq, "progresso_em": progresso_em, "pedidos": pedidos}
     canonico = json.dumps(
         corpo, ensure_ascii=False, sort_keys=True, separators=(",", ":")
     ).encode("utf-8")
@@ -451,20 +463,23 @@ def _linha_journal(pedidos: list[dict[str, Any]], progresso_em: str) -> bytes:
     )
 
 
-def _ler_journal(path: str) -> tuple[list[tuple[list[dict], str]], int]:
+def _ler_journal(path: str) -> tuple[list[tuple[int, list[dict], str]], int]:
     """(entradas válidas, bytes íntegros) do diário ao lado do snapshot.
 
     Linha final sem quebra é append interrompido por queda: é
     ignorada (a chamada dela nunca retornou) e os bytes íntegros
     dizem onde truncar no próximo append. Linha completa com
-    checksum/JSON inválido é pulada sem derrubar as demais.
+    checksum/JSON inválido é pulada sem derrubar as demais. Só
+    ``FileNotFoundError`` é diário ausente: outro erro de leitura
+    (permissão) propaga -- tratar como ausente faria a compactação
+    apagar progresso que ela não conseguiu ler.
     """
     try:
         with open(_caminho_journal(path), "rb") as arquivo:
             bruto = arquivo.read()
-    except OSError:
+    except FileNotFoundError:
         return [], 0
-    entradas: list[tuple[list[dict], str]] = []
+    entradas: list[tuple[int, list[dict], str]] = []
     integros = 0
     for trecho in bruto.splitlines(keepends=True):
         if not trecho.endswith(b"\n"):
@@ -474,9 +489,14 @@ def _ler_journal(path: str) -> tuple[list[tuple[list[dict], str]], int]:
             linha = json.loads(trecho)
             corpo = {
                 "v": linha["v"],
+                "seq": int(linha.get("seq") or 0),
                 "progresso_em": linha["progresso_em"],
                 "pedidos": linha["pedidos"],
             }
+            if "seq" not in linha:
+                # Linha de formato anterior, sem sequência: checksum
+                # era sobre o corpo sem seq.
+                corpo.pop("seq")
             canonico = json.dumps(
                 corpo, ensure_ascii=False, sort_keys=True, separators=(",", ":")
             ).encode("utf-8")
@@ -487,7 +507,9 @@ def _ler_journal(path: str) -> tuple[list[tuple[list[dict], str]], int]:
         except Exception as exc:
             logger.warning("Linha do diário do relatório ignorada em %s (%s)", path, exc)
             continue
-        entradas.append((corpo["pedidos"], str(corpo["progresso_em"])))
+        entradas.append(
+            (int(corpo.get("seq") or 0), corpo["pedidos"], str(corpo["progresso_em"]))
+        )
     return entradas, integros
 
 
@@ -519,8 +541,8 @@ def _anexar_journal(path: str, linha: bytes, bytes_integros: int) -> int:
 def _limpar_journal(path: str) -> None:
     """Apaga o diário após compactar no snapshot (best-effort).
 
-    Se apagar falhar, a próxima leitura reaplica o diário sobre o
-    snapshot que já o contém -- reaplicação idempotente, sem perda.
+    Se apagar falhar, a próxima leitura ignora as entradas já
+    incorporadas pelo marcador ``_diario_seq`` do snapshot.
     """
     try:
         os.remove(_caminho_journal(path))
@@ -532,9 +554,12 @@ def _limpar_journal(path: str) -> None:
     fsync_dir(os.path.dirname(os.path.abspath(path)))
 
 
-def _carregar_relatorio(path: str) -> tuple[dict, dict, bool, dict, int, int, int]:
+def _carregar_relatorio(
+    path: str,
+) -> tuple[dict, dict, bool, dict, int, int, int, int]:
     """(relatório, índice, veio_do_cache, fragmentos, journal_bytes,
-    journal_entradas, journal_integros) p/ mutação sob o lock.
+    journal_entradas, journal_integros, journal_seq) p/ mutação sob
+    o lock.
 
     Do cache, o relatório já vem organizado (ordem de campos da
     última gravação); do disco, é o snapshot com o diário reaplicado
@@ -551,11 +576,19 @@ def _carregar_relatorio(path: str) -> tuple[dict, dict, bool, dict, int, int, in
             entrada.journal_bytes,
             entrada.journal_entradas,
             entrada.journal_bytes,
+            entrada.journal_seq,
         )
     report = _load_report(path)
     indice = _indice_faixas(report)
     entradas, integros = _ler_journal(path)
-    for pedidos, progresso_em in entradas:
+    marcador = report.get("_diario_seq")
+    marcador = marcador if isinstance(marcador, int) else 0
+    journal_seq = max([marcador, *(seq for seq, _p, _e in entradas)])
+    # Entrada até o marcador já está no snapshot (compactação cuja
+    # remoção do diário não aconteceu): reaplicar regrediria faixa
+    # atualizada depois dela.
+    entradas = [entrada for entrada in entradas if entrada[0] > marcador]
+    for _seq, pedidos, progresso_em in entradas:
         for dados in pedidos:
             try:
                 report, _info, _faixa, _ordenar = _aplicar_atualizacao(
@@ -572,7 +605,7 @@ def _carregar_relatorio(path: str) -> tuple[dict, dict, bool, dict, int, int, in
             _recalc_resumo(report)
     if entradas and report:
         _aplicar_compatibilidade_legada(report)
-    return report, indice, False, {}, integros, len(entradas), integros
+    return report, indice, False, {}, integros, len(entradas), integros, journal_seq
 
 
 def ler_relatorio(caminho: str) -> dict:
@@ -586,7 +619,7 @@ def ler_relatorio(caminho: str) -> dict:
     path = (
         os.path.join(caminho, REPORT_FILENAME) if os.path.isdir(caminho) else caminho
     )
-    report, _indice, _cache, _fragmentos, _jb, _je, _ji = _carregar_relatorio(path)
+    report, _indice, _cache, _fragmentos, _jb, _je, _ji, _js = _carregar_relatorio(path)
     return copy.deepcopy(report)
 
 
@@ -842,7 +875,16 @@ def _iniciar_relatorio_sync(
     upc: str | None,
 ) -> dict:
     """Cria/atualiza o relatório numa thread só; devolve dados p/ eventos."""
-    report, indice, veio_do_cache, fragmentos, _jb, _je, _ji = _carregar_relatorio(path)
+    (
+        report,
+        indice,
+        veio_do_cache,
+        fragmentos,
+        _jb,
+        _je,
+        _ji,
+        journal_seq,
+    ) = _carregar_relatorio(path)
     try:
         if not report:
             report = _skeleton(
@@ -905,6 +947,8 @@ def _iniciar_relatorio_sync(
         _atualizar_progresso_item(report)
         _recalc_cabecalho_dinamico(report)
         _recalc_resumo(report)
+        # Marcador: snapshot incorpora o diário até esta sequência.
+        report["_diario_seq"] = journal_seq
         organizado = _save_report(
             path,
             report,
@@ -918,7 +962,7 @@ def _iniciar_relatorio_sync(
             indice = _indice_faixas(organizado)
         # Inicializar compacta: snapshot atual e diário zerado.
         _limpar_journal(path)
-        _cache_guardar(path, organizado, indice, fragmentos)
+        _cache_guardar(path, organizado, indice, fragmentos, 0, 0, journal_seq)
     except BaseException:
         _cache_invalidar(path)
         raise
@@ -1133,6 +1177,7 @@ def _atualizar_faixas_sync(path: str, pedidos: list[dict[str, Any]]) -> list[dic
         journal_bytes,
         journal_entradas,
         journal_integros,
+        journal_seq,
     ) = _carregar_relatorio(path)
     # Pedidos normalizados para o diário, com o timestamp do lote:
     # é exatamente isto que a reaplicação pós-queda vai executar.
@@ -1200,7 +1245,7 @@ def _atualizar_faixas_sync(path: str, pedidos: list[dict[str, Any]]) -> list[dic
                 for faixa in alteradas
                 if _norm_id(faixa.get("id")) in indice
             ]
-        linha = _linha_journal(pedidos_ok, agora)
+        linha = _linha_journal(pedidos_ok, agora, journal_seq + 1)
         try:
             snapshot_bytes = os.path.getsize(path)
         except OSError:
@@ -1215,6 +1260,10 @@ def _atualizar_faixas_sync(path: str, pedidos: list[dict[str, Any]]) -> list[dic
             or journal_integros + len(linha) > max(_JOURNAL_MAX_BYTES, snapshot_bytes)
         )
         if compactar:
+            # Snapshot incorpora diário antigo + este lote: marcador
+            # cobre as entradas antigas se a remoção do diário não
+            # acontecer (queda entre trocar snapshot e apagar).
+            organizado["_diario_seq"] = journal_seq
             organizado = _save_report(
                 path,
                 organizado,
@@ -1228,8 +1277,20 @@ def _atualizar_faixas_sync(path: str, pedidos: list[dict[str, Any]]) -> list[dic
         else:
             journal_bytes = _anexar_journal(path, linha, journal_integros)
             journal_entradas += 1
+            journal_seq += 1
+            # Fragmento JSON das alteradas ficou velho: sem invalidar,
+            # a compactação seguinte (finalizar) gravaria a versão
+            # anterior da faixa e apagaria o diário com a nova.
+            for faixa in alteradas:
+                fragmentos.pop(id(faixa), None)
         _cache_guardar(
-            path, organizado, indice, fragmentos, journal_bytes, journal_entradas
+            path,
+            organizado,
+            indice,
+            fragmentos,
+            journal_bytes,
+            journal_entradas,
+            journal_seq,
         )
     except BaseException as exc:
         _cache_invalidar(path)
@@ -1554,7 +1615,16 @@ def _finalizar_relatorio_sync(
     verificado: bool,
 ) -> dict | None:
     """Finaliza o relatório numa thread só; None se não havia relatório."""
-    report, indice, veio_do_cache, fragmentos, _jb, _je, _ji = _carregar_relatorio(path)
+    (
+        report,
+        indice,
+        veio_do_cache,
+        fragmentos,
+        _jb,
+        _je,
+        _ji,
+        journal_seq,
+    ) = _carregar_relatorio(path)
     if not report:
         return None
     try:
@@ -1568,6 +1638,7 @@ def _finalizar_relatorio_sync(
             report["qualidade"]["alvo_atingida"] = qualidade_atingida
 
         _recalc_resumo(report)
+        report["_diario_seq"] = journal_seq
         organizado = _save_report(
             path,
             report,
@@ -1581,7 +1652,7 @@ def _finalizar_relatorio_sync(
         # Finalizar compacta: quem lê só o snapshot (leitor antigo,
         # desfazer) vê o estado final, e o diário some.
         _limpar_journal(path)
-        _cache_guardar(path, organizado, indice, fragmentos)
+        _cache_guardar(path, organizado, indice, fragmentos, 0, 0, journal_seq)
     except BaseException:
         _cache_invalidar(path)
         raise

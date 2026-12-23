@@ -740,3 +740,80 @@ def test_fila_concluir_e_falhas_em_lote_uma_gravacao(
     assert all(item.get("tentativas") == 2 for item in restantes[:10])
     assert all(item.get("ultimo_erro") == 7 for item in restantes[:10])
     assert restantes[-1]["referencia"] == "https://exemplo/novo"
+
+
+def test_relatorio_compactacao_append_finalizacao_sem_perda(tmp_path: Path) -> None:
+    # Apontamento devin: fragmento JSON velho da faixa pendente não
+    # pode voltar na finalização depois de append no diário.
+    pasta = str(tmp_path / "album")
+    Path(pasta).mkdir()
+
+    async def fluxo() -> None:
+        await relatorio_mod.init_report(
+            pasta,
+            tipo="album",
+            titulo="Debut",
+            artista="A",
+            faixas_previstas=[{"numero": 1, "id": 1, "titulo": "Um"}],
+        )
+        await relatorio_mod.update_track_status(
+            pasta, numero=1, item_id=1, titulo="Um", status="concluido", artista="A"
+        )
+        await relatorio_mod.finalize_report(pasta, completo=True)
+
+    asyncio.run(fluxo())
+    dados = json.loads(Path(pasta, ".report.json").read_text(encoding="utf-8"))
+    assert dados["faixas"][0]["download"]["situacao"] == "concluido"
+
+
+def test_relatorio_diario_antigo_nao_regride_snapshot(tmp_path: Path) -> None:
+    # Apontamento devin: queda entre trocar snapshot compactado e
+    # apagar o diário não reaplica lote antigo por cima do novo.
+    pasta = str(tmp_path / "album")
+    Path(pasta).mkdir()
+
+    async def fluxo() -> None:
+        await relatorio_mod.init_report(pasta, tipo="album", titulo="Debut", artista="A")
+        await relatorio_mod.update_track_status(
+            pasta, numero=1, item_id=1, titulo="Um", status="concluido", artista="A"
+        )
+
+    asyncio.run(fluxo())
+    journal = Path(pasta, ".report.json.journal")
+    diario_antigo = journal.read_bytes()
+    # Compacta com estado mais novo (falha) e simula o diário antigo
+    # sobrevivendo à troca do snapshot.
+    asyncio.run(
+        relatorio_mod.update_track_status(
+            pasta, numero=1, item_id=1, titulo="Um", status="falha", artista="A"
+        )
+    )
+    asyncio.run(relatorio_mod.finalize_report(pasta, completo=False))
+    journal.write_bytes(diario_antigo)
+    relatorio_mod._cache_invalidar(str(Path(pasta, ".report.json")))
+    dados = relatorio_mod.ler_relatorio(pasta)
+    assert dados["faixas"][0]["download"]["situacao"] == "falha"
+
+
+def test_relatorio_diario_ilegivel_propaga(tmp_path: Path, monkeypatch) -> None:
+    # Apontamento devin: erro de leitura do diário não é ausência;
+    # compactar apagaria progresso não lido.
+    pasta = str(tmp_path / "album")
+    Path(pasta).mkdir()
+    asyncio.run(
+        relatorio_mod.init_report(pasta, tipo="album", titulo="Debut", artista="A")
+    )
+    journal = Path(pasta, ".report.json.journal")
+    journal.write_text("{}\n", encoding="utf-8")
+    relatorio_mod._cache_invalidar(str(Path(pasta, ".report.json")))
+    open_real = open
+
+    def open_negado(caminho, *args, **kwargs):  # type: ignore[no-untyped-def]
+        if str(caminho).endswith(".journal"):
+            raise PermissionError("sem leitura do diário")
+        return open_real(caminho, *args, **kwargs)
+
+    monkeypatch.setattr("builtins.open", open_negado)
+    with pytest.raises(PermissionError):
+        relatorio_mod.ler_relatorio(pasta)
+    assert journal.exists()
