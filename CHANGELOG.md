@@ -20,7 +20,9 @@
   exato na categoria 08 -- inclusive o ocupante antigo deslocado por
   valor novo de outro serviço --, continuando a alimentar a tag de
   link derivada do serviço dele em `gravar_tags`/`urls_do_comentario`
-  (teste exato da biblioteca mista), fragmento preenche depois no
+  (teste exato da biblioteca mista; link de rótulo pelado `Faixa:` é
+  do serviço do host da URL, na ordenação do legado e na derivação da
+  tag), fragmento preenche depois no
   lugar certo e nota do usuário fecha na categoria 08 na ordem
   relativa dela. Cabeçalho de categoria só no painel (na tag, as
   linhas de sempre na ordem canônica); slot vazio colapsa, sem

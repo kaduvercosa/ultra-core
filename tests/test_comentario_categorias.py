@@ -834,3 +834,42 @@ def test_biblioteca_mista_qobuz_tidal_excedente_e_tag_derivada(tmp_path):
         "Qobuz | Trk ID: 555 | Faixa Qobuz: https://open.qobuz.com/track/555 | "
         "Faixa Tidal: https://tidal.com/track/777"
     )
+    # Excedente de rótulo pelado ("Faixa:") no legado: ordenar move o
+    # link para depois da capa, onde o separador " | " o incorporaria
+    # ao valor dela na releitura -- sai uma linha por item, capa
+    # intacta e tags dos dois serviços derivadas (devin-ai).
+    legado_pelado = (
+        "Faixa Qobuz: https://open.qobuz.com/track/555 | "
+        "Faixa: https://tidal.com/track/777 | Capa: Qobuz"
+    )
+    ordenado_pelado = (
+        "Faixa Qobuz: https://open.qobuz.com/track/555\n"
+        "Capa: Qobuz\n"
+        "Faixa: https://tidal.com/track/777"
+    )
+    assert ordenar_comentario(legado_pelado) == ordenado_pelado
+    assert ordenar_comentario(ordenado_pelado) == ordenado_pelado
+    assert valor_do_slot_comentario(ordenado_pelado, "capa") == "Qobuz"
+    assert precisa_canonicalizar_comentario(legado_pelado)
+    assert not precisa_canonicalizar_comentario(ordenado_pelado)
+    assert urls_do_comentario(ordenado_pelado, vocabulario_qobuz) == {
+        "QOBUZ_TRACK_URL": "https://open.qobuz.com/track/555"
+    }
+    assert urls_do_comentario(ordenado_pelado, vocabulario_tidal) == {
+        "TIDAL_TRACK_URL": "https://tidal.com/track/777"
+    }
+    # Rótulo nomeado inválido pulado não entrega o link pelado do
+    # outro serviço à tag deste vocabulário: o host identifica o
+    # dono (devin-ai).
+    invalido = "Faixa Qobuz: indisponível\nFaixa: https://tidal.com/track/777"
+    assert urls_do_comentario(invalido, vocabulario_qobuz) == {}
+    assert urls_do_comentario(invalido, vocabulario_tidal) == {
+        "TIDAL_TRACK_URL": "https://tidal.com/track/777"
+    }
+    invalido_invertido = (
+        "Faixa Tidal: indisponível\nFaixa: https://open.qobuz.com/track/555"
+    )
+    assert urls_do_comentario(invalido_invertido, vocabulario_tidal) == {}
+    assert urls_do_comentario(invalido_invertido, vocabulario_qobuz) == {
+        "QOBUZ_TRACK_URL": "https://open.qobuz.com/track/555"
+    }

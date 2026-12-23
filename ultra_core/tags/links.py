@@ -18,7 +18,12 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from ultra_core.comentario import analisar_comentario, slot_por_rotulo_comentario
+from ultra_core.comentario import (
+    _chave_servico,
+    _servico_da_url,
+    analisar_comentario,
+    slot_por_rotulo_comentario,
+)
 from ultra_core.letras import comentario as _comentario
 from ultra_core.tags.modelo import LinkServico, VocabularioServico
 
@@ -73,17 +78,22 @@ def urls_do_comentario(
             # Tidal:" não vira QOBUZ_APP_TRACK_URL -- devin-ai), mas
             # também não bloqueia o link deste serviço que vem depois
             # dele no COMMENT misto. "Amazon" e "Amazon Music" são o
-            # mesmo serviço.
+            # mesmo serviço. Rótulo pelado ("Faixa: https://tidal..."):
+            # o serviço sai do host da URL, mesma identificação dos
+            # excedentes mistos -- sem isso, pular um "Faixa Qobuz:
+            # indisponível" gravava a URL do Tidal na tag do Qobuz
+            # (devin-ai). Host desconhecido não nomeia serviço e o
+            # link pelado continua alimentando o vocabulário.
             palavras = prefixo.rstrip(":").split()
-            servico_prefixo = " ".join(palavras[1:]).strip().casefold()
-            if servico_prefixo == "amazon":
-                servico_prefixo = "amazon music"
+            servico_prefixo = _chave_servico(" ".join(palavras[1:]).strip())
             for linha in linhas:
                 if linha.slot != slot.chave or not linha.valor.strip():
                     continue
-                detectado = linha.servico_detectado.strip().casefold()
-                if detectado == "amazon":
-                    detectado = "amazon music"
+                detectado = (
+                    _chave_servico(linha.servico_detectado)
+                    if linha.servico_detectado.strip()
+                    else _servico_da_url(linha.valor)
+                )
                 if servico_prefixo and detectado and detectado != servico_prefixo:
                     continue
                 url = linha.valor.strip()

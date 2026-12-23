@@ -901,9 +901,6 @@ def ordenar_comentario(comentario: Any) -> str:
     """
     linhas = linhas_ordenadas_comentario(comentario)
     valores = _valores_entrada(comentario)
-    # Com nota do usuário, o separador legado reuniria nota e campo
-    # técnico numa forma que a releitura não separa ("Letra: X |
-    # minha nota"): sai uma linha por item, sem perder a nota.
     tem_nota = any(not linha.tecnica for linha in analisar_comentario(comentario))
     if (
         not tem_nota
@@ -911,7 +908,15 @@ def ordenar_comentario(comentario: Any) -> str:
         and "\n" not in valores[0]
         and " | " in valores[0]
     ):
-        return " | ".join(linhas)
+        # O separador legado só fica se a forma ordenada reler igual,
+        # item a item. Com nota do usuário ("Letra: X | minha nota") ou
+        # excedente misto de rótulo pelado movido para depois da capa
+        # ("Capa: Qobuz | Faixa: https://tidal.com/..."), a releitura
+        # reuniria os itens e o link viraria parte do valor anterior:
+        # sai uma linha por item, sem perder nada (devin-ai).
+        candidato = " | ".join(linhas)
+        if [linha.texto for linha in analisar_comentario(candidato)] == linhas:
+            return candidato
     return "\n".join(linhas)
 
 
