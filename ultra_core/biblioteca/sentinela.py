@@ -339,9 +339,12 @@ def _inside(path: Path, root: Path) -> bool:
     return True
 
 
-# FILE_ATTRIBUTE_REPARSE_POINT: junção e outros pontos de nova
-# análise do Windows.
+# FILE_ATTRIBUTE_REPARSE_POINT + IO_REPARSE_TAG_MOUNT_POINT: só a
+# junção (mount point) redireciona a travessia. Outros pontos de
+# nova análise -- arquivo sincronizado do OneDrive, por exemplo,
+# com tag de nuvem -- NÃO são junção e não podem ser ignorados.
 _ATRIBUTO_REPARSE = 0x400
+_TAG_MOUNT_POINT = 0xA0000003
 
 
 def _eh_juncao(entry: os.DirEntry) -> bool:
@@ -351,8 +354,10 @@ def _eh_juncao(entry: os.DirEntry) -> bool:
     ``is_dir(follow_symlinks=False)`` a trata como pasta comum: sem
     esta conferência a varredura atravessava a junção e reconciliava
     álbuns de fora da raiz como se fossem da biblioteca. Python
-    3.12+ tem ``os.path.isjunction``; 3.10/3.11 conferem o atributo
-    de reparse do ``stat`` sem seguir o link. Fora do Windows, nunca.
+    3.12+ tem ``os.path.isjunction``; 3.10/3.11 conferem atributo
+    de reparse E tag de mount point do ``stat`` sem seguir o link
+    (atributo sozinho também marca arquivo de nuvem do OneDrive).
+    Fora do Windows, nunca.
     """
     if os.name != "nt":
         return False
@@ -363,12 +368,14 @@ def _eh_juncao(entry: os.DirEntry) -> bool:
         except OSError:
             return False
     try:
-        # st_file_attributes só existe no Windows (mypy no Linux
-        # não conhece o atributo).
-        atributos = getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)
+        # st_file_attributes/st_reparse_tag só existem no Windows
+        # (mypy no Linux não conhece os atributos).
+        resultado = entry.stat(follow_symlinks=False)
+        atributos = getattr(resultado, "st_file_attributes", 0)
+        tag = getattr(resultado, "st_reparse_tag", 0)
     except OSError:
         return False
-    return bool(atributos & _ATRIBUTO_REPARSE)
+    return bool(atributos & _ATRIBUTO_REPARSE) and tag == _TAG_MOUNT_POINT
 
 
 def _eh_dir_seguindo(entry: os.DirEntry) -> bool:

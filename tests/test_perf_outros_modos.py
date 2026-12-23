@@ -285,3 +285,28 @@ def test_sentinela_juncao_windows_nao_atravessa(tmp_path: Path, monkeypatch) -> 
     assert vistos == 1
     assert any("fora da raiz" in f["error"] for f in falhas)
     assert sentinela.count_audio_files(raiz) == 0
+
+
+def test_eh_juncao_fallback_ignora_arquivo_de_nuvem(monkeypatch) -> None:
+    # Apontamento devin: no fallback 3.10/3.11, atributo de reparse
+    # sozinho confundia arquivo sincronizado do OneDrive (tag de
+    # nuvem) com junção e a contagem ignorava a faixa.
+    from types import SimpleNamespace
+
+    class Entrada:
+        path = "C:\\\\Musica\\\\01.flac"
+        name = "01.flac"
+
+        def __init__(self, tag: int) -> None:
+            self._tag = tag
+
+        def stat(self, follow_symlinks: bool = True):  # type: ignore[no-untyped-def]
+            return SimpleNamespace(
+                st_file_attributes=0x400, st_reparse_tag=self._tag
+            )
+
+    monkeypatch.setattr(os, "name", "nt")
+    # Sem os.path.isjunction (fallback 3.10/3.11).
+    monkeypatch.delattr(os.path, "isjunction", raising=False)
+    assert sentinela._eh_juncao(Entrada(0xA0000003)) is True  # mount point
+    assert sentinela._eh_juncao(Entrada(0x9000001A)) is False  # nuvem
