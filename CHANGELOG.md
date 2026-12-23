@@ -18,7 +18,7 @@
   canal interno capturado sempre; o resultado é texto): parcial é
   estado próprio (`⚠ Parcial · 12/13 faixas`, faixa que faltou e
   motivo curto em pt-BR, nunca `saiu com código 1`), item parcial
-  vai para `.falhou` e `repetir` baixa só o que faltou. Nome nunca
+  vai para `.falhou` e `udl retry` baixa só o que faltou. Nome nunca
   só ID: JSON do dono > `nomes.json` > nome aprendido gravado no
   item (ao marcar `.falhou`/parcial, e no cache compartilhado) >
   ID com tipo/programa e motivo; `listar`/`remover` usam o mesmo
@@ -28,6 +28,33 @@
   parcial, ordem do nome e texto puro; 2 xfail de vazamento do
   `listar`/`remover` viraram teste passando. Sem tag/release/PyPI;
   qobuz/tidal adotam as telas nas fatias deles.
+
+- **Modo retry da fila (sem bump, sem publicar):** desenho aprovado
+  por Eduardo -- `udl retry` (terminal), `udl retry --atalho` (Long
+  Command, texto puro), `udl retry 2` (só o 2º falho) e `udl retry
+  --simular` (lista sem baixar), também `udl fila retry` e
+  `python3 -m ultra_core.fila retry`. Só itens `.falhou` (parcial e
+  falha total) na ordem original, um por vez, delegando ao programa
+  dono com o perfil do item (`ULTRA_DL_FILA_MODO=retry` + posição
+  entre os falhos no banner, telas ≤ 32: `Retry 1/3 · nome`,
+  `Retry · falta 1 faixa`); pendentes intocados e prontas puladas
+  pela verificação já-existe do dono. Completou sai da fila; faltou
+  de novo continua falho atualizado com falta/motivo real em pt-BR
+  e tentativas incrementadas -- o JSON parcial do dono é lido mesmo
+  com código 1 (nome aprendido e parcial gravados no item, vazio
+  nunca apaga), nunca só ID nem "saiu com código 1". Uma passada
+  por comando, sem loop; sem falha, `Nenhuma falha para repetir.`
+  (código 0); login expirado/programa ausente fica falho com
+  instrução e os outros seguem; outro consumidor ativo avisa e sai
+  sem mexer; Ctrl+C devolve o atual a falho. Resumo texto puro
+  (`✓ Retry · 13/13 faixas`, bloco por item com novas/já estavam;
+  parcial indica rodar `udl retry` de novo depois) e o resumo de
+  parcial/falha do baixar passa a indicar o retry, não o repetir
+  (que continua existindo). Home ganha `retry: baixa de novo só o
+  que faltou/falhou na fila`. Consumidor de falhos sync/async e
+  títulos/detalhe em `ultra_core.fila` para os irmãos adotarem nas
+  portas deles (`qobuz-dl retry`/`tidal-dl retry`). 33 testes novos;
+  sem tag/release/PyPI.
 
 - **Testes do Atalho em texto puro (sem mudar produção, sem bump,
   sem publicar):** pedido do Eduardo -- tudo que volta como

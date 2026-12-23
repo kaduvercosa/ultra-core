@@ -181,6 +181,27 @@ def diagnostico_ausente(programa: str, config: Config, dispositivo: str | None =
     )
 
 
+def motivo_ausente(programa: str, config: Config) -> str:
+    """Motivo curto de ausência para gravar no ``.falhou`` da fila.
+
+    O diagnóstico completo vai para o stderr na hora; o que fica
+    gravado no item precisa caber no motivo e ainda dizer o próximo
+    passo (instalar/corrigir e rodar ``udl retry``), sem truncar a
+    instrução no meio.
+    """
+    dados = _INFO[programa]
+    explicito = configurado(programa, config)
+    instalacao = comandos_instalacao(programa)[0]
+    if explicito:
+        caminho = explicito if len(explicito) <= 80 else explicito[:39] + "…" + explicito[-40:]
+        return (
+            f"executável configurado do {dados['nome']} não encontrado ({caminho}): "
+            f"corrija o caminho ou limpe executavel_{programa}; se não estiver "
+            f"instalado, rode `{instalacao}`; depois `udl retry`"
+        )
+    return f"{dados['nome']} não instalado: rode `{instalacao}` e depois `udl retry`"
+
+
 def resolver(programa: str, config: Config) -> list[str] | None:
     """Argv do programa irmão, ou ``None`` se não encontrado.
 

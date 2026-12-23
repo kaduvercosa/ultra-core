@@ -300,7 +300,7 @@ def test_resumo_parcial_nome_motivo_texto_puro(tmp_path):
     assert "12/13 prontas · 12 novas · 1 falha · 3 min 02 s" in texto
     assert "falhou: 07 Hootie Frutti" in texto
     assert "motivo: tempo esgotado (rede)" in texto
-    assert "repetir baixa só a que faltou" in texto
+    assert "rode `udl retry`" in texto
     assert "152663613" not in texto and "código 1" not in texto
     assert "{" not in texto and "\x1b" not in texto
 

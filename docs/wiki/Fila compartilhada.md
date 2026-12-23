@@ -23,9 +23,15 @@ udl fila adicionar "LINK"                    # idem qobuz-dl / tidal-dl fila
 # Listar / nome / repetir / limpar / remover — mesmo resultado nas três portas
 udl fila listar
 udl fila nome "LINK"
-udl fila repetir       # devolve os que falharam
+udl fila repetir       # devolve os que falharam (não baixa)
 udl fila limpar [tudo|pendentes|falhos]
 udl fila remover 2
+
+# Retry — baixa de novo só o que faltou/falhou (parcial inclusive)
+udl retry              # terminal
+udl retry --atalho     # Long Command do Atalho (texto puro no resultado)
+udl retry 2            # só o 2º falho da lista
+udl retry --simular    # lista o que tentaria, sem baixar
 
 # Baixar (Long Command ou terminal) — qualquer consumidor esvazia tudo
 udl dl --atalho @fila
@@ -51,7 +57,7 @@ udl dl "LINK" @fila          # link direto primeiro, depois a fila
   código de saída 1. Álbum parcial (ex.: 12/13 faixas prontas)
   aparece como parcial, com nome, faixa que faltou e motivo curto
   -- nunca só o ID nem `saiu com código 1`. O item parcial fica
-  como falho: `repetir` baixa só o que faltou.
+  como falho: `udl retry` baixa só o que faltou.
 - O banner do iOS mostra telas de até 32 caracteres, girando a
   cada 2,5 s com o progresso como tela principal: nome
   artista--título com corte no meio, etapa curta conhecida,
@@ -62,8 +68,25 @@ udl dl "LINK" @fila          # link direto primeiro, depois a fila
   adicionado durante a rodada, por qualquer porta, entra na mesma
   rodada.
 - Programa dono não instalado: o item vai para `.falhou` com a
-  instrução de instalação, os demais seguem; `repetir` depois de
+  instrução de instalação, os demais seguem; `udl retry` depois de
   instalar resolve. Ctrl+C devolve o link atual à fila.
+
+## Retry: baixar o que faltou/deu erro
+
+Item parcial (ex.: 12/13 faixas prontas) ou falho fica em `.falhou`.
+`udl retry` baixa de novo **só o que faltou/falhou**, num passo só:
+só os falhos, na ordem original, um por vez, delegando ao programa
+dono com o perfil gravado no item; pendentes não são tocados e as
+faixas prontas são puladas sem rebaixar (arquivo apagado depois
+volta a baixar). Completou, o item sai da fila; faltou de novo,
+continua falho atualizado com o que falta e o motivo real, e o
+resumo diz para rodar `udl retry` de novo depois. Sem falha
+nenhuma, o resultado é `Nenhuma falha para repetir.`. O banner usa
+telas de no máximo 32 caracteres (`Retry 1/3 · nome`,
+`Retry · falta 1 faixa`) e o resumo final é só texto, com nome e
+motivo -- nunca só o ID. `repetir` continua existindo para só
+devolver os falhos para pendentes (inspecionar/editar antes), mas
+não baixa nada.
 - Perfil não cria fila separada: quem adiciona com `--perfil NOME`
   grava o perfil no item, e a delegação usa esse perfil no programa
   dono. Sem perfil, vale o padrão de cada programa.
