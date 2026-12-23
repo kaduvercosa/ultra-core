@@ -1289,12 +1289,11 @@ def _padroes_roteamento_udl(ambiente: Mapping[str, str], perfil: str = "") -> tu
         parser.read(caminho, encoding="utf-8")
     except (OSError, configparser.Error):
         return "", ""
-    # Perfil efetivo: o gravado no item vence; sem ele, o perfil
-    # ativo do udl (ULTRA_DL_PERFIL ou --perfil repassado pela CLI),
-    # igual à resolução do udl antigo ao baixar.
-    perfil_efetivo = perfil or ambiente.get("ULTRA_DL_PERFIL", "").strip()
+    # Só o perfil GRAVADO no item fixa o dono na migração: perfil
+    # ativo de uma leitura (doctor, simulação, listar) não pode
+    # decidir o catálogo de um download futuro com outro perfil.
     valores = {"isrc_padrao": "", "id_padrao": ""}
-    for secao in ("geral", f"perfil:{perfil_efetivo}" if perfil_efetivo else ""):
+    for secao in ("geral", f"perfil:{perfil}" if perfil else ""):
         if secao and parser.has_section(secao):
             for chave in valores:
                 if parser.has_option(secao, chave):
@@ -1325,13 +1324,15 @@ def _candidatos_do_udl(
             if em in PROGRAMAS:
                 programa = em
             else:
-                isrc_padrao, id_padrao = _padroes_roteamento_udl(
-                    ambiente or os.environ, _texto(bruto.get("perfil"))
-                )
-                try:
-                    programa = rotear(link, isrc_padrao=isrc_padrao, id_padrao=id_padrao).programa
-                except Exception:
-                    programa = programa_do_link(link) or ""
+                programa = programa_do_link(link) or ""
+                if not programa and _texto(bruto.get("perfil")):
+                    isrc_padrao, id_padrao = _padroes_roteamento_udl(
+                        ambiente or os.environ, _texto(bruto.get("perfil"))
+                    )
+                    try:
+                        programa = rotear(link, isrc_padrao=isrc_padrao, id_padrao=id_padrao).programa
+                    except Exception:
+                        programa = ""
         identidade = (
             str(bruto.get("id") or "")
             or hashlib.sha256(
@@ -1339,20 +1340,29 @@ def _candidatos_do_udl(
             ).hexdigest()
         )
         if programa not in PROGRAMAS:
-            # Sem dono inequívoco: não migra agora, mas também não é
-            # marcado como importado -- corrigido o padrão no config,
-            # a próxima leitura importa (pendência exposta no relatório).
-            candidatos.append(
-                {
-                    "item": None,
-                    "estado": "pendente",
-                    "criado_em": modificado,
-                    "instante_ns": int(modificado * 1_000_000_000) + posicao * 1000,
-                    "identidade": identidade,
-                    "ignorado": link,
-                }
-            )
-            continue
+            # ID/ISRC sem --em e sem perfil gravado: migra SEM dono e
+            # o consumidor resolve pelo padrão do perfil da rodada,
+            # igual ao udl antigo (que só resolvia ao baixar). Leitura
+            # nenhuma (doctor/simulação/listar) fixa o catálogo.
+            try:
+                rotear(link, isrc_padrao="qobuz", id_padrao="qobuz")
+                ambiguo = True
+            except Exception:
+                ambiguo = False
+            if ambiguo:
+                programa = ""
+            else:
+                candidatos.append(
+                    {
+                        "item": None,
+                        "estado": "pendente",
+                        "criado_em": modificado,
+                        "instante_ns": int(modificado * 1_000_000_000) + posicao * 1000,
+                        "identidade": identidade,
+                        "ignorado": link,
+                    }
+                )
+                continue
         criado = _numero(bruto.get("criado_em")) or modificado
         # Itens do fila.json não têm instante próprio: o mtime do
         # arquivo é a chegada aproximada e a ordem do arquivo desempata

@@ -443,7 +443,7 @@ def _dados_doctor(config: Config) -> tuple[dict[str, object], int, list[str]]:
                 "falha_importacao": detalhe or None,
             }
     try:
-        fila_doctor = FilaCompartilhada(ambiente={**os.environ, "ULTRA_DL_PERFIL": config.perfil})
+        fila_doctor = FilaCompartilhada()
         todos_fila = fila_doctor.todos()
         dados_fila: dict[str, object] = {
             "itens": len(todos_fila),
@@ -623,9 +623,7 @@ def _fila(config: Config, args: list[str]) -> int:
     acao = args[0] if args else "listar"
     resto = args[1:]
     ap = apresentacao(config)
-    # Perfil efetivo repassado: migração de ID/ISRC antigo sem --em
-    # resolve pelo perfil ativo, como o udl antigo ao baixar.
-    fila = FilaCompartilhada(ambiente={**os.environ, "ULTRA_DL_PERFIL": config.perfil})
+    fila = FilaCompartilhada()
     if acao in ("adicionar", "add"):
         em, _simular, limpos = _extrair_orquestrador(resto)
         refs, flags = _separar_refs_flags(_expandir_listas(limpos))
@@ -679,7 +677,8 @@ def _fila(config: Config, args: list[str]) -> int:
             if item.tentativas:
                 sufixo += f" (tentativas: {item.tentativas})"
             rotulo = rotulo_com_nome(item.link, nome) if nome else item.link
-            linhas.append(f"[{i:02d}] {item.programa}: {rotulo}{sufixo}")
+            dono = item.programa or "sem dono (ID/ISRC)"
+            linhas.append(f"[{i:02d}] {dono}: {rotulo}{sufixo}")
         print(
             ap.juntar(
                 ap.painel(

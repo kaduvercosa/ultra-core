@@ -705,10 +705,17 @@ def test_migracao_id_e_isrc_com_padrao_do_config(tmp_path, monkeypatch):
     )
     fila = FilaCompartilhada()
     itens = fila.todos()
+    # Sem --em e sem perfil gravado: migra sem dono; o catálogo só
+    # resolve na rodada de download, pelo padrão do perfil dela.
     assert [(i.link, i.programa) for i in itens] == [
-        ("417186058", "tidal"),
-        ("BRXXX2600001", "qobuz"),
+        ("417186058", ""),
+        ("BRXXX2600001", ""),
     ]
+    from ultra_core.orquestrador.config import ler_config
+    from ultra_core.orquestrador.consumo import resolver_dono
+
+    config = ler_config()
+    assert [resolver_dono(config, i) for i in itens] == ["tidal", "qobuz"]
     # Sem dono: pendência exposta e não marcada como importada.
     relatorio = FilaCompartilhada().migrar()
     assert relatorio["ignorados"] == 1
@@ -770,7 +777,25 @@ def test_migracao_id_respeita_perfil_ativo(tmp_path, monkeypatch, capsys):
         json.dumps([{"id": "a1", "referencia": "417186058", "flags": []}]),
         encoding="utf-8",
     )
-    # Perfil ativo discorda do geral: o ID migra para o dono do perfil.
+    # Listar com perfil não fixa o catálogo: item migra sem dono e
+    # cada rodada resolve pelo padrão do seu perfil.
     assert main(["--perfil", "viagem", "fila", "listar"]) == 0
     capsys.readouterr()
-    assert [(i.link, i.programa) for i in FilaCompartilhada().todos()] == [("417186058", "tidal")]
+    itens = FilaCompartilhada().todos()
+    assert [(i.link, i.programa) for i in itens] == [("417186058", "")]
+    from ultra_core.orquestrador.config import ler_config
+    from ultra_core.orquestrador.consumo import resolver_dono
+
+    assert resolver_dono(ler_config("viagem"), itens[0]) == "tidal"
+    assert resolver_dono(ler_config(), itens[0]) == "qobuz"
+    # Simulação com viagem também não grava dono.
+    assert main(["--perfil", "viagem", "fila", "baixar", "--simular"]) == 0
+    capsys.readouterr()
+    assert FilaCompartilhada().todos()[0].programa == ""
+    # Módulo leve: --perfil explícito vence o ambiente na rodada.
+    monkeypatch.setenv("ULTRA_DL_PERFIL", "viagem")
+    from ultra_core.fila import main as fila_main
+
+    assert fila_main(["--perfil", "viagem", "listar"]) == 0
+    capsys.readouterr()
+    assert FilaCompartilhada().todos()[0].programa == ""

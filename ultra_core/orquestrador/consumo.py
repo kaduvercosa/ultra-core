@@ -29,7 +29,6 @@ e em ``docs/ORQUESTRADOR.md``.
 from __future__ import annotations
 
 import json
-import os
 import sys
 import time
 from collections.abc import Callable, Iterable
@@ -46,12 +45,38 @@ from ultra_core.fila import (
     rotulo_com_nome,
 )
 from ultra_core.orquestrador import programas
-from ultra_core.orquestrador.config import Config
+from ultra_core.orquestrador.config import Config, ler_config
 from ultra_core.orquestrador.exceptions import ErroUso, ProgramaAusente
 from ultra_core.orquestrador.referencia import rotear
 from ultra_core.plataforma import juntar_comando, notificar
 
 __all__ = ["baixar_fila", "comando_do_item", "resumo_texto"]
+
+
+def resolver_dono(config: Config, item: Item) -> str:
+    """Dono do item: o gravado, ou o padrão do perfil para ID/ISRC.
+
+    Item legado migrado sem dono (ID/ISRC sem ``--em``) resolve só
+    aqui, na rodada de download, pelo ``id_padrao``/``isrc_padrao``
+    do perfil do item (ou do perfil da rodada) -- leitura, doctor e
+    simulação nunca fixam o catálogo.
+    """
+    if item.programa:
+        return item.programa
+    efetivo = config
+    if item.perfil and item.perfil != config.perfil:
+        try:
+            efetivo = ler_config(item.perfil)
+        except Exception:
+            efetivo = config
+    try:
+        return rotear(
+            item.link,
+            isrc_padrao=efetivo["isrc_padrao"],
+            id_padrao=efetivo["id_padrao"],
+        ).programa
+    except ErroUso:
+        return ""
 
 
 def comando_do_item(
@@ -63,14 +88,17 @@ def comando_do_item(
     flags_extras: Iterable[str] = (),
 ) -> tuple[list[str], list[str]] | None:
     """``(argv completo, base)`` da delegação, ou ``None`` se ausente."""
-    base = programas.resolver(item.programa, config)
+    programa = resolver_dono(config, item)
+    if not programa:
+        return None
+    base = programas.resolver(programa, config)
     if base is None:
         return None
-    # Argumento normalizado pelo roteamento com o dono já gravado:
+    # Argumento normalizado pelo roteamento com o dono resolvido:
     # prefixo sai (tidal:123 -> 123), ISRC normaliza e URL sem
     # esquema ganha https://, igual ao download direto do udl.
     try:
-        valor = rotear(item.link, em=item.programa).valor
+        valor = rotear(item.link, em=programa).valor
     except ErroUso:
         valor = item.link
     args = ["dl", valor, *item.flags, *flags_extras]
@@ -80,7 +108,7 @@ def comando_do_item(
         args.append("--atalho")
     if atalho_json:
         args.append("--atalho-json")
-    return [*base, *args, *config.flags(item.programa)], base
+    return [*base, *args, *config.flags(programa)], base
 
 
 def _json_da_saida(saida: str) -> dict[str, object] | None:
@@ -160,7 +188,7 @@ def baixar_fila(
     130/143 se cancelada). Levanta ``FilaOcupada`` se outro consumidor
     já estiver rodando -- quem chama avisa e sai, sem baixar nada.
     """
-    f = fila or FilaCompartilhada(ambiente={**os.environ, "ULTRA_DL_PERFIL": config.perfil})
+    f = fila or FilaCompartilhada()
     extras = list(flags_extras)
     lista_iniciais = list(iniciais)
 
@@ -175,8 +203,12 @@ def baixar_fila(
                 config, item, atalho=atalho, atalho_json=atalho_json, flags_extras=extras
             )
             if montado is None:
-                nome = str(programas.info(item.programa)["nome"])
-                print(f"Fila {indice}/{len(itens)} · {nome} não instalado (seria marcado como falho)")
+                dono = resolver_dono(config, item)
+                if not dono:
+                    print(f"Fila {indice}/{len(itens)} · {item.link} sem catálogo (seria marcado como falho)")
+                else:
+                    nome = str(programas.info(dono)["nome"])
+                    print(f"Fila {indice}/{len(itens)} · {nome} não instalado (seria marcado como falho)")
             else:
                 print(f"Fila {indice}/{len(itens)} · {juntar_comando(montado[0])}")
         return 0
@@ -207,7 +239,7 @@ def baixar_fila(
         f.gravar_andamento(
             f"Fila {posicao} · {rotulo_com_nome(item.link)}",
             f.nome_do_link(item.link),
-            programa=item.programa,
+            programa=resolver_dono(config, item) or item.programa,
             posicao=posicao,
         )
         if any(flag in ("--help", "-h", "--version", "-V") for flag in (*item.flags, *extras)):
@@ -216,11 +248,19 @@ def baixar_fila(
             motivos[id(item)] = "flag --help/--version não baixa: remova o item ou a flag"
             print(f"[!] {motivos[id(item)]}: {item.link}", file=sys.stderr)
             return 2
+        dono = resolver_dono(config, item)
         montado = comando_do_item(config, item, atalho=atalho, atalho_json=atalho_json, flags_extras=extras)
         if montado is None:
+            if not resolver_dono(config, item):
+                motivos[id(item)] = (
+                    "ID/ISRC sem catálogo: configure id_padrao/isrc_padrao "
+                    "(udl config set) ou remova e adicione com --em qobuz|tidal"
+                )
+                print(f"[!] {motivos[id(item)]}: {item.link}", file=sys.stderr)
+                return 1
             # Dono ausente: falhou com a instrução de instalação e a
             # rodada segue para os demais links.
-            motivos[id(item)] = programas.diagnostico_ausente(item.programa, config)
+            motivos[id(item)] = programas.diagnostico_ausente(dono, config)
             print(f"[!] {motivos[id(item)]}", file=sys.stderr)
             return 1
         comando, base = montado
@@ -235,7 +275,7 @@ def baixar_fila(
                     codigo, saida, erro_texto = programas.executar_capturado(
                         comando,
                         timeout=None,
-                        programa=item.programa,
+                        programa=dono,
                         base=base,
                         ambiente=ambiente,
                         batimento=f.marcar_ativo,
@@ -246,7 +286,7 @@ def baixar_fila(
                 else:
                     codigo = programas.executar(
                         comando,
-                        item.programa,
+                        dono,
                         base=base,
                         ambiente=ambiente,
                         batimento=f.marcar_ativo,
@@ -272,7 +312,7 @@ def baixar_fila(
                 restante -= passo
                 f.marcar_ativo()
         if codigo and id(item) not in motivos:
-            motivos[id(item)] = f"{programas.info(item.programa)['nome']} saiu com código {codigo}"
+            motivos[id(item)] = f"{programas.info(dono)['nome']} saiu com código {codigo}"
         return codigo
 
     resultado = consumir_sincrono(
