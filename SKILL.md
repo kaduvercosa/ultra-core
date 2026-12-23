@@ -6,11 +6,11 @@
 
 ## 1. O que é
 
-Pacote `ultra-core` (versão `0.9.4` no código, publicada no PyPI
-em 2026-12-22 -- antes, 0.9.2 publicada em 2026-12-21 e
-0.9.1/0.9.0 em 2026-12-20; a `main` segue à frente sem bump, com
-a correção da raiz do caminho multibyte e do backup sem segredos
-em desenvolvimento, sem publicar),
+Pacote `ultra-core` (versão `0.9.4` no código, preparada na `main`
+em 2026-12-22 e ainda não publicada -- publicada no PyPI segue a
+0.9.3, de 2026-12-22; antes, 0.9.2 em 2026-12-21 e 0.9.1/0.9.0 em
+2026-12-20; a 0.9.4 traz a correção da raiz do caminho multibyte e
+do backup sem segredos do PR #43),
 núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra. Nasceu na
 Fase 1 do plano do núcleo compartilhado (2026-12-13), com a pilha de
 letras extraída do qobuz-dl-ultra; a Fase 2a (2026-12-13) acrescentou o
@@ -56,8 +56,8 @@ destrinchado e painel OPÇÃO ALTERADA; compatibilidade dos shims;
 portões de qualidade bloqueantes com matriz CI Python 3.10--3.15; e o
 desempenho medido (pool com fila interna, executores dedicados,
 relatório com cache/coalescência, capa Apple com dedup/cache e teto
-em streaming, SQLite/scan/texto rápidos). A 0.9.3 (preparada para
-release em 2026-12-22) reúne o acumulado desde a 0.9.2: o
+em streaming, SQLite/scan/texto rápidos). A 0.9.3 (publicada no PyPI
+em 2026-12-22) reúne o acumulado desde a 0.9.2: o
 cross-platform do núcleo (mergeado em 2026-12-21): `ultra_core/plataforma.py` +
 `ultra_core/cache.py` para Windows/macOS/Linux/iOS-a-Shell/Termux --
 comando/executável na regra do Windows (`PATHEXT`, `.bat` via
@@ -70,7 +70,8 @@ SIGTERM repassado e notificação opt-in; CI Windows/macOS arm64
 Python 3.10+3.13 ativo em `.github/workflows/tests-crossplatform.yml`
 desde 2026-12-21 (modelo em `docs/ci-colavel/`, alinhado byte a
 byte ao ativo após a colagem de 2026-12-22). Quem instala do PyPI
-(0.9.2) ainda não recebe o cross-platform até a release `v0.9.3`.
+(0.9.3) já recebe o cross-platform; a correção da raiz do caminho
+multibyte e do backup sem segredos (PR #43) sai na 0.9.4 preparada.
 A caça a bugs do PR #36 (mergeado em 2026-12-22) corrigiu quatro
 achados: dica de reparo
 editável com o interpretador do dispositivo (`py` no Windows,
@@ -508,3 +509,4 @@ de release são as do changelog automático, sem descrição manual.
 | 2026-12-22 | **Tradução automática opt-in das letras (sem bump, sem publicar):** desenho aprovado por Eduardo -- assistente pergunta "Tradução automática: [ Não ] Sim", padrão desligado, aviso explícito do Google Tradutor web não oficial com as linhas enviadas ao Google; chave comum `lyrics_auto_translation = false` + `OpcoesLetra.lyrics_auto_translation=False`; novo `ultra_core/letras/traducao_automatica.py` (reimplementação limpa, inspiração BitChord sem copiar código, sem dependência nova -- sessão httpx existente, a-Shell ok): endpoint `translate.googleapis.com/translate_a/single` `client=dict-chrome-ex` `sl=auto` `tl=<destino>` `dt=t`, lotes ~3000 caracteres com sentinelas próprias e validação dura (contagem/ordem, branco, vazamento de marcador descartam tudo), dedup de repetidas, vazias/`♪ ♪ ♪`/vocalizações fora, seção sem colchetes e reembrulhada, word-sync fora do envio, detectado == destino (base) não traduz, proporção inalterada alta descarta, fail-open total (erro/429/timeout -> original, tentativa única via `request_sync(max_attempts=1)` respeitando cooldown/orçamento), semáforo global 2, cache em memória limitado thread-safe (hash letra+idioma); engine aplica só no ponto de entrega/reserva (humana seguinte ainda vence, Google nem é chamado; vale para a melhor letra inclusive LrcRed; original+tradução mesmo timestamp via `_build_bilingual_lrc`, que passou a aceitar `[0:01]`/`[00:01]` sem apagar linha); `LyricsCandidate`/`LyricsResult.translation_kind` (`""`/`"humana"`/`"automatica"`, TTML automático nomeado e ficando de reserva à espera de humana), COMMENT `Letra: LrcRed (sincronizada, bilíngue EN+PT, tradução automática)` em FLAC/MP3 preservando o formato humano, rank automática sem impulso (Musixmatch 4, Unison 5, Qobuz 2) para retroativo trocar automática por humana e nunca o contrário; testes novos com HTTP mockado; `docs/wiki/` só tem a página Cross-platform (sem página de letras no repo, nada a atualizar lá); sem tag/release/PyPI -- versão segue 0.9.3 preparada, lançamento só quando Eduardo disser | `ultra_core/letras/traducao_automatica.py`, `ultra_core/letras/engine.py`, `ultra_core/letras/comentario.py`, `ultra_core/letras/provedores.py`, `ultra_core/letras/provedores_extra.py`, `ultra_core/configuracao.py`, `ultra_core/http_resiliente.py`, `tests/test_lyrics_traducao_automatica.py`, `tests/test_lyrics_comment.py`, `tests/test_configuracao.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-22 | **Pendências finais da 0.9.3 fechadas (sem lançar):** CHANGELOG sem seção "Em desenvolvimento" pendurada -- a tradução automática opt-in (PR #41) e os workflows mínimos/modelo `docs/ci-colavel/` sincronizado (PR #40) entraram na seção `0.9.3 - 2026-12-22`; caixa de estado do README e resumo da 0.9.3 na §1 deste SKILL.md citando a tradução; `docs/wiki/Cross-platform.md` e o staging `wiki-temp/` da branch `wiki-publicacao-temp` atualizados para 0.9.3/tradução sem rodar Publicar wiki (publicação segue manual, branch temporária mantida); documentação do a-Shell conferida antes (holzschu/a-shell: pip só pacote Python puro, escrita em `~/Documents`/`~/Library`/`~/tmp` -- só documentação, nada a ajustar); sem tag, sem release e sem PyPI -- publicado segue a 0.9.2 até Eduardo dizer que pode lançar | `CHANGELOG.md`, `README.md`, `SKILL.md`, `docs/wiki/Cross-platform.md`, `wiki-temp/` (branch `wiki-publicacao-temp`) |
 | 2026-12-22 | **Raiz do caminho multibyte e do backup sem segredos (sem bump, sem publicar):** `ajustar_caminho_total` com progresso garantido em caracteres (componente multibyte com ponto não gira mais; extensão curta preservada, sufixo longo tratado como nome, componente curto ainda cede antes do erro claro) e `backup_sem_segredos`/`texto_sem_segredos` no contrato dos programas (`config.ini.backup.ini`, sufixo ` (2)` com criação exclusiva sem sobrescrever, `proxy`/`webhook_url`/`ntfy`, separador `:`, continuação multilinha legível com recuo da chave + 4, branco/comentário sem encerrar a continuação, recuo maior sempre redigido) -- os dois defeitos que o qobuz PR #93 contornava com reserva local; mesma classe: `definir_no_texto` sem apagar opção recuada seguinte nem deixar continuação órfã, `resolver_colisao` dentro dos 255 bytes com sufixo, `truncar_meio`/`truncar_nome_faixa` respeitando o limite, `truncar_componente_bytes` limite zero vazio; documentação do a-Shell conferida (holzschu/a-shell: pip só pacote Python puro, escrita em `~/Documents`/`~/Library`/`~/tmp` -- só stdlib, sem dependência nova); sem tag/release/PyPI, versão segue 0.9.3 publicada | `ultra_core/plataforma.py`, `ultra_core/configuracao.py`, `ultra_core/biblioteca/nomes.py`, `tests/test_plataforma.py`, `tests/test_configuracao.py`, `tests/test_biblioteca_sentinela_nomes.py`, `CHANGELOG.md`, `README.md`, `SKILL.md`, `docs/CROSS-PLATFORM.md`, `docs/wiki/Cross-platform.md` |
+| 2026-12-22 | **Fechamento da 0.9.4 (preparada para release):** bump `0.9.3` -> `0.9.4` em `ultra_core/__init__.py` (o `pyproject.toml` lê a versão de lá, dinâmica), título do README, primeira seção datada do CHANGELOG e §1 deste SKILL.md (teste de sincronia de versão); seção "Em desenvolvimento" do CHANGELOG fechada como `0.9.4 - 2026-12-22` só com a correção da raiz do caminho multibyte e do backup sem segredos (PR #43, único acumulado desde a 0.9.3 publicada), removida a frase "sem bump, sem publicar" do item; caixa de estado do README, §1 e `docs/wiki/Cross-platform.md` dizendo a verdade do estado -- 0.9.4 preparada na `main`, publicada no PyPI segue a 0.9.3 --, sem recriar staging parcial da wiki (branch `wiki-publicacao-temp` não existe, só `main`); bump puro, sem mudança de comportamento, nada do a-Shell a ajustar; sem tag, sem release e sem PyPI nesta fatia -- lançamento posterior, núcleo primeiro | `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/wiki/Cross-platform.md` |

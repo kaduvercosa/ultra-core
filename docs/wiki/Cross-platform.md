@@ -2,15 +2,18 @@
 
 > Página preparada para a wiki do ultra-core, espelhada em
 > `wiki-temp/Cross-platform.md` da branch `wiki-publicacao-temp`
-> (staging atualizado em 2026-12-22 com a 0.9.3 preparada e a
-> tradução automática opt-in, sem esta nota). Publicação é manual:
+> (staging atualizado em 2026-12-22 com a 0.9.3 publicada e a
+> tradução automática opt-in, sem esta nota; a branch temporária
+> não existe no momento -- só `main` --, então este espelho na
+> `main` é a fonte até o staging ser recriado completo).
+> Publicação é manual:
 > rodar o workflow **Publicar wiki**, que publica a partir da
 > branch temporária e a apaga após o sucesso.
 
 > Estado: o cross-platform do núcleo saiu na **0.9.3**, publicada
-> no PyPI em 2026-12-22. A `main` segue à frente sem bump, com a
-> correção da raiz do caminho multibyte e do contrato de backup
-> sem segredos em desenvolvimento, ainda não publicada.
+> no PyPI em 2026-12-22. A **0.9.4** está preparada na `main`
+> (2026-12-22), ainda não publicada, com a correção da raiz do
+> caminho multibyte e do contrato de backup sem segredos.
 
 O núcleo trata todo sistema do mesmo jeito, divergindo só onde a
 plataforma impõe:
