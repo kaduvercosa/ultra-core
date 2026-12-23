@@ -105,15 +105,28 @@ python3 -m ultra_core.fila adicionar "LINK"   # Atalho rápido
 ```
 
 Quem consome esvazia a fila inteira na ordem global de chegada, um
-link por vez (anel por link, `Fila i/N` no título do banner),
+link por vez (anel por link; `Fila i/N` no título do banner só
+quando a rodada tem mais de 1 link -- desenho de 32 caracteres),
 baixando os próprios e delegando os do outro programa ao dono em
 sessão externa do Atalho: ambiente `ULTRA_DL_FILA_SESSAO=1` e
 `ULTRA_DL_FILA_POSICAO=i/N`, comando `<programa> dl LINK [flags do
 item] [--perfil NOME] --atalho --atalho-json`. O dono prefixa o
-banner com `Fila i/N ·`, suprime o resumo do link e devolve a linha
-JSON para quem consumiu agregar no resumo final único, com o
-programa em cada item (`[ QOBUZ · ÁLBUM ]`, `[ TIDAL · PLAYLIST ]`,
-`[ LINKS QUE FALHARAM ]`). Um consumidor só por vez (marca `ativo`
+banner com `Fila i/N ·` (só com mais de 1 link), suprime o resumo
+do link e devolve a linha JSON para quem consumiu agregar no
+resumo final único, com o programa em cada item
+(`[ QOBUZ · ÁLBUM ]`, `[ TIDAL · PLAYLIST ]`,
+`[ LINKS QUE FALHARAM ]`). No modo Atalho o JSON é canal interno
+capturado sempre (o resultado devolvido é só texto puro) e é lido
+mesmo com código de saída 1: parcial aparece como
+`⚠ Parcial · 12/13 faixas` com nome, faixa que faltou e motivo
+curto -- nunca `saiu com código 1` nem só o ID (nome: JSON do dono
+> `nomes.json` > nome aprendido gravado no item > ID com motivo).
+Item parcial vai para `.falhou`: `repetir` baixa só o que faltou e
+as prontas são puladas. As telas do banner (≤ 32 caracteres,
+rotação de 2,5 s com progresso como tela-casa, nome com corte no
+meio, etapa de mapa curto, sequencial com faixa atual + %,
+paralelo com agregado/em voo por fase/última pronta rotulada)
+moram em `ultra_core/atalho.py` para os três programas. Um consumidor só por vez (marca `ativo`
 compartilhada, válida por 30 s): se outro já está rodando, o comando
 avisa `Outro download da fila já está rodando` e sai; link
 adicionado durante a rodada entra na mesma rodada. Item que falha
@@ -124,7 +137,8 @@ item falha com a instrução de instalação e os demais seguem;
 
 A fila mora em `<config ultra-dl>/fila`, um arquivo por item
 (`.link`/`.andamento`/`.falhou`, JSON com link, programa, perfil,
-flags, tentativas, erro e criado_em), com a marca `ativo` e o cache
+flags, tentativas, erro, criado_em e o nome aprendido quando
+houve), com a marca `ativo` e o cache
 `nomes.json` compartilhados. `ULTRA_DL_FILA_DIR` muda o lugar para
 os três de uma vez; as variáveis antigas `QOBUZ_DL_FILA_DIR`/
 `TIDAL_DL_FILA_DIR` apontam para o mesmo lugar.

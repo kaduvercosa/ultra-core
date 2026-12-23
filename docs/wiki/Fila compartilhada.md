@@ -39,12 +39,24 @@ udl dl "LINK" @fila          # link direto primeiro, depois a fila
 
 - A rodada segue a **ordem global** de chegada, Qobuz e Tidal
   intercalados, um link por vez, com anel por link e `Fila i/N` no
-  título do banner.
+  título do banner só quando a rodada tem mais de 1 link
+  (`Fila 1/1 ·` não informa e sai -- desenho de 32 caracteres).
 - Link do próprio programa: baixa nativamente. Link do outro: o
   consumidor chama o programa dono em sessão externa do Atalho
-  (banner com prefixo `Fila i/N ·`, resumo do link suprimido, JSON
-  devolvido para agregar no resumo final único, com o programa em
-  cada item).
+  (banner com prefixo `Fila i/N ·` quando há mais de 1 link,
+  resumo do link suprimido, JSON devolvido para agregar no resumo
+  final único, com o programa em cada item).
+- O resultado devolvido ao Atalho é **só texto puro**; o JSON do
+  programa dono é canal interno capturado e é lido mesmo com
+  código de saída 1. Álbum parcial (ex.: 12/13 faixas prontas)
+  aparece como parcial, com nome, faixa que faltou e motivo curto
+  -- nunca só o ID nem `saiu com código 1`. O item parcial fica
+  como falho: `repetir` baixa só o que faltou.
+- O banner do iOS mostra telas de até 32 caracteres, girando a
+  cada 2,5 s com o progresso como tela principal: nome
+  artista--título com corte no meio, etapa curta conhecida,
+  faixa atual com % no download sequencial e, no paralelo,
+  total pronto, quantas estão em cada fase e a última pronta.
 - Um consumidor só por vez (marca `ativo` compartilhada, válida por
   30 s): se outro já está rodando, o comando avisa e sai. Link
   adicionado durante a rodada, por qualquer porta, entra na mesma
@@ -60,7 +72,8 @@ udl dl "LINK" @fila          # link direto primeiro, depois a fila
 
 A fila mora em `<config ultra-dl>/fila`, um arquivo por item
 (`.link`/`.andamento`/`.falhou`, JSON com link, programa, perfil,
-flags, tentativas, erro e criado_em), com a marca `ativo` e o cache
+flags, tentativas, erro, criado_em e nome aprendido), com a marca
+`ativo` e o cache
 `nomes.json` compartilhados. `ULTRA_DL_FILA_DIR` muda o lugar para
 os três de uma vez; as variáveis antigas `QOBUZ_DL_FILA_DIR`/
 `TIDAL_DL_FILA_DIR` apontam para o mesmo lugar.

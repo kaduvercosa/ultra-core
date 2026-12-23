@@ -274,7 +274,9 @@ def test_leve_listar_banner_andamento_texto(tmp_path, capsys):
     saida = capsys.readouterr()
     assert_texto_puro(saida.out, sem_url=True)
     assert "Download em andamento." in saida.out
-    assert "Agora: Fila 1/1 · Artista — Título" in saida.out
+    # Desenho 32 caracteres: "Fila 1/1 ·" não informa e sai.
+    assert "Agora: Artista — Título" in saida.out
+    assert "Fila 1/1" not in saida.out
 
 
 def test_leve_repetir_limpar_remover_texto(tmp_path, capsys):
@@ -488,11 +490,6 @@ def test_udl_fila_adicionar_listar_nome_texto_sem_cor(ambiente, capsys, monkeypa
     assert "[ TIDAL · ÁLBUM ] 111" in saida.out
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="vazamento: udl fila listar imprime o link cru quando não há "
-    "nome em cache/slug (tidal, qobuz sem slug), com a query ?code=SEGREDO123",
-)
 def test_udl_fila_listar_nao_vaza_link_com_query(ambiente, capsys):
     assert main(["fila", "adicionar", T_QUERY]) == 0
     capsys.readouterr()
@@ -526,11 +523,6 @@ def test_udl_fila_remover_texto(ambiente, capsys):
     assert "Removido da fila:" in saida.out
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="vazamento: udl fila remover imprime removido.link cru, "
-    "com a query ?token=SEGREDO123 (a porta leve usa o rótulo)",
-)
 def test_udl_fila_remover_nao_vaza_query(ambiente, capsys):
     assert main(["fila", "adicionar", Q_QUERY]) == 0
     capsys.readouterr()
@@ -614,9 +606,10 @@ def test_udl_dl_atalho_fila_so_resumo_texto(ambiente, capsys):
     assert "[ TIDAL · ÁLBUM ] 111" in saida.out
     assert "[ QOBUZ · ÁLBUM ] abc123" in saida.out
     feitas = chamadas(ambiente)
-    # --atalho sozinho nem pede JSON ao dono: captura o stdout dele,
+    # --atalho sozinho pede o JSON como canal interno capturado
+    # (desenho 32: nome/parcial/motivo vêm dele mesmo com código 1),
     # abre a sessão externa e imprime só o resumo final em texto.
-    assert all("--atalho" in c and "--atalho-json" not in c for c in feitas)
+    assert all("--atalho" in c and "--atalho-json" in c for c in feitas)
     assert [c[-2:] for c in feitas] == [["1", "1/2"], ["1", "2/2"]]
 
 
@@ -628,8 +621,11 @@ def test_udl_dl_atalho_fila_falha_resumo_texto_codigo_do_filho(ambiente, capsys)
     saida = capsys.readouterr()
     assert_texto_puro(saida.out, sem_url=True)
     assert "⚠ Fila: 1 de 2 link(s) baixados, 1 falharam" in saida.out
-    assert "[ LINKS QUE FALHARAM ]" in saida.out
-    assert "[ TIDAL · ÁLBUM ] 111" in saida.out
+    # O JSON do dono (2 novas, 1 falha, código 3) é parcial: bloco
+    # próprio com X/Y, nunca "saiu com código" nem falha total.
+    assert "[ TIDAL · ÁLBUM ]" in saida.out
+    assert "2/3 prontas" in saida.out
+    assert "código 3" not in saida.out
     assert [item.estado for item in fila.todos()] == ["falhou"]
 
 

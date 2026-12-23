@@ -365,14 +365,14 @@ def test_ajuda_em_comando_proprio_nao_executa_acao(ambiente, capsys, monkeypatch
         saida = capsys.readouterr().out
         assert "Uso: udl" in saida and "mostra esta home (ajuda geral)" in saida, args
     assert main(["fila", "listar"]) == 0
-    assert "tidal.com/album/1" in capsys.readouterr().out  # fila intacta
+    assert "[ TIDAL · ÁLBUM ] 1" in capsys.readouterr().out  # fila intacta, sem link cru
     # Argumento inesperado também não apaga: erro de uso, fila intacta.
     assert main(["fila", "limpar", "agora"]) == 2
     assert main(["fila", "listar", "extra"]) == 2
     assert main(["fila", "rodar", "extra"]) == 2
     capsys.readouterr()
     assert main(["fila", "listar"]) == 0
-    assert "tidal.com/album/1" in capsys.readouterr().out
+    assert "[ TIDAL · ÁLBUM ] 1" in capsys.readouterr().out
     # No repasse, --help continua sendo do programa irmão.
     assert main(["tidal", "--help"]) == 0
     assert chamadas(ambiente)[-1] == ["tdl", "--help"]
@@ -635,7 +635,7 @@ def test_aspa_sem_par_na_fila_nao_quebra_nem_duplica(ambiente, capsys):
     assert "executável configurado" in capturado.err
     assert main(["fila", "listar"]) == 0
     saida = capsys.readouterr().out
-    assert saida.count("https://tidal.com/album/1") == 1
+    assert saida.count("[ TIDAL · ÁLBUM ] 1") == 1  # um item só, rótulo sem link cru
 
 
 def test_windows_em_venv_comando_por_shell():

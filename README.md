@@ -314,7 +314,15 @@ comparação nos dois, fila única compartilhada com os dois programas
 (`udl fila adicionar|listar|nome|repetir|limpar|baixar|remover`,
 `udl dl --atalho @fila`; quem consome esvazia tudo delegando o link
 do outro programa ao dono, com `--tentativas` e retry),
-doctor dos dois (`--json` expandido), config/perfis na pasta nativa
+doctor dos dois (`--json` expandido), banner do Atalho iOS em 32
+caracteres (`ultra_core/atalho.py`: sem `Fila 1/1`, rotação de
+2,5 s com progresso como tela-casa, nome com corte no meio, etapa
+de mapa curto, sequencial com faixa atual + %, paralelo com
+agregado/em voo/última pronta rotulada; consumidor lê o JSON do
+dono mesmo com código 1 -- parcial `12/13` com nome, faixa que
+faltou e motivo curto, item em `.falhou` para `repetir` baixar só
+o que faltou, nome nunca só ID e resultado só texto puro),
+config/perfis na pasta nativa
 de cada sistema (com backup sem segredos) e completion
 (bash/zsh/fish/PowerShell). Programa ausente avisa com o dispositivo detectado
 (iOS/a-Shell, Android/Termux, Windows, macOS ou Linux) e o comando

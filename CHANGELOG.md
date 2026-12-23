@@ -2,6 +2,33 @@
 
 ## Em desenvolvimento
 
+- **Atalho em 32 caracteres (desenho aprovado, sem bump, sem
+  publicar):** resultado do Atalho continua só texto puro; o banner
+  iOS ganha telas de no máximo 32 caracteres em novo módulo puro
+  `ultra_core/atalho.py` (`TITULO_MAX=32`, rotação de 2,5 s com o
+  progresso como tela-casa -- metade do tempo --, falha/espera/
+  travamento preemptando): `Fila 1/1 ·` e `Álbum 1/1` saem (prefixo
+  só quando há mais de 1 link), nome artista--título com orçamento
+  dividido e corte no meio (`Tyler, The C… — Chromakopia`), etapa
+  de mapa curto conhecido (nunca linha crua do terminal), sequencial
+  com faixa atual + `%` dela, paralelo com agregado, contagem em
+  voo por fase, última pronta rotulada e falhas na tela de
+  progresso (1 em voo = sequencial). Consumidor da fila lê o JSON
+  do programa dono mesmo com código de saída 1 (no Atalho o JSON é
+  canal interno capturado sempre; o resultado é texto): parcial é
+  estado próprio (`⚠ Parcial · 12/13 faixas`, faixa que faltou e
+  motivo curto em pt-BR, nunca `saiu com código 1`), item parcial
+  vai para `.falhou` e `repetir` baixa só o que faltou. Nome nunca
+  só ID: JSON do dono > `nomes.json` > nome aprendido gravado no
+  item (ao marcar `.falhou`/parcial, e no cache compartilhado) >
+  ID com tipo/programa e motivo; `listar`/`remover` usam o mesmo
+  nome resolvido, sem link cru. Andamento do banner gravado sempre
+  ≤ 32 e sem prefixo que não informa. Testes novos de propriedade
+  (toda tela ≤ 32 com nomes longos/Unicode), sequencial x paralelo,
+  parcial, ordem do nome e texto puro; 2 xfail de vazamento do
+  `listar`/`remover` viraram teste passando. Sem tag/release/PyPI;
+  qobuz/tidal adotam as telas nas fatias deles.
+
 - **Testes do Atalho em texto puro (sem mudar produção, sem bump,
   sem publicar):** pedido do Eduardo -- tudo que volta como
   resultado para o Atalho iOS tem que vir em texto, e testar antes
