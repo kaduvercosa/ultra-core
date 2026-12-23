@@ -708,10 +708,14 @@ def analisar_comentario(comentario: Any) -> list[LinhaComentario]:
         segmentos = _segmentos_de_valor(valor)
         for indice_segmento, segmento in enumerate(segmentos):
             # Serviço solto é fonte no primeiro trecho do COMMENT ou no
-            # início de um valor independente com estrutura legada
-            # (multi-valor: ["Letra: X", "Qobuz | Trk ID: 555"] --
-            # devin-ai); depois de outro campo, é nota.
-            primeiro = not linhas or (indice_segmento == 0 and len(segmentos) > 1)
+            # início de um valor independente com estrutura legada de
+            # linha única separada por " | " (multi-valor:
+            # ["Letra: X", "Qobuz | Trk ID: 555"] -- devin-ai); depois
+            # de outro campo, ou abrindo nota multilinha, é nota.
+            legado_pipe = "\n" not in valor.strip() and " | " in valor
+            primeiro = not linhas or (
+                indice_segmento == 0 and len(segmentos) > 1 and legado_pipe
+            )
             linhas.append(
                 _linha_de_segmento(segmento, len(linhas), primeiro=primeiro)
             )

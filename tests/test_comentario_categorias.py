@@ -656,3 +656,14 @@ def test_devin_origem_legada_em_segundo_valor_multivalor():
     ]
     assert valor_do_slot_comentario(novo, "fonte") == "Qobuz"
 
+
+def test_devin_nota_multilinha_com_servico_nao_vira_origem():
+    valores = ["Fonte: Tidal", "Qobuz\nMinha cópia de referência"]
+    novo = letra_comentario.merge_flac(valores, "Letra: Genius (sincronizada)")
+    assert novo.splitlines() == [
+        "Fonte: Tidal",
+        "Letra: Genius (sincronizada)",
+        "Qobuz",
+        "Minha cópia de referência",
+    ]
+
