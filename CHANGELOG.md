@@ -2,8 +2,7 @@
 
 ## 0.9.4 - 2026-12-22
 
-- **Raiz dos contornos dos irmãos corrigida (sem bump, sem
-  publicar):** `ajustar_caminho_total` não entra mais em laço
+- **Raiz dos contornos dos irmãos corrigida:** `ajustar_caminho_total` não entra mais em laço
   infinito com componente multibyte com ponto (ex.:
   `夜に駆ける.完全生産限定盤` em base longa): cada passo do corte
   encolhe o componente em caracteres, extensão curta de verdade

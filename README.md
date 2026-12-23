@@ -9,16 +9,17 @@ melhorias à mão de um para o outro.
 
 ## O que tem aqui (0.9.4)
 
-> **Estado:** a 0.9.3 está **publicada no PyPI** (2026-12-22):
-> o cross-platform (Windows/macOS/Linux/Termux), a caça a bugs do
-> PR #36, as utilidades puras (`httpx[http2,socks]`, `aiolimiter`,
-> `filelock`, `wcwidth`) e a tradução automática opt-in das letras
-> (`lyrics_auto_translation`, desligada por padrão) saíram nela. A
-> `main` segue à frente, sem bump, com a correção da raiz do
+> **Estado:** a 0.9.4 está **preparada na `main`** (2026-12-22),
+> ainda não publicada: ela traz a correção da raiz do
 > `ajustar_caminho_total` multibyte e do contrato de backup sem
-> segredos (ver seção **Em desenvolvimento** do CHANGELOG), ainda
-> não publicada. As seções **Orquestrador `udl`** e
-> **Cross-platform** abaixo descrevem a 0.9.3.
+> segredos (PR #43) sobre a 0.9.3, que é a versão **publicada no
+> PyPI** (2026-12-22) com o cross-platform
+> (Windows/macOS/Linux/Termux), a caça a bugs do PR #36, as
+> utilidades puras (`httpx[http2,socks]`, `aiolimiter`,
+> `filelock`, `wcwidth`) e a tradução automática opt-in das letras
+> (`lyrics_auto_translation`, desligada por padrão). As seções
+> **Orquestrador `udl`** e **Cross-platform** abaixo descrevem a
+> base 0.9.3.
 
 A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a **base de configuração unificada** (`ultra_core.configuracao`): o mesmo terminal nos dois programas -- caixas coloridas com `accent_color` (`R;G;B` ou nome de cor, ex.: `red`/`vermelho`; inválido degrada para o padrão com aviso, sem bloquear comando), árvore de downloads paralelos com bloco atômico, home/help/doctor em painéis -- e uma tabela única de chaves de `config.ini` com migração das chaves antigas dos dois. O específico de cada serviço (nome do programa, comandos, qualidade, métricas, env de caixa) entra como parâmetro; o núcleo não lê env de programa nem ganha dependência nova (sem colorama/prompt_toolkit: ANSI à mão, tema do seletor como dict).
 
