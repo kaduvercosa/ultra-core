@@ -644,38 +644,53 @@ def _fila(config: Config, args: list[str]) -> int:
             print("Fila vazia: nada para rodar.")
             return 0
         concluidos: list[dict[str, object]] = []
+        falhas: list[tuple[dict[str, object], int]] = []
         codigo = 0
-        for item in itens:
-            brutas = item.get("flags")
-            flags = [str(f) for f in brutas] if isinstance(brutas, list) else []
-            em_item = str(item.get("em") or "")
-            args_item = [str(item["referencia"]), *flags]
-            if em_item:
-                args_item = ["--em", em_item, *args_item]
-            if simular:
-                args_item = ["--simular", *args_item]
-            resultado = 1
-            for tentativa in range(1, tentativas_max + 1):
-                resultado = _baixar(config, args_item)
-                if resultado == 0 or _cancelado(resultado) or simular:
-                    break
-                if tentativa < tentativas_max:
-                    # Backoff exponencial com teto: rede fora não vira
-                    # martelo, e o item continua na fila se desistir.
-                    time.sleep(min(espera * (2 ** (tentativa - 1)), 300.0))
-            if _cancelado(resultado):
-                if not simular:
-                    fila_mod.concluir(concluidos)
-                return resultado
-            if resultado:
-                if not simular:
-                    fila_mod.registrar_falha(item, resultado, quantidade=tentativas_max)
-                if not codigo:
-                    codigo = resultado
-            elif not simular:
-                concluidos.append(item)
+
+        def _persistir_lote() -> None:
+            if not simular:
+                fila_mod.registrar_falhas(falhas, quantidade=tentativas_max)
+                fila_mod.concluir(concluidos)
+
+        try:
+            for item in itens:
+                brutas = item.get("flags")
+                flags = [str(f) for f in brutas] if isinstance(brutas, list) else []
+                em_item = str(item.get("em") or "")
+                args_item = [str(item["referencia"]), *flags]
+                if em_item:
+                    args_item = ["--em", em_item, *args_item]
+                if simular:
+                    args_item = ["--simular", *args_item]
+                resultado = 1
+                for tentativa in range(1, tentativas_max + 1):
+                    resultado = _baixar(config, args_item)
+                    if resultado == 0 or _cancelado(resultado) or simular:
+                        break
+                    if tentativa < tentativas_max:
+                        # Backoff exponencial com teto: rede fora não vira
+                        # martelo, e o item continua na fila se desistir.
+                        time.sleep(min(espera * (2 ** (tentativa - 1)), 300.0))
+                if _cancelado(resultado):
+                    # Falhas acumuladas entram em lote (uma leitura/
+                    # gravação), como os concluídos: cancelar no meio
+                    # não perde o registro de quem já falhou.
+                    _persistir_lote()
+                    return resultado
+                if resultado:
+                    if not simular:
+                        falhas.append((item, resultado))
+                    if not codigo:
+                        codigo = resultado
+                elif not simular:
+                    concluidos.append(item)
+        except KeyboardInterrupt:
+            # Ctrl+C na espera/download: quem já esgotou tentativas
+            # fica registrado (o item interrompido, não).
+            _persistir_lote()
+            raise
         if not simular:
-            fila_mod.concluir(concluidos)
+            _persistir_lote()
             restantes = len(fila_mod.ler())
             notificar(
                 "ultra-dl: fila concluída",

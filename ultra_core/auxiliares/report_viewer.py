@@ -41,9 +41,19 @@ REPORT_FILENAME = ".report.json"
 
 
 def carregar_report(caminho: str) -> dict:
-    """Load report JSON from file."""
+    """Load report JSON from file, mesclando o diário se houver.
+
+    Durante o download, atualizações recentes podem estar só no
+    ``.report.json.journal`` (append) e ainda não compactadas no
+    snapshot: a vitrine mostra o estado mesclado. Sem diário, a
+    leitura é o JSON puro de sempre (erro de parse propaga).
+    """
     if os.path.isdir(caminho):
         caminho = os.path.join(caminho, REPORT_FILENAME)
+    if os.path.isfile(f"{caminho}.journal"):
+        from ultra_core.auxiliares.relatorio import ler_relatorio
+
+        return ler_relatorio(caminho)
     with open(caminho, encoding="utf-8") as f:
         return json.load(f)
 

@@ -68,9 +68,16 @@ def test_relatorio_compacto_mesmos_dados_e_legado_legivel(tmp_path):
         )
 
     asyncio.run(fluxo())
+    # A atualização foi para o diário (append), não reescreveu o
+    # snapshot: a leitura mesclada vê a faixa concluída.
+    assert Path(pasta, ".report.json.journal").is_file()
+    dados = relatorio.ler_relatorio(pasta)
+    assert dados["faixas"][0]["download"]["situacao"] == "concluido"
+    # Finalizar compacta: snapshot compacto (uma linha) e sem diário.
+    asyncio.run(relatorio.finalize_report(pasta, completo=True))
     texto = Path(pasta, ".report.json").read_text(encoding="utf-8")
-    # Compacto: uma linha só (mais a quebra final), dados íntegros.
     assert texto.count("\n") == 1
+    assert not Path(pasta, ".report.json.journal").exists()
     dados = json.loads(texto)
     assert dados["faixas"][0]["download"]["situacao"] == "concluido"
 
@@ -83,7 +90,7 @@ def test_relatorio_compacto_mesmos_dados_e_legado_legivel(tmp_path):
         )
 
     asyncio.run(fluxo2())
-    dados = json.loads(Path(pasta, ".report.json").read_text(encoding="utf-8"))
+    dados = relatorio.ler_relatorio(pasta)
     assert [faixa["id"] for faixa in dados["faixas"]] == ["1", "2"]
 
 
@@ -122,7 +129,7 @@ def test_relatorio_cancelamento_registra_faixa_e_propaga(tmp_path, monkeypatch):
         )
 
     asyncio.run(fluxo())
-    dados = json.loads(Path(pasta, ".report.json").read_text(encoding="utf-8"))
+    dados = relatorio.ler_relatorio(pasta)
     assert [faixa["id"] for faixa in dados["faixas"]] == ["1", "2"]
     assert all(faixa["download"]["situacao"] == "concluido" for faixa in dados["faixas"])
 
@@ -227,10 +234,12 @@ def test_relatorio_concorrente_coalesce_numa_gravacao(tmp_path, monkeypatch):
         )
 
     asyncio.run(fluxo())
-    # As 50 faixas paralelas viraram um lote só (uma gravação com
-    # fsync), e todas estão registradas como concluídas.
-    assert len(gravacoes) == 1
-    dados = json.loads(Path(pasta, ".report.json").read_text(encoding="utf-8"))
+    # As 50 faixas paralelas viraram um lote só: uma linha de diário
+    # com fsync, nenhuma reescrita do snapshot inteiro.
+    assert len(gravacoes) == 0
+    linhas = Path(pasta, ".report.json.journal").read_text(encoding="utf-8").splitlines()
+    assert len(linhas) == 1
+    dados = relatorio.ler_relatorio(pasta)
     assert dados["progresso"]["resumo"] == {
         "total": 50,
         "concluidas": 50,
@@ -260,27 +269,27 @@ def test_relatorio_cache_respeita_escrita_externa_e_falha(tmp_path, monkeypatch)
         await relatorio.update_track_status(
             pasta, numero=2, item_id=2, titulo="Two", status="concluido", artista="Artist X"
         )
-        dados = json.loads(caminho.read_text(encoding="utf-8"))
+        dados = relatorio.ler_relatorio(pasta)
         assert dados["identificacao"]["titulo"] == "Título externo"
         assert [f["id"] for f in dados["faixas"]] == ["1", "2"]
 
         # Falha de gravação não deixa estado fantasma no cache: a
         # faixa que falhou não aparece, e a tentativa seguinte grava.
-        original = relatorio._save_report
+        original = relatorio._anexar_journal
         monkeypatch.setattr(
-            relatorio, "_save_report", lambda *a, **k: (_ for _ in ()).throw(OSError("disco"))
+            relatorio, "_anexar_journal", lambda *a, **k: (_ for _ in ()).throw(OSError("disco"))
         )
         with pytest.raises(OSError, match="disco"):
             await relatorio.update_track_status(
                 pasta, numero=3, item_id=3, titulo="Three", status="concluido", artista="Artist X"
             )
-        monkeypatch.setattr(relatorio, "_save_report", original)
-        dados = json.loads(caminho.read_text(encoding="utf-8"))
+        monkeypatch.setattr(relatorio, "_anexar_journal", original)
+        dados = relatorio.ler_relatorio(pasta)
         assert [f["id"] for f in dados["faixas"]] == ["1", "2"]
         await relatorio.update_track_status(
             pasta, numero=3, item_id=3, titulo="Three", status="concluido", artista="Artist X"
         )
-        dados = json.loads(caminho.read_text(encoding="utf-8"))
+        dados = relatorio.ler_relatorio(pasta)
         assert [f["id"] for f in dados["faixas"]] == ["1", "2", "3"]
 
     asyncio.run(fluxo())
@@ -338,7 +347,7 @@ def test_relatorio_cancelamento_na_fila_e_do_lider(tmp_path, monkeypatch):
         await terceiro
 
     asyncio.run(fluxo())
-    dados = json.loads(Path(pasta, ".report.json").read_text(encoding="utf-8"))
+    dados = relatorio.ler_relatorio(pasta)
     assert [f["id"] for f in dados["faixas"]] == ["1", "3"]
 
 

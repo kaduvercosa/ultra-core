@@ -7,18 +7,28 @@ programas, com o vocabulário do serviço nos dados (título, URL, IDs).
 Eventos são injetáveis (``eventos=``): o qobuz emite daqui, como sempre;
 o tidal já emite do downloader dele e passa ``None`` p/ não duplicar.
 
-.report.json (arquivo oculto, prefixo com ponto) e' a fonte de verdade
--- lido e reescrito a cada faixa que termina, sob lock por pasta, pra
-suportar downloads em paralelo sem duplicar/perder entradas. Fica
-escondido de proposito: ninguem deveria abrir esse arquivo na mao,
-so' existe pra alimentar o report.html. O report.html e' gerado na
-finalizacao do album (ver _save_report), como a "vitrine" visivel pra
-abrir no navegador -- nunca e' lido de volta, entao uma falha ao
-gera-lo nunca derruba o download em si (so' loga e segue).
+.report.json (arquivo oculto, prefixo com ponto) e' o snapshot do
+relatorio. Atualizacao de faixa nao reescreve mais o snapshot
+inteiro a cada lote: anexa uma linha (pedidos do lote, com checksum)
+ao diario ``.report.json.journal`` ao lado, com fsync, sob o mesmo
+lock por pasta -- a chamada so' retorna depois do append duravel,
+como antes retornava depois da reescrita com fsync. O diario e'
+compactado de volta no snapshot na inicializacao, na finalizacao e
+quando passa do teto (entradas/bytes), e a leitura mescla snapshot
++ diario (``ler_relatorio``/``resumable_track_ids``/visualizador):
+linha final parcial de uma queda no meio do append e' ignorada e
+truncada no proximo append, e reaplicar o diario sobre um snapshot
+que ja o contem e' idempotente (timestamps gravados no pedido).
+Leitor antigo que abra so' o .report.json ve o snapshot da ultima
+compactacao -- a finalizacao sempre compacta. O report.html e'
+gerado na finalizacao do album (ver _save_report), como a "vitrine"
+visivel pra abrir no navegador -- nunca e' lido de volta, entao uma
+falha ao gera-lo nunca derruba o download em si (so' loga e segue).
 """
 
 import asyncio
 import copy
+import hashlib
 import json
 import logging
 import os
@@ -29,7 +39,12 @@ from contextvars import ContextVar
 from datetime import datetime
 from typing import Any
 
-from ultra_core.auxiliares.arquivos import anexar_texto, atomic_write_json, atomic_write_text
+from ultra_core.auxiliares.arquivos import (
+    anexar_texto,
+    atomic_write_json,
+    atomic_write_text,
+    fsync_dir,
+)
 from ultra_core.executores import rodar
 from ultra_core.utilidades import TravaArquivo
 
@@ -54,6 +69,12 @@ except ImportError as e:
     )
 
 REPORT_FILENAME = ".report.json"
+JOURNAL_SUFFIX = ".journal"
+# Teto do diário antes de compactar no snapshot: entradas e bytes
+# (o que vier primeiro; bytes também respeitam o tamanho do
+# snapshot, para playlist grande não compactar a cada lote).
+_JOURNAL_MAX_ENTRADAS = 256
+_JOURNAL_MAX_BYTES = 64 * 1024
 _NO_PROCESS_LOCK = object()
 
 
@@ -301,10 +322,25 @@ _CACHE_MAXIMO = 16
 
 
 class _CacheRelatorio:
-    __slots__ = ("assinatura", "fragmentos", "indice", "report")
+    __slots__ = (
+        "assinatura",
+        "fragmentos",
+        "indice",
+        "journal_bytes",
+        "journal_entradas",
+        "journal_seq",
+        "report",
+    )
 
     def __init__(
-        self, report: dict, indice: dict, assinatura: tuple | None, fragmentos: dict | None = None
+        self,
+        report: dict,
+        indice: dict,
+        assinatura: tuple | None,
+        fragmentos: dict | None = None,
+        journal_bytes: int = 0,
+        journal_entradas: int = 0,
+        journal_seq: int = 0,
     ):
         self.report = report
         self.indice = indice
@@ -312,6 +348,9 @@ class _CacheRelatorio:
         # JSON já serializado de cada faixa (id do dict -> texto):
         # gravar a faixa seguinte não reserializa as 499 anteriores.
         self.fragmentos = fragmentos if fragmentos is not None else {}
+        self.journal_bytes = journal_bytes
+        self.journal_entradas = journal_entradas
+        self.journal_seq = journal_seq
 
 
 _cache_relatorios: OrderedDict[str, _CacheRelatorio] = OrderedDict()
@@ -335,10 +374,20 @@ def _indice_faixas(report: dict) -> dict:
     return indice
 
 
+def _caminho_journal(path: str) -> str:
+    return f"{path}{JOURNAL_SUFFIX}"
+
+
+def _assinatura_relatorio(path: str) -> tuple:
+    """Assinatura do snapshot + diário: qualquer um dos dois mudando
+    por fora (outro processo, edição manual) invalida o cache."""
+    return (_assinatura_arquivo(path), _assinatura_arquivo(_caminho_journal(path)))
+
+
 def _cache_obter(path: str) -> _CacheRelatorio | None:
     """Entrada do cache se a assinatura ainda casa com o disco."""
-    assinatura = _assinatura_arquivo(path)
-    if assinatura is None:
+    assinatura = _assinatura_relatorio(path)
+    if assinatura == (None, None):
         return None
     with _cache_lock:
         entrada = _cache_relatorios.get(path)
@@ -348,8 +397,24 @@ def _cache_obter(path: str) -> _CacheRelatorio | None:
         return entrada
 
 
-def _cache_guardar(path: str, report: dict, indice: dict, fragmentos: dict | None = None) -> None:
-    entrada = _CacheRelatorio(report, indice, _assinatura_arquivo(path), fragmentos)
+def _cache_guardar(
+    path: str,
+    report: dict,
+    indice: dict,
+    fragmentos: dict | None = None,
+    journal_bytes: int = 0,
+    journal_entradas: int = 0,
+    journal_seq: int = 0,
+) -> None:
+    entrada = _CacheRelatorio(
+        report,
+        indice,
+        _assinatura_relatorio(path),
+        fragmentos,
+        journal_bytes,
+        journal_entradas,
+        journal_seq,
+    )
     with _cache_lock:
         _cache_relatorios[path] = entrada
         _cache_relatorios.move_to_end(path)
@@ -362,18 +427,204 @@ def _cache_invalidar(path: str) -> None:
         _cache_relatorios.pop(path, None)
 
 
-def _carregar_relatorio(path: str) -> tuple[dict, dict, bool, dict]:
-    """(relatório, índice, veio_do_cache, fragmentos) p/ mutação sob o lock.
+def _json_seguro(valor: Any) -> Any:
+    """Cópia JSON-serializável do pedido, para o diário.
+
+    O pedido ao vivo aceita objetos que as funções de formatação
+    convertem com ``str()`` (artista, compositor); o diário grava o
+    texto já convertido, e a reaplicação produz o mesmo relatório.
+    """
+    if valor is None or isinstance(valor, (str, int, float, bool)):
+        return valor
+    if isinstance(valor, dict):
+        return {str(chave): _json_seguro(item) for chave, item in valor.items()}
+    if isinstance(valor, (list, tuple)):
+        return [_json_seguro(item) for item in valor]
+    return str(valor)
+
+
+def _linha_journal(pedidos: list[dict[str, Any]], progresso_em: str, seq: int) -> bytes:
+    """Uma linha do diário: pedidos do lote + sequência + checksum.
+
+    ``seq`` é monotônica por relatório: o snapshot compactado grava
+    ``_diario_seq`` com a última sequência já incorporada, e a
+    leitura ignora entradas até ela -- queda entre trocar o
+    snapshot e apagar o diário não reaplica lote antigo por cima
+    de estado mais novo.
+    """
+    corpo = {"v": 1, "seq": seq, "progresso_em": progresso_em, "pedidos": pedidos}
+    canonico = json.dumps(
+        corpo, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    linha = {"sha": hashlib.sha256(canonico).hexdigest(), **corpo}
+    return (
+        json.dumps(linha, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        + b"\n"
+    )
+
+
+def _ler_journal(path: str) -> tuple[list[tuple[int, list[dict], str]], int]:
+    """(entradas válidas, bytes íntegros) do diário ao lado do snapshot.
+
+    Linha final sem quebra é append interrompido por queda: é
+    ignorada (a chamada dela nunca retornou) e os bytes íntegros
+    dizem onde truncar no próximo append. Linha completa com
+    checksum/JSON inválido é pulada sem derrubar as demais. Só
+    ``FileNotFoundError`` é diário ausente: outro erro de leitura
+    (permissão) propaga -- tratar como ausente faria a compactação
+    apagar progresso que ela não conseguiu ler.
+    """
+    try:
+        with open(_caminho_journal(path), "rb") as arquivo:
+            bruto = arquivo.read()
+    except FileNotFoundError:
+        return [], 0
+    entradas: list[tuple[int, list[dict], str]] = []
+    integros = 0
+    for trecho in bruto.splitlines(keepends=True):
+        if not trecho.endswith(b"\n"):
+            break  # cauda parcial de append interrompido
+        integros += len(trecho)
+        try:
+            linha = json.loads(trecho)
+            corpo = {
+                "v": linha["v"],
+                "seq": int(linha.get("seq") or 0),
+                "progresso_em": linha["progresso_em"],
+                "pedidos": linha["pedidos"],
+            }
+            if "seq" not in linha:
+                # Linha de formato anterior, sem sequência: checksum
+                # era sobre o corpo sem seq.
+                corpo.pop("seq")
+            canonico = json.dumps(
+                corpo, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            ).encode("utf-8")
+            if linha["v"] != 1 or hashlib.sha256(canonico).hexdigest() != linha["sha"]:
+                raise ValueError("checksum do diário não confere")
+            if not isinstance(corpo["pedidos"], list):
+                raise ValueError("pedidos do diário não são lista")
+        except Exception as exc:
+            logger.warning("Linha do diário do relatório ignorada em %s (%s)", path, exc)
+            continue
+        entradas.append(
+            (int(corpo.get("seq") or 0), corpo["pedidos"], str(corpo["progresso_em"]))
+        )
+    return entradas, integros
+
+
+def _anexar_journal(path: str, linha: bytes, bytes_integros: int) -> int:
+    """Append durável de uma linha; devolve o novo tamanho íntegro.
+
+    Trunca a cauda parcial de um append interrompido antes de
+    anexar, escreve a linha inteira numa escrita só e faz fsync
+    antes de voltar -- a durabilidade que a reescrita do snapshot
+    dava, sem reescrever o relatório inteiro. Diário novo também
+    sincroniza a pasta (a entrada do arquivo sobrevive à queda).
+    """
+    journal = _caminho_journal(path)
+    existia = os.path.isfile(journal)
+    os.makedirs(os.path.dirname(os.path.abspath(journal)), exist_ok=True)
+    with open(journal, "a+b") as arquivo:
+        arquivo.seek(0, os.SEEK_END)
+        if arquivo.tell() > bytes_integros:
+            arquivo.truncate(bytes_integros)
+        arquivo.seek(bytes_integros)
+        arquivo.write(linha)
+        arquivo.flush()
+        os.fsync(arquivo.fileno())
+    if not existia:
+        fsync_dir(os.path.dirname(os.path.abspath(journal)))
+    return bytes_integros + len(linha)
+
+
+def _limpar_journal(path: str) -> None:
+    """Apaga o diário após compactar no snapshot (best-effort).
+
+    Se apagar falhar, a próxima leitura ignora as entradas já
+    incorporadas pelo marcador ``_diario_seq`` do snapshot.
+    """
+    try:
+        os.remove(_caminho_journal(path))
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        logger.warning("Não foi possível apagar o diário de %s (%s)", path, exc)
+        return
+    fsync_dir(os.path.dirname(os.path.abspath(path)))
+
+
+def _carregar_relatorio(
+    path: str,
+) -> tuple[dict, dict, bool, dict, int, int, int, int]:
+    """(relatório, índice, veio_do_cache, fragmentos, journal_bytes,
+    journal_entradas, journal_integros, journal_seq) p/ mutação sob
+    o lock.
 
     Do cache, o relatório já vem organizado (ordem de campos da
-    última gravação); do disco, quem grava reorganiza e o resultado
-    organizado vira a nova entrada do cache.
+    última gravação); do disco, é o snapshot com o diário reaplicado
+    por cima, na ordem, com os timestamps gravados nos pedidos --
+    o mesmo relatório que a sessão anterior tinha em memória.
     """
     entrada = _cache_obter(path)
     if entrada is not None:
-        return entrada.report, entrada.indice, True, entrada.fragmentos
+        return (
+            entrada.report,
+            entrada.indice,
+            True,
+            entrada.fragmentos,
+            entrada.journal_bytes,
+            entrada.journal_entradas,
+            entrada.journal_bytes,
+            entrada.journal_seq,
+        )
     report = _load_report(path)
-    return report, _indice_faixas(report), False, {}
+    indice = _indice_faixas(report)
+    entradas, integros = _ler_journal(path)
+    # Ausência de marcador (-1) é diferente de marcador zero:
+    # diário antigo sem seq (seq=0) sem marcador ainda não foi
+    # incorporado e tem de ser reaplicado; com marcador presente
+    # (mesmo zero), seq=0 já entrou no snapshot.
+    marcador_bruto = report.get("_diario_seq")
+    marcador = marcador_bruto if isinstance(marcador_bruto, int) else -1
+    journal_seq = max([marcador, 0, *(seq for seq, _p, _e in entradas)])
+    # Entrada até o marcador já está no snapshot (compactação cuja
+    # remoção do diário não aconteceu): reaplicar regrediria faixa
+    # atualizada depois dela.
+    entradas = [entrada for entrada in entradas if entrada[0] > marcador]
+    for _seq, pedidos, progresso_em in entradas:
+        for dados in pedidos:
+            try:
+                report, _info, _faixa, _ordenar = _aplicar_atualizacao(
+                    report, indice, dados
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Pedido do diário não reaplicado em %s (%s)", path, exc
+                )
+        if report:
+            report["faixas"].sort(key=_track_sort_key)
+            _atualizar_progresso_item(report, progresso_em)
+            _recalc_cabecalho_dinamico(report)
+            _recalc_resumo(report)
+    if entradas and report:
+        _aplicar_compatibilidade_legada(report)
+    return report, indice, False, {}, integros, len(entradas), integros, journal_seq
+
+
+def ler_relatorio(caminho: str) -> dict:
+    """Relatório completo (snapshot + diário mesclados), cópia segura.
+
+    ``caminho`` pode ser a pasta do álbum ou o ``.report.json``.
+    É a leitura para quem precisa do estado atual durante o
+    download (retomada, desfazer, visualizador): abrir só o
+    snapshot pode mostrar o estado da última compactação.
+    """
+    path = (
+        os.path.join(caminho, REPORT_FILENAME) if os.path.isdir(caminho) else caminho
+    )
+    report, _indice, _cache, _fragmentos, _jb, _je, _ji, _js = _carregar_relatorio(path)
+    return copy.deepcopy(report)
 
 
 def _formatar_artistas(valor: Any) -> str:
@@ -489,9 +740,10 @@ def _skeleton(
     qualidade: dict | None,
     tipo_lancamento: str | None = None,
     upc: str | None = None,
+    agora: str | None = None,
 ) -> dict:
     """Cria o esqueleto de um relatorio no nivel do item."""
-    agora = _now_iso()
+    agora = agora or _now_iso()
     qualidade = qualidade or {}
     extra = extra or {}
 
@@ -556,7 +808,7 @@ def _criar_faixa_pendente(faixa: dict) -> dict:
     }
 
 
-def _garantir_estrutura_item(report: dict) -> None:
+def _garantir_estrutura_item(report: dict, agora: str | None = None) -> None:
     """Garante campos obrigatorios do relatorio no nivel do item."""
     report.setdefault("tipo", "faixa")
     report.setdefault("identificacao", {})
@@ -581,9 +833,9 @@ def _garantir_estrutura_item(report: dict) -> None:
     # _now_iso() só quando falta: setdefault avalia o argumento
     # sempre, e esta função roda várias vezes por faixa.
     if "criado_em" not in estado:
-        estado["criado_em"] = _now_iso()
+        estado["criado_em"] = agora or _now_iso()
     if "atualizado_em" not in estado:
-        estado["atualizado_em"] = _now_iso()
+        estado["atualizado_em"] = agora or _now_iso()
     progresso.setdefault("resumo", {})
 
 
@@ -627,7 +879,16 @@ def _iniciar_relatorio_sync(
     upc: str | None,
 ) -> dict:
     """Cria/atualiza o relatório numa thread só; devolve dados p/ eventos."""
-    report, indice, veio_do_cache, fragmentos = _carregar_relatorio(path)
+    (
+        report,
+        indice,
+        veio_do_cache,
+        fragmentos,
+        _jb,
+        _je,
+        _ji,
+        journal_seq,
+    ) = _carregar_relatorio(path)
     try:
         if not report:
             report = _skeleton(
@@ -690,6 +951,8 @@ def _iniciar_relatorio_sync(
         _atualizar_progresso_item(report)
         _recalc_cabecalho_dinamico(report)
         _recalc_resumo(report)
+        # Marcador: snapshot incorpora o diário até esta sequência.
+        report["_diario_seq"] = journal_seq
         organizado = _save_report(
             path,
             report,
@@ -701,7 +964,9 @@ def _iniciar_relatorio_sync(
             # As faixas organizadas são dicts novos: o índice precisa
             # apontar para elas, não para as do relatório lido.
             indice = _indice_faixas(organizado)
-        _cache_guardar(path, organizado, indice, fragmentos)
+        # Inicializar compacta: snapshot atual e diário zerado.
+        _limpar_journal(path)
+        _cache_guardar(path, organizado, indice, fragmentos, 0, 0, journal_seq)
     except BaseException:
         _cache_invalidar(path)
         raise
@@ -789,6 +1054,10 @@ def _aplicar_atualizacao(
     tipo_default = dados["tipo_default"]
     titulo_default = dados["titulo_default"]
     id_default = dados["id_default"]
+    # Timestamp gravado no diário: reaplicar o pedido depois de uma
+    # queda (ou sobre snapshot já compactado) reproduz o mesmo
+    # relatório, sem "atualizar" a faixa de novo.
+    aplicado_em = dados.get("_aplicado_em") or _now_iso()
 
     is_new = not report
     if is_new:
@@ -800,17 +1069,18 @@ def _aplicar_atualizacao(
             extra=None,
             qualidade=None,
             tipo_lancamento=tipo_lancamento,
+            agora=aplicado_em,
         )
         promovendo = False
     else:
-        _garantir_estrutura_item(report)
+        _garantir_estrutura_item(report, aplicado_em)
         promovendo = _TIPO_PRIORIDADE.get(tipo_default, 0) > _TIPO_PRIORIDADE.get(
             report.get("tipo", ""), 0
         )
         if promovendo:
             report["tipo"] = tipo_default
 
-    _garantir_estrutura_item(report)
+    _garantir_estrutura_item(report, aplicado_em)
     item_identificacao = report["identificacao"]
 
     if is_new or promovendo:
@@ -875,7 +1145,7 @@ def _aplicar_atualizacao(
     download["motivo"] = motivo or ""
     if checksum is not None:
         download["checksum"] = checksum
-    download["atualizado_em"] = _now_iso()
+    download["atualizado_em"] = aplicado_em
 
     if letras:
         # Na ordem canônica já na atribuição: no caminho do cache a
@@ -891,29 +1161,51 @@ def _aplicar_atualizacao(
 
 
 def _atualizar_faixas_sync(path: str, pedidos: list[dict[str, Any]]) -> list[dict | BaseException]:
-    """Aplica um lote de atualizações e grava o relatório uma vez só.
+    """Aplica um lote de atualizações e o torna durável uma vez só.
 
     Devolve, na ordem dos pedidos, a info de cada faixa ou a exceção
-    dela. A gravação (atômica, com fsync) acontece antes de qualquer
-    pedido do lote ser dado como concluído: coalescer rajadas de
-    faixas paralelas não adia durabilidade nenhuma, só evita reler e
-    reescrever o JSON inteiro por faixa. Se a gravação falhar, todos
-    os pedidos que dependiam dela recebem a exceção e o cache é
-    invalidado -- nada é dado como registrado sem estar no disco.
+    dela. Durável é: append de uma linha no diário com fsync (o
+    caminho normal) ou, no teto do diário/pedido falho no lote,
+    compactação atômica no snapshot com fsync -- sempre antes de
+    qualquer pedido do lote ser dado como concluído, então
+    coalescer rajadas e anexar em vez de reescrever não adia
+    durabilidade nenhuma. Se a gravação falhar, todos os pedidos
+    que dependiam dela recebem a exceção e o cache é invalidado --
+    nada é dado como registrado sem estar no disco.
     """
-    report, indice, veio_do_cache, fragmentos = _carregar_relatorio(path)
+    (
+        report,
+        indice,
+        veio_do_cache,
+        fragmentos,
+        journal_bytes,
+        journal_entradas,
+        journal_integros,
+        journal_seq,
+    ) = _carregar_relatorio(path)
+    # Pedidos normalizados para o diário, com o timestamp do lote:
+    # é exatamente isto que a reaplicação pós-queda vai executar.
+    agora = _now_iso()
+    pedidos_norm: list[dict[str, Any]] = []
+    for dados in pedidos:
+        copia = _json_seguro(dados)
+        copia["_aplicado_em"] = agora
+        pedidos_norm.append(copia)
     resultados: list[dict | BaseException] = []
     alteradas: list[dict] = []
     alteradas_ids: set[int] = set()
+    pedidos_ok: list[dict[str, Any]] = []
+    houve_falha = False
     # Vindo do disco, ordena uma vez (relatório legado pode estar fora
     # de ordem); do cache, já está ordenado e só reordena se alguma
     # faixa nasceu ou mudou de número neste lote.
     precisa_ordenar = not veio_do_cache
-    for dados in pedidos:
+    for dados in pedidos_norm:
         report_antes = report
         try:
             report, info, entrada, ordenar = _aplicar_atualizacao(report, indice, dados)
         except BaseException as exc:
+            houve_falha = True
             if not report_antes:
                 # O esqueleto nasceu neste pedido e ele falhou: como
                 # no caminho um-a-um, nada foi gravado e o próximo
@@ -922,6 +1214,7 @@ def _atualizar_faixas_sync(path: str, pedidos: list[dict[str, Any]]) -> list[dic
             resultados.append(exc)
             continue
         resultados.append(info)
+        pedidos_ok.append(dados)
         if id(entrada) not in alteradas_ids:
             alteradas.append(entrada)
             alteradas_ids.add(id(entrada))
@@ -936,19 +1229,73 @@ def _atualizar_faixas_sync(path: str, pedidos: list[dict[str, Any]]) -> list[dic
     try:
         if precisa_ordenar:
             report["faixas"].sort(key=_track_sort_key)
-        _atualizar_progresso_item(report)
+        _atualizar_progresso_item(report, agora)
         _recalc_cabecalho_dinamico(report)
         _recalc_resumo(report)
-        organizado = _save_report(
-            path,
-            report,
-            ja_organizado=veio_do_cache,
-            faixas_alteradas=alteradas if veio_do_cache else None,
-            fragmentos=fragmentos if veio_do_cache else None,
-        )
-        if not veio_do_cache:
+        if veio_do_cache:
+            organizado = report
+            _compatibilidade_cabecalho(organizado)
+            for faixa in alteradas:
+                _compatibilidade_faixa(faixa)
+        else:
+            _aplicar_compatibilidade_legada(report)
+            organizado = _organizar_report(report)
             indice = _indice_faixas(organizado)
-        _cache_guardar(path, organizado, indice, fragmentos)
+            fragmentos = {}
+            # As faixas organizadas são dicts novos; as alteradas
+            # para a serialização incremental são as do organizado.
+            alteradas = [
+                indice[_norm_id(faixa.get("id"))]
+                for faixa in alteradas
+                if _norm_id(faixa.get("id")) in indice
+            ]
+        linha = _linha_journal(pedidos_ok, agora, journal_seq + 1)
+        try:
+            snapshot_bytes = os.path.getsize(path)
+        except OSError:
+            snapshot_bytes = 0
+        # Compacta no teto do diário -- e também quando algum pedido
+        # do lote falhou: mutação parcial dele pode estar no
+        # relatório em memória, e só o snapshot a registra fielmente
+        # (o diário só guarda os pedidos que vingaram).
+        compactar = (
+            houve_falha
+            or journal_entradas + 1 > _JOURNAL_MAX_ENTRADAS
+            or journal_integros + len(linha) > max(_JOURNAL_MAX_BYTES, snapshot_bytes)
+        )
+        if compactar:
+            # Snapshot incorpora diário antigo + este lote: marcador
+            # cobre as entradas antigas se a remoção do diário não
+            # acontecer (queda entre trocar snapshot e apagar).
+            organizado["_diario_seq"] = journal_seq
+            organizado = _save_report(
+                path,
+                organizado,
+                ja_organizado=True,
+                faixas_alteradas=alteradas,
+                fragmentos=fragmentos,
+            )
+            _limpar_journal(path)
+            journal_bytes = 0
+            journal_entradas = 0
+        else:
+            journal_bytes = _anexar_journal(path, linha, journal_integros)
+            journal_entradas += 1
+            journal_seq += 1
+            # Fragmento JSON das alteradas ficou velho: sem invalidar,
+            # a compactação seguinte (finalizar) gravaria a versão
+            # anterior da faixa e apagaria o diário com a nova.
+            for faixa in alteradas:
+                fragmentos.pop(id(faixa), None)
+        _cache_guardar(
+            path,
+            organizado,
+            indice,
+            fragmentos,
+            journal_bytes,
+            journal_entradas,
+            journal_seq,
+        )
     except BaseException as exc:
         _cache_invalidar(path)
         return [exc if isinstance(r, dict) else r for r in resultados]
@@ -1238,9 +1585,11 @@ def _resumable_track_ids_sync(directory: str, scan_ids: Callable[[str], Any] | N
 
     completed: set[str] = set()
     for root, _dirs, files in os.walk(directory):
-        if REPORT_FILENAME not in files:
+        if REPORT_FILENAME not in files and f"{REPORT_FILENAME}{JOURNAL_SUFFIX}" not in files:
             continue
-        report = _load_report(os.path.join(root, REPORT_FILENAME))
+        # Snapshot + diário: faixa concluída ainda não compactada
+        # (queda no meio do download) conta como concluída.
+        report = _carregar_relatorio(os.path.join(root, REPORT_FILENAME))[0]
         tracks = report.get("faixas", [])
         if not isinstance(tracks, list):
             continue
@@ -1270,7 +1619,16 @@ def _finalizar_relatorio_sync(
     verificado: bool,
 ) -> dict | None:
     """Finaliza o relatório numa thread só; None se não havia relatório."""
-    report, indice, veio_do_cache, fragmentos = _carregar_relatorio(path)
+    (
+        report,
+        indice,
+        veio_do_cache,
+        fragmentos,
+        _jb,
+        _je,
+        _ji,
+        journal_seq,
+    ) = _carregar_relatorio(path)
     if not report:
         return None
     try:
@@ -1284,6 +1642,7 @@ def _finalizar_relatorio_sync(
             report["qualidade"]["alvo_atingida"] = qualidade_atingida
 
         _recalc_resumo(report)
+        report["_diario_seq"] = journal_seq
         organizado = _save_report(
             path,
             report,
@@ -1294,7 +1653,10 @@ def _finalizar_relatorio_sync(
         )
         if not veio_do_cache:
             indice = _indice_faixas(organizado)
-        _cache_guardar(path, organizado, indice, fragmentos)
+        # Finalizar compacta: quem lê só o snapshot (leitor antigo,
+        # desfazer) vê o estado final, e o diário some.
+        _limpar_journal(path)
+        _cache_guardar(path, organizado, indice, fragmentos, 0, 0, journal_seq)
     except BaseException:
         _cache_invalidar(path)
         raise
@@ -1339,10 +1701,10 @@ async def finalize_report(
 # ============================================================================
 
 
-def _atualizar_progresso_item(report: dict) -> None:
+def _atualizar_progresso_item(report: dict, agora: str | None = None) -> None:
     """Update progress for a postprocessing item."""
-    _garantir_estrutura_item(report)
-    report["progresso"]["estado"]["atualizado_em"] = _now_iso()
+    _garantir_estrutura_item(report, agora)
+    report["progresso"]["estado"]["atualizado_em"] = agora or _now_iso()
 
 
 def _recalc_resumo(report: dict) -> None:
