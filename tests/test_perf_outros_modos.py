@@ -20,6 +20,7 @@ import pytest
 from ultra_core import musicbrainz
 from ultra_core.apple import capa as apple_capa
 from ultra_core.apple import memoria as apple_memoria
+from ultra_core.auxiliares import relatorio as relatorio_mod
 from ultra_core.auxiliares.tracklist import anexar_letras, gerar_tracklist
 from ultra_core.biblioteca import dedup as dedup_mod
 from ultra_core.biblioteca import scan as scan_mod
@@ -28,6 +29,7 @@ from ultra_core.biblioteca.catalogo import LibraryDB
 from ultra_core.biblioteca.nomes import limpar_nome
 from ultra_core.cache import CacheCompartilhado
 from ultra_core.letras.engine import LyricsCandidate, LyricsEngine, LyricsQuery
+from ultra_core.orquestrador import fila as fila_mod
 from ultra_core.plataforma import IndiceColisao, resolver_colisao
 from ultra_core.tags import LetraEmbutida, SessaoArquivo, ler_arquivo, ler_tags
 
@@ -654,3 +656,87 @@ def test_letras_dedup_mesmo_isrc_duracao_diferente() -> None:
         "_provider_lrclib", LyricsQuery(duration=240, **base), None
     )
     assert chamadas["n"] == 2  # mesma consulta completa: cache
+
+# ---------------------------------------------------------------------------
+# Fatia 3: relatório append (diário) e fila udl em lote
+# ---------------------------------------------------------------------------
+
+
+
+def test_relatorio_diario_crash_parcial_e_reaplicacao(tmp_path: Path) -> None:
+    pasta = str(tmp_path / "album")
+    Path(pasta).mkdir()
+
+    async def fluxo() -> None:
+        await relatorio_mod.init_report(pasta, tipo="album", titulo="Debut", artista="A")
+        await relatorio_mod.update_track_status(
+            pasta, numero=1, item_id=1, titulo="Um", status="concluido", artista="A"
+        )
+        await relatorio_mod.update_track_status(
+            pasta, numero=2, item_id=2, titulo="Dois", status="concluido", artista="A"
+        )
+
+    asyncio.run(fluxo())
+    journal = Path(pasta, ".report.json.journal")
+    assert len(journal.read_text(encoding="utf-8").splitlines()) == 2
+    # Snapshot continua o da inicialização; leitura mescla o diário.
+    assert json.loads(Path(pasta, ".report.json").read_text(encoding="utf-8"))["faixas"] == []
+    dados = relatorio_mod.ler_relatorio(pasta)
+    assert [f["id"] for f in dados["faixas"]] == ["1", "2"]
+    # Retomada enxerga concluídas ainda não compactadas.
+    assert asyncio.run(relatorio_mod.resumable_track_ids(pasta)) == {"1", "2"}
+
+    # Queda no meio de um append: cauda parcial é ignorada na
+    # leitura e truncada no próximo append, sem perder o resto.
+    with open(journal, "ab") as arquivo:
+        arquivo.write(b'{"sha":"x","pedidos":[{"numero":3')
+    relatorio_mod._cache_invalidar(str(Path(pasta, ".report.json")))
+    dados = relatorio_mod.ler_relatorio(pasta)
+    assert [f["id"] for f in dados["faixas"]] == ["1", "2"]
+    asyncio.run(
+        relatorio_mod.update_track_status(
+            pasta, numero=3, item_id=3, titulo="Três", status="concluido", artista="A"
+        )
+    )
+    assert len(journal.read_text(encoding="utf-8").splitlines()) == 3
+    dados = relatorio_mod.ler_relatorio(pasta)
+    assert [f["id"] for f in dados["faixas"]] == ["1", "2", "3"]
+
+    # Finalizar compacta no snapshot e apaga o diário; reaplicar o
+    # diário sobre snapshot já compactado seria idempotente.
+    asyncio.run(relatorio_mod.finalize_report(pasta, completo=True))
+    assert not journal.exists()
+    dados = json.loads(Path(pasta, ".report.json").read_text(encoding="utf-8"))
+    assert [f["id"] for f in dados["faixas"]] == ["1", "2", "3"]
+    assert dados["progresso"]["resumo"]["concluidas"] == 3
+
+
+def test_fila_concluir_e_falhas_em_lote_uma_gravacao(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    caminho = str(tmp_path / "fila.json")
+    fila_mod.adicionar([f"https://exemplo/{i}" for i in range(50)], [], caminho)
+    itens = fila_mod.ler(caminho)
+    # Item de outra sessão durante o download sobrevive.
+    fila_mod.adicionar(["https://exemplo/novo"], [], caminho)
+
+    gravacoes = {"n": 0}
+    gravar_real = fila_mod._gravar
+
+    def gravar_contado(itens_gravar, caminho_gravar):  # type: ignore[no-untyped-def]
+        gravacoes["n"] += 1
+        return gravar_real(itens_gravar, caminho_gravar)
+
+    monkeypatch.setattr(fila_mod, "_gravar", gravar_contado)
+    totais = fila_mod.registrar_falhas(
+        [(item, 7) for item in itens[:10]], caminho, quantidade=2
+    )
+    assert totais == [2] * 10
+    assert gravacoes["n"] == 1  # lote inteiro numa gravação só
+    fila_mod.concluir(itens[10:], caminho)
+    assert gravacoes["n"] == 2
+    restantes = fila_mod.ler(caminho)
+    assert len(restantes) == 11  # 10 que falharam + o de outra sessão
+    assert all(item.get("tentativas") == 2 for item in restantes[:10])
+    assert all(item.get("ultimo_erro") == 7 for item in restantes[:10])
+    assert restantes[-1]["referencia"] == "https://exemplo/novo"

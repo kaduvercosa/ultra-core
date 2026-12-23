@@ -644,6 +644,7 @@ def _fila(config: Config, args: list[str]) -> int:
             print("Fila vazia: nada para rodar.")
             return 0
         concluidos: list[dict[str, object]] = []
+        falhas: list[tuple[dict[str, object], int]] = []
         codigo = 0
         for item in itens:
             brutas = item.get("flags")
@@ -665,16 +666,21 @@ def _fila(config: Config, args: list[str]) -> int:
                     time.sleep(min(espera * (2 ** (tentativa - 1)), 300.0))
             if _cancelado(resultado):
                 if not simular:
+                    # Falhas acumuladas entram em lote (uma leitura/
+                    # gravação), como os concluídos: cancelar no meio
+                    # não perde o registro de quem já falhou.
+                    fila_mod.registrar_falhas(falhas, quantidade=tentativas_max)
                     fila_mod.concluir(concluidos)
                 return resultado
             if resultado:
                 if not simular:
-                    fila_mod.registrar_falha(item, resultado, quantidade=tentativas_max)
+                    falhas.append((item, resultado))
                 if not codigo:
                     codigo = resultado
             elif not simular:
                 concluidos.append(item)
         if not simular:
+            fila_mod.registrar_falhas(falhas, quantidade=tentativas_max)
             fila_mod.concluir(concluidos)
             restantes = len(fila_mod.ler())
             notificar(
