@@ -3,9 +3,45 @@
 Quem chama monta o dicionário estilo Vorbis, descreve o próprio
 vocabulário (IDs e links) e entrega opções; o núcleo traduz para cada
 contêiner preservando o que já estava no arquivo e não foi mencionado.
+
+O COMMENT tem endereço fixo por categoria/slot (``comentario``):
+``montar_comentario``/``mesclar_comentario`` são o caminho de todos os
+modos (download, retroativo e parcial) -- ninguém anexa linha no fim
+à mão, slot vazio colapsa e nota do usuário fecha na categoria 08.
 """
 
 from ultra_core.tags.capa import dimensoes_imagem, image_mime, imagem_quadrada
+from ultra_core.tags.comentario import (
+    CATEGORIAS_COMENTARIO,
+    CHAVES_SLOTS_COMENTARIO,
+    SLOTS_COMENTARIO,
+    CategoriaComentario,
+    DiferencaComentario,
+    GrupoComentario,
+    LinhaComentario,
+    SlotComentario,
+    agrupar_comentario,
+    analisar_comentario,
+    atualizar_comentario,
+    comentarios_equivalentes,
+    comparar_comentarios,
+    extrair_linha_comentario,
+    forcar_ordem_canonica_comentario,
+    largura_rotulo_comentario,
+    linhas_mescladas_comentario,
+    linhas_ordenadas_comentario,
+    mesclar_comentario,
+    mesmo_conteudo_fora_de_ordem,
+    montar_comentario,
+    montar_linhas_comentario,
+    ordenar_comentario,
+    precisa_canonicalizar_comentario,
+    precisa_reordenar_comentario,
+    rotulo_canonico_comentario,
+    slot_comentario,
+    slot_por_rotulo_comentario,
+    valor_do_slot_comentario,
+)
 from ultra_core.tags.escrita import gravar_tags, ler_capa, ler_tags
 from ultra_core.tags.links import url_da_linha, urls_do_comentario
 from ultra_core.tags.modelo import (
@@ -25,21 +61,50 @@ from ultra_core.tags.valores import (
 
 __all__ = [
     "CAMPOS_MULTI_VALOR_PADRAO",
+    "CATEGORIAS_COMENTARIO",
+    "CHAVES_SLOTS_COMENTARIO",
     "NOMES_COM_VIRGULA_PADRAO",
+    "SLOTS_COMENTARIO",
+    "CategoriaComentario",
+    "DiferencaComentario",
+    "GrupoComentario",
+    "LinhaComentario",
     "LinkServico",
     "OpcoesTags",
+    "SlotComentario",
     "VocabularioServico",
+    "agrupar_comentario",
+    "analisar_comentario",
+    "atualizar_comentario",
+    "comentarios_equivalentes",
+    "comparar_comentarios",
     "dimensoes_imagem",
     "dividir_multi",
+    "extrair_linha_comentario",
+    "forcar_ordem_canonica_comentario",
     "gravar_tags",
     "image_mime",
     "imagem_quadrada",
+    "largura_rotulo_comentario",
     "ler_capa",
     "ler_tags",
+    "linhas_mescladas_comentario",
+    "linhas_ordenadas_comentario",
+    "mesclar_comentario",
+    "mesmo_conteudo_fora_de_ordem",
+    "montar_comentario",
+    "montar_linhas_comentario",
     "normalizar_tags",
     "numero_e_total",
+    "ordenar_comentario",
+    "precisa_canonicalizar_comentario",
+    "precisa_reordenar_comentario",
+    "rotulo_canonico_comentario",
     "separar_numero_total",
+    "slot_comentario",
+    "slot_por_rotulo_comentario",
     "url_da_linha",
     "urls_do_comentario",
+    "valor_do_slot_comentario",
     "valores_para_campo",
 ]

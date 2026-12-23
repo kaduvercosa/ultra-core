@@ -5,7 +5,8 @@ mas muitos players mostram só a primeira linha de um comentário com várias
 linhas, e copiar o texto leva junto o rótulo. Numa tag própria a URL
 aparece inteira, sozinha, e dá para copiar ou abrir.
 
-As tags são SEMPRE derivadas do COMMENT já montado, então os dois nunca
+As tags são SEMPRE derivadas do COMMENT final já montado/ordenado pelo
+registro único (``ultra_core.comentario``), então os dois nunca
 divergem; o COMMENT continua com os links. Quais links existem é do
 vocabulário de quem chama (``VocabularioServico.links``) -- aqui só mora a
 mecânica, extraída do ``link_tags.py`` do qobuz-dl-ultra. Quem grava no
@@ -16,8 +17,13 @@ freeform).
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import cast
 
+from ultra_core.comentario import (
+    _chave_servico,
+    _servico_da_url,
+    analisar_comentario,
+    slot_por_rotulo_comentario,
+)
 from ultra_core.letras import comentario as _comentario
 from ultra_core.tags.modelo import LinkServico, VocabularioServico
 
@@ -51,16 +57,55 @@ def urls_do_comentario(
 
     Aceita o COMMENT em qualquer formato já usado pelos programas: uma
     linha por item (FLAC/MP3 novo), linha única separada por ``" | "``
-    (MP3 antigo) ou lista de valores. A primeira ocorrência de cada campo
-    vence.
+    (MP3 antigo) ou lista de valores. A primeira ocorrência válida de
+    cada campo vence -- inclusive o excedente de outro serviço que a
+    ordenação preservou na categoria 08 (biblioteca mista qobuz+tidal:
+    a tag do Tidal sai do ``Faixa Tidal:`` no fim, e a do Qobuz, do
+    ocupante do slot, sem um derrubar o outro).
     """
     links = _links_de(vocabulario)
     if not links or not comentario:
         return {}
+    # Deriva pelo slot do registro: legado EN ("Track Qobuz:") e
+    # "Álbum na Apple Music:" alimentam a mesma tag do rótulo canônico.
+    linhas = analisar_comentario(comentario)
     achadas: dict[str, str] = {}
-    for trecho in _comentario.split_segments(cast("str | Iterable[object]", comentario)):
-        for prefixo, campo, _descricao in links:
-            url = url_da_linha(trecho, prefixo)
-            if url:
-                achadas.setdefault(campo, url)
+    for prefixo, campo, _descricao in links:
+        slot = slot_por_rotulo_comentario(prefixo.rstrip(":"), "https://exemplo.invalid/")
+        if slot is not None:
+            # O slot é compartilhado entre serviços: link de OUTRO
+            # serviço não alimenta a tag deste vocabulário ("Faixa
+            # Tidal:" não vira QOBUZ_APP_TRACK_URL -- devin-ai), mas
+            # também não bloqueia o link deste serviço que vem depois
+            # dele no COMMENT misto. "Amazon" e "Amazon Music" são o
+            # mesmo serviço. Rótulo pelado ("Faixa: https://tidal..."):
+            # o serviço sai do host da URL, mesma identificação dos
+            # excedentes mistos -- sem isso, pular um "Faixa Qobuz:
+            # indisponível" gravava a URL do Tidal na tag do Qobuz
+            # (devin-ai). Host desconhecido não nomeia serviço e o
+            # link pelado continua alimentando o vocabulário.
+            palavras = prefixo.rstrip(":").split()
+            servico_prefixo = _chave_servico(" ".join(palavras[1:]).strip())
+            for linha in linhas:
+                if linha.slot != slot.chave or not linha.valor.strip():
+                    continue
+                detectado = (
+                    _chave_servico(linha.servico_detectado)
+                    if linha.servico_detectado.strip()
+                    else _servico_da_url(linha.valor)
+                )
+                if servico_prefixo and detectado and detectado != servico_prefixo:
+                    continue
+                url = linha.valor.strip()
+                if url.startswith(("http://", "https://")) and not any(
+                    c.isspace() for c in url
+                ):
+                    achadas[campo] = url
+                    break
+            continue
+        for trecho in _comentario.split_segments(comentario):  # type: ignore[arg-type]
+            url_legado = url_da_linha(trecho, prefixo)
+            if url_legado:
+                achadas.setdefault(campo, url_legado)
+                break
     return achadas

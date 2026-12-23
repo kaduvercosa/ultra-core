@@ -44,7 +44,7 @@ A **apresentação unificada** (`ultra_core.ui.apresentacao`, desde a 0.6.0): o 
 painel com conteúdo (título na borda, corpo dentro, teto único de 72 colunas; sem corpo, sem caixa), pares `rótulo: valor` com o rótulo em `accent_color` e valor/explicação na cor padrão, legenda de cores, bloco por item com status (`[+]`/`[-]`/`[!]`) e diff por campo, resumo explicado com conclusão e comando sugerido em accent, e respiros padronizados (uma linha em branco entre blocos, nenhuma no início).  
 A heurística do `:` é única e não colore fragmento de explicação (`a 4; padrão:`, `socks5 exige:`).  
 Desde a 0.7.0 o **resumo final de download** também é esse desenho (`Apresentacao.resumo_download`, que `ui.summary_downloads` desenha): painel de até 72 colunas com pares `rótulo: valor`, itens resumidos (primeiros 5 + `… e mais N faixas`; falhas/puladas sempre todas), qualidade/diagnóstico em frase única e decimais com vírgula -- nada de caixa de 48 com notas em texto livre cinza.
-O **painel LINKS** (`Apresentacao.painel_links` + `LinkPainel`) mostra o rótulo legível em `accent_color` e, abaixo dele, cada URL dentro do retângulo, na largura única do painel (nunca alargado para caber): com clique (cor/TTY), a URL quebra só visualmente em segmentos que cabem na largura interna e cada segmento fecha/reabre o OSC 8 (terminador ST) com a URI inteira e o mesmo `id` derivado da URL -- um link só, sem vazar da borda; tocar qualquer trecho, inclusive a continuação no iPhone estreito, abre o endereço completo, e concatenar os trechos devolve a URL exata; com `NO_COLOR`/sem TTY/espelho do Atalho não há retângulo nem ANSI nenhum e a URL vai pura e íntegra numa linha só, fora da caixa, pronta para copiar. Esquema não-web nunca vira clique. O **COMMENT destrinchado** (`partes_comentario` + `Apresentacao.linhas_comentario`) mostra o COMMENT técnico (`Fonte:`/`Qualidade:`/links/`Letra:`...) com cada parte na própria linha e o rótulo em `accent_color` -- no painel de pares, no `Painel.kv` do inspect (OUTRAS TAGS) e no diff de tags, nunca como uma massa só; link do COMMENT segue a mesma regra de segmentos do painel LINKS. O **painel OPÇÃO ALTERADA** (`Apresentacao.painel_opcao_alterada`) é o recibo do `config set`: pares `Opção`/`Antes`/`Agora` no mesmo desenho (valor vazio sai como `(vazio)`).
+O **painel LINKS** (`Apresentacao.painel_links` + `LinkPainel`) mostra o rótulo legível em `accent_color` e, abaixo dele, cada URL dentro do retângulo, na largura única do painel (nunca alargado para caber): com clique (cor/TTY), a URL quebra só visualmente em segmentos que cabem na largura interna e cada segmento fecha/reabre o OSC 8 (terminador ST) com a URI inteira e o mesmo `id` derivado da URL -- um link só, sem vazar da borda; tocar qualquer trecho, inclusive a continuação no iPhone estreito, abre o endereço completo, e concatenar os trechos devolve a URL exata; com `NO_COLOR`/sem TTY/espelho do Atalho não há retângulo nem ANSI nenhum e a URL vai pura e íntegra numa linha só, fora da caixa, pronta para copiar. Esquema não-web nunca vira clique. O **COMMENT destrinchado e agrupado** (`partes_comentario` + `Apresentacao.linhas_comentario`) mostra o COMMENT técnico com cada parte na própria linha, agrupada pela categoria do registro único (`01 ORIGEM` ... `08 NOTAS`, cabeçalho só no painel), na ordem dos endereços fixos, rótulo em `accent_color` e coluna de valores fixa no maior rótulo canônico (sem `Máx.`, a coluna não anda) -- no painel de pares, no `Painel.kv` do inspect (OUTRAS TAGS) e no diff de tags, nunca como uma massa só; link do COMMENT segue a mesma regra de segmentos do painel LINKS, dentro do retângulo. O **painel OPÇÃO ALTERADA** (`Apresentacao.painel_opcao_alterada`) é o recibo do `config set`: pares `Opção`/`Antes`/`Agora` no mesmo desenho (valor vazio sai como `(vazio)`).
 
 ```python
 from ultra_core.ui import BlocoItem, DiffCampo, ItemResumo, LinhaResumo, LinkPainel
@@ -212,6 +212,19 @@ As **tags/metadados genéricos** (`ultra_core.tags`, desde a 0.2.0):
   `OpcoesTags(preservar_desconhecidas=False)`.
 - O que é de cada serviço (nome da fonte, chaves de ID, links) entra como
   `VocabularioServico`; o núcleo não conhece nenhum serviço.
+- **COMMENT com endereço fixo** (`ultra_core.comentario`, reexportado em
+  `ultra_core.tags`): categorias 01 ORIGEM, 02 QUALIDADE, 03 FAIXA,
+  04 LINKS DO SERVIÇO, 05 LINKS EXTERNOS, 06 CAPA, 07 LETRA e 08 NOTAS.
+  `montar_comentario(valores, servico=...)` monta a espinha,
+  `mesclar_comentario(antigo, novo, servico=...)` troca só os slots que
+  a execução trouxe (sem valor novo mantém o antigo; vazio nunca apaga;
+  excedente de outro serviço no mesmo slot, na biblioteca mista
+  qobuz+tidal, é preservado na 08 e segue alimentando a tag de link
+  derivada dele; nota do usuário fecha em 08) e
+  `comparar_comentarios` compara por slot (só reordenar não é diff).
+  Cabeçalho de categoria só no painel;
+  slot vazio colapsa. É o caminho de download, retroativo e parcial dos
+  dois programas -- ninguém anexa linha no fim à mão.
 
 ```python
 from ultra_core.tags import OpcoesTags, VocabularioServico, gravar_tags

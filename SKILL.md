@@ -129,6 +129,31 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   entrada (desconhecidas e de outro vocabulário) e a capa existente;
   limpeza total só com `preservar_desconhecidas=False`. Não regredir
   isso: é o critério da Fase 2.
+- COMMENT tem endereço fixo por categoria/slot no registro único
+  `ultra_core/comentario.py` (reexport em `ultra_core.tags`):
+  01 ORIGEM `fonte`; 02 QUALIDADE `qualidade`/`maximo_servico`/`hi_res`;
+  03 FAIXA `duracao`/`tipo`/`lancamento`/`trk_id`; 04 LINKS DO SERVIÇO
+  `faixa_servico`/`album_servico`/`artista_servico`; 05 LINKS EXTERNOS
+  `faixa_apple`/`album_apple`; 06 CAPA `capa_embutida`/`capa`; 07 LETRA
+  `letra`; 08 NOTAS (usuário/desconhecidas, ordem relativa). Decisões
+  de Eduardo (2026-12-23): cabeçalho de categoria só no painel, slot
+  vazio colapsa, notas sempre em 08. Programas montam/mesclam só por
+  `montar_comentario`/`mesclar_comentario`/`atualizar_comentario`
+  (troca no slot; sem valor novo mantém o antigo; vazio nunca apaga;
+  duplicata do mesmo serviço sem novo = primeira ocorrência;
+  excedente de outro serviço no mesmo slot (biblioteca mista
+  qobuz+tidal) preservado com texto exato na 08, inclusive ocupante
+  deslocado por valor novo de outro serviço, e segue alimentando a
+  tag de link derivada dele; fragmento preenche depois;
+  legado `Cover:`/`Álbum na Apple Music:`/EN/`" | "` reconhecido
+  preservando texto até reescrever) e comparam diff por
+  `comparar_comentarios` (só reordenar não é diff nos outros
+  caminhos; no `tags` retroativo, decisão de Eduardo em 2026-12-23,
+  reordenação pura conta como alteração e regrava -- decisão por
+  `precisa_canonicalizar_comentario`/
+  `forcar_ordem_canonica_comentario`/
+  `mesmo_conteudo_fora_de_ordem`, segunda execução sem mudança).
+  Ninguém anexa linha de COMMENT no fim à mão em nenhum caminho.
 - Só letra sincronizada é gravada; letra plana é sempre descartada.
   Gravar a letra no MP3 apaga só os frames USLT alvo (letra antiga de
   outra fonte); o frame `UNSYNCEDLYRICS` é preservado (mesma
@@ -209,11 +234,14 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   linha só fora da caixa e copiável; esquema não-web nunca vira
   clique; escape/controle vindo da plataforma é removido da URL e
   espaço cru vira `%20`.
-  COMMENT destrinchado (`partes_comentario` +
+  COMMENT destrinchado e agrupado (`partes_comentario` +
   `Apresentacao.linhas_comentario`): cada parte do COMMENT técnico
-  na própria linha, rótulo em accent, no painel de pares, no
-  `Painel.kv` (OUTRAS TAGS do inspect) e no diff -- nunca a massa
-  agarrada; link do COMMENT segue a regra de segmentos. Painel
+  na própria linha, agrupada pela categoria do registro único
+  (01 ORIGEM ... 08 NOTAS, cabeçalho só no painel), ordem dos
+  endereços fixos, rótulo em accent e coluna de valores fixa no
+  maior rótulo canônico, no painel de pares, no `Painel.kv` (OUTRAS
+  TAGS do inspect) e no diff -- nunca a massa agarrada; link do
+  COMMENT segue a regra de segmentos dentro do retângulo. Painel
   OPÇÃO ALTERADA
   (`painel_opcao_alterada`): `Opção`/`Antes`/`Agora`, vazio como
   `(vazio)`.
@@ -308,6 +336,10 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   (terminal neutro padrão).
 - `ultra_core/http_resiliente.py`: retries/cooldown/orçamento.
 - `ultra_core/http_cliente.py`: fábrica mínima de cliente síncrono.
+- `ultra_core/comentario.py`: registro único do COMMENT
+  (categorias/slots, montar/mesclar/ordenar/agrupar/comparar por slot,
+  legado, largura fixa do painel; puro, só stdlib);
+  `ultra_core/tags/comentario.py` é só o reexport junto das tags.
 - `ultra_core/tags/modelo.py`: `OpcoesTags`, `VocabularioServico`.
 - `ultra_core/tags/escrita.py`: `gravar_tags`/`ler_tags`/`ler_capa`
   (FLAC/MP3/M4A, mapeamentos ID3/átomos, preservação, link tags).
@@ -361,7 +393,7 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
 - `ultra_core/ui/apresentacao.py`: `Apresentacao` (painel com
   conteúdo, painel LINKS `painel_links` com URL segmentada dentro do
   retângulo e OSC 8 por segmento para a URL inteira, COMMENT
-  destrinchado `linhas_comentario`, painel OPÇÃO ALTERADA
+  destrinchado/agrupado `linhas_comentario`, painel OPÇÃO ALTERADA
   `painel_opcao_alterada`, pares, legenda de cores, bloco por item,
   resumo explicado, resumo de download estruturado
   `resumo_download`, conclusão, comando sugerido, texto/lista,
@@ -510,3 +542,4 @@ de release são as do changelog automático, sem descrição manual.
 | 2026-12-22 | **Pendências finais da 0.9.3 fechadas (sem lançar):** CHANGELOG sem seção "Em desenvolvimento" pendurada -- a tradução automática opt-in (PR #41) e os workflows mínimos/modelo `docs/ci-colavel/` sincronizado (PR #40) entraram na seção `0.9.3 - 2026-12-22`; caixa de estado do README e resumo da 0.9.3 na §1 deste SKILL.md citando a tradução; `docs/wiki/Cross-platform.md` e o staging `wiki-temp/` da branch `wiki-publicacao-temp` atualizados para 0.9.3/tradução sem rodar Publicar wiki (publicação segue manual, branch temporária mantida); documentação do a-Shell conferida antes (holzschu/a-shell: pip só pacote Python puro, escrita em `~/Documents`/`~/Library`/`~/tmp` -- só documentação, nada a ajustar); sem tag, sem release e sem PyPI -- publicado segue a 0.9.2 até Eduardo dizer que pode lançar | `CHANGELOG.md`, `README.md`, `SKILL.md`, `docs/wiki/Cross-platform.md`, `wiki-temp/` (branch `wiki-publicacao-temp`) |
 | 2026-12-22 | **Raiz do caminho multibyte e do backup sem segredos (sem bump, sem publicar):** `ajustar_caminho_total` com progresso garantido em caracteres (componente multibyte com ponto não gira mais; extensão curta preservada, sufixo longo tratado como nome, componente curto ainda cede antes do erro claro) e `backup_sem_segredos`/`texto_sem_segredos` no contrato dos programas (`config.ini.backup.ini`, sufixo ` (2)` com criação exclusiva sem sobrescrever, `proxy`/`webhook_url`/`ntfy`, separador `:`, continuação multilinha legível com recuo da chave + 4, branco/comentário sem encerrar a continuação, recuo maior sempre redigido) -- os dois defeitos que o qobuz PR #93 contornava com reserva local; mesma classe: `definir_no_texto` sem apagar opção recuada seguinte nem deixar continuação órfã, `resolver_colisao` dentro dos 255 bytes com sufixo, `truncar_meio`/`truncar_nome_faixa` respeitando o limite, `truncar_componente_bytes` limite zero vazio; documentação do a-Shell conferida (holzschu/a-shell: pip só pacote Python puro, escrita em `~/Documents`/`~/Library`/`~/tmp` -- só stdlib, sem dependência nova); sem tag/release/PyPI, versão segue 0.9.3 publicada | `ultra_core/plataforma.py`, `ultra_core/configuracao.py`, `ultra_core/biblioteca/nomes.py`, `tests/test_plataforma.py`, `tests/test_configuracao.py`, `tests/test_biblioteca_sentinela_nomes.py`, `CHANGELOG.md`, `README.md`, `SKILL.md`, `docs/CROSS-PLATFORM.md`, `docs/wiki/Cross-platform.md` |
 | 2026-12-22 | **Fechamento da 0.9.4 (preparada para release):** bump `0.9.3` -> `0.9.4` em `ultra_core/__init__.py` (o `pyproject.toml` lê a versão de lá, dinâmica), título do README, primeira seção datada do CHANGELOG e §1 deste SKILL.md (teste de sincronia de versão); seção "Em desenvolvimento" do CHANGELOG fechada como `0.9.4 - 2026-12-22` só com a correção da raiz do caminho multibyte e do backup sem segredos (PR #43, único acumulado desde a 0.9.3 publicada), removida a frase "sem bump, sem publicar" do item; caixa de estado do README, §1 e `docs/wiki/Cross-platform.md` dizendo a verdade do estado -- 0.9.4 preparada na `main`, publicada no PyPI segue a 0.9.3 --, sem recriar staging parcial da wiki (branch `wiki-publicacao-temp` não existe, só `main`); bump puro, sem mudança de comportamento, nada do a-Shell a ajustar; sem tag, sem release e sem PyPI nesta fatia -- lançamento posterior, núcleo primeiro | `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/wiki/Cross-platform.md` |
+| 2026-12-23 | **COMMENT com categorias e endereço fixo no núcleo (sem bump, sem publicar):** desenho aprovado por Eduardo (cabeçalho de categoria só no painel, slot vazio colapsa, notas em 08) -- novo `ultra_core/comentario.py` puro (reexport `ultra_core/tags/comentario.py` + `ultra_core.tags`): registro 01 ORIGEM/02 QUALIDADE/03 FAIXA/04 LINKS DO SERVIÇO/05 LINKS EXTERNOS/06 CAPA/07 LETRA/08 NOTAS com slots `fonte`/`qualidade`/`maximo_servico`/`hi_res`/`duracao`/`tipo`/`lancamento`/`trk_id`/`faixa_servico`/`album_servico`/`artista_servico`/`faixa_apple`/`album_apple`/`capa_embutida`/`capa`/`letra`/`notas`, `montar_comentario`/`montar_linhas_comentario`/`mesclar_comentario`/`linhas_mescladas_comentario`/`atualizar_comentario`/`ordenar_comentario`/`agrupar_comentario`/`analisar_comentario`/`comparar_comentarios`/`comentarios_equivalentes` (troca no slot, sem novo mantém antigo, vazio nunca apaga, duplicata do mesmo serviço sem novo primeira ocorrência, excedente de outro serviço no mesmo slot (biblioteca mista qobuz+tidal) preservado na 08 alimentando a tag de link derivada dele, fragmento preenche depois, legado Cover/Álbum na Apple Music/EN Track-Album-Artist/MP3 ` \| ` preservando texto até reescrever, só reordenar não é diff fora do `tags` retroativo -- nele reordenação pura regrava via `precisa_canonicalizar_comentario`/`forcar_ordem_canonica_comentario` com teste exato --, álbum Apple novo derruba faixa Apple antiga); painel/inspect/diff agrupados com coluna fixa no maior rótulo canônico e link segmentado dentro do retângulo; merge de letra FLAC/MP3 e Apple no slot, link tags derivadas por slot, `gravar_tags` ordena o COMMENT entregue, motor de letras grava M4A ©lyr/©cmt no mesmo contrato; 32 testes novos; qobuz/tidal consomem nas fatias deles; sem tag/release/PyPI | `ultra_core/comentario.py`, `ultra_core/tags/`, `ultra_core/letras/`, `ultra_core/apple/links.py`, `ultra_core/ui/`, `tests/test_comentario_categorias.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/CROSS-PLATFORM.md` |

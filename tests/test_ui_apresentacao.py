@@ -779,7 +779,7 @@ def test_comment_destrinchado_painel_outras_tags_40_72_80():
             ), rotulo
         # Rótulo de cada parte em accent; valor na cor padrão.
         assert f"{ACCENT}Fonte" in "\n".join(linhas)
-        assert f"{ACCENT}Máx. no Tidal:" in "\n".join(linhas)
+        assert f"{ACCENT}Máx. no Tidal    :" in "\n".join(linhas)  # coluna fixa (17)
         # Links do COMMENT: segmentos OSC 8 para a URL inteira.
         segmentos = re.findall(
             r"\x1b\]8;id=([^;]*);([^\x1b]*)\x1b\\([^\x1b]*)\x1b\]8;;\x1b\\", "\n".join(linhas)
@@ -823,9 +823,12 @@ def test_comment_destrinchado_diff_e_valor_comum_intacto():
         diffs=[DiffCampo("COMMENT", antigos=COMMENT_TECNICO, novos="Fonte: Qobuz\nLetra: Genius")],
     )
     texto = "\n".join(sem_ansi(linha) for linha in linhas)
-    assert "- Fonte: Tidal" in texto
-    assert "- Qualidade: FLAC 24-bit / 96 kHz / Estéreo" in texto
-    assert "+ Letra: Genius" in texto
+    # Diff agrupado por categoria, coluna de valores fixa (17).
+    assert "- 01 ORIGEM" in texto
+    assert "-   Fonte            : Tidal" in texto
+    assert "-   Qualidade        : FLAC 24-bit / 96 kHz / Estéreo" in texto
+    assert "+ 07 LETRA" in texto
+    assert "+   Letra            : Genius" in texto
     # Valor comum de uma linha com ": " dentro não destrincha.
     linhas = ap.painel("X", pares=[("Nota", "a: 1 / b: 2")])
     assert "Nota: a: 1 / b: 2" in "\n".join(sem_ansi(linha) for linha in linhas)
@@ -957,7 +960,7 @@ def test_comment_multilinha_pipe_no_valor_e_diff_multivalor():
     )
     assert {alvo for _id, alvo, _v in segmentos} == {url}
     assert "".join(v for _i, _a, v in segmentos) == url
-    assert "+ Faixa Apple Music:" in "\n".join(sem_ansi(linha) for linha in linhas)
+    assert "+   Faixa Apple Music:" in "\n".join(sem_ansi(linha) for linha in linhas)
     linhas = _ap(cor=False, largura=40).bloco_item(
         "a.flac", status="alterado", diffs=[DiffCampo("COMMENT", antigos="Fonte: Qobuz", novos=novos)]
     )

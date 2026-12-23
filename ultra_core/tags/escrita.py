@@ -43,6 +43,15 @@ Detalhes de ida-e-volta:
   tags de link são sincronizadas a partir do COMMENT já existente no
   arquivo; campo de link entregue explicitamente no dicionário vence a
   derivação.
+- COMMENT entregue sai na ordem canônica do registro único
+  (``ultra_core.comentario``: categorias 01--08, duplicata do mesmo
+  serviço fica com a primeira ocorrência, excedente de outro serviço
+  no mesmo slot -- biblioteca mista -- é preservado na 08 e continua
+  alimentando a tag de link derivada dele, nota do usuário em 08,
+  texto legado preservado). Quem chama monta/mescla com
+  ``montar_comentario``/``mesclar_comentario``; aqui só se ordena o que
+  foi entregue -- COMMENT ausente do dicionário continua preservado, e
+  COMMENT vazio continua significando remover a chave.
 """
 
 from __future__ import annotations
@@ -57,6 +66,7 @@ from mutagen.flac import FLAC, Picture
 from mutagen.id3 import ID3NoHeaderError
 from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
 
+from ultra_core.comentario import ordenar_comentario
 from ultra_core.tags.capa import image_mime
 from ultra_core.tags.links import urls_do_comentario
 from ultra_core.tags.modelo import OpcoesTags, VocabularioServico
@@ -220,11 +230,18 @@ def _gravar_flac(
     audio.save()
 
 
-def _comentario_fonte(novas: dict[str, list[str]], existentes: dict[str, list[str]]) -> str:
-    """COMMENT do qual derivar os links: o novo, senão o já existente."""
+def _comentario_fonte(
+    novas: dict[str, list[str]], existentes: dict[str, list[str]]
+) -> list[str]:
+    """Valores do COMMENT do qual derivar os links: o novo, senão o existente.
+
+    Sem fundir os valores: um valor legado de linha única ("Fonte:
+    Qobuz | Faixa Qobuz: https://...") ao lado de outro valor só é
+    reconhecido se o parser vir cada valor separado (devin-ai).
+    """
     if "COMMENT" in novas:
-        return "\n".join(novas["COMMENT"])
-    return "\n".join(existentes.get("COMMENT", []))
+        return list(novas["COMMENT"])
+    return list(existentes.get("COMMENT", []))
 
 
 def _aplicar_links_flac(
@@ -606,6 +623,12 @@ def gravar_tags(
     """
     opcoes = opcoes or OpcoesTags()
     novas = normalizar_tags(tags, opcoes)
+    if novas.get("COMMENT"):
+        valores_comentario = novas["COMMENT"]
+        ordenado = ordenar_comentario(
+            valores_comentario[0] if len(valores_comentario) == 1 else valores_comentario
+        )
+        novas["COMMENT"] = [ordenado] if ordenado else []
     explicitas = set(novas)
     # remover_chaves não ressuscita par número/total nem vence o dicionário.
     for chave in opcoes.remover_chaves:

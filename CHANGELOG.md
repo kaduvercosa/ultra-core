@@ -1,5 +1,50 @@
 # Changelog
 
+## Em desenvolvimento
+
+- **COMMENT com categorias e endereço fixo (sem bump, sem publicar):**
+  novo registro único em `ultra_core/comentario.py` (reexportado em
+  `ultra_core.tags`): categorias 01 ORIGEM, 02 QUALIDADE, 03 FAIXA,
+  04 LINKS DO SERVIÇO, 05 LINKS EXTERNOS, 06 CAPA, 07 LETRA e
+  08 NOTAS, cada slot com endereço fixo (`fonte`, `qualidade`,
+  `maximo_servico`, `hi_res`, `duracao`, `tipo`, `lancamento`,
+  `trk_id`, `faixa_servico`, `album_servico`, `artista_servico`,
+  `faixa_apple`, `album_apple`, `capa_embutida`, `capa`, `letra`,
+  `notas`). `montar_comentario`/`mesclar_comentario`/
+  `atualizar_comentario` são o caminho de todos os modos: valor novo
+  troca o slot no lugar, sem valor novo mantém o antigo (vazio nunca
+  apaga, inclusive capa/letra/Apple no re-download), duplicata do
+  mesmo serviço sem novo fica com a primeira ocorrência e excedente
+  de outro serviço no mesmo slot (biblioteca mista qobuz+tidal:
+  `Faixa Tidal:` ao lado de `Faixa Qobuz:`) é preservado com o texto
+  exato na categoria 08 -- inclusive o ocupante antigo deslocado por
+  valor novo de outro serviço --, continuando a alimentar a tag de
+  link derivada do serviço dele em `gravar_tags`/`urls_do_comentario`
+  (teste exato da biblioteca mista; link de rótulo pelado `Faixa:` é
+  do serviço do host da URL, na ordenação do legado e na derivação da
+  tag), fragmento preenche depois no
+  lugar certo e nota do usuário fecha na categoria 08 na ordem
+  relativa dela. Cabeçalho de categoria só no painel (na tag, as
+  linhas de sempre na ordem canônica); slot vazio colapsa, sem
+  placeholder. Legado reconhecido pelo slot preservando o texto até a
+  parte ser reescrita (`Cover:` 06.1, `Álbum na Apple Music:` 05.2,
+  EN `Track/Album/Artist` 04, MP3 antigo `" | "`, fonte sem rótulo);
+  `comparar_comentarios`/`comentarios_equivalentes` comparam por slot
+  (só reordenar não é diff nos outros caminhos; no `tags` retroativo,
+  decisão de Eduardo, reordenação pura conta como alteração e regrava
+  -- suporte em `precisa_reordenar_comentario`/
+  `precisa_canonicalizar_comentario`/
+  `forcar_ordem_canonica_comentario`/`mesmo_conteudo_fora_de_ordem`,
+  com teste exato de primeira regrava/segunda sem mudança). Painel/inspect/diff agrupados por
+  categoria com coluna de valores fixa no maior rótulo canônico e link
+  segmentado dentro do retângulo. Merge de letra (FLAC/MP3) e de links
+  Apple trocam no slot; tags de link derivam do COMMENT final por slot
+  (legado inclusive); `gravar_tags` ordena o COMMENT entregue; motor
+  de letras passa a gravar M4A (`©lyr` + `©cmt` no mesmo contrato).
+  Só stdlib, Python 3.10--3.15, sem dependência nova (a-Shell ok).
+  Qobuz/tidal consomem o registro nas fatias deles; sem
+  tag/release/PyPI nesta fatia.
+
 ## 0.9.4 - 2026-12-22
 
 - **Raiz dos contornos dos irmãos corrigida:** `ajustar_caminho_total` não entra mais em laço

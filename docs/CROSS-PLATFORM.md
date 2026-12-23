@@ -112,8 +112,9 @@ código e saída). Argumento desconhecido é erro de uso, não silêncio.
 do mesmo link e terminador BEL para terminal antigo. `link_arquivo`
 monta `file://` com escape correto (espaço, acento, `C:\...`).
 `extrair_links`/`remover_osc8` leem de volta. Painel LINKS e COMMENT
-destrinchado continuam como estavam: segmento visual com a URI
-inteira dentro do retângulo; sem cor/TTY, URL íntegra copiável.
+destrinchado/agrupado por categoria (01--08, cabeçalho só no painel,
+coluna de valores fixa): segmento visual com a URI inteira dentro do
+retângulo; sem cor/TTY, URL íntegra copiável.
 
 ## Cache compartilhado, fila com retry, SIGTERM, notificação
 
