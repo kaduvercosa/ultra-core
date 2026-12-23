@@ -142,11 +142,14 @@ def anexar_letras(
     audio_files = []
     # Índice do que o walk já viu: conferir a letra ao lado de cada
     # áudio vira consulta ao índice, sem dois ``exists`` (stat) por
-    # faixa. A chave é NFC + casefold porque o ``exists`` antigo
-    # achava ``Faixa.LRC``/``faixa.lrc`` no Windows/macOS
-    # (case-insensitive); o nome exato ``.lrc``/``.txt`` tem
-    # prioridade quando há variantes que só diferem por caixa.
-    presentes: dict[str, str] = {}
+    # faixa. Caminho exato manda (disco sensível a caixa pode ter
+    # ``Intro.lrc`` e ``intro.lrc`` distintos); o índice normalizado
+    # (NFC + casefold) só aponta possível correspondência quando o
+    # exato falta -- aí abre pelo nome solicitado e o próprio
+    # sistema de arquivos decide (Windows/macOS resolvem a variante
+    # de caixa, Linux recusa e a letra é tratada como ausente).
+    exatos: set[str] = set()
+    normalizados: dict[str, str] = {}
 
     def _chave(caminho: str) -> str:
         return unicodedata.normalize("NFC", caminho).replace("\\", "/").casefold()
@@ -154,16 +157,23 @@ def anexar_letras(
     for root, _, files in os.walk(dirn):
         for nome in files:
             caminho = os.path.join(root, nome)
-            chave = _chave(caminho)
-            atual = presentes.get(chave)
-            if atual is None or (
-                nome.endswith((".lrc", ".txt"))
-                and not os.path.basename(atual).endswith((".lrc", ".txt"))
-            ):
-                presentes[chave] = caminho
+            exatos.add(caminho)
+            normalizados.setdefault(_chave(caminho), caminho)
             if nome.lower().endswith(exts):
                 audio_files.append(caminho)
     audio_files.sort()
+
+    def _ler_letra(solicitado: str) -> str | None:
+        if solicitado in exatos:
+            with open(solicitado, encoding="utf-8") as f:
+                return f.read()
+        if _chave(solicitado) in normalizados:
+            try:
+                with open(solicitado, encoding="utf-8") as f:
+                    return f.read()
+            except OSError:
+                return None
+        return None
 
     lyrics_to_append = []
     for audio_path in audio_files:
@@ -171,11 +181,8 @@ def anexar_letras(
         lrc_path, txt_path = f"{base_path}.lrc", f"{base_path}.txt"
         base_name = os.path.basename(base_path)
         lyrics_text = ""
-        lrc_real = presentes.get(_chave(lrc_path))
-        txt_real = presentes.get(_chave(txt_path))
-        if lrc_real is not None:
-            with open(lrc_real, encoding="utf-8") as f:
-                raw_lyrics = f.read()
+        raw_lyrics = _ler_letra(lrc_path)
+        if raw_lyrics is not None:
             clean_lyrics = re.sub(r"\[[a-zA-Z]+:.*?\]\n?|\[\d{2,}:\d{2}\.\d{2,3}\]", "", raw_lyrics)
             clean_lines = [
                 line.strip()
@@ -183,9 +190,10 @@ def anexar_letras(
                 if line.strip() or (lyrics_text and lyrics_text[-1] != "")
             ]
             lyrics_text = "\n".join(clean_lines).strip()
-        elif txt_real is not None and "Tracklist" not in txt_real:
-            with open(txt_real, encoding="utf-8") as f:
-                lyrics_text = f.read().strip()
+        elif "Tracklist" not in txt_path:
+            texto_txt = _ler_letra(txt_path)
+            if texto_txt is not None:
+                lyrics_text = texto_txt.strip()
         if lyrics_text:
             lyrics_to_append.append(f"--- {base_name} ---\n\n{lyrics_text}\n\n")
 

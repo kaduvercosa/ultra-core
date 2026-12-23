@@ -310,3 +310,21 @@ def test_eh_juncao_fallback_ignora_arquivo_de_nuvem(monkeypatch) -> None:
     monkeypatch.delattr(os.path, "isjunction", raising=False)
     assert sentinela._eh_juncao(Entrada(0xA0000003)) is True  # mount point
     assert sentinela._eh_juncao(Entrada(0x9000001A)) is False  # nuvem
+
+
+def test_anexar_letras_caixa_distinta_nao_mistura(tmp_path: Path) -> None:
+    # Apontamento devin: em disco sensível a caixa, Intro.lrc e
+    # intro.lrc são letras distintas; o índice normalizado não pode
+    # anexar a mesma nas duas faixas.
+    album = {"titulo": "Disco", "artista": "Artista", "faixas": []}
+    assert gerar_tracklist(str(tmp_path), album)
+    (tmp_path / "Intro.flac").write_bytes(b"x")
+    (tmp_path / "intro.flac").write_bytes(b"x")
+    (tmp_path / "Intro.lrc").write_text("[00:01.00] maiúscula\n", encoding="utf-8")
+    (tmp_path / "intro.lrc").write_text("[00:01.00] minúscula\n", encoding="utf-8")
+    if len(list(tmp_path.glob("*.lrc"))) < 2:
+        pytest.skip("sistema de arquivos insensível a caixa")
+    assert anexar_letras(str(tmp_path), "Disco") is True
+    texto = (tmp_path / "Disco - Tracklist.txt").read_text(encoding="utf-8")
+    assert texto.count("maiúscula") == 1
+    assert texto.count("minúscula") == 1
