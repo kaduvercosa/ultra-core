@@ -12,6 +12,7 @@ caracteres de controle). O sufixo de qualidade é um só e nunca sai
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 import string
@@ -281,15 +282,23 @@ def marcador_explicito(explicito: Any) -> str:
     return MARCADOR_EXPLICITO if explicito else ""
 
 
-def titulo_sem_versao(titulo: Any, versao: Any = None) -> str:
-    """Título base: tira o sufixo ``(versão)``/``- versão`` se presente."""
-    texto = str(titulo or "").strip()
-    versao = str(versao or "").strip()
+@functools.lru_cache(maxsize=4096)
+def _titulo_sem_versao_texto(texto: str, versao: str) -> str:
     if versao:
         for sufixo in (f"({versao})", f"[{versao}]", f"- {versao}"):
             if texto.lower().endswith(sufixo.lower()):
                 return texto[: -len(sufixo)].strip(" -")
     return texto
+
+
+def titulo_sem_versao(titulo: Any, versao: Any = None) -> str:
+    """Título base: tira o sufixo ``(versão)``/``- versão`` se presente.
+
+    Cacheada (limitada) sobre o texto já convertido: o mesmo título
+    de álbum/faixa se repete em pasta, nome de faixa, playlist e
+    retroativos, e a função é pura.
+    """
+    return _titulo_sem_versao_texto(str(titulo or "").strip(), str(versao or "").strip())
 
 
 # ---------------------------------------------------------------------------
@@ -318,41 +327,15 @@ _RESERVADOS_WINDOWS = {
 }
 
 
-def caracteres_invalidos_para_fullwidth(nome: str) -> str:
-    """Ilegais do Windows viram fullwidth (``AC/DC`` vira ``AC／DC``)."""
-    for invalido, fullwidth in _FULLWIDTH.items():
-        nome = nome.replace(invalido, fullwidth)
-    return nome
-
-
-# Alias com o nome que o qobuz já usa.
-invalid_chars_to_fullwidth = caracteres_invalidos_para_fullwidth
-
-
-def aplicar_charmap_legado(nome: str) -> str:
-    """Charmap ASCII legado (``legacy_charmap`` do qobuz), p/ quem prefere."""
-    nome = nome.replace(":", "-").replace("?", "")
-    nome = nome.replace("/", "-").replace("\\", "-").replace("*", "-")
-    nome = nome.replace('"', "'").replace("<", "[").replace(">", "]")
-    nome = nome.replace("|", "-")
-    return re.sub(r"\s*-\s*-+", " -", nome)
-
-
-# Alias com o nome que o qobuz já usa.
-apply_legacy_charmap = aplicar_charmap_legado
-
-
-def limpar_nome(nome: Any, legacy_charmap: bool = False) -> str:
-    """Limpeza do qobuz: NFC, funde separadores, apaga ``() [] {}`` vazios.
-
-    Não garante componente não-vazio (quem monta caminho trata); para um
-    componente pronto use :func:`sanitizar_componente`. Caracteres de
-    controle somem (o tidal já removia; o qobuz dependia do pathvalidate).
-    """
-    texto = unicodedata.normalize("NFC", str(nome if nome is not None else ""))
-    texto = _CONTROLE_RE.sub("", texto)
-    # Funde separadores consecutivos (não inclui "-") num só.
-    texto = re.sub(r"(?:\s*([,.:;|/\\_])\s*){2,}", r"\1 ", texto)
+_FULLWIDTH_TABELA = str.maketrans(_FULLWIDTH)
+_CHARMAP_LEGADO_TABELA = str.maketrans(
+    {":": "-", "?": "", "/": "-", "\\": "-", "*": "-", '"': "'", "<": "[", ">": "]", "|": "-"}
+)
+_SEPARADORES_RE = re.compile(r"(?:\s*([,.:;|/\\_])\s*){2,}")
+_ESPACOS_RE = re.compile(r"\s+")
+_TRACOS_LEGADO_RE = re.compile(r"\s*-\s*-+")
+_PARENTESES_VAZIOS_RES = tuple(
+    re.compile(padrao)
     for padrao in (
         r"\(\s*\W*\s*\)",
         r"\[\s*\W*\s*\]",
@@ -367,15 +350,56 @@ def limpar_nome(nome: Any, legacy_charmap: bool = False) -> str:
         r"【\s*\W*\s*】",
         r"(?<=[\(\[\{<《〈「『（［【])(\s*[,.:;|/\\_]\s*)\b",
         r"\b(\s*[,.:;|/\\_]\s*)(?=[】］）』」〉》>\}\]\)])",
-    ):
-        texto = re.sub(padrao, "", texto)
-    texto = re.sub(r"\s+", " ", texto).strip().strip(".").strip()
+    )
+)
+
+
+def caracteres_invalidos_para_fullwidth(nome: str) -> str:
+    """Ilegais do Windows viram fullwidth (``AC/DC`` vira ``AC／DC``)."""
+    return nome.translate(_FULLWIDTH_TABELA)
+
+
+# Alias com o nome que o qobuz já usa.
+invalid_chars_to_fullwidth = caracteres_invalidos_para_fullwidth
+
+
+def aplicar_charmap_legado(nome: str) -> str:
+    """Charmap ASCII legado (``legacy_charmap`` do qobuz), p/ quem prefere."""
+    return _TRACOS_LEGADO_RE.sub(" -", nome.translate(_CHARMAP_LEGADO_TABELA))
+
+
+# Alias com o nome que o qobuz já usa.
+apply_legacy_charmap = aplicar_charmap_legado
+
+
+@functools.lru_cache(maxsize=8192)
+def _limpar_nome_texto(nome: str, legacy_charmap: bool) -> str:
+    texto = unicodedata.normalize("NFC", nome)
+    texto = _CONTROLE_RE.sub("", texto)
+    # Funde separadores consecutivos (não inclui "-") num só.
+    texto = _SEPARADORES_RE.sub(r"\1 ", texto)
+    for padrao in _PARENTESES_VAZIOS_RES:
+        texto = padrao.sub("", texto)
+    texto = _ESPACOS_RE.sub(" ", texto).strip().strip(".").strip()
     texto = aplicar_charmap_legado(texto) if legacy_charmap else caracteres_invalidos_para_fullwidth(texto)
     # Reservados do Windows (CON, PRN, AUX, NUL, COM1-9, LPT1-9): o
     # tidal já tratava; o qobuz passou a tratar igual.
     if texto.split(".")[0].upper() in _RESERVADOS_WINDOWS:
         texto = "_" + texto
     return texto
+
+
+def limpar_nome(nome: Any, legacy_charmap: bool = False) -> str:
+    """Limpeza do qobuz: NFC, funde separadores, apaga ``() [] {}`` vazios.
+
+    Não garante componente não-vazio (quem monta caminho trata); para um
+    componente pronto use :func:`sanitizar_componente`. Caracteres de
+    controle somem (o tidal já removia; o qobuz dependia do pathvalidate).
+    Cacheada (limitada) sobre o texto convertido -- artista/álbum se
+    repetem em cada faixa do mesmo álbum/playlist; argumento de
+    qualquer tipo continua aceito (a conversão vem antes do cache).
+    """
+    return _limpar_nome_texto(str(nome if nome is not None else ""), bool(legacy_charmap))
 
 
 # Alias com o nome que o qobuz já usa.

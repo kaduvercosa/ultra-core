@@ -2,6 +2,27 @@
 
 ## Em desenvolvimento
 
+- **Desempenho dos outros modos, fatia 1 -- vitórias rápidas (sem
+  bump, sem publicar):** `limpar_nome`/`titulo_sem_versao` e as
+  normalizações puras da capa Apple (essência, título completo/
+  comparável, edição, marcadores, números, resíduo, artistas,
+  score) com `lru_cache` limitado; novo `IndiceColisao` reutilizável
+  em `ultra_core.plataforma` (lê a pasta uma vez, resolve o lote em
+  O(1) amortizado e registra cada destino; `resolver_colisao`
+  delega e aceita gerador de existentes sem consumi-lo duas vezes);
+  `anexar_letras` confere `.lrc`/`.txt` no índice do próprio walk,
+  sem `exists` por faixa; comparação de tracklists Apple normaliza
+  cada título uma vez (antes O(N*M) renormalizações) com teto
+  `quick_ratio` antes do ratio cheio, mesmo veredito e mesma ordem
+  gulosa; diário de erros da capa Apple com cache parseado validado
+  por assinatura do arquivo (edição externa relê; anotar grava e já
+  atualiza o cache); descoberta/contagem de sentinelas via
+  `scandir` com profundidade rastreada, sem `resolve()` por pasta,
+  mantendo as recusas de symlink (fora da raiz, sentinela symlink)
+  e os contadores. Testes de complexidade por contagem de
+  operações em `tests/test_perf_outros_modos.py`. Só stdlib,
+  Python 3.10--3.15, a-Shell ok; sem tag/release/PyPI.
+
 - **COMMENT com categorias e endereço fixo (sem bump, sem publicar):**
   novo registro único em `ultra_core/comentario.py` (reexportado em
   `ultra_core.tags`): categorias 01 ORIGEM, 02 QUALIDADE, 03 FAIXA,

@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
@@ -40,6 +41,15 @@ MAX_ENTRADAS = 5000
 FORMATO = 1
 
 _trava = threading.Lock()
+
+# Cache do diário parseado, validado pela assinatura do arquivo
+# (inode, mtime_ns, tamanho): consultar/anotar relia e reparseava o
+# JSON inteiro (até 5000 entradas) a cada busca de capa. Edição
+# externa (apagar entrada à mão, outro processo) muda a assinatura
+# -- a gravação atômica troca o inode -- e o cache é descartado.
+# Limitado: um diário por programa/vocabulário, poucos arquivos.
+_CACHE_MAXIMO = 4
+_cache: dict[str, tuple[tuple | None, dict]] = {}
 
 
 def caminho(vocabulario: VocabularioApple | None = None) -> str | None:
@@ -107,6 +117,43 @@ def _ler(arquivo: str) -> dict:
     return {"formato": FORMATO, "erros": {}}
 
 
+def _assinatura(arquivo: str) -> tuple | None:
+    try:
+        st = os.stat(arquivo)
+    except OSError:
+        return None
+    return (st.st_ino, st.st_mtime_ns, st.st_size)
+
+
+def _ler_cacheado(arquivo: str) -> dict:
+    """Diário parseado, do cache se a assinatura ainda casa com o disco.
+
+    Quem chama NÃO pode mutar o resultado (é a entrada do cache):
+    leitura copia o que devolve e ``anotar`` trabalha numa cópia.
+    Só entra no cache se a assinatura for a mesma antes e depois da
+    leitura -- arquivo trocado no meio (ou corrompido separado para
+    ``.corrompido``) não deixa estado velho cacheado.
+    """
+    assinatura = _assinatura(arquivo)
+    entrada = _cache.get(arquivo)
+    if entrada is not None and entrada[0] == assinatura:
+        return entrada[1]
+    dados = _ler(arquivo)
+    if _assinatura(arquivo) == assinatura:
+        _cache[arquivo] = (assinatura, dados)
+        while len(_cache) > _CACHE_MAXIMO:
+            _cache.pop(next(iter(_cache)))
+    else:
+        _cache.pop(arquivo, None)
+    return dados
+
+
+def limpar_cache_diario() -> None:
+    """Esvazia o cache do diário (testes; troca de arquivo/vocabulário)."""
+    with _trava:
+        _cache.clear()
+
+
 def _vale(entrada: Any, regra_atual: int) -> bool:
     if not isinstance(entrada, dict) or entrada.get("regra") != regra_atual:
         return False
@@ -128,9 +175,14 @@ def erros_do_pedido(chave_pedido: str, vocabulario: VocabularioApple | None = No
         return {}
     try:
         with _trava:
-            dados = _ler(arquivo)
+            dados = _ler_cacheado(arquivo)
         erros = dados["erros"].get(chave_pedido) or {}
-        return {cid: entrada for cid, entrada in erros.items() if _vale(entrada, REGRA_VERSAO)}
+        # Cópia por entrada: o original é a entrada do cache.
+        return {
+            cid: dict(entrada)
+            for cid, entrada in erros.items()
+            if _vale(entrada, REGRA_VERSAO)
+        }
     except Exception as exc:
         logger.debug("Falha ao consultar o diário de capas: %s", exc)
         return {}
@@ -149,7 +201,10 @@ def anotar(entradas: list[dict], vocabulario: VocabularioApple | None = None) ->
     try:
         agora = _agora().strftime("%Y-%m-%d %H:%M:%S")
         with _trava:
-            dados = _ler(arquivo)
+            # Cópia profunda: mutar a entrada do cache antes da
+            # gravação confirmada deixaria estado não gravado
+            # sendo servido se a escrita falhasse.
+            dados = copy.deepcopy(_ler_cacheado(arquivo))
             erros = dados["erros"]
             for e in entradas:
                 grupo = erros.setdefault(e["chave"], {})
@@ -175,6 +230,9 @@ def anotar(entradas: list[dict], vocabulario: VocabularioApple | None = None) ->
             dados["formato"] = FORMATO
             os.makedirs(os.path.dirname(arquivo) or ".", exist_ok=True)
             atomic_write_json(arquivo, dados)
+            # O que foi gravado vira a entrada do cache, já com a
+            # assinatura nova: a próxima consulta não relê o disco.
+            _cache[arquivo] = (_assinatura(arquivo), dados)
         return len(entradas)
     except Exception as exc:
         logger.debug("Falha ao anotar erro de capa Apple: %s", exc)
@@ -183,14 +241,14 @@ def anotar(entradas: list[dict], vocabulario: VocabularioApple | None = None) ->
 
 def _aparar(erros: dict) -> None:
     """Mantém no máximo MAX_ENTRADAS, descartando as mais antigas."""
+    excesso = sum(len(grupo) for grupo in erros.values()) - MAX_ENTRADAS
+    if excesso <= 0:
+        return
     todas = [
         (entrada.get("ultima_vez", ""), pedido, cid)
         for pedido, grupo in erros.items()
         for cid, entrada in grupo.items()
     ]
-    excesso = len(todas) - MAX_ENTRADAS
-    if excesso <= 0:
-        return
     for _quando, pedido, cid in sorted(todas)[:excesso]:
         erros[pedido].pop(cid, None)
         if not erros[pedido]:
@@ -204,7 +262,7 @@ def listar(vocabulario: VocabularioApple | None = None) -> list[dict]:
         return []
     try:
         with _trava:
-            dados = _ler(arquivo)
+            dados = _ler_cacheado(arquivo)
         linhas = [
             {"pedido_id": pedido, "candidato": cid, **entrada}
             for pedido, grupo in dados["erros"].items()

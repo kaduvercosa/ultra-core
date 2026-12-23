@@ -21,6 +21,7 @@
 import asyncio
 import contextlib
 import difflib
+import functools
 import re
 import time
 import unicodedata
@@ -122,13 +123,16 @@ _TRANSLITERACAO: dict[str, str | int | None] = {
     "Ł": "L",
 }
 
+_TRANSLITERACAO_TABELA = str.maketrans(_TRANSLITERACAO)
 
+
+@functools.lru_cache(maxsize=8192)
 def extrair_essencia(texto: str) -> str:
     """Extract the essence of a text for fuzzy matching."""
     if not texto:
         return ""
 
-    texto = texto.translate(str.maketrans(_TRANSLITERACAO))
+    texto = texto.translate(_TRANSLITERACAO_TABELA)
     texto = unicodedata.normalize("NFKD", texto).encode("ASCII", "ignore").decode("utf-8").lower()
     texto = re.sub(r"\s+-\s+(?:single|ep)\s*$", "", texto)
     texto = re.sub(r"[\(\[].*?[\)\]]", "", texto)
@@ -136,12 +140,13 @@ def extrair_essencia(texto: str) -> str:
     return " ".join(texto.split())
 
 
+@functools.lru_cache(maxsize=8192)
 def extrair_titulo_completo(texto: str) -> str:
     """Extract full title including version/parenthetical info."""
     if not texto:
         return ""
 
-    texto = texto.translate(str.maketrans(_TRANSLITERACAO))
+    texto = texto.translate(_TRANSLITERACAO_TABELA)
     texto = unicodedata.normalize("NFKD", texto).encode("ASCII", "ignore").decode("utf-8").lower()
 
     texto = texto.replace("&", " and ")
@@ -191,12 +196,14 @@ _EDICOES_ALBUM = {
 _PALAVRAS_NEUTRAS_ALBUM = re.compile(r"\b(?:explicit|explicito|clean|edited|censored)\b")
 
 
+@functools.lru_cache(maxsize=8192)
 def edicao_album(texto: str) -> frozenset:
     """Palavras de edição do ÁLBUM (deluxe, expanded, anniversary...)."""
     base = extrair_titulo_completo(texto)
     return frozenset(nome for nome, rx in _EDICOES_ALBUM.items() if rx.search(base))
 
 
+@functools.lru_cache(maxsize=8192)
 def titulo_album_comparavel(texto: str) -> str:
     """Título de álbum para comparar por similaridade: sem Explicit/Clean e
     sem parênteses repetidos ("Rare (Deluxe - Explicit) (Deluxe)" vira
@@ -288,6 +295,7 @@ def apple_release_kind(collection_name: str) -> str:
 _APPLE_FALLBACK_COUNTRIES = ("gb", "ca", "au", "de", "fr", "es", "mx", "jp")
 
 
+@functools.lru_cache(maxsize=8192)
 def termo_de_busca(texto: str | None) -> str:
     """Texto sem parênteses/colchetes e sem aspas, para usar como termo.
     ...
@@ -302,6 +310,7 @@ def termo_de_busca(texto: str | None) -> str:
     return " ".join(limpo.split())
 
 
+@functools.lru_cache(maxsize=8192)
 def extrair_titulo_comparavel(texto: str) -> str:
     # Titulo completo SEM os sufixos que nao mudam a gravacao (Bonus Track,
     # Deluxe...) e sem parenteses que sao so' marcador de versao (Ao Vivo,
@@ -337,6 +346,7 @@ _NUMERO_DE_SERIE = re.compile(
 )
 
 
+@functools.lru_cache(maxsize=8192)
 def numeros_do_titulo(texto: str) -> tuple:
     """Números do título comparável, ordenados: "Part 1" -> ("1",), "Part II" -> ("2",).
 
@@ -353,6 +363,37 @@ def numeros_do_titulo(texto: str) -> tuple:
     return tuple(sorted(achados))
 
 
+def _resumo_faixa(titulo: str, album: str) -> tuple:
+    """(marcadores, números, título comparável, título cru dobrado).
+
+    Tudo que a equivalência de duas faixas precisa, normalizado uma
+    vez por título: comparar tracklists renormalizava pedido e
+    candidata (e os álbuns) a cada par -- O(N*M) normalizações para
+    N pedidos x M candidatas.
+    """
+    return (
+        marcadores_versao(titulo) | marcadores_versao(album),
+        numeros_do_titulo(titulo),
+        extrair_titulo_comparavel(titulo),
+        (titulo or "").strip().casefold(),
+    )
+
+
+def _resumos_equivalentes(pedido: tuple, candidata: tuple, minimo: float) -> bool:
+    if pedido[0] != candidata[0] or pedido[1] != candidata[1]:
+        return False
+    a, b = pedido[2], candidata[2]
+    if not a and not b:  # títulos só de pontuação, como ":("
+        return pedido[3] == candidata[3]
+    comparador = difflib.SequenceMatcher(None, a, b)
+    # quick_ratio/real_quick_ratio são tetos do ratio: abaixo do
+    # mínimo, o ratio cheio também estaria -- pula o cálculo caro
+    # sem mudar o veredito.
+    if comparador.real_quick_ratio() < minimo or comparador.quick_ratio() < minimo:
+        return False
+    return comparador.ratio() >= minimo
+
+
 def faixas_equivalentes(
     pedido: str,
     candidata: str,
@@ -361,31 +402,33 @@ def faixas_equivalentes(
     minimo: float = 0.85,
 ) -> bool:
     """Duas faixas são a mesma gravação? (título comparável + mesma versão)."""
-    pedida = marcadores_versao(pedido) | marcadores_versao(album_pedido)
-    achada = marcadores_versao(candidata) | marcadores_versao(album_candidata)
-    if pedida != achada:
-        return False
-    if numeros_do_titulo(pedido) != numeros_do_titulo(candidata):
-        return False
-    a, b = extrair_titulo_comparavel(pedido), extrair_titulo_comparavel(candidata)
-    if not a and not b:  # títulos só de pontuação, como ":("
-        return (pedido or "").strip().casefold() == (candidata or "").strip().casefold()
-    return difflib.SequenceMatcher(None, a, b).ratio() >= minimo
+    return _resumos_equivalentes(
+        _resumo_faixa(pedido, album_pedido),
+        _resumo_faixa(candidata, album_candidata),
+        minimo,
+    )
 
 
 def contar_faixas_em_comum(titulos_pedidos, titulos_candidatos, album_pedido="", album_candidata="") -> int:
-    """Quantas faixas pedidas existem na lista candidata (uma a uma, sem repetir)."""
-    livres = list(titulos_candidatos)
+    """Quantas faixas pedidas existem na lista candidata (uma a uma, sem repetir).
+
+    Mesma ordem gulosa de sempre (primeira candidata equivalente é
+    consumida); o que muda é cada título ser normalizado uma vez só,
+    não a cada par comparado.
+    """
+    livres = [_resumo_faixa(candidata, album_candidata) for candidata in titulos_candidatos]
     achadas = 0
-    for pedido in titulos_pedidos:
+    for titulo in titulos_pedidos:
+        pedido = _resumo_faixa(titulo, album_pedido)
         for i, candidata in enumerate(livres):
-            if faixas_equivalentes(pedido, candidata, album_pedido, album_candidata):
+            if _resumos_equivalentes(pedido, candidata, 0.85):
                 achadas += 1
                 del livres[i]
                 break
     return achadas
 
 
+@functools.lru_cache(maxsize=8192)
 def marcadores_versao(texto: str) -> frozenset:
     """Version markers (live, acoustic, demo, remix, instrumental) in a title."""
     base = extrair_titulo_completo(texto)
@@ -410,6 +453,7 @@ def _partes_artista(texto: str) -> set:
     return partes
 
 
+@functools.lru_cache(maxsize=8192)
 def score_artista(pedido: str, candidato: str) -> float:
     # O serviço costuma guardar so' o artista principal ("Cardi B") enquanto a
     # Apple lista todos ("Cardi B & Bruno Mars"). Comparar as strings inteiras

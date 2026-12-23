@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import difflib
+import functools
 import io
 import logging
 import os
@@ -114,6 +115,7 @@ def numeros_do_titulo(texto: str) -> tuple:
     return _ac.numeros_do_titulo(texto)
 
 
+@functools.lru_cache(maxsize=8192)
 def residuo_do_titulo(texto: str) -> frozenset:
     """Palavras que estão entre parênteses e que MUDAM a gravação.
 
@@ -172,6 +174,7 @@ def veto_titulo(
 _ARTISTA_SIMILARIDADE_MIN = 0.9
 
 
+@functools.lru_cache(maxsize=8192)
 def artistas_do_texto(texto: str) -> frozenset:
     """Cada artista individual, normalizado, de "A, B" / "A & B" / "A, B & C".
 
