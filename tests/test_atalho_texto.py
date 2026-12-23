@@ -133,11 +133,29 @@ def ambiente(tmp_path, monkeypatch):
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "config-irmaos"))
     for variavel in ("ULTRA_DL_FILA_DIR", "QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR"):
         monkeypatch.delenv(variavel, raising=False)
+    # Isolamento total: sem migração e HOME temporário, para nenhum
+    # teste importar (e marcar) a fila legada real de quem executa.
+    monkeypatch.setenv("ULTRA_DL_FILA_SEM_MIGRACAO", "1")
+    monkeypatch.setenv("HOME", str(tmp_path / "casa"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "casa"))
     monkeypatch.setenv("UDL_REGISTRO", str(registro))
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("NO_COLOR", "1")
     monkeypatch.delenv("FORCE_COLOR", raising=False)
     return registro
+
+
+@pytest.fixture(autouse=True)
+def _isolamento(tmp_path, monkeypatch):
+    """Nenhum teste toca a fila legada real de quem executa.
+
+    Sem isto, criar uma fila temporária com migração automática
+    importaria os downloads reais e marcaria a origem como já
+    importada para a pasta do pytest (achado do devin no PR #51).
+    """
+    monkeypatch.setenv("ULTRA_DL_FILA_SEM_MIGRACAO", "1")
+    monkeypatch.setenv("HOME", str(tmp_path / "casa"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "casa"))
 
 
 def chamadas(registro: Path) -> list[list[str]]:
@@ -305,6 +323,8 @@ def test_leve_main_help_e_erro_argparse_sem_traceback(tmp_path, monkeypatch, cap
     monkeypatch.setenv("ULTRA_DL_FILA_DIR", str(tmp_path / "fila"))
     monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(tmp_path / "config"))
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "irmaos"))
+    monkeypatch.setenv("ULTRA_DL_FILA_SEM_MIGRACAO", "1")
+    monkeypatch.setenv("HOME", str(tmp_path / "casa"))
     with pytest.raises(SystemExit) as ajuda:
         fila_core.main(["--help"])
     assert ajuda.value.code == 0
@@ -330,6 +350,9 @@ def test_leve_modulo_real_stdout_stderr_e_codigo(tmp_path):
         "CONFIG_DIR": str(tmp_path / "irmaos"),
         "NO_COLOR": "1",
         "PYTHONIOENCODING": "utf-8",
+        "ULTRA_DL_FILA_SEM_MIGRACAO": "1",
+        "HOME": str(tmp_path / "casa"),
+        "USERPROFILE": str(tmp_path / "casa"),
     }
     comando = [sys.executable, "-m", "ultra_core.fila"]
     feito = subprocess.run(
@@ -774,6 +797,9 @@ def test_udl_modulo_real_dl_atalho_fila_vazia(tmp_path):
         "CONFIG_DIR": str(tmp_path / "irmaos"),
         "NO_COLOR": "1",
         "PYTHONIOENCODING": "utf-8",
+        "ULTRA_DL_FILA_SEM_MIGRACAO": "1",
+        "HOME": str(tmp_path / "casa"),
+        "USERPROFILE": str(tmp_path / "casa"),
     }
     feito = subprocess.run(
         [sys.executable, "-m", "ultra_core", "dl", "--atalho", "@fila"],
