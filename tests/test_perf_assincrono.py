@@ -167,16 +167,19 @@ def test_relatorio_falha_apos_cancelamento_nao_encobre_cancelado(tmp_path, monke
 def test_scan_ler_pasta_sentinela_curto_circuita(tmp_path, monkeypatch):
     pasta = tmp_path / "album"
     pasta.mkdir()
-    monkeypatch.setattr(scan, "has_sentinel", lambda folder: True)
+    # Sentinela e áudios vêm do inventário da descoberta (sem stat).
+    item = scan.InventarioPasta(pasta, (pasta / "01.flac",), tem_sentinela=True)
     monkeypatch.setattr(
         scan,
         "read_folder_metadata",
-        lambda folder, vocabulario: pytest.fail("não devia ler metadados"),
+        lambda folder, vocabulario, audios=None: pytest.fail("não devia ler metadados"),
     )
-    assert scan._ler_pasta(pasta, None, rescan=False) == (True, None)
+    assert scan._ler_pasta(item, None, rescan=False) == (True, None)
     # Com rescan, a sentinela não pula.
-    monkeypatch.setattr(scan, "read_folder_metadata", lambda folder, vocabulario: "meta")
-    assert scan._ler_pasta(pasta, None, rescan=True) == (False, "meta")
+    monkeypatch.setattr(
+        scan, "read_folder_metadata", lambda folder, vocabulario, audios=None: "meta"
+    )
+    assert scan._ler_pasta(item, None, rescan=True) == (False, "meta")
 
 
 def test_ratio_e_pillow_resolvem_uma_vez(monkeypatch):

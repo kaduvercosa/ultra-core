@@ -493,6 +493,30 @@ class LibraryDB:
             ).fetchone()
         return dict(row) if row else None
 
+    def get_albums_by_source_ids(
+        self, source: str | None, source_album_ids: Iterable[Any]
+    ) -> dict[str, dict]:
+        """Álbuns por ``source_album_id`` numa consulta só: ``{id: linha}``.
+
+        Conferir favoritos/playlist inteiro sem uma conexão por
+        álbum (o ``get_album_by_source_id`` em lote).
+        """
+        fonte = self._fonte(source)
+        ids = [str(item) for item in source_album_ids]
+        encontrados: dict[str, dict] = {}
+        if not ids:
+            return encontrados
+        with self._conn() as c:
+            for inicio in range(0, len(ids), 500):
+                bloco = ids[inicio : inicio + 500]
+                marcas = ", ".join("?" for _ in bloco)
+                for row in c.execute(
+                    f"SELECT * FROM albums WHERE source=? AND source_album_id IN ({marcas})",
+                    [fonte, *bloco],
+                ):
+                    encontrados[str(row["source_album_id"])] = dict(row)
+        return encontrados
+
     def get_albums(
         self,
         source: str | None = None,

@@ -55,6 +55,7 @@ __all__ = [
     "AgregadoQualidade",
     "QualidadeReal",
     "agregar_qualidades",
+    "qualidade_de_objeto",
     "sondar_qualidade",
 ]
 
@@ -623,3 +624,27 @@ def sondar_qualidade(caminho: str | os.PathLike[str]) -> QualidadeReal | None:
         # Probe é best-effort por contrato: qualquer falha de leitura/
         # parse (inclusive mutagen ausente) vira "desconhecida".
         return None
+
+def qualidade_de_objeto(audio: Any) -> QualidadeReal | None:
+    """Qualidade real de um objeto mutagen JÁ aberto (sem reparsear).
+
+    É a metade "um parse por faixa" do probe: quem já abriu o
+    arquivo para ler/gravar tags (``SessaoArquivo``) reaproveita o
+    mesmo objeto em vez de ``sondar_qualidade`` abrir de novo.
+    Objeto de outro tipo/sem info devolve ``None``, sem exceção.
+    """
+    try:
+        from mutagen.flac import FLAC
+        from mutagen.mp3 import MP3
+        from mutagen.mp4 import MP4
+
+        if isinstance(audio, FLAC):
+            return _de_flac(audio)
+        if isinstance(audio, MP3):
+            return _de_mp3(audio)
+        if isinstance(audio, MP4):
+            return _de_mp4(audio)
+    except Exception:
+        return None
+    return None
+

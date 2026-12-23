@@ -55,8 +55,10 @@ from ultra_core.biblioteca.catalogo import STATUS_INCOMPLETE, LibraryDB
 from ultra_core.biblioteca.modelo import VocabularioBiblioteca
 from ultra_core.biblioteca.sentinela import (
     AUDIO_EXTENSIONS,
+    _eh_dir_sem_seguir,
+    _eh_juncao,
+    _eh_symlink,
     build_payload,
-    has_sentinel,
     remove_sentinel,
     write_sentinel,
 )
@@ -209,7 +211,11 @@ def _entrada_audio(entry: os.DirEntry) -> bool:
     ``is_file(follow_symlinks=False)`` já exclui symlink (o tipo da
     entrada é o link, não o alvo), igual ao par is_file+is_symlink.
     """
-    return entry.is_file(follow_symlinks=False) and Path(entry.name).suffix.lower() in AUDIO_EXTENSIONS
+    try:
+        eh_arquivo = entry.is_file(follow_symlinks=False)
+    except OSError:
+        return False  # entrada inacessível não aborta a varredura
+    return eh_arquivo and Path(entry.name).suffix.lower() in AUDIO_EXTENSIONS
 
 
 def _audios_de(folder: Path) -> list[Path]:
@@ -217,9 +223,6 @@ def _audios_de(folder: Path) -> list[Path]:
         return sorted(folder / e.name for e in entradas if _entrada_audio(e))
 
 
-def _tem_audio(folder: Path) -> bool:
-    with os.scandir(folder) as entradas:
-        return any(_entrada_audio(e) for e in entradas)
 
 
 def audio_files(folder: Path) -> list[Path]:
@@ -230,7 +233,11 @@ def audio_files(folder: Path) -> list[Path]:
     out: list[Path] = []
     with os.scandir(folder) as entradas:
         discos = sorted(
-            (folder / e.name for e in entradas if e.is_dir(follow_symlinks=False)),
+            (
+                folder / e.name
+                for e in entradas
+                if _eh_dir_sem_seguir(e) and not _eh_juncao(e)
+            ),
             key=lambda p: p.name,
         )
     for d in discos:
@@ -258,21 +265,52 @@ def _read_tags(path: Path, chaves_id_album: tuple[str, ...] = CHAVES_ID_ALBUM_PA
 
     Devolve ``{}`` se o mutagen não estiver instalado ou o arquivo for ilegível.
     Isolado numa função para os testes poderem substituí-la.
+
+    FLAC/MP3/M4A abrem uma vez só (``SessaoArquivo``): antes eram o
+    objeto "easy" mais um segundo parse (ID3/MP4) para os IDs de
+    serviço. Outros formatos seguem no ``mutagen.File(easy=True)``.
     """
+    if path.suffix.lower() in (".flac", ".mp3", ".m4a", ".mp4"):
+        try:
+            from ultra_core.tags.escrita import SessaoArquivo
+
+            leitura = SessaoArquivo(path).leitura()
+        except Exception:
+            logger.debug("Sem tags legíveis em %s", path, exc_info=True)
+            return {}
+        tags = leitura.tags
+        out: dict[str, Any] = {
+            "artist": _first(tags.get("ALBUMARTIST")) or _first(tags.get("ARTIST")),
+            "album": _first(tags.get("ALBUM")),
+        }
+        if leitura.bits_amostra:
+            out["bit_depth"] = leitura.bits_amostra
+        if leitura.taxa_amostragem_hz:
+            out["sample_rate"] = round(leitura.taxa_amostragem_hz / 1000, 1)
+        # M4A: ID/UPC só do namespace com.apple.iTunes (como a
+        # leitura antiga fazia átomo a átomo); freeform homônima de
+        # outro namespace não vincula a pasta ao álbum errado.
+        fonte_ids = leitura.freeforms_itunes if leitura.freeforms_itunes is not None else tags
+        for chave in chaves_id_album:
+            out["service_album_id"] = _first(fonte_ids.get(chave.upper()))
+            if out["service_album_id"]:
+                break
+        out["upc"] = _first(fonte_ids.get("BARCODE") or fonte_ids.get("UPC"))
+        return out
     try:
         import mutagen
     except ImportError:  # pragma: no cover - mutagen é dependência do projeto
         return {}
-    out: dict[str, Any] = {}
+    out = {}
     try:
         easy = mutagen.File(str(path), easy=True)
     except Exception:
         easy = None
     if easy is not None:
-        tags = getattr(easy, "tags", None)
-        if tags is not None:
-            out["artist"] = _first(tags.get("albumartist")) or _first(tags.get("artist"))
-            out["album"] = _first(tags.get("album"))
+        tags_easy = getattr(easy, "tags", None)
+        if tags_easy is not None:
+            out["artist"] = _first(tags_easy.get("albumartist")) or _first(tags_easy.get("artist"))
+            out["album"] = _first(tags_easy.get("album"))
         info = getattr(easy, "info", None)
         if info is not None:
             bps = getattr(info, "bits_per_sample", None)
@@ -281,51 +319,6 @@ def _read_tags(path: Path, chaves_id_album: tuple[str, ...] = CHAVES_ID_ALBUM_PA
             sr = getattr(info, "sample_rate", None)
             if isinstance(sr, (int, float)) and sr > 0:
                 out["sample_rate"] = round(sr / 1000, 1)
-    # IDs de serviço gravados pelo downloader (não existem no modo "easy").
-    try:
-        ext = path.suffix.lower()
-        if ext == ".flac":
-            # O objeto "easy" do FLAC já é o próprio FLAC (Vorbis
-            # comments não têm modo easy separado) e responde pelas
-            # chaves customizadas: reaproveitar evita abrir e parsear
-            # o arquivo uma segunda vez por pasta.
-            f = easy
-            if f is None or not hasattr(f, "get"):
-                from mutagen.flac import FLAC
-
-                f = FLAC(str(path))
-            for chave in chaves_id_album:
-                out["service_album_id"] = _first(f.get(chave))
-                if out["service_album_id"]:
-                    break
-            out["upc"] = _first(f.get("BARCODE") or f.get("UPC"))
-        elif ext == ".mp3":
-            from mutagen.id3 import ID3
-
-            t = ID3(str(path))
-            for chave in chaves_id_album:
-                out["service_album_id"] = _first(t.get(f"TXXX:{chave}"))
-                if out["service_album_id"]:
-                    break
-            out["upc"] = _first(t.get("TXXX:BARCODE") or t.get("TXXX:UPC"))
-        elif ext in (".m4a", ".mp4"):
-            # Leitura que só o tidal tinha (M4A é o formato dele); o
-            # qobuz ganha de graça ao adotar o scan único.
-            from mutagen.mp4 import MP4
-
-            m = MP4(str(path))
-
-            def _freeform(chave: str) -> str | None:
-                vals = m.tags.get(f"----:com.apple.iTunes:{chave}") if m.tags else None
-                return _first(bytes(vals[0]).decode("utf-8", "replace")) if vals else None
-
-            for chave in chaves_id_album:
-                out["service_album_id"] = _freeform(chave)
-                if out["service_album_id"]:
-                    break
-            out["upc"] = _freeform("BARCODE") or _freeform("UPC")
-    except Exception:
-        logger.debug("Sem IDs de serviço nas tags de %s", path, exc_info=True)
     return out
 
 
@@ -341,12 +334,17 @@ def _parse_folder_name(name: str) -> tuple[str | None, str]:
 def read_folder_metadata(
     folder: Path,
     vocabulario: VocabularioBiblioteca | None = None,
+    *,
+    audios: list[Path] | tuple[Path, ...] | None = None,
 ) -> FolderMeta | None:
     """Extrai metadados de uma pasta. None se não houver áudio.
 
     Com ``vocabulario``, só as chaves de ID daquele serviço são lidas.
+    ``audios`` é a lista já descoberta pelo inventário
+    (:func:`inventario_album_folders`): sem ela, a pasta é
+    re-escaneada aqui -- era a segunda varredura de cada pasta.
     """
-    files = audio_files(folder)
+    files = list(audios) if audios is not None else audio_files(folder)
     if not files:
         return None
     chaves = (
@@ -560,14 +558,32 @@ def classify(
 # ---------------------------------------------------------------------------
 
 
-def find_album_folders(root: Path, max_depth: int = 4) -> tuple[list[Path], list[str]]:
-    """Acha pastas que parecem álbuns (têm áudio direto ou só ``CD N`` com áudio).
+@dataclass(frozen=True)
+class InventarioPasta:
+    """Uma pasta de álbum já descoberta, com o que a descoberta viu.
 
-    Uma pasta com áudio direto é álbum e NÃO é aprofundada. Multi-disco vira
-    UM álbum (a pasta-pai). Symlinks e pastas ocultas são ignorados; diretório
-    ilegível vai para ``skipped`` sem abortar a varredura.
+    ``audios`` na mesma ordem de :func:`audio_files` e
+    ``tem_sentinela`` do mesmo ``scandir``: quem lê os metadados
+    depois não re-escaneia a pasta nem faz stat da sentinela.
     """
-    results: list[Path] = []
+
+    folder: Path
+    audios: tuple[Path, ...]
+    tem_sentinela: bool = False
+
+
+def inventario_album_folders(
+    root: Path, max_depth: int = 4
+) -> tuple[list[InventarioPasta], list[str]]:
+    """Descoberta única: pastas de álbum + áudios + sentinela, num walk só.
+
+    Mesmas regras de :func:`find_album_folders` (pasta com áudio
+    direto é álbum e não é aprofundada; multi-disco vira UM álbum;
+    symlinks e pastas ocultas ignorados; ilegível vai para
+    ``skipped``), devolvendo junto o que cada pasta tinha -- a
+    leitura de metadados consome daqui em vez de re-escanear.
+    """
+    results: list[InventarioPasta] = []
     skipped: list[str] = []
 
     def walk(folder: Path, depth: int) -> None:
@@ -582,30 +598,59 @@ def find_album_folders(root: Path, max_depth: int = 4) -> tuple[list[Path], list
             return
         # DirEntry traz o tipo do scandir: is_file/is_dir/is_symlink
         # não viram um stat por filho, como viravam com Path.iterdir.
-        if any(_entrada_audio(e) for e in children):
-            results.append(folder)
+        audios = tuple(sorted(folder / e.name for e in children if _entrada_audio(e)))
+        def _tem_sentinela() -> bool:
+            for e in children:
+                if e.name != ".streamrip.json":
+                    continue
+                try:
+                    return e.is_file()
+                except OSError:
+                    return False
+            return False
+
+        tem_sentinela = _tem_sentinela()
+        if audios:
+            results.append(InventarioPasta(folder, audios, tem_sentinela))
             return
         subdirs = []
         for entry in children:
-            if entry.is_symlink():
+            # Symlink e junção do Windows: ignorados (nunca
+            # atravessar para fora da raiz escolhida).
+            if _eh_symlink(entry) or _eh_juncao(entry):
                 skipped.append(str(folder / entry.name))
                 continue
-            if entry.is_dir(follow_symlinks=False) and not entry.name.startswith("."):
+            if _eh_dir_sem_seguir(entry) and not entry.name.startswith("."):
                 subdirs.append(folder / entry.name)
         discs = [d for d in subdirs if is_disc_folder(d.name)]
         if discs and len(discs) == len(subdirs):
             try:
-                if any(_tem_audio(d) for d in discs):
-                    results.append(folder)
-                    return
+                audios_discos: list[Path] = []
+                for disco in discs:
+                    audios_discos.extend(_audios_de(disco))
             except OSError:
                 skipped.append(str(folder))
+                return
+            if audios_discos:
+                results.append(InventarioPasta(folder, tuple(audios_discos), tem_sentinela))
                 return
         for child in subdirs:
             walk(child, depth + 1)
 
     walk(root, 0)
-    return sorted(results), skipped
+    results.sort(key=lambda item: item.folder)
+    return results, skipped
+
+
+def find_album_folders(root: Path, max_depth: int = 4) -> tuple[list[Path], list[str]]:
+    """Acha pastas que parecem álbuns (têm áudio direto ou só ``CD N`` com áudio).
+
+    Uma pasta com áudio direto é álbum e NÃO é aprofundada. Multi-disco vira
+    UM álbum (a pasta-pai). Symlinks e pastas ocultas são ignorados; diretório
+    ilegível vai para ``skipped`` sem abortar a varredura.
+    """
+    inventario, skipped = inventario_album_folders(root, max_depth)
+    return [item.folder for item in inventario], skipped
 
 
 # ---------------------------------------------------------------------------
@@ -690,23 +735,23 @@ def _review_item(meta: FolderMeta, result: MatchResult) -> dict:
 
 
 def _ler_pasta(
-    folder: Path,
+    item: InventarioPasta,
     vocabulario: VocabularioBiblioteca | None,
     rescan: bool,
 ) -> tuple[bool, FolderMeta | None]:
     """(pulada por sentinela?, metadados) de uma pasta, síncrono.
 
     Roda inteiro numa thread do ``run_scan``: sentinela presente sem
-    ``rescan`` pula a pasta sem ler tag nenhuma, igual ao desenho de
-    dois hops que ele substitui.
+    ``rescan`` pula a pasta sem ler tag nenhuma. Sentinela e áudios
+    vêm do inventário da descoberta -- sem stat nem re-scan aqui.
     """
-    if not rescan and has_sentinel(folder):
+    if not rescan and item.tem_sentinela:
         return True, None
-    return False, read_folder_metadata(folder, vocabulario)
+    return False, read_folder_metadata(item.folder, vocabulario, audios=item.audios)
 
 
 def _ler_e_classificar_pasta(
-    folder: Path,
+    item: InventarioPasta,
     vocabulario: VocabularioBiblioteca | None,
     rescan: bool,
     index: LibraryIndex,
@@ -719,10 +764,15 @@ def _ler_e_classificar_pasta(
     cada pasta; aqui ela acompanha a leitura de tags na thread, e o
     loop só aplica o resultado.
     """
-    pulada, meta = _ler_pasta(folder, vocabulario, rescan)
+    pulada, meta = _ler_pasta(item, vocabulario, rescan)
     if pulada or meta is None:
         return pulada, meta, None
     return False, meta, classify(meta, index, source=source, fuzzy_threshold=fuzzy_threshold)
+
+
+# Janela de leitura do run_scan: o executor "disco" tem 4 threads;
+# mais que isso em voo só materializa metadados esperando aplicação.
+_JANELA_SCAN = 4
 
 
 async def run_scan(
@@ -774,104 +824,132 @@ async def run_scan(
     # Consulta do catálogo + montagem do índice fora do event loop
     # (eram síncronos aqui: um catálogo grande travava a UI do scan).
     index = await rodar("sqlite", lambda: build_library_index(lib.get_all_albums_for_index()))
-    folders, skipped = await rodar("disco", find_album_folders, root_path, max_depth)
+    inventario, skipped = await rodar("disco", inventario_album_folders, root_path, max_depth)
     report["skipped_dirs"] = skipped
-    total = len(folders)
+    total = len(inventario)
 
-    for i, folder in enumerate(folders, start=1):
-        if stop_event is not None and stop_event.is_set():
-            report["status"] = "interrupted"
-            break
-        report["scanned"] = i
-        if progress:
-            progress(i, total, folder)
+    # Janela limitada de leituras no executor de disco: até
+    # _JANELA_SCAN pastas lendo/classificando ao mesmo tempo (antes
+    # era uma de cada vez, com as outras threads de disco paradas),
+    # sem materializar os metadados da biblioteca inteira. A
+    # APLICAÇÃO continua na ordem da descoberta, uma a uma: ordem do
+    # relatório, progresso e escrita no catálogo são os de sempre.
+    from collections import deque
 
-        # Sentinela + metadados + classificação no mesmo hop de
-        # thread. A ordem e o curto-circuito são os mesmos -- com
-        # sentinela, nem lê os metadados.
-        pulada_por_sentinela, meta, result = await rodar(
-            "disco", _ler_e_classificar_pasta, folder, vocabulario, rescan, index, source, fuzzy_threshold
-        )
-        if pulada_por_sentinela:
-            report["sentinel_skipped"] += 1
-            continue
-        if meta is None or result is None:
-            continue
+    pendentes: deque = deque()
+    proxima = 0
 
-        try:
-            if result.kind == "auto_match" and result.album_id is not None:
-                entry = {
-                    "album_id": result.album_id,
-                    "folder": str(folder),
-                    "reason": result.reason,
-                }
-                if apply:
-                    album = await rodar(
-                        "sqlite", mark_album_downloaded,
-                        lib,
-                        result.album_id,
-                        folder=folder,
-                        sentinel_enabled=sentinel_enabled,
-                    )
-                    if dedup_writer is not None:
-                        await dedup_writer(album, folder, meta)
-                report["auto_matched"].append(entry)
+    def _encher_janela() -> None:
+        nonlocal proxima
+        while len(pendentes) < _JANELA_SCAN and proxima < total:
+            if stop_event is not None and stop_event.is_set():
+                return
+            item = inventario[proxima]
+            proxima += 1
+            tarefa = asyncio.ensure_future(
+                rodar(
+                    "disco", _ler_e_classificar_pasta,
+                    item, vocabulario, rescan, index, source, fuzzy_threshold,
+                )
+            )
+            pendentes.append((proxima, item, tarefa))
 
-            elif result.kind == "review":
-                # Pasta interrompida com match por ID certo: registra o estado.
-                if meta.state != "ok" and len(result.candidates) == 1:
-                    cand = result.candidates[0]
-                    report["incomplete"].append(
-                        {
-                            "album_id": cand.album_id,
-                            "folder": str(folder),
-                            "state": meta.state,
-                            "title": cand.title,
-                            "artist": cand.artist,
-                        }
-                    )
-                    if apply:
-                        await rodar("sqlite", lib.update_status, cand.album_id, STATUS_INCOMPLETE)
-                        await rodar("sqlite", lib.set_local_folder, cand.album_id, str(folder))
-                else:
-                    report["review"].append(_review_item(meta, result))
+    try:
+        _encher_janela()
+        while pendentes:
+            if stop_event is not None and stop_event.is_set():
+                report["status"] = "interrupted"
+                break
+            i, item, tarefa = pendentes.popleft()
+            folder = item.folder
+            report["scanned"] = i
+            if progress:
+                progress(i, total, folder)
+            pulada_por_sentinela, meta, result = await tarefa
+            _encher_janela()
+            if pulada_por_sentinela:
+                report["sentinel_skipped"] += 1
+                continue
+            if meta is None or result is None:
+                continue
 
-            else:  # unmatched
-                if adopt_unknown and meta.service_album_id and meta.state == "ok":
+            try:
+                if result.kind == "auto_match" and result.album_id is not None:
                     entry = {
-                        "source": source,
-                        "source_album_id": meta.service_album_id,
+                        "album_id": result.album_id,
                         "folder": str(folder),
-                        "title": meta.album,
-                        "artist": meta.artist,
+                        "reason": result.reason,
                     }
                     if apply:
-                        new_id = await rodar(
-                            "sqlite", lib.upsert_album,
-                            source,
-                            meta.service_album_id,
-                            meta.album,
-                            meta.artist,
-                            track_count=meta.track_count,
-                            bit_depth=meta.bit_depth,
-                            sample_rate=meta.sample_rate,
-                            upc=meta.upc,
-                        )
                         album = await rodar(
                             "sqlite", mark_album_downloaded,
                             lib,
-                            new_id,
+                            result.album_id,
                             folder=folder,
                             sentinel_enabled=sentinel_enabled,
                         )
                         if dedup_writer is not None:
                             await dedup_writer(album, folder, meta)
-                    report["adopted"].append(entry)
-                else:
-                    report["unmatched"].append(str(folder))
-        except Exception as exc:  # uma pasta ruim não derruba o scan inteiro
-            logger.exception("scan: falha ao processar %s", folder)
-            report["failed"].append({"folder": str(folder), "error": str(exc)})
+                    report["auto_matched"].append(entry)
+
+                elif result.kind == "review":
+                    # Pasta interrompida com match por ID certo: registra o estado.
+                    if meta.state != "ok" and len(result.candidates) == 1:
+                        cand = result.candidates[0]
+                        report["incomplete"].append(
+                            {
+                                "album_id": cand.album_id,
+                                "folder": str(folder),
+                                "state": meta.state,
+                                "title": cand.title,
+                                "artist": cand.artist,
+                            }
+                        )
+                        if apply:
+                            await rodar("sqlite", lib.update_status, cand.album_id, STATUS_INCOMPLETE)
+                            await rodar("sqlite", lib.set_local_folder, cand.album_id, str(folder))
+                    else:
+                        report["review"].append(_review_item(meta, result))
+
+                else:  # unmatched
+                    if adopt_unknown and meta.service_album_id and meta.state == "ok":
+                        entry = {
+                            "source": source,
+                            "source_album_id": meta.service_album_id,
+                            "folder": str(folder),
+                            "title": meta.album,
+                            "artist": meta.artist,
+                        }
+                        if apply:
+                            new_id = await rodar(
+                                "sqlite", lib.upsert_album,
+                                source,
+                                meta.service_album_id,
+                                meta.album,
+                                meta.artist,
+                                track_count=meta.track_count,
+                                bit_depth=meta.bit_depth,
+                                sample_rate=meta.sample_rate,
+                                upc=meta.upc,
+                            )
+                            album = await rodar(
+                                "sqlite", mark_album_downloaded,
+                                lib,
+                                new_id,
+                                folder=folder,
+                                sentinel_enabled=sentinel_enabled,
+                            )
+                            if dedup_writer is not None:
+                                await dedup_writer(album, folder, meta)
+                        report["adopted"].append(entry)
+                    else:
+                        report["unmatched"].append(str(folder))
+            except Exception as exc:  # uma pasta ruim não derruba o scan inteiro
+                logger.exception("scan: falha ao processar %s", folder)
+                report["failed"].append({"folder": str(folder), "error": str(exc)})
+    finally:
+        for _i, _item, tarefa in pendentes:
+            tarefa.cancel()
 
     return report
 
@@ -928,7 +1006,7 @@ def reconcile_sentinels(
     for rec in records:
         try:
             source, sid = sentinel_identity(rec.payload)
-            problemas = validate_folder(rec.folder, rec.payload)
+            problemas = validate_folder(rec.folder, rec.payload, audios=rec.audios)
             if problemas:
                 report["invalid"].append(
                     {

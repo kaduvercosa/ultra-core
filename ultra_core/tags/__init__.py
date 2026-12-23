@@ -42,7 +42,16 @@ from ultra_core.tags.comentario import (
     slot_por_rotulo_comentario,
     valor_do_slot_comentario,
 )
-from ultra_core.tags.escrita import gravar_tags, ler_capa, ler_tags
+from ultra_core.tags.escrita import (
+    LeituraArquivo,
+    LetraEmbutida,
+    SessaoArquivo,
+    gravar_tags,
+    gravar_tags_e_letra,
+    ler_arquivo,
+    ler_capa,
+    ler_tags,
+)
 from ultra_core.tags.links import url_da_linha, urls_do_comentario
 from ultra_core.tags.modelo import (
     CAMPOS_MULTI_VALOR_PADRAO,
@@ -68,9 +77,12 @@ __all__ = [
     "CategoriaComentario",
     "DiferencaComentario",
     "GrupoComentario",
+    "LeituraArquivo",
+    "LetraEmbutida",
     "LinhaComentario",
     "LinkServico",
     "OpcoesTags",
+    "SessaoArquivo",
     "SlotComentario",
     "VocabularioServico",
     "agrupar_comentario",
@@ -83,9 +95,11 @@ __all__ = [
     "extrair_linha_comentario",
     "forcar_ordem_canonica_comentario",
     "gravar_tags",
+    "gravar_tags_e_letra",
     "image_mime",
     "imagem_quadrada",
     "largura_rotulo_comentario",
+    "ler_arquivo",
     "ler_capa",
     "ler_tags",
     "linhas_mescladas_comentario",

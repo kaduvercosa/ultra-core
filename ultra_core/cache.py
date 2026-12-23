@@ -58,11 +58,41 @@ class CacheCompartilhado:
         """Grava ``valor`` (JSON) com TTL; devolve o caminho do arquivo."""
         caminho = self._caminho(chave)
         momento = time.time() if agora is None else agora
+        # Cache é regenerável: sem fsync (o rename atômico já impede
+        # leitura parcial; perder a entrada numa queda só custa
+        # buscar de novo). fsync fica para o que é contrato --
+        # relatório, config, diário.
         atomic_write_json(
             caminho,
             {"chave": chave, "criado": momento, "expira": momento + ttl_segundos, "valor": valor},
+            fsync=False,
         )
         return caminho
+
+    def obter_lote(
+        self, chaves: Any, *, agora: float | None = None
+    ) -> dict[str, Any]:
+        """``obter`` de várias chaves: ``{chave: valor}`` só das presentes."""
+        resultado: dict[str, Any] = {}
+        for chave in chaves:
+            valor = self.obter(chave, agora=agora)
+            if valor is not None:
+                resultado[chave] = valor
+        return resultado
+
+    def gravar_lote(
+        self,
+        valores: Any,
+        *,
+        ttl_segundos: float = 3600,
+        agora: float | None = None,
+    ) -> int:
+        """Grava um dict ``{chave: valor}`` de uma vez; devolve quantos."""
+        total = 0
+        for chave, valor in dict(valores).items():
+            self.gravar(chave, valor, ttl_segundos=ttl_segundos, agora=agora)
+            total += 1
+        return total
 
     def apagar(self, chave: str) -> bool:
         return safe_remove(self._caminho(chave))
@@ -72,7 +102,8 @@ class CacheCompartilhado:
         momento = time.time() if agora is None else agora
         removidos = 0
         try:
-            nomes = os.listdir(self.pasta)
+            with os.scandir(self.pasta) as entradas:
+                nomes = [e.name for e in entradas if e.is_file()]
         except OSError:
             return 0
         for nome in nomes:

@@ -58,6 +58,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -67,6 +68,9 @@ from mutagen.id3 import ID3NoHeaderError
 from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
 
 from ultra_core.comentario import ordenar_comentario
+from ultra_core.letras import comentario as _letra_comentario
+from ultra_core.letras.idiomas import uslt_lang
+from ultra_core.qualidade import QualidadeReal, qualidade_de_objeto
 from ultra_core.tags.capa import image_mime
 from ultra_core.tags.links import urls_do_comentario
 from ultra_core.tags.modelo import OpcoesTags, VocabularioServico
@@ -201,8 +205,12 @@ def _gravar_flac(
     opcoes: OpcoesTags,
     vocabulario: VocabularioServico | None,
     explicitas: set[str],
+    *,
+    audio: FLAC | None = None,
+    salvar: bool = True,
 ) -> None:
-    audio = FLAC(caminho)
+    if audio is None:
+        audio = FLAC(caminho)
     existentes = _ler_flac(audio)
     if not opcoes.preservar_desconhecidas:
         audio.clear()
@@ -227,7 +235,8 @@ def _gravar_flac(
         pic.data = capa
         audio.clear_pictures()
         audio.add_picture(pic)
-    audio.save()
+    if salvar:
+        audio.save()
 
 
 def _comentario_fonte(
@@ -359,8 +368,12 @@ def _gravar_id3(
     opcoes: OpcoesTags,
     vocabulario: VocabularioServico | None,
     explicitas: set[str],
-) -> None:
-    audio = _abrir_id3(caminho)
+    *,
+    audio: id3.ID3 | None = None,
+    salvar: bool = True,
+) -> int:
+    if audio is None:
+        audio = _abrir_id3(caminho)
     existentes = _ler_id3(audio, vocabulario)
     if not opcoes.preservar_desconhecidas:
         for hashkey in list(audio.keys()):
@@ -428,7 +441,9 @@ def _gravar_id3(
         audio.add(id3.APIC(encoding=3, mime=image_mime(capa), type=3, desc="cover", data=capa))
     tem_multi = any(len(v) > 1 for v in novas.values())
     versao = opcoes.id3_v2_version or (4 if tem_multi else 3)
-    audio.save(caminho, v2_version=versao)
+    if salvar:
+        audio.save(caminho, v2_version=versao)
+    return versao
 
 
 def _aplicar_links_id3(
@@ -527,8 +542,12 @@ def _gravar_m4a(
     opcoes: OpcoesTags,
     vocabulario: VocabularioServico | None,
     explicitas: set[str],
+    *,
+    audio: MP4 | None = None,
+    salvar: bool = True,
 ) -> None:
-    audio = MP4(caminho)
+    if audio is None:
+        audio = MP4(caminho)
     if audio.tags is None:
         audio.add_tags()
     existentes = _ler_m4a(audio)
@@ -578,7 +597,8 @@ def _gravar_m4a(
     if capa:
         formato = MP4Cover.FORMAT_PNG if image_mime(capa) == "image/png" else MP4Cover.FORMAT_JPEG
         audio["covr"] = [MP4Cover(capa, imageformat=formato)]
-    audio.save()
+    if salvar:
+        audio.save()
 
 
 def _aplicar_links_m4a(
@@ -684,3 +704,353 @@ def ler_capa(caminho: str | os.PathLike[str]) -> bytes | None:
     tags_mp4: Any = MP4(origem).tags or {}
     capas = tags_mp4.get("covr") or []
     return bytes(capas[0]) if capas else None
+
+
+# ---------------------------------------------------------------------------
+# Sessão de arquivo: um parse, um save (tags + letra + capa)
+# ---------------------------------------------------------------------------
+# O caminho histórico abria o mesmo arquivo 3-4 vezes por faixa:
+# ler_tags (retroativo/diff), sondar_qualidade (rótulo/pasta), duração
+# e capa, depois gravar_tags e, por cima, o motor de letras reabria
+# para injetar a letra -- cada abertura é um parse do contêiner e
+# cada save reescreve o bloco de metadados (no FLAC/MP4 pode mover o
+# áudio inteiro). A sessão abre UMA vez, devolve tags + qualidade
+# real + duração + capa do mesmo objeto e grava tags + letra + capa
+# num save só. API aditiva: gravar_tags/ler_tags/ler_capa e
+# sondar_qualidade seguem como sempre para quem usa o núcleo
+# publicado; os irmãos adotam a sessão nas fatias deles.
+
+
+@dataclass(frozen=True)
+class LetraEmbutida:
+    """Letra sincronizada pronta para embutir, no contrato do motor.
+
+    ``texto`` vazio nunca apaga a letra existente (vazio nunca
+    apaga): a sessão simplesmente não aplica letra nenhuma.
+    """
+
+    texto: str
+    fonte: str | None = None
+    idioma: str | None = None
+    bilingue: bool = False
+    tipo_traducao: str = ""
+
+
+@dataclass(frozen=True)
+class LeituraArquivo:
+    """O que um parse só devolve: tags, qualidade real, duração, capa."""
+
+    caminho: str
+    formato: str
+    tags: dict[str, list[str]]
+    qualidade: QualidadeReal | None
+    duracao_s: float | None
+    capa: bytes | None
+    # Valores crus do contêiner (info do mutagen), para quem já os
+    # consumia assim (scan da biblioteca): NÃO são qualidade real --
+    # AAC em MP4 declara 16/44,1 do contêiner; qualidade é o campo
+    # acima, que nunca inventa bits/taxa para formato com perda.
+    bits_amostra: int | None = None
+    taxa_amostragem_hz: int | None = None
+    # M4A: freeforms SÓ do namespace com.apple.iTunes, chave em
+    # maiúsculas. A leitura genérica de tags remove o namespace de
+    # todas as freeforms (outro programa pode ter TIDALALBUMID em
+    # namespace próprio); quem decide identidade (scan) usa isto.
+    freeforms_itunes: dict[str, list[str]] | None = None
+
+
+def _letra_de(letra: LetraEmbutida | Mapping[str, Any] | str | None) -> LetraEmbutida | None:
+    if letra is None:
+        return None
+    if isinstance(letra, LetraEmbutida):
+        pronta = letra
+    elif isinstance(letra, str):
+        pronta = LetraEmbutida(texto=letra)
+    else:
+        pronta = LetraEmbutida(
+            texto=str(letra.get("texto") or letra.get("text") or ""),
+            fonte=letra.get("fonte") or letra.get("source"),
+            idioma=letra.get("idioma") or letra.get("language"),
+            bilingue=bool(letra.get("bilingue") or letra.get("bilingual")),
+            tipo_traducao=str(letra.get("tipo_traducao") or letra.get("translation_kind") or ""),
+        )
+    # Vazio nunca apaga: sem texto, nenhuma letra é aplicada.
+    return pronta if pronta.texto.strip() else None
+
+
+class SessaoArquivo:
+    """Um arquivo aberto uma vez: ler tudo e gravar tudo num save só.
+
+    Uso::
+
+        sessao = SessaoArquivo(caminho, vocabulario)
+        leitura = sessao.leitura()          # tags/qualidade/duração/capa
+        sessao.gravar(tags, capa=capa, letra=LetraEmbutida(...))
+
+    ``gravar`` aceita ``tags=None`` (só letra/capa) e ``letra`` como
+    :class:`LetraEmbutida`, dict ou texto puro; a letra entra no
+    contrato do motor de letras (``LYRICS_SOURCE``/USLT com a fonte
+    na descrição/``©lyr`` + linha ``Letra:`` no COMMENT no slot
+    07.1), aplicada sobre o COMMENT já gravado pelas tags -- o
+    mesmo resultado de ``gravar_tags`` + injeção do motor, com um
+    parse e um save. Depois de gravar, ``leitura()`` reflete o
+    objeto em memória (sem reabrir). Erros do mutagen propagam,
+    como em ``gravar_tags``; extensão sem suporte é ``ValueError``.
+    """
+
+    def __init__(
+        self,
+        caminho: str | os.PathLike[str],
+        vocabulario: VocabularioServico | None = None,
+    ) -> None:
+        self.caminho = str(caminho)
+        self.formato = _formato(self.caminho)
+        self.vocabulario = vocabulario
+        self._audio: Any = None
+        self._id3: id3.ID3 | None = None
+        if self.formato == "flac":
+            self._audio = FLAC(self.caminho)
+        elif self.formato == "m4a":
+            self._audio = MP4(self.caminho)
+            if self._audio.tags is None:
+                self._audio.add_tags()
+        else:
+            # MP3 pelo objeto completo (info = bitrate/duração e
+            # tags = ID3 no mesmo parse); sem cabeçalho/frames
+            # legíveis, cai para o ID3 pelado de sempre, sem
+            # qualidade/duração inventadas.
+            try:
+                from mutagen.mp3 import MP3
+
+                self._audio = MP3(self.caminho)
+            except Exception:
+                self._audio = None
+            if self._audio is not None and self._audio.tags is None:
+                self._audio.add_tags()
+            self._id3 = self._audio.tags if self._audio is not None else _abrir_id3(self.caminho)
+
+    # -- leitura ------------------------------------------------------
+    def _tags_atuais(self) -> dict[str, list[str]]:
+        if self.formato == "flac":
+            return _ler_flac(self._audio)
+        if self.formato == "m4a":
+            return _ler_m4a(self._audio)
+        assert self._id3 is not None
+        return _ler_id3(self._id3, self.vocabulario)
+
+    def _capa_atual(self) -> bytes | None:
+        if self.formato == "flac":
+            pictures = self._audio.pictures
+            return bytes(pictures[0].data) if pictures else None
+        if self.formato == "m4a":
+            capas = (self._audio.tags or {}).get("covr") or []
+            return bytes(capas[0]) if capas else None
+        assert self._id3 is not None
+        frames = self._id3.getall("APIC")
+        return bytes(frames[0].data) if frames else None
+
+    def _freeforms_itunes(self) -> dict[str, list[str]] | None:
+        if self.formato != "m4a":
+            return None
+        resultado: dict[str, list[str]] = {}
+        for atomo, bruto in (self._audio.tags or {}).items():
+            if not atomo.startswith(_M4A_FREEFORM_PREFIXO):
+                continue
+            chave = atomo[len(_M4A_FREEFORM_PREFIXO) :].upper()
+            valores = bruto if isinstance(bruto, list) else [bruto]
+            resultado[chave] = [bytes(v).decode("utf-8", "replace") for v in valores]
+        return resultado
+
+    def leitura(self) -> LeituraArquivo:
+        """Tags + qualidade real + duração + capa, do objeto já aberto."""
+        info = getattr(self._audio, "info", None)
+        duracao = getattr(info, "length", None)
+        bits = getattr(info, "bits_per_sample", None)
+        taxa = getattr(info, "sample_rate", None)
+        return LeituraArquivo(
+            caminho=self.caminho,
+            formato=self.formato,
+            tags=self._tags_atuais(),
+            qualidade=qualidade_de_objeto(self._audio) if self._audio is not None else None,
+            duracao_s=float(duracao) if isinstance(duracao, (int, float)) and duracao > 0 else None,
+            capa=self._capa_atual(),
+            bits_amostra=bits if isinstance(bits, int) and bits > 0 else None,
+            taxa_amostragem_hz=taxa if isinstance(taxa, int) and taxa > 0 else None,
+            freeforms_itunes=self._freeforms_itunes(),
+        )
+
+    # -- escrita ------------------------------------------------------
+    def gravar(
+        self,
+        tags: Mapping[str, str | Sequence[str]] | None = None,
+        *,
+        capa: bytes | None = None,
+        letra: LetraEmbutida | Mapping[str, Any] | str | None = None,
+        opcoes: OpcoesTags | None = None,
+        vocabulario: VocabularioServico | None = None,
+    ) -> None:
+        """Grava tags + letra + capa num save só (o que vier ``None`` fica).
+
+        Semântica de ``tags``/``capa`` idêntica à de
+        :func:`gravar_tags` (inclusive valor vazio removendo a chave
+        entregue e preservação do resto); ``letra`` vazia não apaga a
+        existente. Nada para gravar = nenhum save (arquivo intacto).
+        """
+        opcoes = opcoes or OpcoesTags()
+        vocabulario = vocabulario if vocabulario is not None else self.vocabulario
+        letra_pronta = _letra_de(letra)
+        if tags is None and capa is None and letra_pronta is None:
+            return
+        novas: dict[str, list[str]] = {}
+        explicitas: set[str] = set()
+        if tags is not None:
+            novas = normalizar_tags(tags, opcoes)
+            if novas.get("COMMENT"):
+                valores = novas["COMMENT"]
+                ordenado = ordenar_comentario(valores[0] if len(valores) == 1 else valores)
+                novas["COMMENT"] = [ordenado] if ordenado else []
+            explicitas = set(novas)
+            for chave in opcoes.remover_chaves:
+                if chave not in explicitas:
+                    novas.setdefault(chave, [])
+        # Só letra (sem tags nem capa): não passa pelo caminho de
+        # tags -- link tags e preservação ficam intocados, só a
+        # letra entra, num save.
+        so_letra = tags is None and capa is None
+        # Só letra sem versão explícita: v2.4, como a injeção do
+        # motor (ID3.save sem forçar v2.3). Forçar v2.3 achataria
+        # campos multivalorados existentes (artistas separados
+        # viram "Ana/Bia" num valor só ao serializar).
+        versao_id3 = opcoes.id3_v2_version or 4
+        if self.formato == "flac":
+            if not so_letra:
+                _gravar_flac(
+                    self.caminho, novas, capa, opcoes, vocabulario, explicitas,
+                    audio=self._audio, salvar=False,
+                )
+            if letra_pronta is not None:
+                self._aplicar_letra_flac(letra_pronta)
+            self._audio.save()
+        elif self.formato == "m4a":
+            if not so_letra:
+                _gravar_m4a(
+                    self.caminho, novas, capa, opcoes, vocabulario, explicitas,
+                    audio=self._audio, salvar=False,
+                )
+            if letra_pronta is not None:
+                self._aplicar_letra_m4a(letra_pronta)
+            self._audio.save()
+        else:
+            assert self._id3 is not None
+            if not so_letra:
+                versao_id3 = _gravar_id3(
+                    self.caminho, novas, capa, opcoes, vocabulario, explicitas,
+                    audio=self._id3, salvar=False,
+                )
+            if letra_pronta is not None:
+                self._aplicar_letra_id3(letra_pronta)
+            if self._audio is not None:
+                self._audio.save(self.caminho, v2_version=versao_id3)
+            else:
+                self._id3.save(self.caminho, v2_version=versao_id3)
+
+    # Letra no contrato do motor (engine._inject_metadata), sobre o
+    # objeto já aberto e já com as tags aplicadas.
+    def _aplicar_letra_flac(self, letra: LetraEmbutida) -> None:
+        audio = self._audio
+        audio["LYRICS"] = letra.texto
+        if letra.fonte:
+            audio["LYRICS_SOURCE"] = letra.fonte
+        if letra.idioma:
+            audio["LYRICS_LANG"] = letra.idioma
+        audio["LYRICS_BILINGUAL"] = "1" if letra.bilingue else "0"
+        if letra.fonte:
+            audio["COMMENT"] = _letra_comentario.merge_flac(
+                audio.get("COMMENT"),
+                _letra_comentario.build_line(
+                    letra.fonte,
+                    bilingual=letra.bilingue,
+                    language=letra.idioma,
+                    translation_kind=letra.tipo_traducao,
+                ),
+            )
+
+    def _aplicar_letra_id3(self, letra: LetraEmbutida) -> None:
+        audio = self._id3
+        assert audio is not None
+        for frame in list(audio.getall("USLT")):
+            if frame.desc != "UNSYNCEDLYRICS":
+                del audio[frame.HashKey]
+        lang = uslt_lang(letra.idioma, letra.bilingue)
+        audio.add(id3.USLT(encoding=3, lang=lang, desc=letra.fonte or "", text=letra.texto))
+        if letra.idioma:
+            audio.delall("TXXX:LYRICS_LANG")
+            audio.add(id3.TXXX(encoding=3, desc="LYRICS_LANG", text=letra.idioma))
+        audio.delall("TXXX:LYRICS_BILINGUAL")
+        audio.add(
+            id3.TXXX(encoding=3, desc="LYRICS_BILINGUAL", text="1" if letra.bilingue else "0")
+        )
+        if letra.fonte:
+            linha = _letra_comentario.build_line(
+                letra.fonte,
+                bilingual=letra.bilingue,
+                language=letra.idioma,
+                translation_kind=letra.tipo_traducao,
+            )
+            comm = next(
+                (f for f in audio.getall("COMM") if any(str(t).strip() for t in (f.text or []))),
+                None,
+            )
+            if comm is not None:
+                atual = next((str(t) for t in comm.text if str(t).strip()), "")
+                comm.text = [_letra_comentario.merge_mp3(atual, linha)]
+            else:
+                audio.add(id3.COMM(encoding=3, lang="eng", desc="", text=[linha]))
+
+    def _aplicar_letra_m4a(self, letra: LetraEmbutida) -> None:
+        audio = self._audio
+
+        def _freeform(chave: str, valor: Any) -> None:
+            audio[f"{_M4A_FREEFORM_PREFIXO}{chave}"] = [MP4FreeForm(str(valor).encode("utf-8"))]
+
+        audio["©lyr"] = [letra.texto]
+        if letra.fonte:
+            _freeform("LYRICS_SOURCE", letra.fonte)
+        if letra.idioma:
+            _freeform("LYRICS_LANG", letra.idioma)
+        _freeform("LYRICS_BILINGUAL", "1" if letra.bilingue else "0")
+        if letra.fonte:
+            audio["©cmt"] = [
+                _letra_comentario.merge_flac(
+                    audio.get("©cmt"),
+                    _letra_comentario.build_line(
+                        letra.fonte,
+                        bilingual=letra.bilingue,
+                        language=letra.idioma,
+                        translation_kind=letra.tipo_traducao,
+                    ),
+                )
+            ]
+
+
+def ler_arquivo(
+    caminho: str | os.PathLike[str],
+    vocabulario: VocabularioServico | None = None,
+) -> LeituraArquivo:
+    """Um parse só: tags + qualidade real + duração + capa de ``caminho``."""
+    return SessaoArquivo(caminho, vocabulario).leitura()
+
+
+def gravar_tags_e_letra(
+    caminho: str | os.PathLike[str],
+    tags: Mapping[str, str | Sequence[str]] | None = None,
+    *,
+    capa: bytes | None = None,
+    letra: LetraEmbutida | Mapping[str, Any] | str | None = None,
+    opcoes: OpcoesTags | None = None,
+    vocabulario: VocabularioServico | None = None,
+) -> None:
+    """Tags + letra + capa num parse e num save só (ver :class:`SessaoArquivo`)."""
+    SessaoArquivo(caminho, vocabulario).gravar(
+        tags, capa=capa, letra=letra, opcoes=opcoes, vocabulario=vocabulario
+    )
