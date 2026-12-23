@@ -296,9 +296,11 @@ def test_colisao_componente_longo_respeita_bytes():
     assert len(resolvido.encode("utf-8")) <= 255
     assert resolvido.endswith(" (2).flac")
     com_pasta = resolver_colisao(f"pasta/{nome}", existentes=[f"pasta/{nome}"])
-    assert com_pasta.startswith("pasta/")
-    assert len(com_pasta.split("/")[-1].encode("utf-8")) <= 255
-    assert com_pasta.endswith(" (2).flac")
+    # No Windows o separador volta como barra invertida.
+    normalizado = com_pasta.replace("\\", "/")
+    assert normalizado.startswith("pasta/")
+    assert len(normalizado.split("/")[-1].encode("utf-8")) <= 255
+    assert normalizado.endswith(" (2).flac")
 
 
 def test_backup_contrato_proxy_webhook_ntfy_e_continuacao(tmp_path):
