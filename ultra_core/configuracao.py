@@ -31,6 +31,7 @@ Regras que não se quebram:
 from __future__ import annotations
 
 import configparser
+import contextlib
 import logging
 import os
 import re
@@ -634,16 +635,14 @@ def _gravar_backup_exclusivo(candidato: str, conteudo: str) -> None:
                 os.fsync(arquivo.fileno())
         except BaseException:
             # fdopen pode ter falhado antes de assumir o descritor.
-            try:
+            with contextlib.suppress(OSError):
                 os.close(fd)
-            except OSError:
-                pass
             raise
         try:
             os.link(temporario, candidato)
-        except FileExistsError:
-            raise
-        except OSError:
+        except OSError as erro_link:
+            if isinstance(erro_link, FileExistsError):
+                raise
             # Sem hard link neste sistema de arquivos: exclusivo direto.
             fd = os.open(candidato, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             try:
@@ -652,20 +651,14 @@ def _gravar_backup_exclusivo(candidato: str, conteudo: str) -> None:
                     arquivo.flush()
                     os.fsync(arquivo.fileno())
             except BaseException:
-                try:
+                with contextlib.suppress(OSError):
                     os.close(fd)
-                except OSError:
-                    pass
-                try:
+                with contextlib.suppress(OSError):
                     os.unlink(candidato)
-                except OSError:
-                    pass
                 raise
     finally:
-        try:
+        with contextlib.suppress(OSError):
             os.unlink(temporario)
-        except OSError:
-            pass
     aplicar_permissao_privada(candidato)
 
 
