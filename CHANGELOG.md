@@ -22,7 +22,12 @@
   parte ser reescrita (`Cover:` 06.1, `Álbum na Apple Music:` 05.2,
   EN `Track/Album/Artist` 04, MP3 antigo `" | "`, fonte sem rótulo);
   `comparar_comentarios`/`comentarios_equivalentes` comparam por slot
-  (só reordenar não é diff). Painel/inspect/diff agrupados por
+  (só reordenar não é diff nos outros caminhos; no `tags` retroativo,
+  decisão de Eduardo, reordenação pura conta como alteração e regrava
+  -- suporte em `precisa_reordenar_comentario`/
+  `precisa_canonicalizar_comentario`/
+  `forcar_ordem_canonica_comentario`/`mesmo_conteudo_fora_de_ordem`,
+  com teste exato de primeira regrava/segunda sem mudança). Painel/inspect/diff agrupados por
   categoria com coluna de valores fixa no maior rótulo canônico e link
   segmentado dentro do retângulo. Merge de letra (FLAC/MP3) e de links
   Apple trocam no slot; tags de link derivam do COMMENT final por slot

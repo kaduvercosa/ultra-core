@@ -41,9 +41,19 @@ ninguém anexa no fim à mão):
   ``Track/Album/Artist ...`` -> 04, MP3 antigo de linha única separada
   por ``" | "`` (parte só diante de rótulo técnico, como o painel já
   fazia) e o primeiro trecho sem rótulo (``Qobuz``) -> 01.1.
-- **Só reordenar não é diff**: :func:`comparar_comentarios` compara por
-  slot (valor, não rótulo nem posição); arquivo antigo canonicaliza na
-  próxima gravação por outro motivo, sem diff fantasma em massa.
+- **Só reordenar não é diff -- exceto no ``tags`` retroativo**:
+  :func:`comparar_comentarios` compara por slot (valor, não rótulo nem
+  posição), então download/parcial/offline não regravam só para
+  reordenar (nada de diff fantasma em massa). Decisão de Eduardo
+  (2026-12-23): o modo retroativo ``tags`` **força** a ordem canônica
+  mesmo quando a única mudança é reordenar -- reordenação pura conta
+  como alteração e regrava. Para isso o núcleo expõe
+  :func:`precisa_reordenar_comentario`,
+  :func:`precisa_canonicalizar_comentario`,
+  :func:`forcar_ordem_canonica_comentario` e
+  :func:`mesmo_conteudo_fora_de_ordem`: o ``tags`` regrava quando
+  ``precisa_canonicalizar_comentario`` (ou o conteúdo mesclado difere
+  por slot), e a segunda execução, já canônica, não muda nada.
 - **Fragmento não trava**: COMMENT parcial (só capa/letra) é lido por
   slot e o próximo caminho completo preenche os slots que faltam no
   lugar certo (:func:`mesclar_comentario`).
@@ -123,13 +133,17 @@ __all__ = [
     "comentarios_equivalentes",
     "comparar_comentarios",
     "extrair_linha_comentario",
+    "forcar_ordem_canonica_comentario",
     "largura_rotulo_comentario",
     "linhas_mescladas_comentario",
     "linhas_ordenadas_comentario",
     "mesclar_comentario",
+    "mesmo_conteudo_fora_de_ordem",
     "montar_comentario",
     "montar_linhas_comentario",
     "ordenar_comentario",
+    "precisa_canonicalizar_comentario",
+    "precisa_reordenar_comentario",
     "rotulo_canonico_comentario",
     "slot_comentario",
     "slot_por_rotulo_comentario",
@@ -726,11 +740,8 @@ def ordenar_comentario(comentario: Any) -> str:
     :func:`comparar_comentarios`.
     """
     linhas = linhas_ordenadas_comentario(comentario)
-    if (
-        isinstance(comentario, str)
-        and "\n" not in comentario
-        and " | " in comentario
-    ):
+    valores = _valores_entrada(comentario)
+    if len(valores) == 1 and "\n" not in valores[0] and " | " in valores[0]:
         return " | ".join(linhas)
     return "\n".join(linhas)
 
@@ -970,3 +981,88 @@ def comparar_comentarios(antigo: Any, novo: Any) -> tuple[DiferencaComentario, .
 def comentarios_equivalentes(antigo: Any, novo: Any) -> bool:
     """True se os dois COMMENTs têm os mesmos slots/valores/notas."""
     return not comparar_comentarios(antigo, novo)
+
+
+# ---------------------------------------------------------------------------
+# Forçar a ordem canônica (modo retroativo ``tags``)
+# ---------------------------------------------------------------------------
+def _sequencia_enderecos(comentario: Any) -> list[str]:
+    """Slots na ordem gravada (nota = ``"notas"``; slot vazio não conta)."""
+    return [
+        linha.slot
+        for linha in analisar_comentario(comentario)
+        if not linha.tecnica or linha.valor
+    ]
+
+
+def precisa_reordenar_comentario(comentario: Any) -> bool:
+    """True se as linhas não estão na ordem dos endereços fixos.
+
+    Nota no meio, letra antes da capa, link depois da letra: fora de
+    ordem. Rótulo legado na posição certa (``Cover:`` em 06.1) **não**
+    é fora de ordem -- o texto antigo é preservado até a parte ser
+    reescrita por outro motivo. Duplicata de slot na posição certa
+    também não é reordenação (é canonicalização, ver
+    :func:`precisa_canonicalizar_comentario`).
+    """
+    sequencia = _sequencia_enderecos(comentario)
+    canonica = sorted(sequencia, key=lambda slot: _ORDEM_SLOT[slot])
+    return sequencia != canonica
+
+
+def _texto_atual_normalizado(comentario: Any) -> str:
+    valores = _valores_entrada(comentario)
+    if len(valores) == 1 and "\n" not in valores[0] and " | " in valores[0]:
+        return " | ".join(
+            trecho.strip() for trecho in valores[0].split(" | ") if trecho.strip()
+        )
+    linhas: list[str] = []
+    for valor in valores:
+        linhas.extend(
+            linha.strip()
+            for linha in valor.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+            if linha.strip()
+        )
+    return "\n".join(linhas)
+
+
+def forcar_ordem_canonica_comentario(comentario: Any) -> str:
+    """COMMENT na ordem canônica, texto preservado (legado inclusive).
+
+    É a forma que o modo retroativo ``tags`` grava mesmo quando nenhum
+    valor novo entrou e a única mudança é a ordem (decisão de Eduardo,
+    2026-12-23): reordenação pura conta como alteração nesse modo.
+    Nos outros caminhos, quem decide regravar compara por slot
+    (:func:`comentarios_equivalentes`) e não regrava só para reordenar.
+    Idempotente: forçar de novo devolve o mesmo texto.
+    """
+    return ordenar_comentario(comentario)
+
+
+def precisa_canonicalizar_comentario(comentario: Any) -> bool:
+    """True se forçar a ordem canônica mudaria o texto gravado.
+
+    Cobre reordenação pura, nota fora da categoria 08, duplicata de
+    slot (fica a primeira) e slot vazio (colapsa). É a decisão de
+    regravar do ``tags`` retroativo quando nenhum valor novo entrou:
+    ``True`` regrava na ordem canônica; na segunda execução, já
+    canônico, devolve ``False`` (sem diff fantasma). Rótulo legado na
+    posição certa não dispara: o texto é preservado.
+    """
+    return forcar_ordem_canonica_comentario(comentario) != _texto_atual_normalizado(
+        comentario
+    )
+
+
+def mesmo_conteudo_fora_de_ordem(antigo: Any, novo: Any) -> bool:
+    """True se é o mesmo conteúdo por slot, mas fora da ordem canônica.
+
+    Distingue "só reordenou" de "mudou valor": equivalentes por slot
+    (:func:`comentarios_equivalentes`) e pelo menos um dos lados fora
+    da ordem dos endereços. O ``tags`` retroativo trata isso como
+    alteração e regrava; os outros caminhos, não.
+    """
+    return comentarios_equivalentes(antigo, novo) and (
+        precisa_reordenar_comentario(antigo) or precisa_reordenar_comentario(novo)
+    )
+

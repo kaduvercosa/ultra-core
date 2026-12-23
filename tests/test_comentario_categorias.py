@@ -12,6 +12,7 @@ import struct
 from unittest.mock import MagicMock
 
 import pytest
+from mutagen.flac import FLAC
 from mutagen.mp4 import MP4
 
 from ultra_core.apple.links import extrair_linhas as extrair_apple
@@ -26,10 +27,14 @@ from ultra_core.comentario import (
     comentarios_equivalentes,
     comparar_comentarios,
     extrair_linha_comentario,
+    forcar_ordem_canonica_comentario,
     largura_rotulo_comentario,
     mesclar_comentario,
+    mesmo_conteudo_fora_de_ordem,
     montar_comentario,
     ordenar_comentario,
+    precisa_canonicalizar_comentario,
+    precisa_reordenar_comentario,
     rotulo_canonico_comentario,
     valor_do_slot_comentario,
 )
@@ -464,3 +469,74 @@ def test_diff_agrupado_e_reordenacao_nao_vira_massa():
 def test_montar_slot_desconhecido_e_erro_claro():
     with pytest.raises(ValueError, match="slot"):
         montar_comentario({"fontee": "Qobuz"}, servico="Qobuz")
+
+
+def test_tags_retroativo_forca_ordem_mesmo_sem_valor_novo(tmp_path):
+    """Decisão de Eduardo (2026-12-23): no ``tags``, reordenação pura regrava.
+
+    COMMENT fora de ordem, nenhum valor novo: a decisão do retroativo
+    (``precisa_canonicalizar_comentario``) manda regravar na ordem
+    canônica; na segunda execução já está canônico e nada muda (sem
+    diff fantasma). Nos outros caminhos, a comparação por slot continua
+    dizendo que é o mesmo conteúdo.
+    """
+    fora_de_ordem = (
+        "minha nota\n"
+        "Letra: Genius (sincronizada)\n"
+        "Capa: Apple/iTunes\n"
+        "Fonte: Qobuz\n"
+        "Qualidade: FLAC 24-bit / 96 kHz"
+    )
+    canonico = (
+        "Fonte: Qobuz\n"
+        "Qualidade: FLAC 24-bit / 96 kHz\n"
+        "Capa: Apple/iTunes\n"
+        "Letra: Genius (sincronizada)\n"
+        "minha nota"
+    )
+    arquivo = _flac_minimo(tmp_path / "a.flac")
+    audio = FLAC(arquivo)
+    audio["COMMENT"] = fora_de_ordem
+    audio.save()
+
+    atual = ler_tags(arquivo)["COMMENT"][0]
+    assert atual == fora_de_ordem
+    # Nenhum valor novo: por slot é o mesmo conteúdo (outros caminhos
+    # não regravariam), mas está fora de ordem.
+    assert comparar_comentarios(atual, canonico) == ()
+    assert comentarios_equivalentes(atual, canonico)
+    assert mesmo_conteudo_fora_de_ordem(atual, canonico)
+    assert precisa_reordenar_comentario(atual)
+    assert precisa_canonicalizar_comentario(atual)
+    assert forcar_ordem_canonica_comentario(atual) == canonico
+
+    # Primeira execução do tags: regrava só pela ordem.
+    gravar_tags(arquivo, {"COMMENT": forcar_ordem_canonica_comentario(atual)})
+    regravado = ler_tags(arquivo)["COMMENT"][0]
+    assert regravado == canonico
+
+    # Segunda execução: já canônico, sem mudança nem diff fantasma.
+    assert not precisa_reordenar_comentario(regravado)
+    assert not precisa_canonicalizar_comentario(regravado)
+    assert not mesmo_conteudo_fora_de_ordem(regravado, canonico)
+    assert forcar_ordem_canonica_comentario(regravado) == regravado
+    assert comparar_comentarios(regravado, canonico) == ()
+
+
+def test_forcar_ordem_legado_duplicata_e_vazio():
+    # Legado na posição certa não força reescrita (texto preservado).
+    legado = "Fonte: Qobuz\nCover: Apple\nLetra: Genius (sincronizada)"
+    assert not precisa_reordenar_comentario(legado)
+    assert not precisa_canonicalizar_comentario(legado)
+    # Duplicata/vazio não é reordenação, mas canonicalizar muda o texto.
+    duplicado = "Fonte: Qobuz\nFonte: Tidal\nMáx. no Qobuz:\nHi-res: Sim"
+    assert not precisa_reordenar_comentario(duplicado)
+    assert precisa_canonicalizar_comentario(duplicado)
+    assert forcar_ordem_canonica_comentario(duplicado) == "Fonte: Qobuz\nHi-res: Sim"
+    # Legado MP3 fora de ordem força mantendo o separador antigo.
+    pipe = "Qobuz | Letra: Genius (sincronizada) | Trk ID: 555"
+    assert precisa_canonicalizar_comentario(pipe)
+    assert forcar_ordem_canonica_comentario(pipe) == (
+        "Qobuz | Trk ID: 555 | Letra: Genius (sincronizada)"
+    )
+
