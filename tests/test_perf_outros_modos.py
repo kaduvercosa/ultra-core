@@ -319,7 +319,7 @@ def test_dedup_e_catalogo_em_lote_uma_conexao(
     achados = dedup_mod.is_downloaded_lote(
         db, [{"item_id": i, "media_type": "track", "quality": 27} for i in range(50)]
     )
-    assert all(valor == str(tmp_path) for valor in achados.values())
+    assert achados == [str(tmp_path)] * 50
     assert conexoes["n"] - depois_do_lote <= 2
 
     lib = LibraryDB(str(tmp_path / "library.db"))
@@ -544,3 +544,113 @@ def test_anexar_letras_caixa_distinta_nao_mistura(tmp_path: Path) -> None:
     texto = (tmp_path / "Disco - Tracklist.txt").read_text(encoding="utf-8")
     assert texto.count("maiúscula") == 1
     assert texto.count("minúscula") == 1
+
+
+def test_dedup_lote_devin_ordem_e_tipos(tmp_path: Path) -> None:
+    # Apontamentos devin: lote repetido preserva ordem de entrada;
+    # is_downloaded_lote usa album por padrão e responde por pedido.
+    db = str(tmp_path / "dedup.db")
+    dedup_mod.mark_downloaded_lote(
+        db,
+        [
+            {"item_id": 42, "media_type": "track", "quality": 27, "title": "Primeiro"},
+            {
+                "item_id": 42,
+                "media_type": "track",
+                "quality": 27,
+                "title": "Intermediário",
+                "artist": "Artista",
+            },
+            {"item_id": 42, "media_type": "track", "quality": 27, "title": "Final"},
+            {"item_id": 42, "media_type": "album", "quality": 6, "saved_path": str(tmp_path)},
+            {
+                "item_id": 42,
+                "media_type": "track",
+                "quality": 27,
+                "saved_path": str(tmp_path),
+            },
+        ],
+    )
+    registro = dedup_mod.get_record(db, 42, "track")
+    assert registro is not None
+    assert registro["title"] == "Final" and registro["artist"] == "Artista"
+    # Sem media_type: album (como o um-a-um), não a faixa de maior
+    # qualidade; pedidos repetidos/tipos distintos, respostas distintas.
+    respostas = dedup_mod.is_downloaded_lote(
+        db,
+        [
+            {"item_id": 42},
+            {"item_id": 42, "media_type": "track", "quality": 27},
+            {"item_id": 42, "media_type": "track", "quality": 99},
+        ],
+    )
+    assert respostas == [str(tmp_path), str(tmp_path), None]
+
+
+def test_sessao_mp3_so_letra_preserva_multivalor(tmp_path: Path) -> None:
+    # Apontamento devin: só letra sem versão explícita não pode
+    # regravar em v2.3 e achatar artistas separados em "Ana/Bia".
+    from mutagen.id3 import ID3
+
+    from ultra_core.tags import SessaoArquivo as _Sessao
+    from ultra_core.tags import gravar_tags as _gravar
+
+    arquivo = tmp_path / "faixa.mp3"
+    ID3().save(str(arquivo))
+    _gravar(str(arquivo), {"ARTIST": ["Ana", "Bia"], "TITLE": "Faixa"})
+    _Sessao(str(arquivo)).gravar(letra="[00:01.00] verso")
+    relido = ID3(str(arquivo))
+    assert list(relido.getall("TPE1")[0].text) == ["Ana", "Bia"]
+    assert relido.getall("USLT")
+
+
+def test_scan_m4a_namespace_exato(tmp_path: Path) -> None:
+    # Apontamento devin: freeform TIDALALBUMID de outro namespace
+    # não vincula a pasta; vale só com.apple.iTunes.
+    import struct as _struct
+
+    from mutagen.mp4 import MP4, MP4FreeForm
+
+    def _box(tipo: bytes, payload: bytes) -> bytes:
+        return _struct.pack(">I", 8 + len(payload)) + tipo + payload
+
+    arquivo = tmp_path / "faixa.m4a"
+    arquivo.write_bytes(
+        _box(b"ftyp", b"M4A \x00\x00\x00\x00M4A mp42") + _box(b"moov", b"")
+    )
+    audio = MP4(str(arquivo))
+    audio.add_tags()
+    assert audio.tags is not None
+    audio.tags["----:com.apple.iTunes:TIDALALBUMID"] = [MP4FreeForm(b"111")]
+    audio.tags["----:outro.programa:TIDALALBUMID"] = [MP4FreeForm(b"222")]
+    audio.save()
+    tags = scan_mod._read_tags(arquivo, ("TIDALALBUMID",))
+    assert tags["service_album_id"] == "111"
+
+
+def test_letras_dedup_mesmo_isrc_duracao_diferente() -> None:
+    # Apontamento devin: mesmo ISRC, duração diferente = outra
+    # consulta (provedor rejeitaria a candidata cacheada).
+    engine = LyricsEngine.__new__(LyricsEngine)
+    from ultra_core.letras.provedores import OpcoesLetra
+
+    engine.settings = OpcoesLetra()
+    chamadas = {"n": 0}
+
+    def consultar(provider_name, query, network_budget):  # type: ignore[no-untyped-def]
+        chamadas["n"] += 1
+        return LyricsCandidate("[00:01.00] verso", "Fonte", True)
+
+    engine._consultar_fonte = consultar  # type: ignore[method-assign]
+    base = {"artist": "A", "track": "T", "album": "Álbum", "isrc": "USXXX2000001"}
+    engine._consultar_fonte_dedup(
+        "_provider_lrclib", LyricsQuery(duration=240, **base), None
+    )
+    engine._consultar_fonte_dedup(
+        "_provider_lrclib", LyricsQuery(duration=180, **base), None
+    )
+    assert chamadas["n"] == 2
+    engine._consultar_fonte_dedup(
+        "_provider_lrclib", LyricsQuery(duration=240, **base), None
+    )
+    assert chamadas["n"] == 2  # mesma consulta completa: cache

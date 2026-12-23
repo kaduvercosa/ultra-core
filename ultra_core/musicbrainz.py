@@ -26,6 +26,7 @@ apenas as consultas necessárias, sem repetição.
 """
 
 import asyncio
+import json
 import logging
 import re
 import unicodedata
@@ -449,7 +450,14 @@ async def lookup_matching(
     )
     if chave in _MB_MATCH_CACHE:
         return _MB_MATCH_CACHE[chave]
-    chave_persistente = "musicbrainz:match:" + "|".join(str(parte) for parte in chave)
+    # Chave estruturada (JSON da tupla), com prefixo de versão novo:
+    # concatenar com "|" confundia metadados com barra vertical
+    # (versão "Live|2020"+álbum "Album" == versão "Live"+álbum
+    # "2020|Album") e reaproveitava match conferido para outra
+    # combinação. Chaves antigas ambíguas ficam órfãs no cache.
+    chave_persistente = "musicbrainz:match:v2:" + json.dumps(
+        [str(parte) for parte in chave], ensure_ascii=False, separators=(",", ":")
+    )
     guardado = _persistente_obter(cache, chave_persistente)
     if isinstance(guardado, dict) and "resultado" in guardado:
         resultado_cache = guardado["resultado"]

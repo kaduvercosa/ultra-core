@@ -1429,17 +1429,21 @@ class LyricsEngine:
         return estado
 
     def _chave_dedup(self, provider_name: str, query: Any, network_budget: Any) -> tuple:
+        # A chave preserva TODAS as pistas que mudam o resultado do
+        # provedor: track_id/ISRC complementam, não substituem
+        # artista/faixa/álbum/duração/UPC/vídeo. Mesmo ISRC com
+        # duração ou vídeo diferentes é outra versão para o
+        # provedor (LRCLIB rejeita duração incompatível, SimpMusic
+        # consulta pelo vídeo) e não pode herdar a candidata.
         identidade = (
-            getattr(query, "track_id", None)
-            or (str(query.isrc).strip().upper() if getattr(query, "isrc", None) else None)
-            or (
-                str(query.artist or "").strip().casefold(),
-                str(query.track or "").strip().casefold(),
-                str(query.album or "").strip().casefold(),
-                query.duration,
-                query.upc,
-                query.video_id,
-            )
+            getattr(query, "track_id", None),
+            str(query.isrc).strip().upper() if getattr(query, "isrc", None) else None,
+            str(query.artist or "").strip().casefold(),
+            str(query.track or "").strip().casefold(),
+            str(query.album or "").strip().casefold(),
+            query.duration,
+            query.upc,
+            query.video_id,
         )
         # A candidata de uma fonte depende do idioma de tradução e do
         # word-sync pedidos; a do Qobuz, da resposta entregue (outra

@@ -752,6 +752,11 @@ class LeituraArquivo:
     # acima, que nunca inventa bits/taxa para formato com perda.
     bits_amostra: int | None = None
     taxa_amostragem_hz: int | None = None
+    # M4A: freeforms SÓ do namespace com.apple.iTunes, chave em
+    # maiúsculas. A leitura genérica de tags remove o namespace de
+    # todas as freeforms (outro programa pode ter TIDALALBUMID em
+    # namespace próprio); quem decide identidade (scan) usa isto.
+    freeforms_itunes: dict[str, list[str]] | None = None
 
 
 def _letra_de(letra: LetraEmbutida | Mapping[str, Any] | str | None) -> LetraEmbutida | None:
@@ -844,6 +849,18 @@ class SessaoArquivo:
         frames = self._id3.getall("APIC")
         return bytes(frames[0].data) if frames else None
 
+    def _freeforms_itunes(self) -> dict[str, list[str]] | None:
+        if self.formato != "m4a":
+            return None
+        resultado: dict[str, list[str]] = {}
+        for atomo, bruto in (self._audio.tags or {}).items():
+            if not atomo.startswith(_M4A_FREEFORM_PREFIXO):
+                continue
+            chave = atomo[len(_M4A_FREEFORM_PREFIXO) :].upper()
+            valores = bruto if isinstance(bruto, list) else [bruto]
+            resultado[chave] = [bytes(v).decode("utf-8", "replace") for v in valores]
+        return resultado
+
     def leitura(self) -> LeituraArquivo:
         """Tags + qualidade real + duração + capa, do objeto já aberto."""
         info = getattr(self._audio, "info", None)
@@ -859,6 +876,7 @@ class SessaoArquivo:
             capa=self._capa_atual(),
             bits_amostra=bits if isinstance(bits, int) and bits > 0 else None,
             taxa_amostragem_hz=taxa if isinstance(taxa, int) and taxa > 0 else None,
+            freeforms_itunes=self._freeforms_itunes(),
         )
 
     # -- escrita ------------------------------------------------------
@@ -899,7 +917,11 @@ class SessaoArquivo:
         # tags -- link tags e preservação ficam intocados, só a
         # letra entra, num save.
         so_letra = tags is None and capa is None
-        versao_id3 = opcoes.id3_v2_version or 3
+        # Só letra sem versão explícita: v2.4, como a injeção do
+        # motor (ID3.save sem forçar v2.3). Forçar v2.3 achataria
+        # campos multivalorados existentes (artistas separados
+        # viram "Ana/Bia" num valor só ao serializar).
+        versao_id3 = opcoes.id3_v2_version or 4
         if self.formato == "flac":
             if not so_letra:
                 _gravar_flac(

@@ -287,11 +287,15 @@ def _read_tags(path: Path, chaves_id_album: tuple[str, ...] = CHAVES_ID_ALBUM_PA
             out["bit_depth"] = leitura.bits_amostra
         if leitura.taxa_amostragem_hz:
             out["sample_rate"] = round(leitura.taxa_amostragem_hz / 1000, 1)
+        # M4A: ID/UPC só do namespace com.apple.iTunes (como a
+        # leitura antiga fazia átomo a átomo); freeform homônima de
+        # outro namespace não vincula a pasta ao álbum errado.
+        fonte_ids = leitura.freeforms_itunes if leitura.freeforms_itunes is not None else tags
         for chave in chaves_id_album:
-            out["service_album_id"] = _first(tags.get(chave.upper()))
+            out["service_album_id"] = _first(fonte_ids.get(chave.upper()))
             if out["service_album_id"]:
                 break
-        out["upc"] = _first(tags.get("BARCODE") or tags.get("UPC"))
+        out["upc"] = _first(fonte_ids.get("BARCODE") or fonte_ids.get("UPC"))
         return out
     try:
         import mutagen

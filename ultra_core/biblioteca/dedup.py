@@ -495,14 +495,21 @@ def mark_downloaded_lote(
 
     def _executar() -> None:
         with _conn(path) as conn:
-            # Agrupa por SQL idêntico (mesmos campos presentes) para
-            # executemany; a ordem entre grupos não importa porque
-            # cada UPSERT é independente por PK.
-            grupos: dict[str, list[list[Any]]] = {}
+            # Agrupa só operações CONSECUTIVAS de SQL idêntico para
+            # executemany, preservando a ordem de entrada: a mesma
+            # PK repetida no lote com campos diferentes tem de
+            # terminar com os últimos valores fornecidos, como no
+            # um-a-um (agrupar o lote inteiro invertia atualizações).
+            grupo_sql: str | None = None
+            grupo: list[list[Any]] = []
             for sql, parametros in comandos:
-                grupos.setdefault(sql, []).append(parametros)
-            for sql, parametros_lote in grupos.items():
-                conn.executemany(sql, parametros_lote)
+                if sql != grupo_sql and grupo:
+                    conn.executemany(grupo_sql, grupo)  # type: ignore[arg-type]
+                    grupo = []
+                grupo_sql = sql
+                grupo.append(parametros)
+            if grupo:
+                conn.executemany(grupo_sql, grupo)  # type: ignore[arg-type]
 
     try:
         _executar()
@@ -547,49 +554,52 @@ def get_records_lote(
 def is_downloaded_lote(
     path: str,
     pedidos: Iterable[Mapping[str, Any]],
-) -> dict[str, str | None]:
-    """``is_downloaded`` em lote: ``{item_id: saved_path ou None}``.
+) -> list[str | None]:
+    """``is_downloaded`` em lote: ``saved_path ou None`` por pedido, na ordem.
 
-    Cada pedido: ``item_id`` (ou ``id``), ``media_type``,
-    ``quality`` e ``verificar_caminho`` opcionais, com a mesma
-    regra do um-a-um (registro cujo caminho sumiu é descartado --
-    aqui, numa transação só para todos os obsoletos do lote).
+    Cada pedido: ``item_id`` (ou ``id``), ``media_type`` (padrão
+    ``album``, como no um-a-um), ``quality`` e
+    ``verificar_caminho`` opcionais, com a mesma regra do um-a-um
+    (registro cujo caminho sumiu é descartado pela chave primária
+    dele -- aqui, numa transação só para todos os obsoletos do
+    lote). A resposta é por pedido, não por ID: álbum e faixa com
+    o mesmo ID, ou o mesmo ID em qualidades diferentes, não se
+    confundem.
     """
     lista = list(pedidos)
-    resultado: dict[str, str | None] = {}
+    resultado: list[str | None] = [None] * len(lista)
     if not lista:
         return resultado
     # Uma consulta por media_type presente no lote.
-    por_tipo: dict[str | None, list[Mapping[str, Any]]] = {}
-    for pedido in lista:
-        por_tipo.setdefault(pedido.get("media_type"), []).append(pedido)
+    por_tipo: dict[str, list[int]] = {}
+    for indice, pedido in enumerate(lista):
+        media_type = str(pedido.get("media_type") or "album")
+        por_tipo.setdefault(media_type, []).append(indice)
     obsoletos: list[tuple[str, Any, Any]] = []
-    for media_type, pedidos_tipo in por_tipo.items():
+    for media_type, indices in por_tipo.items():
         registros = get_records_lote(
             path,
-            [p.get("item_id", p.get("id")) for p in pedidos_tipo],
+            [lista[i].get("item_id", lista[i].get("id")) for i in indices],
             media_type,
         )
-        for pedido in pedidos_tipo:
+        for indice in indices:
+            pedido = lista[indice]
             item_id = str(pedido.get("item_id", pedido.get("id")))
             rec = registros.get(item_id)
             if rec is None:
-                resultado[item_id] = None
                 continue
             saved = rec.get("saved_path") or ""
             verificar = pedido.get("verificar_caminho", True)
             if verificar and saved and not os.path.exists(saved):
-                obsoletos.append((item_id, media_type, rec.get("quality")))
-                resultado[item_id] = None
+                obsoletos.append((item_id, rec.get("media_type"), rec.get("quality")))
                 continue
             if int(rec.get("quality") or 0) < int(pedido.get("quality") or 0):
-                resultado[item_id] = None
                 continue
-            resultado[item_id] = saved
+            resultado[indice] = saved
     if obsoletos and os.path.isfile(path):
         with _conn(path) as conn:
             conn.executemany(
-                "DELETE FROM downloads WHERE id=? AND media_type IS ? AND quality=?",
+                "DELETE FROM downloads WHERE id=? AND media_type=? AND quality=?",
                 obsoletos,
             )
     return resultado
@@ -872,6 +882,6 @@ async def a_mark_downloaded_lote(
 
 async def a_is_downloaded_lote(
     path: str, pedidos: Iterable[Mapping[str, Any]]
-) -> dict[str, str | None]:
+) -> list[str | None]:
     """``is_downloaded_lote`` no executor sqlite dedicado."""
     return await rodar("sqlite", is_downloaded_lote, path, list(pedidos))
