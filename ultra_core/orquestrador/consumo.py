@@ -252,10 +252,26 @@ def _nome_resolvido(
     do_json = _texto_json((detalhe or {}).get("nome"))
     return (
         do_json
-        or fila.nome_cache(item.link)
+        or fila.nome_cache(item.link, item.programa)
         or item.nome_aprendido
         or nome_do_slug(item.link)
     )
+
+
+def _detalhe_do_item(
+    item: Item, detalhes: dict[int, dict[str, object]]
+) -> dict[str, object]:
+    """Detalhe do JSON pelo objeto ou pelo gravado no item.
+
+    Link direto (inicial) que falha ganha um objeto novo ao ser
+    registrado na fila; o detalhe estruturado viaja nos dados do
+    item para o resumo não perder o bloco parcial.
+    """
+    detalhe = detalhes.get(id(item))
+    if detalhe:
+        return detalhe
+    gravado = item.dados.get("detalhe_atalho")
+    return gravado if isinstance(gravado, dict) else {}
 
 
 def _duracao_curta(segundos: float) -> str:
@@ -292,13 +308,13 @@ def resumo_texto(
     ok = len(resultado.concluidos)
     falhas = len(resultado.falharam)
     parciais = [
-        item for item in resultado.falharam if eh_parcial(detalhes.get(id(item), {}))
+        item for item in resultado.falharam if eh_parcial(_detalhe_do_item(item, detalhes))
     ]
     if resultado.cancelado:
         primeira = f"⚠ Fila interrompida: {ok} de {total} link(s) baixados"
     elif parciais and len(parciais) == falhas and not ok:
-        prontas = sum(_inteiro_json(detalhes[id(item)]["prontas"]) for item in parciais)
-        total_faixas = sum(_inteiro_json(detalhes[id(item)]["total"]) for item in parciais)
+        prontas = sum(_inteiro_json(_detalhe_do_item(item, detalhes)["prontas"]) for item in parciais)
+        total_faixas = sum(_inteiro_json(_detalhe_do_item(item, detalhes)["total"]) for item in parciais)
         primeira = f"⚠ Parcial · {prontas}/{total_faixas} faixas"
     elif falhas:
         primeira = f"⚠ Fila: {ok} de {total} link(s) baixados, {falhas} falharam"
@@ -308,17 +324,22 @@ def resumo_texto(
         primeira = "✓ Fila vazia: nada para baixar"
     linhas = [primeira]
     for item in resultado.concluidos:
-        nome = _nome_resolvido(item, fila, detalhes.get(id(item)))
-        linhas.append(f"✓ {rotulo_com_nome(item.link, nome)}")
+        detalhe = _detalhe_do_item(item, detalhes)
+        nome = _nome_resolvido(item, fila, detalhe)
+        rotulo = rotulo_com_nome(
+            item.link, nome, programa=item.programa, tipo=_texto_json(detalhe.get("tipo"))
+        )
+        linhas.append(f"✓ {rotulo}")
     for item in parciais:
-        detalhe = detalhes[id(item)]
+        detalhe = _detalhe_do_item(item, detalhes)
         nome = _nome_resolvido(item, fila, detalhe)
         chave = chave_do_link(item.link)
         tipo = _texto_json(detalhe.get("tipo")) or (chave[1] if chave else "Álbum")
         programa = item.programa or (chave[0] if chave else "")
         linhas.append("")
         linhas.append(etiqueta_do_tipo(programa, tipo))
-        linhas.append(f"⚠ {nome_curto(nome, 40) if nome else rotulo_com_nome(item.link)}")
+        rotulo = rotulo_com_nome(item.link, nome, programa=programa, tipo=tipo)
+        linhas.append(f"⚠ {nome_curto(nome, 40) if nome else rotulo}")
         novas, n_falhas = _inteiro_json(detalhe["novas"]), _inteiro_json(detalhe["falhas"])
         partes = [f"{_inteiro_json(detalhe['prontas'])}/{_inteiro_json(detalhe['total'])} prontas"]
         if novas:
@@ -344,10 +365,13 @@ def resumo_texto(
     if inteiros:
         linhas.append("[ LINKS QUE FALHARAM ]")
         for item in inteiros:
-            detalhe = detalhes.get(id(item), {})
+            detalhe = _detalhe_do_item(item, detalhes)
             nome = _nome_resolvido(item, fila, detalhe)
             motivo = motivo_curto(detalhe.get("motivo") or item.erro)
-            linhas.append(f"⚠ {rotulo_com_nome(item.link, nome)} ({motivo})")
+            rotulo = rotulo_com_nome(
+                item.link, nome, programa=item.programa, tipo=_texto_json(detalhe.get("tipo"))
+            )
+            linhas.append(f"⚠ {rotulo} ({motivo})")
     if parciais:
         linhas.append("")
         linhas.append("repetir baixa só a que faltou; as prontas são puladas.")
@@ -499,6 +523,9 @@ def baixar_fila(
                     detalhe = detalhe_do_json(dados_dono)
                     if dados_dono:
                         detalhes[id(item)] = detalhe
+                        # Viaja no item: link direto que falha ganha
+                        # objeto novo ao registrar e o resumo lê daqui.
+                        item.dados["detalhe_atalho"] = detalhe
                     nome_aprendido = _texto_json(detalhe.get("nome"))
                     if nome_aprendido:
                         # Nome aprendido grava no item (sobrevive ao
@@ -507,6 +534,8 @@ def baixar_fila(
                         chave = chave_do_link(item.link)
                         if chave is not None:
                             f.guardar_nome(f"{chave[0]}:{chave[1]}:{chave[2]}", nome_aprendido)
+                        elif dono:
+                            f.guardar_nome(f"{dono}:id:{item.link.strip().lower()}", nome_aprendido)
                 else:
                     codigo = programas.executar(
                         comando,
@@ -546,7 +575,12 @@ def baixar_fila(
                     for falta in (faltaram if isinstance(faltaram, list) else [])
                     if isinstance(falta, dict) and falta.get("nome")
                 ]
-                motivo = motivo_curto(detalhe.get("motivo"))
+                motivo_faixa = ""
+                for falta in faltaram if isinstance(faltaram, list) else []:
+                    if isinstance(falta, dict) and falta.get("motivo"):
+                        motivo_faixa = str(falta["motivo"])
+                        break
+                motivo = motivo_curto(detalhe.get("motivo") or motivo_faixa)
                 prontas = _inteiro_json(detalhe["prontas"])
                 total_faixas = _inteiro_json(detalhe["total"])
                 motivos[id(item)] = (

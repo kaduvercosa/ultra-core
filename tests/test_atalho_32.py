@@ -436,3 +436,36 @@ def test_falhar_grava_nome_aprendido_sem_apagar(tmp_path):
     assert item is not None
     fila.falhar(item, "rede caiu", codigo=1, nome="")
     assert fila.falhos()[0].nome_aprendido == "Artista — Álbum"
+
+
+# --- regressões do review (devin PR #52) --------------------------------------
+
+
+def test_link_direto_parcial_mantem_bloco_no_resumo(ambiente_parcial, capsys):
+    # udl dl --atalho LINK @fila: o link direto (inicial) que falha
+    # ganha objeto novo ao registrar; o bloco parcial não pode sumir.
+    from ultra_core.orquestrador.cli import main
+
+    assert main(["dl", "--atalho", T1, "@fila"]) == 1
+    saida = capsys.readouterr()
+    assert saida.out.splitlines()[0] == "⚠ Parcial · 12/13 faixas"
+    assert "falhou: 07 Hootie Frutti" in saida.out
+    assert "[ LINKS QUE FALHARAM ]" not in saida.out
+    falhos = FilaCompartilhada().falhos()
+    assert len(falhos) == 1 and falhos[0].nome_aprendido == "KATSEYE — WILD"
+    # Motivo da faixa persiste no item (listar não perde o diagnóstico).
+    assert "tempo esgotado (rede)" in falhos[0].erro
+    assert "motivo não informado" not in falhos[0].erro
+
+
+def test_nome_aprendido_id_isrc_sem_prefixo(tmp_path):
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    item = Item(
+        nome="", caminho="", link="BRXXX2600001", programa="tidal",
+        estado="concluido", dados={"nome": "Artista — Faixa"},
+    )
+    texto = resumo_texto(Resultado(links=1, concluidos=[item]), fila)
+    assert "Artista — Faixa" in texto and "BRXXX2600001" not in texto
+    fila.guardar_nome("tidal:id:brxxx2600001", "Artista — Faixa")
+    assert fila.nome_cache("BRXXX2600001", "tidal") == "Artista — Faixa"
+    assert fila.nome_do_item(item) == "Artista — Faixa"

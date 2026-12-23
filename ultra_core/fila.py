@@ -262,10 +262,19 @@ def rotulo_do_link(link: str) -> str:
     return f"{etiqueta_do_tipo(chave[0], chave[1])} {chave[2]}"
 
 
-def rotulo_com_nome(link: str, nome: str = "") -> str:
-    """``[ TIDAL · ÁLBUM ] Artista — Título``; sem nome, o id."""
+def rotulo_com_nome(link: str, nome: str = "", *, programa: str = "", tipo: str = "") -> str:
+    """``[ TIDAL · ÁLBUM ] Artista — Título``; sem nome, o id.
+
+    ID/ISRC sem URL/prefixo também usa o nome aprendido (com o
+    programa/tipo de quem chama): nome conhecido nunca é descartado
+    só porque a referência não tem chave de link.
+    """
     chave = chave_do_link(link)
     if chave is None:
+        if nome:
+            if programa or tipo:
+                return f"{etiqueta_do_tipo(programa, tipo or 'id')} {nome}"
+            return nome
         return link_curto(link)
     return f"{etiqueta_do_tipo(chave[0], chave[1])} {nome or chave[2]}"
 
@@ -825,6 +834,7 @@ class FilaCompartilhada:
         flags: Iterable[str] = (),
         tentativas: int = 1,
         nome: str = "",
+        dados_extra: Mapping[str, Any] | None = None,
     ) -> Item | None:
         """Link dado na linha de comando que falhou: ``repetir`` o traz."""
         dono = programa.strip().lower() or (programa_do_link(link) or "")
@@ -839,7 +849,11 @@ class FilaCompartilhada:
                 flags=flags,
                 tentativas=max(1, tentativas),
                 erro=" ".join(str(motivo).split())[:300],
-                dados_extra={"nome": " ".join(nome.split())[:200]} if nome.strip() else None,
+                dados_extra={
+                    **dict(dados_extra or {}),
+                    **({"nome": " ".join(nome.split())[:200]} if nome.strip() else {}),
+                }
+                or None,
             )
         except OSError as exc:
             logger.debug("fila: não consegui guardar o link que falhou (%s)", exc)
@@ -1065,22 +1079,25 @@ class FilaCompartilhada:
         except OSError:
             pass  # o nome é só enfeite: sem cache, a próxima consulta refaz
 
-    def nome_cache(self, link: str) -> str:
+    def nome_cache(self, link: str, programa: str = "") -> str:
         """Nome só do ``nomes.json`` compartilhado (sem slug do link).
 
         É a 2ª fonte do nome (depois do JSON do dono, antes do nome
         gravado no item); quem precisa da ordem completa usa esta,
         e o slug entra só como plano B antes do ID.
         """
+        cache = self.nomes()
         chave = chave_do_link(link)
         if chave is None:
+            # ID/ISRC sem prefixo: a chave leva o programa dono.
+            if programa:
+                return cache.get(f"{programa}:id:{str(link).strip().lower()}") or ""
             return ""
-        cache = self.nomes()
         return cache.get(f"{chave[0]}:{chave[1]}:{chave[2]}") or cache.get(f"{chave[1]}:{chave[2]}") or ""
 
     def nome_do_item(self, item: Item) -> str:
         """Nome do item na ordem: ``nomes.json`` > gravado > slug."""
-        return self.nome_cache(item.link) or item.nome_aprendido or nome_do_slug(item.link)
+        return self.nome_cache(item.link, item.programa) or item.nome_aprendido or nome_do_slug(item.link)
 
     def nome_do_link(self, link: str) -> str:
         """Nome legível do cache compartilhado ou do trecho do link.
@@ -1766,6 +1783,11 @@ def consumir_sincrono(
                         flags=item.flags,
                         tentativas=item.tentativas + 1,
                         nome=item.nome_aprendido,
+                        dados_extra={
+                            chave_dado: valor
+                            for chave_dado, valor in item.dados.items()
+                            if chave_dado not in ("link", "referencia", "erro", "motivo")
+                        },
                     )
                     if registrado is not None:
                         item = registrado
@@ -1862,6 +1884,11 @@ async def consumir(
                         flags=item.flags,
                         tentativas=item.tentativas + 1,
                         nome=item.nome_aprendido,
+                        dados_extra={
+                            chave_dado: valor
+                            for chave_dado, valor in item.dados.items()
+                            if chave_dado not in ("link", "referencia", "erro", "motivo")
+                        },
                     )
                     if registrado is not None:
                         item = registrado
@@ -1945,7 +1972,8 @@ def _comando_listar(fila: FilaCompartilhada) -> int:
             if item.erro:
                 extras.append(item.erro)
             extra = f" ({'; '.join(extras)})" if extras else ""
-            linhas.append(f"{posicao_de[id(item)]}. {rotulo_com_nome(item.link, nome_de[id(item)])}{extra}")
+            rotulo = rotulo_com_nome(item.link, nome_de[id(item)], programa=item.programa)
+            linhas.append(f"{posicao_de[id(item)]}. {rotulo}{extra}")
     print("\n".join(linhas))
     return 0
 
@@ -2009,7 +2037,8 @@ def executar(
             removido = f.remover(int(itens[0]))
         except LinkInvalido as erro:
             return _uso(str(erro))
-        print(f"Removido da fila: {rotulo_com_nome(removido.link, f.nome_do_item(removido))}")
+        rotulo = rotulo_com_nome(removido.link, f.nome_do_item(removido), programa=removido.programa)
+        print(f"Removido da fila: {rotulo}")
         return 0
     if acao in ("baixar", "rodar"):
         # Import tardio: o consumidor conhece os programas instalados;
