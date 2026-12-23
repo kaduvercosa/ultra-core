@@ -329,23 +329,42 @@ def test_leve_modulo_real_stdout_stderr_e_codigo(tmp_path):
         "ULTRA_DL_CONFIG_DIR": str(tmp_path / "config"),
         "CONFIG_DIR": str(tmp_path / "irmaos"),
         "NO_COLOR": "1",
+        "PYTHONIOENCODING": "utf-8",
     }
     comando = [sys.executable, "-m", "ultra_core.fila"]
     feito = subprocess.run(
-        [*comando, "adicionar", Q_QUERY], capture_output=True, text=True, env=ambiente_real, check=False
+        [*comando, "adicionar", Q_QUERY],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=ambiente_real,
+        check=False,
     )
     assert feito.returncode == 0
     assert_texto_puro(feito.stdout, sem_url=True)
     assert feito.stderr == ""
     assert "Na fila: posição 1" in feito.stdout
     feito = subprocess.run(
-        [*comando, "adicionar", INVALIDO], capture_output=True, text=True, env=ambiente_real, check=False
+        [*comando, "adicionar", INVALIDO],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=ambiente_real,
+        check=False,
     )
     assert feito.returncode == 2
     assert_texto_puro(feito.stdout)
     assert "Link não reconhecido" in feito.stdout
     feito = subprocess.run(
-        [*comando, "listar"], capture_output=True, text=True, env=ambiente_real, check=False
+        [*comando, "listar"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=ambiente_real,
+        check=False,
     )
     assert feito.returncode == 0
     assert_texto_puro(feito.stdout, sem_url=True)
@@ -754,11 +773,14 @@ def test_udl_modulo_real_dl_atalho_fila_vazia(tmp_path):
         "ULTRA_DL_CONFIG_DIR": str(tmp_path / "config"),
         "CONFIG_DIR": str(tmp_path / "irmaos"),
         "NO_COLOR": "1",
+        "PYTHONIOENCODING": "utf-8",
     }
     feito = subprocess.run(
         [sys.executable, "-m", "ultra_core", "dl", "--atalho", "@fila"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         env=ambiente_real,
         check=False,
     )
