@@ -91,6 +91,7 @@ __all__ = [
     "Item",
     "LinkInvalido",
     "Resultado",
+    "chave_com_dono",
     "chave_do_link",
     "consumir",
     "consumir_sincrono",
@@ -223,6 +224,20 @@ def _chave_dedup(link: str, programa: str = "") -> str:
     if chave is not None:
         return f"{chave[0]}:{chave[1]}:{chave[2].lower()}"
     return f"{programa}:{str(link).strip().lower()}"
+
+
+def chave_com_dono(link: str, programa: str) -> str:
+    """Chave de dedup com o dono já resolvido (rodada de download).
+
+    Normaliza pelo roteamento antes: URL sem esquema e a mesma URL
+    com ``https://`` são o mesmo item, e ID sem dono resolvido para
+    um catálogo coincide com o mesmo ID gravado com ``--em`` dele.
+    """
+    try:
+        valor = rotear(link, em=programa).valor
+    except Exception:
+        valor = link
+    return _chave_dedup(valor, programa)
 
 
 def link_curto(link: str, limite: int = 40) -> str:
@@ -1325,6 +1340,12 @@ def _candidatos_do_udl(
                 programa = em
             else:
                 programa = programa_do_link(link) or ""
+                if not programa:
+                    # URL sem esquema: host ainda identifica o dono.
+                    try:
+                        programa = rotear(link).programa
+                    except Exception:
+                        programa = ""
                 if not programa and _texto(bruto.get("perfil")):
                     isrc_padrao, id_padrao = _padroes_roteamento_udl(
                         ambiente or os.environ, _texto(bruto.get("perfil"))

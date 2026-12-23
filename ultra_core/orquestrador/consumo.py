@@ -41,6 +41,7 @@ from ultra_core.fila import (
     FilaOcupada,
     Item,
     Resultado,
+    chave_com_dono,
     consumir_sincrono,
     rotulo_com_nome,
 )
@@ -233,6 +234,7 @@ def baixar_fila(
 
     agregado: dict[str, object] = {"ok": True}
     motivos: dict[int, str] = {}
+    concluidas: set[str] = set()
 
     def baixar(item: Item, indice: int, total: int) -> int:
         posicao = f"{indice}/{total}"
@@ -249,6 +251,12 @@ def baixar_fila(
             print(f"[!] {motivos[id(item)]}: {item.link}", file=sys.stderr)
             return 2
         dono = resolver_dono(config, item)
+        if dono and chave_com_dono(item.link, dono) in concluidas:
+            # Mesmo destino efetivo já baixado nesta rodada (ex.: ID
+            # legado sem --em resolvido p/ o catálogo do --em dele):
+            # conclui sem delegar de novo.
+            print(f"Fila {posicao} · já baixado nesta rodada: {item.link}")
+            return 0
         montado = comando_do_item(config, item, atalho=atalho, atalho_json=atalho_json, flags_extras=extras)
         if montado is None:
             if not resolver_dono(config, item):
@@ -311,6 +319,8 @@ def baixar_fila(
                 (dormir or time.sleep)(passo)
                 restante -= passo
                 f.marcar_ativo()
+        if codigo == 0 and dono:
+            concluidas.add(chave_com_dono(item.link, dono))
         if codigo and id(item) not in motivos:
             motivos[id(item)] = f"{programas.info(dono)['nome']} saiu com código {codigo}"
         return codigo

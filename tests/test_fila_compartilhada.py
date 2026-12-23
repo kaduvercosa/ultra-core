@@ -799,3 +799,43 @@ def test_migracao_id_respeita_perfil_ativo(tmp_path, monkeypatch, capsys):
     assert fila_main(["--perfil", "viagem", "listar"]) == 0
     capsys.readouterr()
     assert FilaCompartilhada().todos()[0].programa == ""
+
+
+def test_migracao_url_sem_esquema_mantem_dono_e_dedup(tmp_path, monkeypatch):
+    config = tmp_path / "config"
+    monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(config))
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "irmaos"))
+    for variavel in ("ULTRA_DL_FILA_DIR", "QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR"):
+        monkeypatch.delenv(variavel, raising=False)
+    config.mkdir(parents=True)
+    (config / "fila.json").write_text(
+        json.dumps(
+            [
+                {"id": "a1", "referencia": "play.qobuz.com/album/abc123", "flags": []},
+                {"id": "a2", "referencia": "play.qobuz.com/album/abc123", "em": "qobuz", "flags": []},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    itens = FilaCompartilhada().todos()
+    assert len(itens) == 1 and itens[0].programa == "qobuz"
+
+
+def test_rodada_dedup_id_sem_dono_com_em(ambiente, capsys, tmp_path):
+    config_dir = tmp_path / "config"
+    config_dir.mkdir(exist_ok=True)
+    (config_dir / "config.ini").write_text("[geral]\nid_padrao = tidal\n", encoding="utf-8")
+    (config_dir / "fila.json").write_text(
+        json.dumps(
+            [
+                {"id": "a1", "referencia": "417186058", "flags": []},
+                {"id": "a2", "referencia": "417186058", "em": "tidal", "flags": []},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    assert main(["fila", "baixar"]) == 0
+    capsys.readouterr()
+    feitas = chamadas(ambiente)
+    assert len(feitas) == 1 and feitas[0][1:3] == ["dl", "417186058"]
+    assert fila_compat.ler() == []
