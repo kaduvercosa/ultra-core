@@ -276,14 +276,15 @@ def retry_fila(
         )
     if simular:
         # Órfão de retry morto pelo sistema conta como falho na
-        # lista, sem mover nada (simular é só leitura).
-        falhos = sorted(
-            [
-                *f.falhos(),
-                *(item for item in f.em_andamento() if item.dados.get("origem_andamento") == MODO_RETRY),
-            ],
-            key=lambda item: item.nome,
+        # lista, sem mover nada (simular é só leitura). Com outro
+        # consumidor ativo, .andamento é download em curso, não
+        # órfão: não entra nem muda a numeração.
+        orfaos = (
+            []
+            if f.esta_ativo()
+            else [item for item in f.em_andamento() if item.dados.get("origem_andamento") == MODO_RETRY]
         )
+        falhos = sorted([*f.falhos(), *orfaos], key=lambda item: item.nome)
     else:
         # Sob posse: órfão de retry encerrado pelo sistema volta a
         # .falhou antes de contar/selecionar (senão o retry diria

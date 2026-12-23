@@ -1488,7 +1488,9 @@ class FilaCompartilhada:
             # Mesmo detalhe na chave que o resumo do baixar lê.
             item.dados["detalhe_atalho"] = dict(detalhe)
             mudou = True
-        if mudou:
+        if mudou and item.caminho:
+            # Item de link direto ainda sem arquivo: detalhe fica em
+            # memória/cache; gravar caminho vazio deixaria .tmp-*.
             with contextlib.suppress(OSError):
                 self._gravar_item(item)
 

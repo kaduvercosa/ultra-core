@@ -191,7 +191,10 @@ def motivo_ausente(programa: str, config: Config) -> str:
     """
     dados = _INFO[programa]
     explicito = configurado(programa, config)
-    instalacao = comandos_instalacao(programa)[0]
+    comandos = comandos_instalacao(programa)
+    # Termux tem duas etapas (pkg + pip): a que instala o programa
+    # é a do pip; sem ela a instrução gravada não resolve.
+    instalacao = " e depois ".join(comandos) if comandos[0].startswith("pkg ") else comandos[0]
     if explicito:
         caminho = explicito if len(explicito) <= 80 else explicito[:39] + "…" + explicito[-40:]
         return (

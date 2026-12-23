@@ -53,7 +53,7 @@
   (que continua existindo). Home ganha `retry: baixa de novo só o
   que faltou/falhou na fila`. Consumidor de falhos sync/async e
   títulos/detalhe em `ultra_core.fila` para os irmãos adotarem nas
-  portas deles (`qobuz-dl retry`/`tidal-dl retry`). 37 testes novos;
+  portas deles (`qobuz-dl retry`/`tidal-dl retry`). 40 testes novos;
   sem tag/release/PyPI.
 
 - **Testes do Atalho em texto puro (sem mudar produção, sem bump,

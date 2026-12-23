@@ -754,3 +754,38 @@ def test_retry_simular_lista_orfao_de_retry_sem_mover(ambiente, capsys):
     assert retry_fila(ler_config(), fila=fila, simular=True) == 0
     assert "Retry · KATSEYE — WILD" in capsys.readouterr().out
     assert len(fila.em_andamento()) == 1  # simular não move nada
+
+
+def test_guardar_detalhe_item_sem_caminho_nao_deixa_temporario(tmp_path, monkeypatch):
+    from ultra_core.fila import Item
+
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    trabalho = tmp_path / "trabalho"
+    trabalho.mkdir()
+    monkeypatch.chdir(trabalho)
+    item = Item(nome="", caminho="", link=T_COMPLETA, programa="tidal", estado="andamento")
+    fila.guardar_detalhe(item, {"nome": "KATSEYE — WILD", "total": 13, "prontas": 12})
+    assert item.dados["nome"] == "KATSEYE — WILD"  # memória/cache guardam
+    assert list(tmp_path.rglob(".tmp-*")) == []  # nada gravado sem caminho
+
+
+def test_motivo_ausente_termux_inclui_pip(monkeypatch):
+    from ultra_core.orquestrador import programas
+
+    monkeypatch.setattr(programas, "detectar_dispositivo", lambda: "termux")
+    motivo = programas.motivo_ausente("tidal", ler_config())
+    assert "pkg install python" in motivo
+    assert "pip install -U tidal-dl-ultra" in motivo
+    assert "udl retry" in motivo
+
+
+def test_retry_simular_com_consumidor_ativo_nao_conta_em_curso(ambiente, capsys):
+    fila = FilaCompartilhada()
+    falho(fila, T_COMPLETA)
+    falho(fila, T_PARCIAL)
+    assert fila.reivindicar_falho(fila.falhos()[0]) is not None
+    fila.marcar_ativo()  # retry em curso baixando o primeiro
+    assert retry_fila(ler_config(), fila=fila, somente=1, simular=True) == 0
+    saida = capsys.readouterr().out
+    assert "222" in saida  # 1º falho restante é o parcial, não o em curso
+    assert "111" not in saida
