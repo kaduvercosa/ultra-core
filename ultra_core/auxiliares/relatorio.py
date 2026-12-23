@@ -581,9 +581,13 @@ def _carregar_relatorio(
     report = _load_report(path)
     indice = _indice_faixas(report)
     entradas, integros = _ler_journal(path)
-    marcador = report.get("_diario_seq")
-    marcador = marcador if isinstance(marcador, int) else 0
-    journal_seq = max([marcador, *(seq for seq, _p, _e in entradas)])
+    # Ausência de marcador (-1) é diferente de marcador zero:
+    # diário antigo sem seq (seq=0) sem marcador ainda não foi
+    # incorporado e tem de ser reaplicado; com marcador presente
+    # (mesmo zero), seq=0 já entrou no snapshot.
+    marcador_bruto = report.get("_diario_seq")
+    marcador = marcador_bruto if isinstance(marcador_bruto, int) else -1
+    journal_seq = max([marcador, 0, *(seq for seq, _p, _e in entradas)])
     # Entrada até o marcador já está no snapshot (compactação cuja
     # remoção do diário não aconteceu): reaplicar regrediria faixa
     # atualizada depois dela.

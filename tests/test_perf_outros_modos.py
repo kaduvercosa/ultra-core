@@ -817,3 +817,53 @@ def test_relatorio_diario_ilegivel_propaga(tmp_path: Path, monkeypatch) -> None:
     with pytest.raises(PermissionError):
         relatorio_mod.ler_relatorio(pasta)
     assert journal.exists()
+
+
+def test_relatorio_diario_sem_seq_sem_marcador_reaplica(tmp_path: Path) -> None:
+    # Apontamento devin: diário antigo sem seq e snapshot sem
+    # marcador não é "já incorporado" -- reaplica e compacta.
+    import hashlib as _hashlib
+
+    pasta = str(tmp_path / "album")
+    Path(pasta).mkdir()
+    asyncio.run(
+        relatorio_mod.init_report(pasta, tipo="album", titulo="Debut", artista="A")
+    )
+    # Remove o marcador e grava linha legada (sem seq) concluindo a faixa.
+    caminho = Path(pasta, ".report.json")
+    dados = json.loads(caminho.read_text(encoding="utf-8"))
+    dados.pop("_diario_seq", None)
+    caminho.write_text(json.dumps(dados), encoding="utf-8")
+    pedido = {
+        "numero": 1,
+        "item_id": 1,
+        "titulo": "Um",
+        "status": "concluido",
+        "artista": "A",
+        "artista_album": None,
+        "tipo_lancamento": None,
+        "motivo": "",
+        "isrc": "",
+        "compositor": "",
+        "checksum": None,
+        "letras": None,
+        "tipo_default": "album",
+        "titulo_default": "Debut",
+        "id_default": "",
+        "_aplicado_em": "2026-12-23T00:00:00-03:00",
+    }
+    corpo = {"v": 1, "progresso_em": "2026-12-23T00:00:00-03:00", "pedidos": [pedido]}
+    canonico = json.dumps(
+        corpo, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    linha = {"sha": _hashlib.sha256(canonico).hexdigest(), **corpo}
+    Path(pasta, ".report.json.journal").write_text(
+        json.dumps(linha, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    relatorio_mod._cache_invalidar(str(caminho))
+    dados = relatorio_mod.ler_relatorio(pasta)
+    assert dados["faixas"][0]["download"]["situacao"] == "concluido"
+    asyncio.run(relatorio_mod.finalize_report(pasta, completo=True))
+    dados = json.loads(caminho.read_text(encoding="utf-8"))
+    assert dados["faixas"][0]["download"]["situacao"] == "concluido"
+    assert not Path(pasta, ".report.json.journal").exists()
