@@ -15,10 +15,12 @@
 #      tratamento de erro sao feitos por fetch_and_inject().
 # ============================================================================
 import contextlib
+import copy
 import logging
 import os
 import re
 import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any, ClassVar, TypedDict
 
@@ -289,6 +291,7 @@ class LyricsQuery:
     duration: int | None = None  # segundos
     upc: str | None = None  # codigo de barras do album (BiniLyrics: ISRC ou UPC)
     video_id: str | None = None  # ID do YouTube, apenas para SimpMusic
+    track_id: str | None = None  # ID da faixa no servico (dedup da busca)
 
 
 @dataclass
@@ -1321,6 +1324,7 @@ class LyricsEngine:
         dry_run: bool = False,
         upc: Any = None,
         video_id: Any = None,
+        track_id: Any = None,
     ) -> Any:
         """
         Percorre as fontes de LyricsEngine.PROVIDERS e grava a primeira letra
@@ -1394,6 +1398,7 @@ class LyricsEngine:
                 dry_run=dry_run,
                 upc=upc,
                 video_id=video_id,
+                track_id=track_id,
             )
         finally:
             if saida:
@@ -1402,6 +1407,98 @@ class LyricsEngine:
                 with self.terminal.print_lock:
                     for linha in saida:
                         tqdm.write(linha)
+
+    # Dedup da busca por fonte: a mesma faixa repetida (playlist com
+    # duplicata, álbum + faixa avulsa, re-download) consultava cada
+    # fonte de novo, e faixas paralelas da mesma gravação disparavam
+    # a mesma requisição ao mesmo tempo. Candidata positiva fica em
+    # cache limitado da instância e consulta em voo é dividida entre
+    # threads; negativa/erro NÃO é cacheada (fonte limitada ou erro
+    # transitório tenta de novo na próxima faixa, como sempre).
+    _DEDUP_MAXIMO = 512
+    _dedup_lock_classe = threading.Lock()
+
+    def _dedup_estado(self) -> tuple[threading.Lock, OrderedDict, dict]:
+        estado = self.__dict__.get("_dedup_estado_cache")
+        if estado is None:
+            with LyricsEngine._dedup_lock_classe:
+                estado = self.__dict__.get("_dedup_estado_cache")
+                if estado is None:
+                    estado = (threading.Lock(), OrderedDict(), {})
+                    self.__dict__["_dedup_estado_cache"] = estado
+        return estado
+
+    def _chave_dedup(self, provider_name: str, query: Any, network_budget: Any) -> tuple:
+        identidade = (
+            getattr(query, "track_id", None)
+            or (str(query.isrc).strip().upper() if getattr(query, "isrc", None) else None)
+            or (
+                str(query.artist or "").strip().casefold(),
+                str(query.track or "").strip().casefold(),
+                str(query.album or "").strip().casefold(),
+                query.duration,
+                query.upc,
+                query.video_id,
+            )
+        )
+        # A candidata de uma fonte depende do idioma de tradução e do
+        # word-sync pedidos; a do Qobuz, da resposta entregue (outra
+        # resposta = outra consulta, sem dedup entre elas).
+        resposta = (
+            id(query.qobuz_lyrics_response)
+            if provider_name == "_provider_qobuz"
+            else None
+        )
+        return (
+            provider_name,
+            identidade,
+            getattr(self.settings, "lyrics_translation_lang", ""),
+            bool(getattr(self.settings, "lyrics_word_sync", False)),
+            network_budget,
+            resposta,
+        )
+
+    def _consultar_fonte_dedup(
+        self, provider_name: str, query: Any, network_budget: Any
+    ) -> Any:
+        """``_consultar_fonte`` com dedup por track_id/ISRC e em voo."""
+        chave = self._chave_dedup(provider_name, query, network_budget)
+        trava, cache, em_voo = self._dedup_estado()
+        with trava:
+            pronta = cache.get(chave)
+            if pronta is not None:
+                cache.move_to_end(chave)
+                return copy.copy(pronta)
+            espera = em_voo.get(chave)
+            if espera is None:
+                espera = [threading.Event(), None, None]
+                em_voo[chave] = espera
+                lider = True
+            else:
+                lider = False
+        if not lider:
+            espera[0].wait()
+            if espera[2] is not None:
+                raise espera[2]
+            return copy.copy(espera[1]) if espera[1] is not None else None
+        try:
+            candidata = self._consultar_fonte(provider_name, query, network_budget)
+        except BaseException as exc:
+            with trava:
+                em_voo.pop(chave, None)
+                espera[2] = exc
+                espera[0].set()
+            raise
+        with trava:
+            em_voo.pop(chave, None)
+            if candidata is not None:
+                cache[chave] = copy.copy(candidata)
+                cache.move_to_end(chave)
+                while len(cache) > self._DEDUP_MAXIMO:
+                    cache.popitem(last=False)
+            espera[1] = candidata
+            espera[0].set()
+        return candidata
 
     def _consultar_fonte(self, provider_name: str, query: Any, network_budget: Any) -> Any:
         """Consulta uma fonte e devolve a candidata (ou None).
@@ -1762,6 +1859,7 @@ class LyricsEngine:
         dry_run: bool = False,
         upc: Any = None,
         video_id: Any = None,
+        track_id: Any = None,
     ) -> Any:
         """Corpo de `fetch_and_inject`; `_escrever(linhas)` e' o destino das linhas."""
         # "[NN] título": identifica a faixa em cada linha (modo paralelo).
@@ -1804,6 +1902,7 @@ class LyricsEngine:
             duration=duration,
             upc=upc,
             video_id=video_id,
+            track_id=str(track_id) if track_id is not None else None,
         )
 
         _tw("search", f"Procurando letras: {_ident}")
@@ -1844,7 +1943,7 @@ class LyricsEngine:
         def _consultar(provider_name: str) -> Any:
             nonlocal last_error
             try:
-                return self._consultar_fonte(provider_name, query, network_budget)
+                return self._consultar_fonte_dedup(provider_name, query, network_budget)
             except HttpBudgetExceeded as e:
                 # Fonte em cooldown (429) ou sem prazo: pula para a proxima em
                 # vez de esperar. Nao conta como erro da faixa.

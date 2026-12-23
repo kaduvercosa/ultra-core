@@ -34,6 +34,7 @@ from typing import Any
 import httpx
 
 from ultra_core import __version__ as _versao_nucleo
+from ultra_core.cache import CacheCompartilhado
 from ultra_core.http_cliente import make_async_client as make_client
 from ultra_core.http_resiliente import request_async
 from ultra_core.utilidades import criar_limitador
@@ -59,6 +60,43 @@ _MB_HEADERS = _headers()
 
 # Cache global por sessao: ISRC → (track_mbid, album_mbid, artist_mbid)
 _MB_CACHE: dict[str, tuple] = {}
+_MB_CACHE_MAXIMO = 4096
+
+# Cache persistente OPT-IN (``cache=CacheCompartilhado(...)`` nas
+# consultas): positivo vale 30 dias, "não encontrado" de resposta
+# válida vale 7 -- erro de rede/HTTP nunca é cacheado, nem na
+# sessão nem no disco. Sem ``cache=``, nada muda: só a sessão.
+_MB_TTL_POSITIVO_S = 30 * 24 * 3600
+_MB_TTL_NEGATIVO_S = 7 * 24 * 3600
+
+
+def _aparar_cache(cache: dict) -> None:
+    while len(cache) > _MB_CACHE_MAXIMO:
+        cache.pop(next(iter(cache)))
+
+
+def _persistente_obter(cache: CacheCompartilhado | None, chave: str) -> Any:
+    if cache is None:
+        return None
+    try:
+        return cache.obter(chave)
+    except Exception:
+        return None  # cache é ajuda, nunca derruba a consulta
+
+
+def _persistente_gravar(
+    cache: CacheCompartilhado | None, chave: str, valor: Any, *, positivo: bool
+) -> None:
+    if cache is None:
+        return
+    try:
+        cache.gravar(
+            chave,
+            valor,
+            ttl_segundos=_MB_TTL_POSITIVO_S if positivo else _MB_TTL_NEGATIVO_S,
+        )
+    except Exception:
+        logger.debug("MusicBrainz: cache persistente não gravou", exc_info=True)
 
 # Semaphore de 1 slot: serializa as consultas ao MusicBrainz
 # globalmente, independente de quantas faixas estao baixando em
@@ -95,6 +133,7 @@ async def lookup_by_isrc(
     *,
     user_agent: str | None = None,
     fabrica_cliente=None,
+    cache: CacheCompartilhado | None = None,
 ) -> tuple[str | None, str | None, str | None]:
     """
     Busca MUSICBRAINZ_TRACKID, MUSICBRAINZ_ALBUMID e MUSICBRAINZ_ARTISTID
@@ -115,6 +154,13 @@ async def lookup_by_isrc(
 
     if isrc in _MB_CACHE:
         return _MB_CACHE[isrc]
+    chave_persistente = f"musicbrainz:isrc:{isrc}"
+    guardado = _persistente_obter(cache, chave_persistente)
+    if isinstance(guardado, list) and len(guardado) == 3:
+        resultado_cache = (guardado[0], guardado[1], guardado[2])
+        _MB_CACHE[isrc] = resultado_cache
+        _aparar_cache(_MB_CACHE)
+        return resultado_cache
 
     sem = _get_sem()
 
@@ -148,6 +194,10 @@ async def lookup_by_isrc(
                 recordings = data.get("recordings", [])
                 if not recordings:
                     _MB_CACHE[isrc] = (None, None, None)
+                    _aparar_cache(_MB_CACHE)
+                    _persistente_gravar(
+                        cache, chave_persistente, [None, None, None], positivo=False
+                    )
                     return None, None, None
 
                 rec = recordings[0]
@@ -169,6 +219,10 @@ async def lookup_by_isrc(
 
                 result = (track_mbid, album_mbid, artist_mbid)
                 _MB_CACHE[isrc] = result
+                _aparar_cache(_MB_CACHE)
+                _persistente_gravar(
+                    cache, chave_persistente, list(result), positivo=True
+                )
 
                 logger.debug(
                     f"MusicBrainz: ISRC {isrc} → track={track_mbid} album={album_mbid} artist={artist_mbid}"
@@ -372,6 +426,7 @@ async def lookup_matching(
     duration: float | None = None,
     user_agent: str | None = None,
     fabrica_cliente=None,
+    cache: CacheCompartilhado | None = None,
 ) -> dict | None:
     """Busca por ISRC e so' devolve IDs se titulo, versao, album e artista
     conferirem. Nunca levanta excecao: qualquer falha vira None.
@@ -394,6 +449,13 @@ async def lookup_matching(
     )
     if chave in _MB_MATCH_CACHE:
         return _MB_MATCH_CACHE[chave]
+    chave_persistente = "musicbrainz:match:" + "|".join(str(parte) for parte in chave)
+    guardado = _persistente_obter(cache, chave_persistente)
+    if isinstance(guardado, dict) and "resultado" in guardado:
+        resultado_cache = guardado["resultado"]
+        _MB_MATCH_CACHE[chave] = resultado_cache
+        _aparar_cache(_MB_MATCH_CACHE)
+        return resultado_cache
 
     async with _get_sem():
         if chave in _MB_MATCH_CACHE:
@@ -437,6 +499,13 @@ async def lookup_matching(
             )
             # Resposta valida sem correspondencia tambem entra no cache.
             _MB_MATCH_CACHE[chave] = resultado
+            _aparar_cache(_MB_MATCH_CACHE)
+            _persistente_gravar(
+                cache,
+                chave_persistente,
+                {"resultado": resultado},
+                positivo=resultado is not None,
+            )
             return resultado
         except Exception as exc:
             logger.debug("MusicBrainz (correspondencia estrita) falhou: %s", exc)

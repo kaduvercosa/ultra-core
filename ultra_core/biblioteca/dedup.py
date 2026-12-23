@@ -40,7 +40,7 @@ import pathlib
 import sqlite3
 import threading
 import urllib.parse
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -409,29 +409,25 @@ def mark_downloaded(
     apaga o que já estava gravado. ``downloaded_at`` omitido vira agora.
     """
     _garantir_init(path, vocabulario)
-    valores = {
-        "file_format": file_format,
-        "quality_met": quality_met,
-        "bit_depth": bit_depth,
-        "sampling_rate": sampling_rate,
-        "saved_path": saved_path,
-        "status": status,
-        "url": url,
-        "artist": artist,
-        "album": album,
-        "title": title,
-        "release_date": release_date,
-        "downloaded_at": downloaded_at or _agora(),
-    }
-    presentes = {k: v for k, v in valores.items() if v is not None}
-    colunas = ["id", "media_type", "quality", *presentes]
-    marcas = ", ".join("?" for _ in colunas)
-    atualizacoes = ", ".join(f"{k}=excluded.{k}" for k in presentes)
-    sql = (
-        f"INSERT INTO downloads ({', '.join(colunas)}) VALUES ({marcas}) "
-        f"ON CONFLICT(id, media_type, quality) DO UPDATE SET {atualizacoes}"
+    sql, parametros = _sql_upsert(
+        item_id,
+        media_type,
+        quality,
+        {
+            "file_format": file_format,
+            "quality_met": quality_met,
+            "bit_depth": bit_depth,
+            "sampling_rate": sampling_rate,
+            "saved_path": saved_path,
+            "status": status,
+            "url": url,
+            "artist": artist,
+            "album": album,
+            "title": title,
+            "release_date": release_date,
+            "downloaded_at": downloaded_at or _agora(),
+        },
     )
-    parametros = [str(item_id), media_type, int(quality), *presentes.values()]
     try:
         with _conn(path) as conn:
             conn.execute(sql, parametros)
@@ -444,6 +440,159 @@ def mark_downloaded(
         init_db(path, vocabulario)
         with _conn(path) as conn:
             conn.execute(sql, parametros)
+
+
+def _sql_upsert(
+    item_id: Any, media_type: str, quality: int, valores: Mapping[str, Any]
+) -> tuple[str, list[Any]]:
+    """UPSERT estreito: campo None nunca apaga o gravado."""
+    presentes = {k: v for k, v in valores.items() if v is not None}
+    colunas = ["id", "media_type", "quality", *presentes]
+    marcas = ", ".join("?" for _ in colunas)
+    atualizacoes = ", ".join(f"{k}=excluded.{k}" for k in presentes)
+    sql = (
+        f"INSERT INTO downloads ({', '.join(colunas)}) VALUES ({marcas}) "
+        f"ON CONFLICT(id, media_type, quality) DO UPDATE SET {atualizacoes}"
+    )
+    return sql, [str(item_id), media_type, int(quality), *presentes.values()]
+
+
+def _registro_lote(registro: Mapping[str, Any]) -> tuple[str, list[Any]]:
+    valores = {
+        chave: registro.get(chave)
+        for chave in COLUNAS
+        if chave not in ("id", "media_type", "quality")
+    }
+    if not valores.get("downloaded_at"):
+        valores["downloaded_at"] = _agora()
+    return _sql_upsert(
+        registro.get("item_id", registro.get("id")),
+        str(registro.get("media_type") or "album"),
+        int(registro.get("quality") or 0),
+        valores,
+    )
+
+
+def mark_downloaded_lote(
+    path: str,
+    registros: Iterable[Mapping[str, Any]],
+    *,
+    vocabulario: VocabularioBiblioteca | None = None,
+) -> int:
+    """``mark_downloaded`` em lote: uma conexão e uma transação só.
+
+    Cada registro é um dict com ``item_id`` (ou ``id``),
+    ``media_type``, ``quality`` e os campos opcionais do
+    ``mark_downloaded``; campo omitido/None nunca apaga o gravado,
+    como no um-a-um. Devolve quantos registros entraram. É o caminho
+    de álbum/playlist inteiro: antes eram uma conexão e um commit
+    (com fsync do WAL) por faixa.
+    """
+    comandos = [_registro_lote(registro) for registro in registros]
+    if not comandos:
+        return 0
+    _garantir_init(path, vocabulario)
+
+    def _executar() -> None:
+        with _conn(path) as conn:
+            # Agrupa por SQL idêntico (mesmos campos presentes) para
+            # executemany; a ordem entre grupos não importa porque
+            # cada UPSERT é independente por PK.
+            grupos: dict[str, list[list[Any]]] = {}
+            for sql, parametros in comandos:
+                grupos.setdefault(sql, []).append(parametros)
+            for sql, parametros_lote in grupos.items():
+                conn.executemany(sql, parametros_lote)
+
+    try:
+        _executar()
+    except sqlite3.Error:
+        _invalidar_init(path)
+        init_db(path, vocabulario)
+        _executar()
+    return len(comandos)
+
+
+def get_records_lote(
+    path: str,
+    item_ids: Iterable[Any],
+    media_type: str | None = None,
+) -> dict[str, dict]:
+    """Registro de maior qualidade de cada id, numa consulta só.
+
+    Devolve ``{id: registro}`` só dos ids encontrados -- o
+    ``get_record`` em lote para conferir álbum/playlist inteiro sem
+    uma conexão por faixa.
+    """
+    ids = [str(item_id) for item_id in item_ids]
+    if not ids or not os.path.isfile(path):
+        return {}
+    encontrados: dict[str, dict] = {}
+    with _conn(path) as conn:
+        for inicio in range(0, len(ids), 500):
+            bloco = ids[inicio : inicio + 500]
+            marcas = ", ".join("?" for _ in bloco)
+            sql = f"SELECT * FROM downloads WHERE id IN ({marcas})"
+            args: list[Any] = list(bloco)
+            if media_type is not None:
+                sql += " AND media_type=?"
+                args.append(media_type)
+            sql += " ORDER BY quality DESC"
+            for row in conn.execute(sql, args):
+                registro = dict(row)
+                encontrados.setdefault(str(registro["id"]), registro)
+    return encontrados
+
+
+def is_downloaded_lote(
+    path: str,
+    pedidos: Iterable[Mapping[str, Any]],
+) -> dict[str, str | None]:
+    """``is_downloaded`` em lote: ``{item_id: saved_path ou None}``.
+
+    Cada pedido: ``item_id`` (ou ``id``), ``media_type``,
+    ``quality`` e ``verificar_caminho`` opcionais, com a mesma
+    regra do um-a-um (registro cujo caminho sumiu é descartado --
+    aqui, numa transação só para todos os obsoletos do lote).
+    """
+    lista = list(pedidos)
+    resultado: dict[str, str | None] = {}
+    if not lista:
+        return resultado
+    # Uma consulta por media_type presente no lote.
+    por_tipo: dict[str | None, list[Mapping[str, Any]]] = {}
+    for pedido in lista:
+        por_tipo.setdefault(pedido.get("media_type"), []).append(pedido)
+    obsoletos: list[tuple[str, Any, Any]] = []
+    for media_type, pedidos_tipo in por_tipo.items():
+        registros = get_records_lote(
+            path,
+            [p.get("item_id", p.get("id")) for p in pedidos_tipo],
+            media_type,
+        )
+        for pedido in pedidos_tipo:
+            item_id = str(pedido.get("item_id", pedido.get("id")))
+            rec = registros.get(item_id)
+            if rec is None:
+                resultado[item_id] = None
+                continue
+            saved = rec.get("saved_path") or ""
+            verificar = pedido.get("verificar_caminho", True)
+            if verificar and saved and not os.path.exists(saved):
+                obsoletos.append((item_id, media_type, rec.get("quality")))
+                resultado[item_id] = None
+                continue
+            if int(rec.get("quality") or 0) < int(pedido.get("quality") or 0):
+                resultado[item_id] = None
+                continue
+            resultado[item_id] = saved
+    if obsoletos and os.path.isfile(path):
+        with _conn(path) as conn:
+            conn.executemany(
+                "DELETE FROM downloads WHERE id=? AND media_type IS ? AND quality=?",
+                obsoletos,
+            )
+    return resultado
 
 
 def _nome_curto_do_caminho(caminho: Any, limite: int = 36) -> str:
@@ -707,3 +856,22 @@ async def a_is_downloaded(
 
 async def a_mark_downloaded(path: str, item_id: Any, media_type: str, **kw: Any) -> None:
     await rodar("sqlite", mark_downloaded, path, item_id, media_type, **kw)
+
+
+async def a_mark_downloaded_lote(
+    path: str,
+    registros: Iterable[Mapping[str, Any]],
+    *,
+    vocabulario: VocabularioBiblioteca | None = None,
+) -> int:
+    """``mark_downloaded_lote`` no executor sqlite dedicado."""
+    return await rodar(
+        "sqlite", mark_downloaded_lote, path, list(registros), vocabulario=vocabulario
+    )
+
+
+async def a_is_downloaded_lote(
+    path: str, pedidos: Iterable[Mapping[str, Any]]
+) -> dict[str, str | None]:
+    """``is_downloaded_lote`` no executor sqlite dedicado."""
+    return await rodar("sqlite", is_downloaded_lote, path, list(pedidos))

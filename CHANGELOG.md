@@ -2,6 +2,36 @@
 
 ## Em desenvolvimento
 
+- **Desempenho dos outros modos, fatia 2 -- um parse, inventário
+  único, lotes e dedup de rede (sem bump, sem publicar):** nova
+  `SessaoArquivo`/`ler_arquivo`/`gravar_tags_e_letra` em
+  `ultra_core.tags` (API aditiva): abre FLAC/MP3/M4A uma vez,
+  devolve tags + qualidade real (`qualidade_de_objeto`) + duração +
+  capa do mesmo objeto e grava tags + letra (contrato do motor,
+  linha `Letra:` no slot 07.1) + capa num save só; letra vazia
+  nunca apaga a existente e `gravar_tags`/`ler_tags`/`ler_capa`/
+  `sondar_qualidade` seguem intactos para quem usa o núcleo
+  publicado. Scan com inventário único
+  (`inventario_album_folders`: descoberta já traz áudios e
+  sentinela, metadados não re-escaneiam a pasta, `_read_tags` num
+  parse só) e janela de 4 leituras no executor de disco com
+  aplicação na ordem de sempre; sentinela colhe a contagem de
+  áudios na descoberta e `validate_folder(audios=...)` não
+  re-varre. SQLite em lote: `mark_downloaded_lote`/
+  `get_records_lote`/`is_downloaded_lote` (+ wrappers `a_*`) e
+  `LibraryDB.get_albums_by_source_ids`, uma conexão/transação por
+  lote, mesma semântica (vazio nunca apaga, obsoleto descartado);
+  cache compartilhado sem fsync (regenerável) com
+  `obter_lote`/`gravar_lote`. Dedup de rede: motor de letras
+  divide consulta em voo e cacheia candidata positiva por
+  `track_id`/ISRC (negativa/erro tenta de novo; provedores e
+  prioridade intactos, tradução automática opt-in continua
+  desligada e humana vence) e MusicBrainz ganha cache persistente
+  opt-in (`cache=CacheCompartilhado(...)`: positivo 30 dias,
+  negativo de resposta válida 7 dias, erro nunca) com caches de
+  sessão limitados. Só Python puro, 3.10--3.15, a-Shell ok; sem
+  tag/release/PyPI.
+
 - **Desempenho dos outros modos, fatia 1 -- vitórias rápidas (sem
   bump, sem publicar):** `limpar_nome`/`titulo_sem_versao` e as
   normalizações puras da capa Apple (essência, título completo/

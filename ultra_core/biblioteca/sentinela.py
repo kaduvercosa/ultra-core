@@ -75,10 +75,17 @@ class SentinelValidationError(ValueError):
 
 @dataclass(frozen=True)
 class SentinelRecord:
-    """Uma sentinela válida (JSON objeto) + a pasta real onde ela mora."""
+    """Uma sentinela válida (JSON objeto) + a pasta real onde ela mora.
+
+    ``audios`` é a contagem de áudios da pasta (mesma regra de
+    :func:`count_audio_files`) colhida na própria descoberta, quando
+    a subárvore foi varrida inteira; ``None`` quando a profundidade
+    da descoberta não alcançou os netos -- aí quem valida conta.
+    """
 
     folder: Path
     payload: dict
+    audios: int | None = None
 
 
 def utc_now_iso() -> str:
@@ -440,6 +447,10 @@ def discover_sentinels(
     # O tipo de cada entrada vem do scandir (DirEntry), sem stat por
     # filho na maioria dos sistemas de arquivos.
     pilha: list[tuple[Path, int]] = [(root, 0)]
+    audios_diretos: dict[Path, int] = {}
+    filhos: dict[Path, list[Path]] = {}
+    profundidades: dict[Path, int] = {}
+    registros_brutos: list[tuple[Path, dict]] = []
     while pilha:
         folder, depth = pilha.pop()
         try:
@@ -451,12 +462,12 @@ def discover_sentinels(
 
         subpastas: list[Path] = []
         sentinela: os.DirEntry | None = None
+        audios_diretos[folder] = 0
+        profundidades[folder] = depth
         for entry in children:
-            # Symlink de diretório e junção do Windows seguem a
-            # mesma regra: nunca atravessar; fora da raiz (ou alvo
-            # inacessível) vira falha contada, dentro é ignorado.
-            # Classificação que lança OSError (link para pasta sem
-            # permissão) vira "não é diretório", como no os.walk.
+            # Symlink de diretório e junção do Windows: mesma regra
+            # (nunca atravessar; fora da raiz vira falha contada).
+            # Classificação com OSError vira "não é diretório".
             if _eh_symlink(entry) or _eh_juncao(entry):
                 # Só link para DIRETÓRIO entra na regra (o os.walk
                 # punha symlink de arquivo/quebrado nos arquivos, sem
@@ -486,7 +497,12 @@ def discover_sentinels(
                 subpastas.append(folder / entry.name)
             elif entry.name == SENTINEL_FILENAME:
                 sentinela = entry
+            elif Path(entry.name).suffix.lower() in AUDIO_EXTENSIONS:
+                # Mesma regra do count_audio_files: não-symlink
+                # (symlink já foi tratado no ramo acima).
+                audios_diretos[folder] += 1
 
+        filhos[folder] = subpastas
         if depth < max_depth:
             # Reverso na pilha = ordem original ao desempilhar.
             pilha.extend((sub, depth + 1) for sub in reversed(subpastas))
@@ -510,7 +526,25 @@ def discover_sentinels(
         ) as exc:
             failures.append({"folder": str(folder), "error": f"Sentinela inválida: {exc}"})
             continue
-        records.append(SentinelRecord(folder=folder, payload=normalizar_payload(payload)))
+        registros_brutos.append((folder, normalizar_payload(payload)))
+
+    # Contagem de áudios por sentinela a partir do que a descoberta
+    # já viu (pasta + filhos + netos, a regra do count_audio_files
+    # com max_depth=2), sem re-varrer cada pasta na validação. Só
+    # vale quando filhos e netos foram visitados de verdade.
+    for folder, payload in registros_brutos:
+        audios: int | None = None
+        depth = profundidades.get(folder, 0)
+        netos_visitados = depth + 2 <= max_depth or all(
+            not filhos.get(filho) for filho in filhos.get(folder, [])
+        )
+        if depth + 1 <= max_depth and netos_visitados:
+            audios = audios_diretos.get(folder, 0)
+            for filho in filhos.get(folder, []):
+                audios += audios_diretos.get(filho, 0)
+                for neto in filhos.get(filho, []):
+                    audios += audios_diretos.get(neto, 0)
+        records.append(SentinelRecord(folder=folder, payload=payload, audios=audios))
 
     return records, failures, scanned
 
@@ -563,7 +597,9 @@ def _positive_int(payload: dict, key: str) -> int | None:
     return value
 
 
-def validate_folder(folder: str | os.PathLike, payload: dict) -> list[str]:
+def validate_folder(
+    folder: str | os.PathLike, payload: dict, *, audios: int | None = None
+) -> list[str]:
     """Confere se a pasta bate com a sentinela. Retorna a lista de problemas.
 
     Lista vazia == pasta consistente. Os problemas são textos prontos para
@@ -576,7 +612,9 @@ def validate_folder(folder: str | os.PathLike, payload: dict) -> list[str]:
     except SentinelValidationError as exc:
         return [str(exc)]
 
-    found = count_audio_files(folder)
+    # ``audios`` é a contagem já colhida na descoberta
+    # (SentinelRecord.audios): sem ela, conta varrendo a pasta.
+    found = audios if audios is not None else count_audio_files(folder)
     if expected is not None and found != expected:
         problemas.append(f"esperava {expected} arquivos de áudio, achou {found}")
     if expected is not None and downloaded is not None and downloaded != expected:
