@@ -1,6 +1,6 @@
 # Changelog
 
-## Em desenvolvimento
+## 0.9.4 - 2026-12-22
 
 - **Raiz dos contornos dos irmãos corrigida (sem bump, sem
   publicar):** `ajustar_caminho_total` não entra mais em laço
