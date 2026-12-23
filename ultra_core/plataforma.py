@@ -726,13 +726,25 @@ def ajustar_caminho_total(
         # gira para sempre recalculando o mesmo caminho (componente
         # multibyte com ponto: preservar a "extensão" longa fazia o
         # corte forçado sair igual ou maior que o original).
-        indice = max(range(len(partes)), key=lambda i: len(partes[i]))
-        atual = partes[indice]
-        if len(atual) <= 1:
+        # Piso de cada componente: o último reserva 1 caractere de
+        # nome + a extensão curta (.flac) -- cortar a faixa até
+        # perder a extensão quando a pasta ainda pode ceder é erro.
+        def piso(indice_parte: int) -> int:
+            if indice_parte != len(partes) - 1:
+                return 1
+            raiz_parte, ext_parte = os.path.splitext(partes[indice_parte])
+            if ext_parte and raiz_parte and _bytes(ext_parte) <= 16:
+                return 1 + len(ext_parte)
+            return 1
+
+        candidatos = [i for i in range(len(partes)) if len(partes[i]) > piso(i)]
+        if not candidatos:
             raise ValueError(
                 f"caminho não cabe em {teto} caracteres mesmo truncando: {montar()!r}; "
                 "escolha uma pasta base mais curta"
             )
+        indice = max(candidatos, key=lambda i: len(partes[i]) - piso(i))
+        atual = partes[indice]
         excesso = len(montar()) - teto
         novo_limite_bytes = max(8, _bytes(atual) - excesso)
         novo = truncar_componente_bytes(atual, novo_limite_bytes)
@@ -741,10 +753,14 @@ def ajustar_caminho_total(
             # Extensão curta de verdade (.flac) é preservada; sufixo
             # longo depois do ponto é parte do nome, não extensão.
             raiz, ext = os.path.splitext(atual)
-            if ext and _bytes(ext) <= 16 and len(raiz) > 4:
+            if ext and raiz and _bytes(ext) <= 16:
                 corte = max(1, len(atual) - excesso - 3 - len(ext))
                 candidato = f"{raiz[:corte]}...{ext}"
-                novo = candidato if len(candidato) < len(atual) else atual[: max(1, len(atual) - excesso)]
+                if len(candidato) < len(atual):
+                    novo = candidato
+                else:
+                    # Sem espaço para o "...": nome mínimo + extensão.
+                    novo = raiz[: max(1, len(atual) - excesso - len(ext))] + ext
             else:
                 corte = max(1, len(atual) - excesso - 3)
                 novo = f"{atual[:corte]}..."

@@ -353,9 +353,10 @@ def test_backup_redige_segredo_com_dois_pontos_e_apos_branco(tmp_path):
     assert "quality: 27" in limpo
 
 
-def test_backup_opcao_conhecida_recuada_nao_some():
-    # Opção conhecida recuada depois de segredo é opção nova, e opção
-    # com o mesmo recuo da chave também não é continuação.
+def test_backup_continuacao_parecendo_opcao_nao_vaza():
+    # Recuo maior é continuação mesmo parecendo opção conhecida: o
+    # trecho da credencial não pode ficar no backup (devin-ai).
+    # Opção com o mesmo recuo da chave não é continuação e fica.
     texto = (
         "[qobuz]\n    user_auth_token = segredo\n    quality = 27\n"
         "password = outro\n        accent_color = red\n"
@@ -363,7 +364,52 @@ def test_backup_opcao_conhecida_recuada_nao_some():
     limpo = texto_sem_segredos(texto)
     assert "segredo" not in limpo and "outro" not in limpo
     assert "quality = 27" in limpo
-    assert "accent_color = red" in limpo
+    assert "accent_color" not in limpo
+
+
+def test_ajustar_caminho_preserva_extensao_cortando_pasta():
+    # Base de 248: Album/A.flac estoura por 1; quem cede é a pasta,
+    # nunca a extensão da faixa (devin-ai).
+    base = "C:\\" + "x" * 245
+    caminho = ajustar_caminho_total(base, "Album/A.flac", sistema="win32")
+    assert len(caminho) <= 260
+    assert caminho.endswith("A.flac")
+
+
+def test_backup_falha_de_gravacao_nao_deixa_parcial(tmp_path, monkeypatch):
+    # Falha ao gravar não deixa backup incompleto ocupando o nome:
+    # repetir o comando depois de liberar espaço funciona.
+    config = tmp_path / "config.ini"
+    config.write_text("[qobuz]\npassword = segredo\n", encoding="utf-8")
+    fdopen_real = os.fdopen
+
+    def fdopen_quebrado(*args, **kwargs):
+        raise OSError("disco cheio simulado")
+
+    monkeypatch.setattr(os, "fdopen", fdopen_quebrado)
+    with pytest.raises(OSError, match="disco cheio"):
+        backup_sem_segredos(str(config))
+    monkeypatch.setattr(os, "fdopen", fdopen_real)
+    assert list(tmp_path.glob("config.ini.backup*")) == []
+    assert list(tmp_path.glob(".backup-*")) == []
+    destino = backup_sem_segredos(str(config))
+    assert destino.endswith("config.ini.backup.ini")
+
+
+def test_backup_sem_hard_link_usa_exclusivo_direto(tmp_path, monkeypatch):
+    # Sistema de arquivos sem hard link: reserva exclusiva direta,
+    # sem sobrescrever e sem deixar temporário para trás.
+    config = tmp_path / "config.ini"
+    config.write_text("[qobuz]\npassword = segredo\n", encoding="utf-8")
+
+    def link_quebrado(*args, **kwargs):
+        raise PermissionError("sem hard link simulado")
+
+    monkeypatch.setattr(os, "link", link_quebrado)
+    destino = backup_sem_segredos(str(config))
+    assert destino.endswith("config.ini.backup.ini")
+    assert "segredo" not in pathlib.Path(destino).read_text(encoding="utf-8")
+    assert list(tmp_path.glob(".backup-*")) == []
 
 
 def test_colisao_case_insensitive_nfc_nfd(tmp_path):

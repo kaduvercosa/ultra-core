@@ -34,6 +34,7 @@ import configparser
 import logging
 import os
 import re
+import uuid
 from collections.abc import Container, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -487,6 +488,9 @@ def definir_no_texto(
             # valor depois deles): só sai junto se houver continuação
             # de verdade depois, senão fica onde estava.
             recuo_chave = len(casamento_chave.group("recuo"))
+            # Só as linhas de continuação saem: branco/comentário no
+            # meio fica no arquivo (comentário do usuário não é valor).
+            remover: set[int] = set()
             fim = i + 1
             while fim < len(linhas):
                 seguinte = linhas[fim]
@@ -501,16 +505,23 @@ def definir_no_texto(
                         adiante < len(linhas)
                         and len(linhas[adiante]) - len(linhas[adiante].lstrip(" \t")) > recuo_chave
                     ):
+                        remover.add(adiante)
                         fim = adiante + 1
                         continue
                     break
                 if len(seguinte) - len(seguinte.lstrip(" \t")) > recuo_chave:
+                    remover.add(fim)
                     fim += 1
                     continue
                 break
-            linhas[i:fim] = [
+            nova_linha = (
                 f"{casamento_chave.group('recuo')}{casamento_chave.group('chave')}"
                 f"{casamento_chave.group('sep')}{valor}"
+            )
+            linhas = [
+                nova_linha if indice == i else linha_atual
+                for indice, linha_atual in enumerate(linhas)
+                if indice not in remover
             ]
             return _juntar(linhas, texto), antigo
     if not achou_secao:
@@ -556,26 +567,6 @@ _RE_SENSIVEL_BACKUP = re.compile(
     re.IGNORECASE,
 )
 
-# Opções reais dos programas: linha recuada com uma destas é opção
-# nova, não continuação de segredo multilinha (contrato do backup do
-# qobuz-dl-ultra, que a reserva local dele implementava enquanto o
-# núcleo divergia). A tabela comum entra inteira, com as antigas.
-_CHAVES_CONHECIDAS_BACKUP = frozenset(
-    {chave.nome for chave in CHAVES_COMUNS}
-    | {antiga for chave in CHAVES_COMUNS for antiga, _inverter in chave.antigas}
-    | {
-        "notificar",
-        "webhook_events",
-        "ntfy_events",
-        "on_complete",
-        "on_finish",
-        "on_error",
-        "rescan",
-        "interactive_layout",
-    }
-)
-
-
 def texto_sem_segredos(texto: str, sensiveis: Container[str] = CHAVES_SENSIVEIS) -> str:
     """Texto do INI com valor de chave sensível trocado por ``<redacted>``.
 
@@ -586,8 +577,9 @@ def texto_sem_segredos(texto: str, sensiveis: Container[str] = CHAVES_SENSIVEIS)
     também redige. Continuação multilinha (recuo maior que o da
     chave) vira ``<redacted>`` recuado da chave + 4 -- o backup
     continua um INI legível -- e linha em branco/comentário no meio
-    não encerra a continuação, como no ``ConfigParser``. Opção
-    conhecida recuada é opção nova, não segredo.
+    não encerra a continuação, como no ``ConfigParser``. Recuo maior
+    é continuação mesmo se a linha parecer opção conhecida: no
+    backup, não vazar manda mais que preservar preferência recuada.
     """
     linhas: list[str] = []
     redigindo = False
@@ -600,15 +592,8 @@ def texto_sem_segredos(texto: str, sensiveis: Container[str] = CHAVES_SENSIVEIS)
             linhas.append(linha)
             continue
         if redigindo and recuo > recuo_chave:
-            casamento_indentado = _LINHA_CHAVE.match(linha)
-            chave_indentada = (
-                casamento_indentado.group("chave").strip().lower()
-                if casamento_indentado
-                else ""
-            )
-            if chave_indentada not in _CHAVES_CONHECIDAS_BACKUP:
-                linhas.append(f"{' ' * (recuo_chave + 4)}<redacted>")
-                continue
+            linhas.append(f"{' ' * (recuo_chave + 4)}<redacted>")
+            continue
         redigindo = False
         casamento = _LINHA_CHAVE.match(linha)
         if casamento:
@@ -627,6 +612,63 @@ def texto_sem_segredos(texto: str, sensiveis: Container[str] = CHAVES_SENSIVEIS)
     return "\n".join(linhas) + ("\n" if texto.endswith("\n") else "")
 
 
+def _gravar_backup_exclusivo(candidato: str, conteudo: str) -> None:
+    """Grava ``conteudo`` em ``candidato`` sem sobrescrever nem deixar parcial.
+
+    Temporário privado na mesma pasta, flush+fsync e publicação com
+    ``os.link`` (falha se o destino já existe): o nome final só
+    aparece com o conteúdo completo. Sistema de arquivos sem link
+    (ex.: FAT) cai para criação exclusiva direta, apagando o parcial
+    se a gravação falhar -- repetir o comando nunca encontra um
+    backup incompleto ocupando o nome.
+    """
+    pasta = os.path.dirname(os.path.abspath(candidato))
+    os.makedirs(pasta, exist_ok=True)
+    temporario = os.path.join(pasta, f".backup-{os.getpid()}-{uuid.uuid4().hex}.tmp")
+    try:
+        fd = os.open(temporario, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as arquivo:
+                arquivo.write(conteudo)
+                arquivo.flush()
+                os.fsync(arquivo.fileno())
+        except BaseException:
+            # fdopen pode ter falhado antes de assumir o descritor.
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            raise
+        try:
+            os.link(temporario, candidato)
+        except FileExistsError:
+            raise
+        except OSError:
+            # Sem hard link neste sistema de arquivos: exclusivo direto.
+            fd = os.open(candidato, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as arquivo:
+                    arquivo.write(conteudo)
+                    arquivo.flush()
+                    os.fsync(arquivo.fileno())
+            except BaseException:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+                try:
+                    os.unlink(candidato)
+                except OSError:
+                    pass
+                raise
+    finally:
+        try:
+            os.unlink(temporario)
+        except OSError:
+            pass
+    aplicar_permissao_privada(candidato)
+
+
 def backup_sem_segredos(caminho: str, destino: str | None = None) -> str:
     """Backup do config sem segredos, privado; devolve o destino.
 
@@ -634,9 +676,8 @@ def backup_sem_segredos(caminho: str, destino: str | None = None) -> str:
     (o contrato dos programas); ocupado, ganha sufixo `` (2)``,
     `` (3)``... sem sobrescrever anterior. Destino explícito que já
     existe -- inclusive o próprio config ativo -- é
-    ``FileExistsError``: backup nunca sobrescreve. A criação é
-    exclusiva (``O_EXCL``): dois backups ao mesmo tempo não caem no
-    mesmo arquivo nem um apaga o outro.
+    ``FileExistsError``: backup nunca sobrescreve, nem em corrida
+    (publicação exclusiva) nem deixa parcial em falha de gravação.
     """
     with open(caminho, encoding="utf-8") as arquivo:
         texto = arquivo.read()
@@ -650,19 +691,15 @@ def backup_sem_segredos(caminho: str, destino: str | None = None) -> str:
         raiz, ext = os.path.splitext(alvo)
         candidatos = [alvo] + [f"{raiz} ({numero}){ext}" for numero in range(2, 1000)]
     for candidato in candidatos:
-        pasta = os.path.dirname(os.path.abspath(candidato))
-        os.makedirs(pasta, exist_ok=True)
         try:
-            fd = os.open(candidato, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            _gravar_backup_exclusivo(candidato, conteudo)
         except FileExistsError:
             if destino is not None:
                 raise
             continue
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as arquivo:
-            arquivo.write(conteudo)
-        aplicar_permissao_privada(candidato)
         return candidato
     raise FileExistsError(f"sem nome livre para o backup de {caminho}")
+
 
 def definir(
     caminho: str,

@@ -216,4 +216,6 @@ def test_definir_no_texto_remove_continuacao_apos_branco():
     )
     novo, _antigo = definir_no_texto(texto, "qobuz", "user_auth_token", "novo")
     assert "parte2" not in novo and "parte3" not in novo
+    # Comentário do usuário entre continuações fica no arquivo.
+    assert "# comentário" in novo
     assert "quality = 27" in novo
