@@ -474,11 +474,14 @@ def test_detectar_dispositivo_simulado(env, sistema, casa, esperado):
 def test_aviso_ausente_por_dispositivo(dispositivo, trechos):
     from ultra_core.orquestrador.programas import aviso_ausente, comandos_instalacao
 
-    aviso = aviso_ausente("tidal", dispositivo)
+    # em_venv=False: o comando por dispositivo é o de fora de ambiente
+    # virtual; sem fixar, a suíte rodando num venv via o comando do venv.
+    aviso = aviso_ausente("tidal", dispositivo, em_venv=False)
     assert "tidal-dl-ultra não está instalado" in aviso
     for trecho in trechos:
         assert trecho in aviso
-    assert comandos_instalacao("tidal", dispositivo)[-1].endswith("tidal-dl-ultra")
+    comandos = comandos_instalacao("tidal", dispositivo, em_venv=False)
+    assert comandos[-1].endswith("tidal-dl-ultra")
 
 
 def test_doctor_avisa_ausente_sem_bloquear_o_outro(ambiente, monkeypatch, capsys):
@@ -492,6 +495,7 @@ def test_doctor_avisa_ausente_sem_bloquear_o_outro(ambiente, monkeypatch, capsys
         lambda programa, config: None if programa == "tidal" else resolver_real(programa, config),
     )
     monkeypatch.setattr(programas, "detectar_dispositivo", lambda: "windows")
+    monkeypatch.setattr(programas, "_em_venv", lambda: False)
     assert cli.main(["doctor"]) == 0
     saida = capsys.readouterr().out
     assert "Windows" in saida
@@ -524,6 +528,7 @@ def test_ausente_nao_bloqueia_o_outro_no_lote(ambiente, monkeypatch, capsys):
         lambda programa, config: None if programa == "qobuz" else resolver_real(programa, config),
     )
     monkeypatch.setattr(programas, "detectar_dispositivo", lambda: "macos")
+    monkeypatch.setattr(programas, "_em_venv", lambda: False)
     codigo = main(["dl", "https://qobuz.com/album/a", "https://tidal.com/album/1"])
     assert codigo == 1
     assert [c[0] for c in chamadas(ambiente)] == ["tdl"]
