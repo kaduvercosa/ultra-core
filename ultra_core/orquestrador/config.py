@@ -100,6 +100,7 @@ def migrar_config_legada() -> bool:
             continue
     return migrou
 
+
 def caminho_config() -> str:
     return os.path.join(pasta_config(), "config.ini")
 
@@ -141,9 +142,7 @@ def _parser(caminho: str) -> configparser.ConfigParser:
 
 def perfis_disponiveis(caminho: str | None = None) -> list[str]:
     parser = _parser(caminho or caminho_config())
-    return sorted(
-        secao.split(":", 1)[1] for secao in parser.sections() if secao.startswith("perfil:")
-    )
+    return sorted(secao.split(":", 1)[1] for secao in parser.sections() if secao.startswith("perfil:"))
 
 
 def ler_config(perfil: str = "", caminho: str | None = None) -> Config:
@@ -160,8 +159,7 @@ def ler_config(perfil: str = "", caminho: str | None = None) -> Config:
                     valores[chave] = parser.get(secao, chave).strip()
     if perfil and not parser.has_section(f"perfil:{perfil}"):
         raise ErroUso(
-            f"perfil {perfil!r} não existe em {caminho} "
-            "(crie com: udl config set --perfil NOME chave valor)"
+            f"perfil {perfil!r} não existe em {caminho} (crie com: udl config set --perfil NOME chave valor)"
         )
     return Config(valores=valores, perfil=perfil, caminho=caminho)
 

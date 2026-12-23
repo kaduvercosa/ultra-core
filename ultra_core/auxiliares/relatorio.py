@@ -453,14 +453,9 @@ def _linha_journal(pedidos: list[dict[str, Any]], progresso_em: str, seq: int) -
     de estado mais novo.
     """
     corpo = {"v": 1, "seq": seq, "progresso_em": progresso_em, "pedidos": pedidos}
-    canonico = json.dumps(
-        corpo, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-    ).encode("utf-8")
+    canonico = json.dumps(corpo, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     linha = {"sha": hashlib.sha256(canonico).hexdigest(), **corpo}
-    return (
-        json.dumps(linha, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        + b"\n"
-    )
+    return json.dumps(linha, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
 
 
 def _ler_journal(path: str) -> tuple[list[tuple[int, list[dict], str]], int]:
@@ -497,9 +492,9 @@ def _ler_journal(path: str) -> tuple[list[tuple[int, list[dict], str]], int]:
                 # Linha de formato anterior, sem sequência: checksum
                 # era sobre o corpo sem seq.
                 corpo.pop("seq")
-            canonico = json.dumps(
-                corpo, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-            ).encode("utf-8")
+            canonico = json.dumps(corpo, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode(
+                "utf-8"
+            )
             if linha["v"] != 1 or hashlib.sha256(canonico).hexdigest() != linha["sha"]:
                 raise ValueError("checksum do diário não confere")
             if not isinstance(corpo["pedidos"], list):
@@ -507,9 +502,7 @@ def _ler_journal(path: str) -> tuple[list[tuple[int, list[dict], str]], int]:
         except Exception as exc:
             logger.warning("Linha do diário do relatório ignorada em %s (%s)", path, exc)
             continue
-        entradas.append(
-            (int(corpo.get("seq") or 0), corpo["pedidos"], str(corpo["progresso_em"]))
-        )
+        entradas.append((int(corpo.get("seq") or 0), corpo["pedidos"], str(corpo["progresso_em"])))
     return entradas, integros
 
 
@@ -595,13 +588,9 @@ def _carregar_relatorio(
     for _seq, pedidos, progresso_em in entradas:
         for dados in pedidos:
             try:
-                report, _info, _faixa, _ordenar = _aplicar_atualizacao(
-                    report, indice, dados
-                )
+                report, _info, _faixa, _ordenar = _aplicar_atualizacao(report, indice, dados)
             except Exception as exc:
-                logger.warning(
-                    "Pedido do diário não reaplicado em %s (%s)", path, exc
-                )
+                logger.warning("Pedido do diário não reaplicado em %s (%s)", path, exc)
         if report:
             report["faixas"].sort(key=_track_sort_key)
             _atualizar_progresso_item(report, progresso_em)
@@ -620,9 +609,7 @@ def ler_relatorio(caminho: str) -> dict:
     download (retomada, desfazer, visualizador): abrir só o
     snapshot pode mostrar o estado da última compactação.
     """
-    path = (
-        os.path.join(caminho, REPORT_FILENAME) if os.path.isdir(caminho) else caminho
-    )
+    path = os.path.join(caminho, REPORT_FILENAME) if os.path.isdir(caminho) else caminho
     report, _indice, _cache, _fragmentos, _jb, _je, _ji, _js = _carregar_relatorio(path)
     return copy.deepcopy(report)
 
@@ -1004,7 +991,8 @@ async def init_report(
         # de thread), aguardadas até o fim mesmo com cancelamento de
         # quem chamou -- o lock nunca é liberado com gravação em curso.
         info = await _aguardar_inteiro(
-            rodar("disco",
+            rodar(
+                "disco",
                 _iniciar_relatorio_sync,
                 path,
                 tipo=tipo,
@@ -1030,9 +1018,7 @@ async def init_report(
         return path
 
 
-def _aplicar_atualizacao(
-    report: dict, indice: dict, dados: dict[str, Any]
-) -> tuple[dict, dict, dict, bool]:
+def _aplicar_atualizacao(report: dict, indice: dict, dados: dict[str, Any]) -> tuple[dict, dict, dict, bool]:
     """Aplica UMA atualização de faixa ao relatório em memória.
 
     Devolve (relatório, info parcial, faixa alterada, precisa ordenar).
@@ -1074,9 +1060,7 @@ def _aplicar_atualizacao(
         promovendo = False
     else:
         _garantir_estrutura_item(report, aplicado_em)
-        promovendo = _TIPO_PRIORIDADE.get(tipo_default, 0) > _TIPO_PRIORIDADE.get(
-            report.get("tipo", ""), 0
-        )
+        promovendo = _TIPO_PRIORIDADE.get(tipo_default, 0) > _TIPO_PRIORIDADE.get(report.get("tipo", ""), 0)
         if promovendo:
             report["tipo"] = tipo_default
 
@@ -1400,9 +1384,7 @@ async def _lider_fila_atualizacoes(
             lote = list(lock.fila)
             lock.fila.clear()
             resultados, interrupcao_lote, erro_lote = await _aguardar_coletando(
-                rodar("disco",
-                    _atualizar_faixas_sync, path, [pedido.dados for pedido in lote]
-                )
+                rodar("disco", _atualizar_faixas_sync, path, [pedido.dados for pedido in lote])
             )
             if interrupcao is None:
                 interrupcao = interrupcao_lote
@@ -1418,9 +1400,7 @@ async def _lider_fila_atualizacoes(
     finally:
         if lock.lider_ativo and not lock.fila:
             lock.lider_ativo = False
-        _, interrupcao_saida, _erro_saida = await _aguardar_coletando(
-            lock.__aexit__(None, None, None)
-        )
+        _, interrupcao_saida, _erro_saida = await _aguardar_coletando(lock.__aexit__(None, None, None))
         if interrupcao is None:
             interrupcao = interrupcao_saida
     return interrupcao, None
@@ -1680,7 +1660,8 @@ async def finalize_report(
         # thread sob o lock da pasta, aguardadas até o fim mesmo com
         # cancelamento de quem chamou.
         report = await _aguardar_inteiro(
-            rodar("disco",
+            rodar(
+                "disco",
                 _finalizar_relatorio_sync,
                 path,
                 completo=completo,
@@ -1913,9 +1894,7 @@ def _serializar_organizado(report: dict, fragmentos: dict) -> str:
                     textos.append(json.dumps(faixa, ensure_ascii=False, separators=(",", ":")))
             partes.append(f"{chave_json}:[{','.join(textos)}]")
         else:
-            partes.append(
-                f"{chave_json}:{json.dumps(valor, ensure_ascii=False, separators=(',', ':'))}"
-            )
+            partes.append(f"{chave_json}:{json.dumps(valor, ensure_ascii=False, separators=(',', ':'))}")
     return "{" + ",".join(partes) + "}"
 
 

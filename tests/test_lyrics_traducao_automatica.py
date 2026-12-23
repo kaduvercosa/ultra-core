@@ -236,9 +236,7 @@ def test_cache_em_memoria_nao_repete_consulta():
 
 def test_lotes_de_3000_caracteres_mapeiam_tudo():
     linhas = [f"Verso longo numero {i} " + "palavra " * 8 for i in range(60)]
-    lrc = "\n".join(
-        f"[{i // 60:02d}:{i % 60:02d}.00]{linha.strip()}" for i, linha in enumerate(linhas)
-    )
+    lrc = "\n".join(f"[{i // 60:02d}:{i % 60:02d}.00]{linha.strip()}" for i, linha in enumerate(linhas))
     sessao = SessaoGoogle(traducoes={})
     resultado = traduzir_lrc_automatico(sessao, lrc, "pt")
     assert resultado is not None
@@ -704,9 +702,7 @@ def test_comment_automatica_exato_flac_e_mp3(tmp_path, monkeypatch):
 def test_candidata_bilingue_sem_tipo_conta_como_humana():
     candidata = LyricsCandidate("[00:01.00]x", "Qobuz", True, bilingual=True)
     assert candidata.translation_kind == "humana"
-    simples = LyricsCandidate(
-        "[00:01.00]x", "Qobuz", True, bilingual=False, translation_kind="automatica"
-    )
+    simples = LyricsCandidate("[00:01.00]x", "Qobuz", True, bilingual=False, translation_kind="automatica")
     assert simples.translation_kind == ""
 
 

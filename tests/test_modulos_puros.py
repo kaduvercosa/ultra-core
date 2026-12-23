@@ -126,12 +126,7 @@ def test_dimensoes_imagem_formatos():
     vp8l = b"RIFF\x00\x00\x00\x00WEBPVP8L" + b"\x00" * 5 + valor.to_bytes(4, "little")
     assert dimensoes_imagem(vp8l) == (300, 200)
     # WebP com perda (VP8 ): dimensões com bits de escala mascarados.
-    vp8 = (
-        b"RIFF\x00\x00\x00\x00WEBPVP8 "
-        + b"\x00" * 10
-        + struct.pack("<HH", 640 | 0x4000, 480)
-        + b"\x00" * 2
-    )
+    vp8 = b"RIFF\x00\x00\x00\x00WEBPVP8 " + b"\x00" * 10 + struct.pack("<HH", 640 | 0x4000, 480) + b"\x00" * 2
     assert dimensoes_imagem(vp8) == (640, 480)
 
 
@@ -300,9 +295,7 @@ def test_de_resultado_e_faixas_de_lookup():
         "track_id": "2",
     }
     # Só faixa: o álbum deriva tirando o ?i=.
-    so_faixa = links.de_resultado(
-        {"trackViewUrl": "https://music.apple.com/br/album/x/1?i=2", "trackId": 2}
-    )
+    so_faixa = links.de_resultado({"trackViewUrl": "https://music.apple.com/br/album/x/1?i=2", "trackId": 2})
     assert so_faixa["album_url"].endswith("/album/x/1")
     # Link de faixa sem ?i= não aponta para a faixa: descartado.
     assert links.de_resultado({"trackViewUrl": "https://music.apple.com/br/album/x/1"}) == {}
@@ -351,10 +344,7 @@ def test_achar_faixa_posicao_desempata():
     assert links.achar_faixa(faixas, "não é dict") is None
     # Versão entra no título, como a Apple junta os dois.
     com_versao = [{"titulo": "Song (Live)", "numero": 1, "disco": 1, "ms": 200000, "url": "u3"}]
-    assert (
-        links.achar_faixa(com_versao, {"title": "Song", "version": "Live", "duration": 200})
-        == "u3"
-    )
+    assert links.achar_faixa(com_versao, {"title": "Song", "version": "Live", "duration": 200}) == "u3"
 
 
 def test_registro_e_mescla_de_links():
@@ -389,9 +379,9 @@ def test_mesclar_album_novo_descarta_faixa_antiga():
     ]
     # Álbum novo (outra edição) sem faixa nova: a faixa antiga apontaria
     # para o álbum errado, então sai junto.
-    assert links.mesclar(
-        ["Álbum Apple Music: https://music.apple.com/br/album/y/2"], existentes
-    ) == ["Álbum Apple Music: https://music.apple.com/br/album/y/2"]
+    assert links.mesclar(["Álbum Apple Music: https://music.apple.com/br/album/y/2"], existentes) == [
+        "Álbum Apple Music: https://music.apple.com/br/album/y/2"
+    ]
     # Sem novidade, o que o arquivo tinha é mantido como estava.
     assert links.mesclar([], existentes) == existentes
     assert links.extrair_linhas("\n".join(existentes)) == existentes

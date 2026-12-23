@@ -116,9 +116,7 @@ def _expandir_listas(args: list[str]) -> list[str]:
             except OSError as erro:
                 raise ErroUso(f"não consegui ler a lista {caminho!r}: {erro}") from erro
             saida.extend(
-                linha.strip()
-                for linha in linhas
-                if linha.strip() and not linha.strip().startswith("#")
+                linha.strip() for linha in linhas if linha.strip() and not linha.strip().startswith("#")
             )
         else:
             saida.append(arg)
@@ -515,6 +513,7 @@ def _doctor(config: Config, args: list[str]) -> int:
                 codigo = resultado
     return codigo
 
+
 def _config(config: Config, args: list[str]) -> int:
     acao = args[0] if args else "show"
     resto = args[1:]
@@ -731,7 +730,7 @@ def _completion(shell: str) -> int:
             "Register-ArgumentCompleter -Native -CommandName udl, ultra-dl -ScriptBlock {\n"
             "    param($wordToComplete, $commandAst, $cursorPosition)\n"
             f"    @({lista}, '--em', '--simular', '--perfil', '--help', '--version') |\n"
-            "        Where-Object { $_ -like \"$wordToComplete*\" } |\n"
+            '        Where-Object { $_ -like "$wordToComplete*" } |\n'
             "        ForEach-Object { [System.Management.Automation.CompletionResult]::new("
             "$_, $_, 'ParameterValue', $_) }\n"
             "}"
@@ -746,6 +745,7 @@ def _hooks(args: list[str]) -> int:
         raise ErroUso("uso: udl hooks exemplos")
     print(exemplos_hooks())
     return 0
+
 
 def _versao_pypi(pacote: str) -> str:
     pedido = urllib.request.Request(

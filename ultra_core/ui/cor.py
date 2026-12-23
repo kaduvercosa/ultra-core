@@ -123,9 +123,7 @@ def _normalizar_nome_cor(texto: str) -> str:
     sem_acento = unicodedata.normalize("NFKD", texto.strip().lower())
     # Só espaço/hífen/sublinhado somem: pontuação fica e faz a busca
     # falhar ("red!" é inválido, não vermelho silencioso).
-    return "".join(
-        c for c in sem_acento if not (c.isspace() or c in "-_" or unicodedata.combining(c))
-    )
+    return "".join(c for c in sem_acento if not (c.isspace() or c in "-_" or unicodedata.combining(c)))
 
 
 def detectar_cor(

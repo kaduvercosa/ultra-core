@@ -154,9 +154,7 @@ def atomic_writer(
         fsync_dir(directory)
 
 
-def atomic_write_bytes(
-    dest: PathLike, data: bytes, *, fsync: bool = True, privada: bool = False
-) -> None:
+def atomic_write_bytes(dest: PathLike, data: bytes, *, fsync: bool = True, privada: bool = False) -> None:
     """Grava ``data`` em ``dest`` de forma atômica."""
     with atomic_writer(dest, "wb", fsync=fsync, privada=privada) as fh:
         fh.write(data)

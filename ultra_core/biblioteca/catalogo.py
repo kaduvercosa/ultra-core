@@ -572,11 +572,7 @@ class LibraryDB:
             ).fetchall()
             c.executemany(
                 "UPDATE followed_artists SET is_followed=0 WHERE source=? AND source_artist_id=?",
-                [
-                    (source, row["source_artist_id"])
-                    for row in rows
-                    if row["source_artist_id"] not in parsed
-                ],
+                [(source, row["source_artist_id"]) for row in rows if row["source_artist_id"] not in parsed],
             )
         return len(parsed)
 
@@ -611,8 +607,7 @@ class LibraryDB:
             existentes = {
                 row[0]
                 for row in c.execute(
-                    "SELECT source_release_id FROM artist_releases "
-                    "WHERE source=? AND source_artist_id=?",
+                    "SELECT source_release_id FROM artist_releases WHERE source=? AND source_artist_id=?",
                     (source, artist_id),
                 )
             }

@@ -196,15 +196,11 @@ def logo_texto(largura_caixa: int, *, unicode_ligado: bool = True) -> str:
     Abaixo da largura do bloco (terminal muito estreito) degrada para
     o texto ``ULTRA-CORE``, que continua legível sem quebrar a tela.
     """
-    palavras = [
-        _palavra_logo(palavra, unicode_ligado=unicode_ligado) for palavra in ("ULTRA", "CORE")
-    ]
+    palavras = [_palavra_logo(palavra, unicode_ligado=unicode_ligado) for palavra in ("ULTRA", "CORE")]
     maior = max(largura_celulas(linha) for palavra in palavras for linha in palavra)
     if maior > largura_caixa:
         return _centrado("ULTRA-CORE", largura_caixa)
-    return "\n".join(
-        _centrado(linha, largura_caixa) for palavra in palavras for linha in palavra
-    )
+    return "\n".join(_centrado(linha, largura_caixa) for palavra in palavras for linha in palavra)
 
 
 def home_texto(

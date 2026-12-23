@@ -89,9 +89,7 @@ def test_anexar_letras_sem_exists_por_faixa(tmp_path: Path, monkeypatch: pytest.
     assert gerar_tracklist(str(tmp_path), album)
     for numero in range(1, 6):
         (tmp_path / f"{numero:02d}. Faixa.flac").write_bytes(b"x")
-        (tmp_path / f"{numero:02d}. Faixa.lrc").write_text(
-            f"[00:01.00] verso {numero}\n", encoding="utf-8"
-        )
+        (tmp_path / f"{numero:02d}. Faixa.lrc").write_text(f"[00:01.00] verso {numero}\n", encoding="utf-8")
 
     exists_real = os.path.exists
     chamadas: list[str] = []
@@ -166,16 +164,12 @@ def test_diario_capa_cache_por_assinatura(tmp_path: Path, monkeypatch: pytest.Mo
     apple_memoria.limpar_cache_diario()
 
 
-def test_sentinela_descoberta_sem_resolve_por_pasta(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_sentinela_descoberta_sem_resolve_por_pasta(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for nome in ("Artista - Um", "Artista - Dois"):
         pasta = tmp_path / nome
         pasta.mkdir()
         (pasta / "01.flac").write_bytes(b"x")
-        assert sentinela.write_sentinel(
-            pasta, sentinela.build_payload("qobuz", nome, nome, "Artista", 1)
-        )
+        assert sentinela.write_sentinel(pasta, sentinela.build_payload("qobuz", nome, nome, "Artista", 1))
     fora = tmp_path.parent / "fora-da-raiz-perf"
     fora.mkdir(exist_ok=True)
     try:
@@ -205,7 +199,6 @@ def test_sentinela_descoberta_sem_resolve_por_pasta(
 # ---------------------------------------------------------------------------
 
 
-
 def _flac_minimo(caminho: Path) -> str:
     info = (
         struct.pack(">HH", 4096, 4096)
@@ -218,9 +211,7 @@ def _flac_minimo(caminho: Path) -> str:
     return str(caminho)
 
 
-def test_sessao_um_parse_um_save_tags_letra_capa(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_sessao_um_parse_um_save_tags_letra_capa(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     arquivo = _flac_minimo(tmp_path / "faixa.flac")
     from mutagen.flac import FLAC
 
@@ -246,9 +237,7 @@ def test_sessao_um_parse_um_save_tags_letra_capa(
     assert leitura.taxa_amostragem_hz == 44100
     sessao.gravar(
         {"TITLE": "Faixa", "ARTIST": "Artista", "COMMENT": "Fonte: Qobuz"},
-        letra=LetraEmbutida(
-            texto="[00:01.00] verso", fonte="LrcRed", idioma="pt", bilingue=False
-        ),
+        letra=LetraEmbutida(texto="[00:01.00] verso", fonte="LrcRed", idioma="pt", bilingue=False),
     )
     assert aberturas["n"] == 1  # um parse para ler e gravar
     assert saves["n"] == 1  # tags + letra num save só
@@ -266,9 +255,7 @@ def test_sessao_um_parse_um_save_tags_letra_capa(
     assert ler_arquivo(arquivo).tags["TITLE"] == ["Faixa"]
 
 
-def test_inventario_scan_sem_rescan_e_janela(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_inventario_scan_sem_rescan_e_janela(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     raiz = tmp_path / "biblioteca"
     for indice in range(6):
         pasta = raiz / f"Artista - Álbum {indice}"
@@ -299,9 +286,7 @@ def test_inventario_scan_sem_rescan_e_janela(
     assert relatorio["status"] == "complete"
 
 
-def test_dedup_e_catalogo_em_lote_uma_conexao(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_dedup_e_catalogo_em_lote_uma_conexao(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     db = str(tmp_path / "dedup.db")
     conexoes = {"n": 0}
     connect_real = sqlite3.connect
@@ -312,8 +297,7 @@ def test_dedup_e_catalogo_em_lote_uma_conexao(
 
     monkeypatch.setattr(sqlite3, "connect", connect_contado)
     registros = [
-        {"item_id": i, "media_type": "track", "quality": 27, "saved_path": str(tmp_path)}
-        for i in range(50)
+        {"item_id": i, "media_type": "track", "quality": 27, "saved_path": str(tmp_path)} for i in range(50)
     ]
     assert dedup_mod.mark_downloaded_lote(db, registros) == 50
     depois_do_lote = conexoes["n"]
@@ -327,19 +311,14 @@ def test_dedup_e_catalogo_em_lote_uma_conexao(
     lib = LibraryDB(str(tmp_path / "library.db"))
     ids = lib.upsert_albums(
         "qobuz",
-        [
-            {"source_album_id": i, "title": f"Álbum {i}", "artist": "Artista"}
-            for i in range(20)
-        ],
+        [{"source_album_id": i, "title": f"Álbum {i}", "artist": "Artista"} for i in range(20)],
     )
     assert len(ids) == 20
     por_id = lib.get_albums_by_source_ids("qobuz", range(20))
     assert len(por_id) == 20 and por_id["3"]["title"] == "Álbum 3"
 
 
-def test_cache_compartilhado_sem_fsync_e_em_lote(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_cache_compartilhado_sem_fsync_e_em_lote(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     fsyncs = {"n": 0}
     fsync_real = os.fsync
 
@@ -368,15 +347,11 @@ def test_letras_dedup_por_isrc_e_em_voo() -> None:
         return LyricsCandidate("[00:01.00] verso", "Fonte", True)
 
     engine._consultar_fonte = consultar  # type: ignore[method-assign]
-    query = LyricsQuery(
-        artist="Artista", track="Faixa", album="Álbum", isrc="USXXX2000001", track_id="42"
-    )
+    query = LyricsQuery(artist="Artista", track="Faixa", album="Álbum", isrc="USXXX2000001", track_id="42")
     resultados: list = []
     threads = [
         threading.Thread(
-            target=lambda: resultados.append(
-                engine._consultar_fonte_dedup("_provider_lrclib", query, None)
-            )
+            target=lambda: resultados.append(engine._consultar_fonte_dedup("_provider_lrclib", query, None))
         )
         for _ in range(8)
     ]
@@ -404,11 +379,15 @@ def test_musicbrainz_cache_persistente_opt_in(tmp_path: Path) -> None:
 
     resultado = asyncio.run(
         musicbrainz.lookup_by_isrc(
-            "USXXX2000099", session=ClienteQueNaoDeveSerUsado(), cache=cache  # type: ignore[arg-type]
+            "USXXX2000099",
+            session=ClienteQueNaoDeveSerUsado(),
+            cache=cache,  # type: ignore[arg-type]
         )
     )
     assert resultado == ("rec", "rel", "art")
     musicbrainz._MB_CACHE.pop("USXXX2000099", None)
+
+
 def test_indice_colisao_relativo_repetido_nao_sobrescreve(tmp_path: Path, monkeypatch) -> None:
     # Apontamento devin: destinos relativos repetidos num lote com
     # índice por pasta recebiam o mesmo " (2)" (candidato relativo
@@ -440,9 +419,7 @@ def test_sentinela_entrada_inacessivel_nao_aborta(tmp_path: Path, monkeypatch) -
     pasta = tmp_path / "Artista - Um"
     pasta.mkdir()
     (pasta / "01.flac").write_bytes(b"x")
-    assert sentinela.write_sentinel(
-        pasta, sentinela.build_payload("qobuz", "Um", "Um", "Artista", 1)
-    )
+    assert sentinela.write_sentinel(pasta, sentinela.build_payload("qobuz", "Um", "Um", "Artista", 1))
 
     class EntradaInacessivel:
         name = "link-privado"
@@ -499,14 +476,14 @@ def test_sentinela_juncao_windows_nao_atravessa(tmp_path: Path, monkeypatch) -> 
     except (OSError, NotImplementedError):
         pytest.skip("link indisponível neste sistema")
     # Simula junção: is_symlink falso, _eh_juncao verdadeiro.
-    monkeypatch.setattr(
-        sentinela, "_eh_juncao", lambda entry: entry.name == "juncao"
-    )
+    monkeypatch.setattr(sentinela, "_eh_juncao", lambda entry: entry.name == "juncao")
     registros, falhas, vistos = sentinela.discover_sentinels(raiz)
     assert registros == []
     assert vistos == 1
     assert any("fora da raiz" in f["error"] for f in falhas)
     assert sentinela.count_audio_files(raiz) == 0
+
+
 def test_eh_juncao_fallback_ignora_arquivo_de_nuvem(monkeypatch) -> None:
     # Apontamento devin: no fallback 3.10/3.11, atributo de reparse
     # sozinho confundia arquivo sincronizado do OneDrive (tag de
@@ -521,15 +498,15 @@ def test_eh_juncao_fallback_ignora_arquivo_de_nuvem(monkeypatch) -> None:
             self._tag = tag
 
         def stat(self, follow_symlinks: bool = True):  # type: ignore[no-untyped-def]
-            return SimpleNamespace(
-                st_file_attributes=0x400, st_reparse_tag=self._tag
-            )
+            return SimpleNamespace(st_file_attributes=0x400, st_reparse_tag=self._tag)
 
     monkeypatch.setattr(os, "name", "nt")
     # Sem os.path.isjunction (fallback 3.10/3.11).
     monkeypatch.delattr(os.path, "isjunction", raising=False)
     assert sentinela._eh_juncao(Entrada(0xA0000003)) is True  # mount point
     assert sentinela._eh_juncao(Entrada(0x9000001A)) is False  # nuvem
+
+
 def test_anexar_letras_caixa_distinta_nao_mistura(tmp_path: Path) -> None:
     # Apontamento devin: em disco sensível a caixa, Intro.lrc e
     # intro.lrc são letras distintas; o índice normalizado não pode
@@ -617,9 +594,7 @@ def test_scan_m4a_namespace_exato(tmp_path: Path) -> None:
         return _struct.pack(">I", 8 + len(payload)) + tipo + payload
 
     arquivo = tmp_path / "faixa.m4a"
-    arquivo.write_bytes(
-        _box(b"ftyp", b"M4A \x00\x00\x00\x00M4A mp42") + _box(b"moov", b"")
-    )
+    arquivo.write_bytes(_box(b"ftyp", b"M4A \x00\x00\x00\x00M4A mp42") + _box(b"moov", b""))
     audio = MP4(str(arquivo))
     audio.add_tags()
     assert audio.tags is not None
@@ -645,22 +620,16 @@ def test_letras_dedup_mesmo_isrc_duracao_diferente() -> None:
 
     engine._consultar_fonte = consultar  # type: ignore[method-assign]
     base = {"artist": "A", "track": "T", "album": "Álbum", "isrc": "USXXX2000001"}
-    engine._consultar_fonte_dedup(
-        "_provider_lrclib", LyricsQuery(duration=240, **base), None
-    )
-    engine._consultar_fonte_dedup(
-        "_provider_lrclib", LyricsQuery(duration=180, **base), None
-    )
+    engine._consultar_fonte_dedup("_provider_lrclib", LyricsQuery(duration=240, **base), None)
+    engine._consultar_fonte_dedup("_provider_lrclib", LyricsQuery(duration=180, **base), None)
     assert chamadas["n"] == 2
-    engine._consultar_fonte_dedup(
-        "_provider_lrclib", LyricsQuery(duration=240, **base), None
-    )
+    engine._consultar_fonte_dedup("_provider_lrclib", LyricsQuery(duration=240, **base), None)
     assert chamadas["n"] == 2  # mesma consulta completa: cache
+
 
 # ---------------------------------------------------------------------------
 # Fatia 3: relatório append (diário) e fila udl em lote
 # ---------------------------------------------------------------------------
-
 
 
 def test_relatorio_diario_crash_parcial_e_reaplicacao(tmp_path: Path) -> None:
@@ -711,9 +680,7 @@ def test_relatorio_diario_crash_parcial_e_reaplicacao(tmp_path: Path) -> None:
     assert dados["progresso"]["resumo"]["concluidas"] == 3
 
 
-def test_fila_concluir_e_falhas_em_lote_uma_gravacao(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_fila_concluir_e_falhas_em_lote_uma_gravacao(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     caminho = str(tmp_path / "fila.json")
     fila_mod.adicionar([f"https://exemplo/{i}" for i in range(50)], [], caminho)
     itens = fila_mod.ler(caminho)
@@ -728,9 +695,7 @@ def test_fila_concluir_e_falhas_em_lote_uma_gravacao(
         return gravar_real(itens_gravar, caminho_gravar)
 
     monkeypatch.setattr(fila_mod, "_gravar", gravar_contado)
-    totais = fila_mod.registrar_falhas(
-        [(item, 7) for item in itens[:10]], caminho, quantidade=2
-    )
+    totais = fila_mod.registrar_falhas([(item, 7) for item in itens[:10]], caminho, quantidade=2)
     assert totais == [2] * 10
     assert gravacoes["n"] == 1  # lote inteiro numa gravação só
     fila_mod.concluir(itens[10:], caminho)
@@ -800,9 +765,7 @@ def test_relatorio_diario_ilegivel_propaga(tmp_path: Path, monkeypatch) -> None:
     # compactar apagaria progresso não lido.
     pasta = str(tmp_path / "album")
     Path(pasta).mkdir()
-    asyncio.run(
-        relatorio_mod.init_report(pasta, tipo="album", titulo="Debut", artista="A")
-    )
+    asyncio.run(relatorio_mod.init_report(pasta, tipo="album", titulo="Debut", artista="A"))
     journal = Path(pasta, ".report.json.journal")
     journal.write_text("{}\n", encoding="utf-8")
     relatorio_mod._cache_invalidar(str(Path(pasta, ".report.json")))
@@ -826,9 +789,7 @@ def test_relatorio_diario_sem_seq_sem_marcador_reaplica(tmp_path: Path) -> None:
 
     pasta = str(tmp_path / "album")
     Path(pasta).mkdir()
-    asyncio.run(
-        relatorio_mod.init_report(pasta, tipo="album", titulo="Debut", artista="A")
-    )
+    asyncio.run(relatorio_mod.init_report(pasta, tipo="album", titulo="Debut", artista="A"))
     # Remove o marcador e grava linha legada (sem seq) concluindo a faixa.
     caminho = Path(pasta, ".report.json")
     dados = json.loads(caminho.read_text(encoding="utf-8"))
@@ -853,9 +814,7 @@ def test_relatorio_diario_sem_seq_sem_marcador_reaplica(tmp_path: Path) -> None:
         "_aplicado_em": "2026-12-23T00:00:00-03:00",
     }
     corpo = {"v": 1, "progresso_em": "2026-12-23T00:00:00-03:00", "pedidos": [pedido]}
-    canonico = json.dumps(
-        corpo, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-    ).encode("utf-8")
+    canonico = json.dumps(corpo, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     linha = {"sha": _hashlib.sha256(canonico).hexdigest(), **corpo}
     Path(pasta, ".report.json.journal").write_text(
         json.dumps(linha, ensure_ascii=False) + "\n", encoding="utf-8"

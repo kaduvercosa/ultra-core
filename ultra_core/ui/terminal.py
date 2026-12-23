@@ -108,6 +108,7 @@ class LinhaLogica(str):
     quebrada por ``quebrar_linhas`` como sempre.
     """
 
+
 # Tons dos resumos/painéis: (glifo bonito, glifo ASCII, cor). Verde = ok,
 # amarelo = pulou, vermelho = falhou, accent = informação.
 _TAIL_GAP = "   "  # respiro entre o nome da faixa e as métricas

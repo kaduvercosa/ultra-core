@@ -202,9 +202,7 @@ class CategoriaComentario:
         return f"{self.endereco} {self.titulo}"
 
 
-def _categoria(
-    endereco: str, chave: str, titulo: str, slots: list[tuple[str, str]]
-) -> CategoriaComentario:
+def _categoria(endereco: str, chave: str, titulo: str, slots: list[tuple[str, str]]) -> CategoriaComentario:
     return CategoriaComentario(
         endereco=endereco,
         chave=chave,
@@ -389,8 +387,7 @@ def slot_comentario(chave: str) -> SlotComentario:
         return _SLOT_POR_CHAVE[str(chave).strip()]
     except KeyError:
         raise ValueError(
-            f"slot de COMMENT desconhecido: {chave!r} "
-            f"(válidos: {', '.join(CHAVES_SLOTS_COMENTARIO)})"
+            f"slot de COMMENT desconhecido: {chave!r} (válidos: {', '.join(CHAVES_SLOTS_COMENTARIO)})"
         ) from None
 
 
@@ -410,10 +407,7 @@ def largura_rotulo_comentario(servico: str | None = None) -> int:
     """
     candidatos = [servico] if servico else ["Qobuz", "Tidal"]
     return max(
-        len(slot.rotulo(nome))
-        for nome in candidatos
-        for slot in SLOTS_COMENTARIO
-        if slot.chave != "notas"
+        len(slot.rotulo(nome)) for nome in candidatos for slot in SLOTS_COMENTARIO if slot.chave != "notas"
     )
 
 
@@ -530,10 +524,7 @@ def _classificar_rotulo(rotulo: str, valor: str = "") -> tuple[str, str]:
                 )
                 if not (servico_conhecido or qualidade):
                     return "notas", ""
-            elif not (
-                servico_conhecido
-                or str(valor).strip().startswith(("http://", "https://"))
-            ):
+            elif not (servico_conhecido or str(valor).strip().startswith(("http://", "https://"))):
                 return "notas", ""
             return slot, sufixo
     pelado = _ROTULOS_LINK_PELADOS.get(normalizado)
@@ -598,9 +589,7 @@ def _segmentos_de_valor(texto: str) -> list[str]:
     return [segmento for segmento in segmentos if segmento]
 
 
-_RE_NOTA_APOS_CAMPO = re.compile(
-    r"^([^:/|]{1,48}?):\s+([^|]+?)\s+\|\s+(.+)$", re.DOTALL
-)
+_RE_NOTA_APOS_CAMPO = re.compile(r"^([^:/|]{1,48}?):\s+([^|]+?)\s+\|\s+(.+)$", re.DOTALL)
 
 
 def _partir_nota_apos_link(trecho: str) -> list[str]:
@@ -639,16 +628,12 @@ def _partir_nota_apos_link(trecho: str) -> list[str]:
         casamento.group(3).strip(),
     )
     chave, _servico = _classificar_rotulo(rotulo, valor)
-    if chave == "letra" or (
-        chave == "fonte" and _normalizar_rotulo(valor) in _SERVICOS_CONHECIDOS
-    ):
+    if chave == "letra" or (chave == "fonte" and _normalizar_rotulo(valor) in _SERVICOS_CONHECIDOS):
         return [f"{rotulo}: {valor}", *_segmentos_de_valor(resto)]
     return [trecho]
 
 
-def _linha_de_segmento(
-    segmento: str, indice: int, *, primeiro: bool = False
-) -> LinhaComentario:
+def _linha_de_segmento(segmento: str, indice: int, *, primeiro: bool = False) -> LinhaComentario:
     # Nome de serviço solto só é fonte no PRIMEIRO trecho (o legado
     # "Qobuz | Trk ID: 1"); depois de outro campo é nota do usuário
     # ("Fonte: Qobuz | Tidal" não vira duas origens -- devin-ai).
@@ -721,12 +706,8 @@ def analisar_comentario(comentario: Any) -> list[LinhaComentario]:
             # ["Letra: X", "Qobuz | Trk ID: 555"] -- devin-ai); depois
             # de outro campo, ou abrindo nota multilinha, é nota.
             legado_pipe = "\n" not in valor.strip() and " | " in valor
-            primeiro = not linhas or (
-                indice_segmento == 0 and len(segmentos) > 1 and legado_pipe
-            )
-            linhas.append(
-                _linha_de_segmento(segmento, len(linhas), primeiro=primeiro)
-            )
+            primeiro = not linhas or (indice_segmento == 0 and len(segmentos) > 1 and legado_pipe)
+            linhas.append(_linha_de_segmento(segmento, len(linhas), primeiro=primeiro))
     return linhas
 
 
@@ -902,12 +883,7 @@ def ordenar_comentario(comentario: Any) -> str:
     linhas = linhas_ordenadas_comentario(comentario)
     valores = _valores_entrada(comentario)
     tem_nota = any(not linha.tecnica for linha in analisar_comentario(comentario))
-    if (
-        not tem_nota
-        and len(valores) == 1
-        and "\n" not in valores[0]
-        and " | " in valores[0]
-    ):
+    if not tem_nota and len(valores) == 1 and "\n" not in valores[0] and " | " in valores[0]:
         # O separador legado só fica se a forma ordenada reler igual,
         # item a item. Com nota do usuário ("Letra: X | minha nota") ou
         # excedente misto de rótulo pelado movido para depois da capa
@@ -928,9 +904,7 @@ def agrupar_comentario(comentario: Any) -> list[GrupoComentario]:
     que está no arquivo), slot vazio colapsado e notas em 08 na ordem
     relativa. Não grava nada.
     """
-    linhas = [
-        linha for linha in analisar_comentario(comentario) if not linha.tecnica or linha.valor
-    ]
+    linhas = [linha for linha in analisar_comentario(comentario) if not linha.tecnica or linha.valor]
     linhas.sort(key=lambda linha: (_ORDEM_SLOT[linha.slot], linha.indice))
     grupos: list[GrupoComentario] = []
     for categoria in CATEGORIAS_COMENTARIO:
@@ -1106,8 +1080,7 @@ def linhas_mescladas_comentario(
     # valor novo explícito. Excedente do mesmo serviço do valor novo
     # foi substituído por ele e sai (duplicata do mesmo serviço).
     servicos_explicitos = {
-        chave: _servico_explicito(chave, explicitos, linhas_novas, nome)
-        for chave in explicitos
+        chave: _servico_explicito(chave, explicitos, linhas_novas, nome) for chave in explicitos
     }
     indices_excedentes = {linha.indice for linha in _excedentes_mistos(linhas_antigas)}
     itens_08: list[tuple[int, str]] = []
@@ -1124,12 +1097,7 @@ def linhas_mescladas_comentario(
             continue
         servico_linha = _servico_da_linha(linha)
         novo_servico = servicos_explicitos.get(linha.slot, "")
-        if (
-            servico_linha
-            and novo_servico
-            and servico_linha != novo_servico
-            and linha.texto not in textos_08
-        ):
+        if servico_linha and novo_servico and servico_linha != novo_servico and linha.texto not in textos_08:
             itens_08.append((linha.indice, linha.texto))
             textos_08.add(linha.texto)
     notas = [texto for _indice, texto in sorted(itens_08)]
@@ -1270,12 +1238,7 @@ def _texto_atual_normalizado(comentario: Any) -> str:
     linhas = analisar_comentario(comentario)
     valores = _valores_entrada(comentario)
     tem_nota = any(not linha.tecnica for linha in linhas)
-    if (
-        not tem_nota
-        and len(valores) == 1
-        and "\n" not in valores[0]
-        and " | " in valores[0]
-    ):
+    if not tem_nota and len(valores) == 1 and "\n" not in valores[0] and " | " in valores[0]:
         return " | ".join(linha.texto for linha in linhas)
     fisicas: list[str] = []
     for valor in valores:
@@ -1311,9 +1274,7 @@ def precisa_canonicalizar_comentario(comentario: Any) -> bool:
     canônico, devolve ``False`` (sem diff fantasma). Rótulo legado na
     posição certa não dispara: o texto é preservado.
     """
-    return forcar_ordem_canonica_comentario(comentario) != _texto_atual_normalizado(
-        comentario
-    )
+    return forcar_ordem_canonica_comentario(comentario) != _texto_atual_normalizado(comentario)
 
 
 def mesmo_conteudo_fora_de_ordem(antigo: Any, novo: Any) -> bool:
@@ -1327,4 +1288,3 @@ def mesmo_conteudo_fora_de_ordem(antigo: Any, novo: Any) -> bool:
     return comentarios_equivalentes(antigo, novo) and (
         precisa_reordenar_comentario(antigo) or precisa_reordenar_comentario(novo)
     )
-

@@ -239,9 +239,7 @@ def _gravar_flac(
         audio.save()
 
 
-def _comentario_fonte(
-    novas: dict[str, list[str]], existentes: dict[str, list[str]]
-) -> list[str]:
+def _comentario_fonte(novas: dict[str, list[str]], existentes: dict[str, list[str]]) -> list[str]:
     """Valores do COMMENT do qual derivar os links: o novo, senão o existente.
 
     Sem fundir os valores: um valor legado de linha única ("Fonte:
@@ -381,9 +379,7 @@ def _gravar_id3(
         existentes = {}
     _fundir_pares(novas, existentes)
     # YEAR só vira TDRC quando não há DATE (novo ou preservado).
-    if novas.get("YEAR") and not (
-        novas.get("DATE") or ("DATE" not in novas and existentes.get("DATE"))
-    ):
+    if novas.get("YEAR") and not (novas.get("DATE") or ("DATE" not in novas and existentes.get("DATE"))):
         novas.setdefault("DATE", novas["YEAR"])
     for chave in opcoes.remover_chaves:
         if chave not in explicitas:
@@ -557,9 +553,7 @@ def _gravar_m4a(
             audio.add_tags()
         existentes = {}
     _fundir_pares(novas, existentes)
-    if novas.get("YEAR") and not (
-        novas.get("DATE") or ("DATE" not in novas and existentes.get("DATE"))
-    ):
+    if novas.get("YEAR") and not (novas.get("DATE") or ("DATE" not in novas and existentes.get("DATE"))):
         novas.setdefault("DATE", novas["YEAR"])
     for chave in opcoes.remover_chaves:
         if chave not in explicitas:
@@ -925,8 +919,14 @@ class SessaoArquivo:
         if self.formato == "flac":
             if not so_letra:
                 _gravar_flac(
-                    self.caminho, novas, capa, opcoes, vocabulario, explicitas,
-                    audio=self._audio, salvar=False,
+                    self.caminho,
+                    novas,
+                    capa,
+                    opcoes,
+                    vocabulario,
+                    explicitas,
+                    audio=self._audio,
+                    salvar=False,
                 )
             if letra_pronta is not None:
                 self._aplicar_letra_flac(letra_pronta)
@@ -934,8 +934,14 @@ class SessaoArquivo:
         elif self.formato == "m4a":
             if not so_letra:
                 _gravar_m4a(
-                    self.caminho, novas, capa, opcoes, vocabulario, explicitas,
-                    audio=self._audio, salvar=False,
+                    self.caminho,
+                    novas,
+                    capa,
+                    opcoes,
+                    vocabulario,
+                    explicitas,
+                    audio=self._audio,
+                    salvar=False,
                 )
             if letra_pronta is not None:
                 self._aplicar_letra_m4a(letra_pronta)
@@ -944,8 +950,14 @@ class SessaoArquivo:
             assert self._id3 is not None
             if not so_letra:
                 versao_id3 = _gravar_id3(
-                    self.caminho, novas, capa, opcoes, vocabulario, explicitas,
-                    audio=self._id3, salvar=False,
+                    self.caminho,
+                    novas,
+                    capa,
+                    opcoes,
+                    vocabulario,
+                    explicitas,
+                    audio=self._id3,
+                    salvar=False,
                 )
             if letra_pronta is not None:
                 self._aplicar_letra_id3(letra_pronta)
@@ -987,9 +999,7 @@ class SessaoArquivo:
             audio.delall("TXXX:LYRICS_LANG")
             audio.add(id3.TXXX(encoding=3, desc="LYRICS_LANG", text=letra.idioma))
         audio.delall("TXXX:LYRICS_BILINGUAL")
-        audio.add(
-            id3.TXXX(encoding=3, desc="LYRICS_BILINGUAL", text="1" if letra.bilingue else "0")
-        )
+        audio.add(id3.TXXX(encoding=3, desc="LYRICS_BILINGUAL", text="1" if letra.bilingue else "0"))
         if letra.fonte:
             linha = _letra_comentario.build_line(
                 letra.fonte,

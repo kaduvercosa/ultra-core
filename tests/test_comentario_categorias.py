@@ -259,9 +259,7 @@ def test_legado_mp3_pipe_e_fonte_sem_rotulo():
 
 def test_so_reordenar_nao_e_diff():
     antigo = "minha nota\nLetra: Genius (sincronizada)\nCover: Apple\nFonte: Qobuz"
-    canonico = (
-        "Fonte: Qobuz\nCapa embutida: Apple\nLetra: Genius (sincronizada)\nminha nota"
-    )
+    canonico = "Fonte: Qobuz\nCapa embutida: Apple\nLetra: Genius (sincronizada)\nminha nota"
     assert comentarios_equivalentes(antigo, ordenar_comentario(antigo))
     # Rótulo legado x canônico com o mesmo valor também não é diff.
     assert comentarios_equivalentes(antigo, canonico)
@@ -281,7 +279,7 @@ def test_notas_sempre_categoria_08_ordem_relativa_e_somam():
     assert novo.splitlines()[-3:] == ["primeira nota", "segunda nota", "terceira nota"]
     # Nota nova repetida não duplica; omitir nota nunca apaga.
     assert mesclar_comentario(novo, {"notas": ["primeira nota"]}) == novo
-    assert mesclar_comentario(novo, {"capa": "Apple"}) .splitlines()[-3:] == [
+    assert mesclar_comentario(novo, {"capa": "Apple"}).splitlines()[-3:] == [
         "primeira nota",
         "segunda nota",
         "terceira nota",
@@ -389,9 +387,7 @@ def test_motor_de_letras_m4a_cmt_no_slot(tmp_path):
     assert ok is True
     audio = MP4(arquivo)
     assert audio["©lyr"] == ["[00:01.000]Letra"]
-    assert audio["©cmt"] == [
-        "Fonte: Tidal\nCapa: Tidal\nLetra: Musixmatch (sincronizada, PT)\nminha nota"
-    ]
+    assert audio["©cmt"] == ["Fonte: Tidal\nCapa: Tidal\nLetra: Musixmatch (sincronizada, PT)\nminha nota"]
     fonte = audio["----:com.apple.iTunes:LYRICS_SOURCE"][0]
     assert bytes(fonte).decode("utf-8") == "Musixmatch"
 
@@ -419,6 +415,7 @@ def test_painel_agrupado_coluna_fixa_sem_maximo():
             if re.search(r"(Fonte|Qualidade|Máx\. no Tidal|Hi-res)\s+:", linha)
         }
         assert len(colunas) == 1
+
     # Sem Máx., Hi-res sobe mas a coluna não anda (mesma posição do ":").
     def coluna_hi_res(comentario):
         for linha in sem_ansi("\n".join(_painel(72, comentario))).splitlines():
@@ -533,26 +530,18 @@ def test_forcar_ordem_legado_duplicata_e_vazio():
     duplicado = "Fonte: Qobuz\nFonte: Tidal\nMáx. no Qobuz:\nHi-res: Sim"
     assert precisa_reordenar_comentario(duplicado)
     assert precisa_canonicalizar_comentario(duplicado)
-    assert forcar_ordem_canonica_comentario(duplicado) == (
-        "Fonte: Qobuz\nHi-res: Sim\nFonte: Tidal"
-    )
-    assert not precisa_canonicalizar_comentario(
-        forcar_ordem_canonica_comentario(duplicado)
-    )
+    assert forcar_ordem_canonica_comentario(duplicado) == ("Fonte: Qobuz\nHi-res: Sim\nFonte: Tidal")
+    assert not precisa_canonicalizar_comentario(forcar_ordem_canonica_comentario(duplicado))
     # Legado MP3 fora de ordem força mantendo o separador antigo.
     pipe = "Qobuz | Letra: Genius (sincronizada) | Trk ID: 555"
     assert precisa_canonicalizar_comentario(pipe)
-    assert forcar_ordem_canonica_comentario(pipe) == (
-        "Qobuz | Trk ID: 555 | Letra: Genius (sincronizada)"
-    )
+    assert forcar_ordem_canonica_comentario(pipe) == ("Qobuz | Trk ID: 555 | Letra: Genius (sincronizada)")
 
 
 def test_devin_nota_mp3_nao_some_em_duas_atualizacoes():
     # Comentário só com nota livre: a primeira letra não pode serializar
     # "Letra: ... | minha nota" (a releitura engoliria a nota).
-    primeira = letra_comentario.merge_mp3(
-        "minha edição favorita", "Letra: LRCLIB (sincronizada)"
-    )
+    primeira = letra_comentario.merge_mp3("minha edição favorita", "Letra: LRCLIB (sincronizada)")
     assert primeira == "Letra: LRCLIB (sincronizada)\nminha edição favorita"
     segunda = letra_comentario.merge_mp3(primeira, "Letra: Musixmatch (sincronizada)")
     assert segunda == "Letra: Musixmatch (sincronizada)\nminha edição favorita"
@@ -582,9 +571,9 @@ def test_devin_link_de_outro_servico_nao_alimenta_tag(tmp_path):
     )
     assert urls_do_comentario("Faixa Tidal: https://tidal.com/track/999", vocabulario) == {}
     # Mesmo serviço em rótulo legado EN continua alimentando.
-    assert urls_do_comentario(
-        "Track Qobuz: https://open.qobuz.com/track/555", vocabulario
-    ) == {"QOBUZ_APP_TRACK_URL": "https://open.qobuz.com/track/555"}
+    assert urls_do_comentario("Track Qobuz: https://open.qobuz.com/track/555", vocabulario) == {
+        "QOBUZ_APP_TRACK_URL": "https://open.qobuz.com/track/555"
+    }
     # Editar outro metadado sem COMMENT novo não grava URL do Tidal na
     # tag do Qobuz.
     arquivo = _flac_minimo(tmp_path / "a.flac")
@@ -608,9 +597,7 @@ def test_devin_legado_multivalor_mantem_tag_de_link(tmp_path):
     ]
     audio.save()
     gravar_tags(arquivo, {"TITLE": "Novo título"}, vocabulario=vocabulario)
-    assert ler_tags(arquivo, vocabulario)["QOBUZ_APP_TRACK_URL"] == [
-        "https://open.qobuz.com/track/555"
-    ]
+    assert ler_tags(arquivo, vocabulario)["QOBUZ_APP_TRACK_URL"] == ["https://open.qobuz.com/track/555"]
 
 
 def test_devin_pipe_dentro_de_valor_nao_regrava_para_sempre():
@@ -618,9 +605,7 @@ def test_devin_pipe_dentro_de_valor_nao_regrava_para_sempre():
     assert forcar_ordem_canonica_comentario(capa) == capa
     assert not precisa_canonicalizar_comentario(capa)
     # Fora de ordem no legado continua sinalizando.
-    assert precisa_canonicalizar_comentario(
-        "Letra: Genius (sincronizada) | Fonte: Qobuz"
-    )
+    assert precisa_canonicalizar_comentario("Letra: Genius (sincronizada) | Fonte: Qobuz")
 
 
 def test_devin_servico_solto_depois_de_campo_e_nota():
@@ -647,9 +632,7 @@ def test_devin_nota_por_pipe_dispara_primeira_gravacao_do_tags():
     # Multi-valor com legado pipe num dos valores: idem.
     multi = ["Fonte: Qobuz | Trk ID: 555", "Letra: Qobuz (sincronizada)"]
     assert precisa_canonicalizar_comentario(multi)
-    assert not precisa_canonicalizar_comentario(
-        forcar_ordem_canonica_comentario(multi)
-    )
+    assert not precisa_canonicalizar_comentario(forcar_ordem_canonica_comentario(multi))
 
 
 def test_devin_origem_legada_em_segundo_valor_multivalor():
@@ -839,13 +822,10 @@ def test_biblioteca_mista_qobuz_tidal_excedente_e_tag_derivada(tmp_path):
     # ao valor dela na releitura -- sai uma linha por item, capa
     # intacta e tags dos dois serviços derivadas (devin-ai).
     legado_pelado = (
-        "Faixa Qobuz: https://open.qobuz.com/track/555 | "
-        "Faixa: https://tidal.com/track/777 | Capa: Qobuz"
+        "Faixa Qobuz: https://open.qobuz.com/track/555 | Faixa: https://tidal.com/track/777 | Capa: Qobuz"
     )
     ordenado_pelado = (
-        "Faixa Qobuz: https://open.qobuz.com/track/555\n"
-        "Capa: Qobuz\n"
-        "Faixa: https://tidal.com/track/777"
+        "Faixa Qobuz: https://open.qobuz.com/track/555\nCapa: Qobuz\nFaixa: https://tidal.com/track/777"
     )
     assert ordenar_comentario(legado_pelado) == ordenado_pelado
     assert ordenar_comentario(ordenado_pelado) == ordenado_pelado
@@ -866,9 +846,7 @@ def test_biblioteca_mista_qobuz_tidal_excedente_e_tag_derivada(tmp_path):
     assert urls_do_comentario(invalido, vocabulario_tidal) == {
         "TIDAL_TRACK_URL": "https://tidal.com/track/777"
     }
-    invalido_invertido = (
-        "Faixa Tidal: indisponível\nFaixa: https://open.qobuz.com/track/555"
-    )
+    invalido_invertido = "Faixa Tidal: indisponível\nFaixa: https://open.qobuz.com/track/555"
     assert urls_do_comentario(invalido_invertido, vocabulario_tidal) == {}
     assert urls_do_comentario(invalido_invertido, vocabulario_qobuz) == {
         "QOBUZ_TRACK_URL": "https://open.qobuz.com/track/555"

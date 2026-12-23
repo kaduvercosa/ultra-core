@@ -127,9 +127,7 @@ class ExtraLyricsProviders:
             language = f"{language}+{trans_lang.lower()}"
         # TTML marcado como automático é nomeado como tal (COMMENT e rank);
         # o resto é tradução da fonte, humana.
-        automatica = bool(
-            bilingual and trans_lang and binilyrics.translation_is_automatic(doc, trans_lang)
-        )
+        automatica = bool(bilingual and trans_lang and binilyrics.translation_is_automatic(doc, trans_lang))
         return self.candidate_factory(
             original,
             source,

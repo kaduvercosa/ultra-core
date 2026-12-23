@@ -194,9 +194,7 @@ async def run_pool(
     if queue_size is not None and (
         isinstance(queue_size, bool) or not isinstance(queue_size, int) or queue_size < 1
     ):
-        raise ValueError(
-            f"queue_size deve ser None ou um inteiro >= 1, recebido: {queue_size!r}"
-        )
+        raise ValueError(f"queue_size deve ser None ou um inteiro >= 1, recebido: {queue_size!r}")
     if is_fatal is not None and not callable(is_fatal):
         raise TypeError(f"is_fatal deve ser None ou chamável, recebido: {is_fatal!r}")
     tamanho_fila = workers * 2 if queue_size is None else queue_size
@@ -496,9 +494,7 @@ async def run_pool(
             # limpeza sob shield. Repetir o cancelamento não repassa
             # nada aos workers; a interrupção propaga no fim, sem se
             # perder e sem virar erro genérico.
-            if interrupcao_externa is None or isinstance(
-                exc, (KeyboardInterrupt, SystemExit)
-            ):
+            if interrupcao_externa is None or isinstance(exc, (KeyboardInterrupt, SystemExit)):
                 interrupcao_externa = exc
             encerrar()
             if tarefa_supervisor.done():

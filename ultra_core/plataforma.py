@@ -218,7 +218,7 @@ def dividir_comando(texto: str, *, windows: bool | None = None) -> list[str]:
     return partes
 
 
-_METACARACTERES_CMD = set(' &|<>^;,=()[]{}!\'"`$')
+_METACARACTERES_CMD = set(" &|<>^;,=()[]{}!'\"`$")
 
 
 def citar_argumento(argumento: str, *, windows: bool | None = None) -> str:
@@ -338,9 +338,7 @@ def resolver_executavel(
         seguras = tuple(ext for ext in do_env if ext in _PATHEXT_SEGURO) or _PATHEXT_SEGURO
         # Maiúscula e minúscula: no Windows o FS ignora caixa, na
         # simulação em Linux o arquivo qdl.exe precisa casar com .EXE.
-        variantes = tuple(
-            dict.fromkeys(var for ext in seguras for var in (ext.lower(), ext))
-        )
+        variantes = tuple(dict.fromkeys(var for ext in seguras for var in (ext.lower(), ext)))
         extensoes = variantes if not os.path.splitext(bruto)[1] else ("",)
     if os.path.sep in bruto or (win and ("\\" in bruto or "/" in bruto)):
         for ext in extensoes:
@@ -694,9 +692,7 @@ class IndiceColisao:
         destino = unicodedata.normalize("NFC", str(caminho))
         if self._por_pasta:
             return chave_colisao(os.path.abspath(destino)) in self._ocupados
-        return bool(
-            {chave_colisao(destino), chave_colisao(os.path.basename(destino))} & self._ocupados
-        )
+        return bool({chave_colisao(destino), chave_colisao(os.path.basename(destino))} & self._ocupados)
 
     def resolver(self, caminho: str) -> str:
         """``caminho`` livre de colisão (mesma regra de ``resolver_colisao``).
@@ -760,9 +756,7 @@ def resolver_colisao(
         # ser listada: caminho em NFD listava a pasta errada em
         # sistema que distingue as grafias e não via o arquivo que
         # já existe no destino NFC.
-        pasta = os.path.dirname(
-            os.path.abspath(unicodedata.normalize("NFC", str(caminho)))
-        )
+        pasta = os.path.dirname(os.path.abspath(unicodedata.normalize("NFC", str(caminho))))
         return IndiceColisao(pasta=pasta).resolver(caminho)
     return IndiceColisao(existentes).resolver(caminho)
 
@@ -977,9 +971,7 @@ def comando_notificacao(
             "$xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent("
             "[Windows.UI.Notifications.ToastTemplateType]::ToastText02); "
             "$textos = $xml.GetElementsByTagName('text'); "
-            "$textos.Item(0).AppendChild($xml.CreateTextNode('"
-            + titulo.replace("'", "''")
-            + "')) > $null; "
+            "$textos.Item(0).AppendChild($xml.CreateTextNode('" + titulo.replace("'", "''") + "')) > $null; "
             "$textos.Item(1).AppendChild($xml.CreateTextNode('"
             + mensagem.replace("'", "''")
             + "')) > $null; "
@@ -1062,7 +1054,7 @@ def exemplos_hooks() -> str:
             '  set ULTRA_HOOK=cmd /c echo %ULTRA_CAMINHO% >> "%USERPROFILE%\\ultra.log"',
             "",
             "bash/zsh (macOS/Linux):",
-            "  export ULTRA_HOOK='printf \"%s\\n\" \"$ULTRA_CAMINHO\" >> ~/ultra.log'",
+            '  export ULTRA_HOOK=\'printf "%s\\n" "$ULTRA_CAMINHO" >> ~/ultra.log\'',
             "",
             "Termux (Android, com Termux:API):",
             "  export ULTRA_HOOK='termux-notification --title ultra-dl --content \"$ULTRA_CAMINHO\"'",

@@ -266,9 +266,7 @@ class TravaArquivo:
                 break
             except Exception as exc:
                 if exc.__class__.__name__ == "Timeout":
-                    raise TimeoutError(
-                        f"trava de arquivo ocupada: {self.caminho}"
-                    ) from exc
+                    raise TimeoutError(f"trava de arquivo ocupada: {self.caminho}") from exc
                 if isinstance(exc, OSError) and exc.errno in (
                     errno.EAGAIN,
                     errno.EACCES,
@@ -282,9 +280,7 @@ class TravaArquivo:
                     # degradar aqui quebraria a exclusão. Espera até
                     # o timeout, como a reserva local faz.
                     if limite is not None and time.monotonic() >= limite:
-                        raise TimeoutError(
-                            f"trava de arquivo ocupada: {self.caminho}"
-                        ) from exc
+                        raise TimeoutError(f"trava de arquivo ocupada: {self.caminho}") from exc
                     time.sleep(0.05)
                     continue
                 if isinstance(exc, OSError):

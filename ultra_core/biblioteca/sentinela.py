@@ -574,10 +574,7 @@ def count_audio_files(folder: str | os.PathLike, *, max_depth: int = 2) -> int:
             if _eh_dir_sem_seguir(entry):
                 if depth < max_depth:
                     pilha.append((cur / entry.name, depth + 1))
-            elif (
-                Path(entry.name).suffix.lower() in AUDIO_EXTENSIONS
-                and not _eh_symlink(entry)
-            ):
+            elif Path(entry.name).suffix.lower() in AUDIO_EXTENSIONS and not _eh_symlink(entry):
                 total += 1
     return total
 
@@ -597,9 +594,7 @@ def _positive_int(payload: dict, key: str) -> int | None:
     return value
 
 
-def validate_folder(
-    folder: str | os.PathLike, payload: dict, *, audios: int | None = None
-) -> list[str]:
+def validate_folder(folder: str | os.PathLike, payload: dict, *, audios: int | None = None) -> list[str]:
     """Confere se a pasta bate com a sentinela. Retorna a lista de problemas.
 
     Lista vazia == pasta consistente. Os problemas são textos prontos para

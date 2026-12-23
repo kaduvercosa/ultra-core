@@ -183,9 +183,7 @@ def test_scan_ler_pasta_sentinela_curto_circuita(tmp_path, monkeypatch):
     )
     assert scan._ler_pasta(item, None, rescan=False) == (True, None)
     # Com rescan, a sentinela não pula.
-    monkeypatch.setattr(
-        scan, "read_folder_metadata", lambda folder, vocabulario, audios=None: "meta"
-    )
+    monkeypatch.setattr(scan, "read_folder_metadata", lambda folder, vocabulario, audios=None: "meta")
     assert scan._ler_pasta(item, None, rescan=True) == (False, "meta")
 
 
@@ -219,9 +217,7 @@ def test_relatorio_concorrente_coalesce_numa_gravacao(tmp_path, monkeypatch):
             pasta,
             tipo="playlist",
             titulo="P",
-            faixas_previstas=[
-                {"numero": i, "id": i, "titulo": f"F{i}"} for i in range(1, 51)
-            ],
+            faixas_previstas=[{"numero": i, "id": i, "titulo": f"F{i}"} for i in range(1, 51)],
         )
         gravacoes.clear()
         await asyncio.gather(

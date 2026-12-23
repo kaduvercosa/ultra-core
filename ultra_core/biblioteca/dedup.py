@@ -151,9 +151,7 @@ def _uri_readonly(path: str) -> str:
 
 
 @contextlib.contextmanager
-def _conn(
-    path: str, *, readonly: bool = False, afirmar_wal: bool = False
-) -> Iterator[sqlite3.Connection]:
+def _conn(path: str, *, readonly: bool = False, afirmar_wal: bool = False) -> Iterator[sqlite3.Connection]:
     if readonly:
         uri = _uri_readonly(path)
         conn = sqlite3.connect(uri, uri=True, timeout=30)
@@ -459,9 +457,7 @@ def _sql_upsert(
 
 def _registro_lote(registro: Mapping[str, Any]) -> tuple[str, list[Any]]:
     valores = {
-        chave: registro.get(chave)
-        for chave in COLUNAS
-        if chave not in ("id", "media_type", "quality")
+        chave: registro.get(chave) for chave in COLUNAS if chave not in ("id", "media_type", "quality")
     }
     if not valores.get("downloaded_at"):
         valores["downloaded_at"] = _agora()
@@ -631,8 +627,7 @@ def _consultar_exato(path: str, item_id: Any, media_type: str, quality: int) -> 
     # sem a segunda conexão que o fallback fazia.
     with _conn(path) as conn:
         row = conn.execute(
-            "SELECT * FROM downloads WHERE id=? AND quality=? "
-            "ORDER BY (media_type=?) DESC LIMIT 1",
+            "SELECT * FROM downloads WHERE id=? AND quality=? ORDER BY (media_type=?) DESC LIMIT 1",
             (str(item_id), int(quality), media_type),
         ).fetchone()
     rec = dict(row) if row else None
@@ -858,9 +853,7 @@ def get_stats(path: str) -> dict:
 # -- wrappers assíncronos (como os do tidal) ---------------------------------
 
 
-async def a_is_downloaded(
-    path: str, item_id: Any, media_type: str = "album", quality: int = 0
-) -> str | None:
+async def a_is_downloaded(path: str, item_id: Any, media_type: str = "album", quality: int = 0) -> str | None:
     return await rodar("sqlite", is_downloaded, path, item_id, media_type, quality)
 
 
@@ -875,13 +868,9 @@ async def a_mark_downloaded_lote(
     vocabulario: VocabularioBiblioteca | None = None,
 ) -> int:
     """``mark_downloaded_lote`` no executor sqlite dedicado."""
-    return await rodar(
-        "sqlite", mark_downloaded_lote, path, list(registros), vocabulario=vocabulario
-    )
+    return await rodar("sqlite", mark_downloaded_lote, path, list(registros), vocabulario=vocabulario)
 
 
-async def a_is_downloaded_lote(
-    path: str, pedidos: Iterable[Mapping[str, Any]]
-) -> list[str | None]:
+async def a_is_downloaded_lote(path: str, pedidos: Iterable[Mapping[str, Any]]) -> list[str | None]:
     """``is_downloaded_lote`` no executor sqlite dedicado."""
     return await rodar("sqlite", is_downloaded_lote, path, list(pedidos))

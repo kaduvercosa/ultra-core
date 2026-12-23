@@ -803,9 +803,7 @@ async def _buscar_apple_hq_cover(
             for resolution in resolutions:
                 url = artwork.replace("100x100bb", resolution)
                 try:
-                    response = await client.head(
-                        url, headers=headers, timeout=5, follow_redirects=True
-                    )
+                    response = await client.head(url, headers=headers, timeout=5, follow_redirects=True)
                     respondeu_http = True
                     if response.status_code == 200:
                         _guardar_artwork(estado, artwork, url, None)
@@ -1524,9 +1522,7 @@ async def _buscar_apple_hq_cover(
             if tracks:
                 await evaluate({"results": tracks}, client)
 
-    async def run_group(
-        client, group_countries
-    ) -> tuple[str | None, str | None, str | None] | None:
+    async def run_group(client, group_countries) -> tuple[str | None, str | None, str | None] | None:
         # Primeiro lookup exato por UPC/ISRC.
         for code, kind in ((upc, "upc"), (isrc, "isrc")):
             if not code or str(code).strip().lower() in ("n/a", "none"):
@@ -1823,9 +1819,7 @@ async def get_apple_hq_cover(
     }
     quer_links = apple_links.destino_atual() is not None
     if trace is not None:
-        resultado, payload, _cacheavel = await _buscar_apple_hq_cover(
-            **pedido, quer_links=quer_links
-        )
+        resultado, payload, _cacheavel = await _buscar_apple_hq_cover(**pedido, quer_links=quer_links)
         _entregar_links(payload)
         return resultado
 
@@ -1880,9 +1874,7 @@ async def get_apple_hq_cover(
 
     tarefa = _pedidos_em_voo.get(chave)
     if tarefa is None:
-        tarefa = asyncio.ensure_future(
-            _buscar_apple_hq_cover(**pedido, quer_links=quer_links)
-        )
+        tarefa = asyncio.ensure_future(_buscar_apple_hq_cover(**pedido, quer_links=quer_links))
         _pedidos_em_voo[chave] = tarefa
 
         def _limpar_em_voo(concluida: Any, chave: tuple = chave) -> None:

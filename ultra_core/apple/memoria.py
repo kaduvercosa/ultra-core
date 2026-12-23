@@ -178,11 +178,7 @@ def erros_do_pedido(chave_pedido: str, vocabulario: VocabularioApple | None = No
             dados = _ler_cacheado(arquivo)
         erros = dados["erros"].get(chave_pedido) or {}
         # Cópia por entrada: o original é a entrada do cache.
-        return {
-            cid: dict(entrada)
-            for cid, entrada in erros.items()
-            if _vale(entrada, REGRA_VERSAO)
-        }
+        return {cid: dict(entrada) for cid, entrada in erros.items() if _vale(entrada, REGRA_VERSAO)}
     except Exception as exc:
         logger.debug("Falha ao consultar o diário de capas: %s", exc)
         return {}

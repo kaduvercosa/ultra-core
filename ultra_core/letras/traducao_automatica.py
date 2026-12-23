@@ -98,9 +98,7 @@ def _eh_vocalizacao(texto: str) -> bool:
     tokens = re.findall(r"[^\W\d_]+", texto.lower(), flags=re.UNICODE)
     if not tokens:
         return True
-    return all(
-        token in _TOKENS_VOCALIZACAO or _TOKEN_ALONGADO_RE.fullmatch(token) for token in tokens
-    )
+    return all(token in _TOKENS_VOCALIZACAO or _TOKEN_ALONGADO_RE.fullmatch(token) for token in tokens)
 
 
 def _texto_enviavel(texto: str) -> tuple[str, bool] | None:
@@ -352,9 +350,7 @@ def traduzir_lrc_automatico(
 
     contaveis = [texto for texto in unicos if not so_secao[texto]]
     if contaveis:
-        inalteradas = sum(
-            1 for texto in contaveis if _comparavel(traducoes[texto]) == _comparavel(texto)
-        )
+        inalteradas = sum(1 for texto in contaveis if _comparavel(traducoes[texto]) == _comparavel(texto))
         if inalteradas / len(contaveis) >= _PROPORCAO_INALTERADA_MAXIMA:
             logger.debug("tradução automática: linhas demais inalteradas; descartada")
             return None

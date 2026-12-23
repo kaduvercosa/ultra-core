@@ -69,9 +69,7 @@ class CacheCompartilhado:
         )
         return caminho
 
-    def obter_lote(
-        self, chaves: Any, *, agora: float | None = None
-    ) -> dict[str, Any]:
+    def obter_lote(self, chaves: Any, *, agora: float | None = None) -> dict[str, Any]:
         """``obter`` de várias chaves: ``{chave: valor}`` só das presentes."""
         resultado: dict[str, Any] = {}
         for chave in chaves:

@@ -625,6 +625,7 @@ def sondar_qualidade(caminho: str | os.PathLike[str]) -> QualidadeReal | None:
         # parse (inclusive mutagen ausente) vira "desconhecida".
         return None
 
+
 def qualidade_de_objeto(audio: Any) -> QualidadeReal | None:
     """Qualidade real de um objeto mutagen JÁ aberto (sem reparsear).
 
@@ -647,4 +648,3 @@ def qualidade_de_objeto(audio: Any) -> QualidadeReal | None:
     except Exception:
         return None
     return None
-

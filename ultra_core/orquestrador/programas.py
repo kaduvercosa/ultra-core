@@ -129,9 +129,7 @@ def aviso_ausente(
         "Para baixar e instalar, rode:",
         *(
             f"  {comando}"
-            for comando in comandos_instalacao(
-                programa, aparelho, em_venv=venv, interpretador=interpretador
-            )
+            for comando in comandos_instalacao(programa, aparelho, em_venv=venv, interpretador=interpretador)
         ),
     ]
     if aparelho == "linux" and not venv:
@@ -150,9 +148,7 @@ def configurado(programa: str, config: Config) -> str:
     return (config[f"executavel_{programa}"] or os.environ.get(str(dados["env"]), "")).strip()
 
 
-def diagnostico_ausente(
-    programa: str, config: Config, dispositivo: str | None = None
-) -> str:
+def diagnostico_ausente(programa: str, config: Config, dispositivo: str | None = None) -> str:
     """Ausência de verdade x caminho configurado que sumiu.
 
     Com executável explícito configurado, o resolvedor só tenta ele:
@@ -173,15 +169,9 @@ def diagnostico_ausente(
                 nome_perfil, windows=(dispositivo or detectar_dispositivo()) == "windows"
             )
         perfil = f" --perfil {nome_perfil}" if config.perfil else ""
-        correcao = (
-            f"Corrija o caminho ou limpe com: "
-            f"udl config set{perfil} executavel_{programa} \"\""
-        )
+        correcao = f'Corrija o caminho ou limpe com: udl config set{perfil} executavel_{programa} ""'
     else:
-        correcao = (
-            f"Corrija ou remova a variável {dados['env']} do ambiente, "
-            "que é de onde esse caminho vem."
-        )
+        correcao = f"Corrija ou remova a variável {dados['env']} do ambiente, que é de onde esse caminho vem."
     return (
         f"O executável configurado para o {dados['nome']} não foi "
         f"encontrado: {explicito}\n{correcao}\n"
@@ -222,6 +212,7 @@ def resolver(programa: str, config: Config) -> list[str] | None:
     if _spec_modulo(str(dados["modulo"])) is not None:
         return [sys.executable, "-m", str(dados["modulo"])]
     return None
+
 
 def exigir(programa: str, config: Config) -> list[str]:
     comando = resolver(programa, config)
@@ -306,9 +297,7 @@ def _assinatura_ambiente(comando: list[str]) -> tuple[tuple[object, ...], ...]:
     return tuple(partes)
 
 
-def _chave_sonda(
-    comando: list[str], contexto: str, extra: tuple[object, ...] = ()
-) -> tuple[object, ...]:
+def _chave_sonda(comando: list[str], contexto: str, extra: tuple[object, ...] = ()) -> tuple[object, ...]:
     """Chave do cache: contexto (isolado x pasta atual), ambiente de
     importação herdado e assinatura de cada caminho do comando."""
     partes: list[object] = [
@@ -356,9 +345,7 @@ def _depende_da_pasta(comando: list[str]) -> bool:
     return False
 
 
-def _sondar(
-    argv: list[str], pasta: str, ambiente: Mapping[str, str] | None
-) -> tuple[bool, str, str] | None:
+def _sondar(argv: list[str], pasta: str, ambiente: Mapping[str, str] | None) -> tuple[bool, str, str] | None:
     """Roda a sonda: (importou, linha do erro, linha de versão).
 
     ``None`` é inconclusivo (não executou ou estourou o tempo): sonda
@@ -431,9 +418,7 @@ def falha_importacao(programa: str, comando: list[str] | None = None) -> str:
         pasta_atual = os.getcwd()
     except OSError:
         pasta_atual = ""
-    chave_pasta = (
-        _chave_sonda(base, pasta_atual, extra) if dependente and pasta_atual else None
-    )
+    chave_pasta = _chave_sonda(base, pasta_atual, extra) if dependente and pasta_atual else None
     if chave_pasta is not None and chave_pasta in _IMPORT_OK:
         return ""
     # Caminhos relativos do comando valem na pasta atual: absolutiza
@@ -493,10 +478,12 @@ def _python_do_comando(comando: list[str]) -> str:
     if not comando:
         return ""
     primeiro = os.path.expanduser(comando[0])
-    if _eh_python(primeiro) and len(comando) > 1 and (
-        comando[1] == "-m"
-        or comando[1].endswith(".py")
-        or os.path.isfile(os.path.expanduser(comando[1]))
+    if (
+        _eh_python(primeiro)
+        and len(comando) > 1
+        and (
+            comando[1] == "-m" or comando[1].endswith(".py") or os.path.isfile(os.path.expanduser(comando[1]))
+        )
     ):
         if os.path.sep in primeiro or os.path.isfile(primeiro):
             return os.path.abspath(primeiro)
@@ -545,8 +532,7 @@ def _editavel_windows(citado: str) -> str:
     citada não executa); no CMD o ``&`` quebraria. Um para cada shell,
     como no reparo principal."""
     return (
-        f"CMD: {citado} -m pip install -e . --no-deps; "
-        f"PowerShell: & {citado} -m pip install -e . --no-deps"
+        f"CMD: {citado} -m pip install -e . --no-deps; PowerShell: & {citado} -m pip install -e . --no-deps"
     )
 
 
@@ -572,9 +558,7 @@ def _pip_editavel() -> str:
     return "python -m pip install -e . --no-deps"
 
 
-def _aviso_quebrado(
-    programa: str, detalhe: str, comando: list[str] | None = None
-) -> str:
+def _aviso_quebrado(programa: str, detalhe: str, comando: list[str] | None = None) -> str:
     dados = _INFO[programa]
     pacote = str(dados["pacote"])
     python_irmao = _python_do_comando(comando or [])
@@ -592,10 +576,7 @@ def _aviso_quebrado(
             citado = shlex.quote(python_irmao)
             reparo = [f"{citado} -m pip install -U {pacote} ultra-core"]
             comando_editavel = f"{citado} -m pip install -e . --no-deps"
-        editavel = (
-            "Em modo editável: git pull nos dois clones e "
-            f"{comando_editavel} em cada um."
-        )
+        editavel = f"Em modo editável: git pull nos dois clones e {comando_editavel} em cada um."
     else:
         # Sem saber o ambiente do irmão, reparo no mesmo
         # ambiente/dispositivo do aviso de instalação.
@@ -603,14 +584,10 @@ def _aviso_quebrado(
             comando_instalacao.replace(pacote, f"{pacote} ultra-core")
             for comando_instalacao in comandos_instalacao(programa)
         ]
-        editavel = (
-            "Em modo editável: git pull nos dois clones e "
-            f"{_pip_editavel()} em cada um."
-        )
+        editavel = f"Em modo editável: git pull nos dois clones e {_pip_editavel()} em cada um."
     linhas = [
         f"{dados['nome']} está instalado, mas falhou ao importar: {detalhe}",
-        "Provável dessincronia entre o programa e o ultra-core "
-        "(editável ou não). Atualize os dois juntos:",
+        "Provável dessincronia entre o programa e o ultra-core (editável ou não). Atualize os dois juntos:",
         *(f"  {comando_reparo}" for comando_reparo in reparo),
         editavel,
         "Depois confira com: udl doctor",
@@ -728,6 +705,7 @@ def executar_capturado(comando: list[str], *, timeout: float = 60) -> tuple[int,
     except OSError as erro:
         return 1, "", str(erro)
     return _codigo_saida(resultado.returncode), resultado.stdout or "", resultado.stderr or ""
+
 
 def versao(comando: list[str]) -> str:
     # A sonda de importação já rodou --version neste comando: a linha

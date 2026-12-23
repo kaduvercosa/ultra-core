@@ -66,9 +66,7 @@ def ensure_writable_directory(path: PathLike) -> str:
     while True:
         if os.path.exists(ancestral):
             if not os.path.isdir(ancestral):
-                raise NotADirectoryError(
-                    f"{directory} já existe e não é um diretório"
-                )
+                raise NotADirectoryError(f"{directory} já existe e não é um diretório")
             break
         pai = os.path.dirname(ancestral)
         if pai == ancestral:
@@ -154,9 +152,7 @@ def prepare_download_directory(
     return DownloadDirectory(
         path=effective,
         fallback_used=True,
-        reason=(
-            f"{preferred_path}: {preferred_error}" if erro_gerado else str(preferred_error)
-        ),
+        reason=(f"{preferred_path}: {preferred_error}" if erro_gerado else str(preferred_error)),
     )
 
 

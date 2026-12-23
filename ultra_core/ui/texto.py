@@ -273,9 +273,7 @@ def quebrar_linha_ansi(linha: Any, colunas: int) -> list[str]:
             continue
         largura_palavra = largura_celulas(palavra)
         candidata = palavra if primeira else f"{atual} {palavra}"
-        largura_candidata = (
-            largura_palavra if primeira else largura_atual + 1 + largura_palavra
-        )
+        largura_candidata = largura_palavra if primeira else largura_atual + 1 + largura_palavra
         if not somavel:
             largura_candidata = largura_celulas(candidata)
         if largura_candidata <= limite:

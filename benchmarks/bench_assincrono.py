@@ -109,9 +109,7 @@ async def _cenario_relatorio(n: int) -> int:
             titulo="Álbum",
             artista="Artista",
             item_id="alb1",
-            faixas_previstas=[
-                {"numero": i, "id": i, "titulo": f"Faixa {i}"} for i in range(1, n + 1)
-            ],
+            faixas_previstas=[{"numero": i, "id": i, "titulo": f"Faixa {i}"} for i in range(1, n + 1)],
         )
         for i in range(1, n + 1):
             await update_track_status(pasta, i, i, f"Faixa {i}", "concluido", artista="Artista")
@@ -126,9 +124,7 @@ async def _cenario_relatorio_concorrente(n: int) -> int:
             titulo="Playlist",
             artista="Artista",
             item_id="pl1",
-            faixas_previstas=[
-                {"numero": i, "id": i, "titulo": f"Faixa {i}"} for i in range(1, n + 1)
-            ],
+            faixas_previstas=[{"numero": i, "id": i, "titulo": f"Faixa {i}"} for i in range(1, n + 1)],
         )
         await asyncio.gather(
             *[
@@ -317,9 +313,7 @@ def _bench_capa() -> None:
     async def sem_reuso() -> tuple:
         # Como era: cada faixa com a própria sessão/busca.
         sessoes = [_AppleBench() for _ in range(12)]
-        await asyncio.gather(
-            *[capa_apple.get_apple_hq_cover(session=s, **_PEDIDO_BENCH) for s in sessoes]
-        )
+        await asyncio.gather(*[capa_apple.get_apple_hq_cover(session=s, **_PEDIDO_BENCH) for s in sessoes])
         return sum(s.gets for s in sessoes), sum(s.heads for s in sessoes)
 
     async def com_dedup() -> tuple:

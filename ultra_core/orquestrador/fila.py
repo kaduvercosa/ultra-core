@@ -146,9 +146,7 @@ def registrar_falhas(
     mudou = False
     for item, codigo in falhas:
         atual: dict[str, object] | None = (
-            por_id.get(str(item["id"]))
-            if item.get("id")
-            else por_referencia.get(item.get("referencia"))
+            por_id.get(str(item["id"])) if item.get("id") else por_referencia.get(item.get("referencia"))
         )
         if atual is None:
             totais.append(0)

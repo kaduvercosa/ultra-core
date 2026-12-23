@@ -300,6 +300,7 @@ def limpar_cache_assinaturas() -> None:
     """Esvazia o cache de assinaturas (testes; troca de sessão)."""
     _cache_assinaturas.clear()
 
+
 # Resolução do Pillow cacheada: sem o extra, o import falho a cada
 # assinatura custava dezenas de µs por imagem (mesmo padrão do
 # rapidfuzz no scan). Resolve uma vez e lembra o resultado.
@@ -402,9 +403,7 @@ async def _baixar(client: Any, url: str, headers: dict | None) -> bytes | None:
 
 
 def _chave_assinatura(url: str, headers: dict | None) -> tuple:
-    cabecalhos = (
-        tuple(sorted((str(k).lower(), str(v)) for k, v in headers.items())) if headers else ()
-    )
+    cabecalhos = tuple(sorted((str(k).lower(), str(v)) for k, v in headers.items())) if headers else ()
     return (url, cabecalhos)
 
 
@@ -416,9 +415,7 @@ def _guardar_assinatura(chave: tuple, assinatura: tuple | None) -> None:
         _cache_assinaturas.popitem(last=False)
 
 
-async def _calcular_assinatura(
-    client: Any, url: str, headers: dict | None, chave: tuple
-) -> tuple | None:
+async def _calcular_assinatura(client: Any, url: str, headers: dict | None, chave: tuple) -> tuple | None:
     try:
         dados = await _baixar(client, url, headers)
         # Pillow no executor de CPU dedicado: não disputa as threads
@@ -444,9 +441,7 @@ async def _assinatura_de(client: Any, url: str, headers: dict | None) -> tuple |
     if tarefa is None:
         tarefa = asyncio.ensure_future(_calcular_assinatura(client, url, headers, chave))
         # Se todos cancelarem, a exceção não fica "never retrieved".
-        tarefa.add_done_callback(
-            lambda concluida: None if concluida.cancelled() else concluida.exception()
-        )
+        tarefa.add_done_callback(lambda concluida: None if concluida.cancelled() else concluida.exception())
         _assinaturas_em_voo[chave] = tarefa
     # Shield: quem cancela sai sozinho; a baixa compartilhada termina
     # para as outras faixas e ainda alimenta o cache.

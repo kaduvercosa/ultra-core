@@ -97,9 +97,7 @@ def urls_do_comentario(
                 if servico_prefixo and detectado and detectado != servico_prefixo:
                     continue
                 url = linha.valor.strip()
-                if url.startswith(("http://", "https://")) and not any(
-                    c.isspace() for c in url
-                ):
+                if url.startswith(("http://", "https://")) and not any(c.isspace() for c in url):
                     achadas[campo] = url
                     break
             continue

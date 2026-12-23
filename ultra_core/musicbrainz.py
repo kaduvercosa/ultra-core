@@ -85,9 +85,7 @@ def _persistente_obter(cache: CacheCompartilhado | None, chave: str) -> Any:
         return None  # cache é ajuda, nunca derruba a consulta
 
 
-def _persistente_gravar(
-    cache: CacheCompartilhado | None, chave: str, valor: Any, *, positivo: bool
-) -> None:
+def _persistente_gravar(cache: CacheCompartilhado | None, chave: str, valor: Any, *, positivo: bool) -> None:
     if cache is None:
         return
     try:
@@ -98,6 +96,7 @@ def _persistente_gravar(
         )
     except Exception:
         logger.debug("MusicBrainz: cache persistente não gravou", exc_info=True)
+
 
 # Semaphore de 1 slot: serializa as consultas ao MusicBrainz
 # globalmente, independente de quantas faixas estao baixando em
@@ -196,9 +195,7 @@ async def lookup_by_isrc(
                 if not recordings:
                     _MB_CACHE[isrc] = (None, None, None)
                     _aparar_cache(_MB_CACHE)
-                    _persistente_gravar(
-                        cache, chave_persistente, [None, None, None], positivo=False
-                    )
+                    _persistente_gravar(cache, chave_persistente, [None, None, None], positivo=False)
                     return None, None, None
 
                 rec = recordings[0]
@@ -221,9 +218,7 @@ async def lookup_by_isrc(
                 result = (track_mbid, album_mbid, artist_mbid)
                 _MB_CACHE[isrc] = result
                 _aparar_cache(_MB_CACHE)
-                _persistente_gravar(
-                    cache, chave_persistente, list(result), positivo=True
-                )
+                _persistente_gravar(cache, chave_persistente, list(result), positivo=True)
 
                 logger.debug(
                     f"MusicBrainz: ISRC {isrc} → track={track_mbid} album={album_mbid} artist={artist_mbid}"

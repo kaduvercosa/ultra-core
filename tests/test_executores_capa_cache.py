@@ -38,9 +38,7 @@ def test_executores_por_categoria_nomeados_e_limitados():
     async def fluxo():
         nomes = {}
         for categoria in ("disco", "sqlite", "cpu"):
-            nomes[categoria] = await executores.rodar(
-                categoria, lambda: threading.current_thread().name
-            )
+            nomes[categoria] = await executores.rodar(categoria, lambda: threading.current_thread().name)
         return nomes
 
     nomes = asyncio.run(fluxo())
@@ -466,9 +464,7 @@ def test_capa_cache_de_pedidos_limitado(monkeypatch):
 
     async def fluxo():
         for artista in ("A1", "A2", "A3"):
-            await capa.get_apple_hq_cover(
-                session=apple, artist=artista, album="Album", track_title="Faixa"
-            )
+            await capa.get_apple_hq_cover(session=apple, artist=artista, album="Album", track_title="Faixa")
 
     asyncio.run(fluxo())
     assert len(capa._cache_pedidos) == 2

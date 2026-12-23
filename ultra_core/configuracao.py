@@ -498,8 +498,7 @@ def definir_no_texto(
                 if not seguinte.strip() or seguinte.lstrip(" \t")[:1] in ("#", ";"):
                     adiante = fim + 1
                     while adiante < len(linhas) and (
-                        not linhas[adiante].strip()
-                        or linhas[adiante].lstrip(" \t")[:1] in ("#", ";")
+                        not linhas[adiante].strip() or linhas[adiante].lstrip(" \t")[:1] in ("#", ";")
                     ):
                         adiante += 1
                     if (
@@ -567,6 +566,7 @@ _RE_SENSIVEL_BACKUP = re.compile(
     r"secrets|email)\s*$)",
     re.IGNORECASE,
 )
+
 
 def texto_sem_segredos(texto: str, sensiveis: Container[str] = CHAVES_SENSIVEIS) -> str:
     """Texto do INI com valor de chave sensível trocado por ``<redacted>``.

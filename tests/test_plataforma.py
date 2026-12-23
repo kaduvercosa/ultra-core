@@ -104,9 +104,7 @@ def test_resolver_executavel_pathext_e_caminho(tmp_path):
     # Windows: sem extensão ele nem executaria pelo cmd/CreateProcess.
     (bin_dir / "qdl").write_text("x", encoding="utf-8")
     assert resolver_executavel("qdl", env=env, windows=True) == str(bin_dir / "qdl.exe")
-    assert resolver_executavel(str(bin_dir / "qdl"), env=env, windows=True) == str(
-        bin_dir / "qdl.exe"
-    )
+    assert resolver_executavel(str(bin_dir / "qdl"), env=env, windows=True) == str(bin_dir / "qdl.exe")
     (bin_dir / "so-pelado").write_text("x", encoding="utf-8")
     assert resolver_executavel("so-pelado", env=env, windows=True) is None
 
@@ -137,18 +135,21 @@ def test_pasta_config_nativa(dispositivo, env, esperado):
 
 
 def test_pastas_cache_dados_e_downloads(tmp_path):
-    assert pasta_cache_nativa(
-        "ultra-dl", env={"LOCALAPPDATA": r"C:\Local"}, casa="/h", dispositivo="windows"
-    ).replace("\\", "/") == "C:/Local/ultra-dl/Cache"
-    assert pasta_cache_nativa(
-        "ultra-dl", env={}, casa="/h", dispositivo="macos"
-    ).replace("\\", "/") == "/h/Library/Caches/ultra-dl"
-    assert pasta_dados_nativa(
-        "ultra-dl", env={}, casa="/h", dispositivo="linux"
-    ).replace("\\", "/") == "/h/.local/share/ultra-dl"
-    assert pasta_downloads_padrao(env={}, casa="/h", dispositivo="ios").replace(
-        "\\", "/"
-    ) == "/h/Documents"
+    assert (
+        pasta_cache_nativa(
+            "ultra-dl", env={"LOCALAPPDATA": r"C:\Local"}, casa="/h", dispositivo="windows"
+        ).replace("\\", "/")
+        == "C:/Local/ultra-dl/Cache"
+    )
+    assert (
+        pasta_cache_nativa("ultra-dl", env={}, casa="/h", dispositivo="macos").replace("\\", "/")
+        == "/h/Library/Caches/ultra-dl"
+    )
+    assert (
+        pasta_dados_nativa("ultra-dl", env={}, casa="/h", dispositivo="linux").replace("\\", "/")
+        == "/h/.local/share/ultra-dl"
+    )
+    assert pasta_downloads_padrao(env={}, casa="/h", dispositivo="ios").replace("\\", "/") == "/h/Documents"
     assert pasta_downloads_padrao(env={}, casa=str(tmp_path), dispositivo="termux") == str(
         tmp_path / "Downloads"
     )
@@ -157,8 +158,7 @@ def test_pastas_cache_dados_e_downloads(tmp_path):
         tmp_path / "storage" / "shared" / "Download"
     )
     assert (
-        pasta_downloads_padrao(env={"XDG_DOWNLOAD_DIR": "/midia"}, casa="/h", dispositivo="linux")
-        == "/midia"
+        pasta_downloads_padrao(env={"XDG_DOWNLOAD_DIR": "/midia"}, casa="/h", dispositivo="linux") == "/midia"
     )
 
 
@@ -228,9 +228,10 @@ def test_permissao_privada_posix_e_acl_windows(tmp_path):
         chamadas.append(comando)
         return Resultado()
 
-    assert aplicar_permissao_privada(
-        str(arquivo), sistema="win32", env={"USERNAME": "Eduardo"}, runner=runner
-    ) is True
+    assert (
+        aplicar_permissao_privada(str(arquivo), sistema="win32", env={"USERNAME": "Eduardo"}, runner=runner)
+        is True
+    )
     assert chamadas[0][0] == "icacls" and "Eduardo:F" in chamadas[0]
     assert aplicar_permissao_privada(str(arquivo), sistema="win32", env={}, runner=runner) is False
 
@@ -248,9 +249,7 @@ def test_truncar_componente_bytes_preserva_extensao():
 
 def test_ajustar_caminho_total_windows_260():
     base = r"C:\Users\Eduardo\Music"
-    relativo = (
-        "Album/Artista - " + "Álbum Longo " * 20 + "[FLAC 24/96]/01. " + "Faixa " * 30 + ".flac"
-    )
+    relativo = "Album/Artista - " + "Álbum Longo " * 20 + "[FLAC 24/96]/01. " + "Faixa " * 30 + ".flac"
     final = ajustar_caminho_total(base, relativo, sistema="win32")
     assert len(final) <= 260
     assert final.endswith(".flac")
@@ -258,9 +257,10 @@ def test_ajustar_caminho_total_windows_260():
     with pytest.raises(ValueError, match="base longa demais"):
         ajustar_caminho_total("C:\\" + "pasta\\" * 60, "a.flac", sistema="win32")
     # Fora do Windows, só o componente limita.
-    assert ajustar_caminho_total(
-        "/home/e/Music", "Album/01. Faixa.flac", sistema="linux"
-    ).replace("\\", "/") == "/home/e/Music/Album/01. Faixa.flac"
+    assert (
+        ajustar_caminho_total("/home/e/Music", "Album/01. Faixa.flac", sistema="linux").replace("\\", "/")
+        == "/home/e/Music/Album/01. Faixa.flac"
+    )
 
 
 def test_ajustar_caminho_multibyte_nao_trava():
@@ -532,9 +532,7 @@ def ambiente_udl(tmp_path, monkeypatch):
         if sys.platform == "win32":
             (bin_dir / f"{nome}.py").write_text(corpo, encoding="utf-8")
             (bin_dir / f"{nome}.bat").write_text(
-                "@echo off\r\n"
-                f'"{sys.executable}" "%~dp0{nome}.py" %*\r\n'
-                "exit /b %ERRORLEVEL%\r\n",
+                f'@echo off\r\n"{sys.executable}" "%~dp0{nome}.py" %*\r\nexit /b %ERRORLEVEL%\r\n',
                 encoding="utf-8",
                 newline="",
             )
@@ -607,15 +605,10 @@ def test_workflow_colavel_existe_e_nao_finge_ci():
     # GitHub cancelava sem rodar), só semanal/manual; Windows segue
     # em push/PR. O modelo tem de dizer isso nos gatilhos e nos `if`.
     assert "schedule:" in texto and 'cron: "0 6 * * 1"' in texto
-    assert (
-        "github.event_name == 'schedule' || "
-        "github.event_name == 'workflow_dispatch'" in texto
-    )
+    assert "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'" in texto
     # Nenhuma perna macOS na matriz de PR/push.
     assert "- os: macos" not in texto
-    colado = os.path.join(
-        raiz, ".github", "workflows", "tests-crossplatform.yml"
-    )
+    colado = os.path.join(raiz, ".github", "workflows", "tests-crossplatform.yml")
     if os.path.exists(colado):
         # Eduardo colou em 2026-12-21: o CI existe de verdade. O app
         # do GitHub não grava em .github/workflows/, então o modelo
@@ -629,9 +622,7 @@ def test_workflow_colavel_existe_e_nao_finge_ci():
         # quebra só lá mesmo com o arquivo certo.
         ativo = pathlib.Path(colado).read_bytes().replace(b"\r\n", b"\n")
         hash_antigo = "33e3df2235642e1c3dab6c8cc0bfb1c5682393b702ab5972b7c65feb41715cc5"
-        assert ativo == texto.encode("utf-8") or (
-            hashlib.sha256(ativo).hexdigest() == hash_antigo
-        )
+        assert ativo == texto.encode("utf-8") or (hashlib.sha256(ativo).hexdigest() == hash_antigo)
 
 
 # --- regressões do devin-ai no PR #34 ---------------------------------------
@@ -688,9 +679,7 @@ def test_batch_windows_linha_unica_e_url_citada():
     linha = _argv_executavel([r"C:\Program Files\qdl.bat", "dl", "a b"], windows=True)
     interpretador = os.environ.get("COMSPEC", "cmd.exe")
     assert linha == f'{interpretador} /d /s /c ""C:\\Program Files\\qdl.bat" dl "a b""'
-    simulado = juntar_comando(
-        ["qdl", "dl", "https://tidal.com/album/1?a=1&b=2"], windows=True
-    )
+    simulado = juntar_comando(["qdl", "dl", "https://tidal.com/album/1?a=1&b=2"], windows=True)
     assert simulado == 'qdl dl "https://tidal.com/album/1?a=1&b=2"'
     assert dividir_comando(simulado, windows=True)[2].endswith("b=2")
 

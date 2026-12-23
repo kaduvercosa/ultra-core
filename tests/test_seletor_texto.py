@@ -122,9 +122,12 @@ def test_ordenar_itens_criterios_restantes():
 
 
 def test_textos_linha_compacta_categorias():
-    assert textos_linha_compacta(
-        {"name": "Mix", "owner": "Eu", "count": 12}, "playlist", 80
-    ) == ("Mix", "Eu", "", "12 fx")
+    assert textos_linha_compacta({"name": "Mix", "owner": "Eu", "count": 12}, "playlist", 80) == (
+        "Mix",
+        "Eu",
+        "",
+        "12 fx",
+    )
     assert textos_linha_compacta({"name": "Mix", "owner": "Eu"}, "playlist", 80)[3] == ""
     assert textos_linha_compacta({"name": "Art", "count": 3}, "artist", 80) == (
         "Art",

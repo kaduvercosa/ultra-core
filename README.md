@@ -186,8 +186,9 @@ ganho é overhead de lote e de relatório, não velocidade de rede.
 ```python
 from ultra_core.pool import run_pool
 
-async def baixar(indice, faixa):
-    ...
+
+async def baixar(indice, faixa): ...
+
 
 resultados = await run_pool(
     faixas,

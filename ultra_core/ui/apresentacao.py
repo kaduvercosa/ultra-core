@@ -599,9 +599,7 @@ _ROTULOS_LEGADO = (
     r"Artista [^:|/]{0,24}?|Capa(?: embutida)?|Letra|Cover[^:|/]{0,16}?|"
     r"Track [^:|/]{0,24}?|Album [^:|/]{0,24}?|Artist [^:|/]{0,24}?)"
 )
-_RE_LEGADO_COMENTARIO = re.compile(
-    rf"\s+(?:/\s+(?={_ROTULO_COMENTARIO}:\s)|\|\s+(?={_ROTULOS_LEGADO}:\s))"
-)
+_RE_LEGADO_COMENTARIO = re.compile(rf"\s+(?:/\s+(?={_ROTULO_COMENTARIO}:\s)|\|\s+(?={_ROTULOS_LEGADO}:\s))")
 
 
 def partes_comentario(valor: Any) -> list[Par]:
@@ -636,11 +634,7 @@ def partes_comentario(valor: Any) -> list[Par]:
                     continue
                 casamento = _RE_PARTE_COMENTARIO.match(trecho)
                 rotulo = casamento.group(1).strip() if casamento else ""
-                if (
-                    casamento
-                    and rotulo.lower() not in ("http", "https")
-                    and largura_celulas(rotulo) <= 32
-                ):
+                if casamento and rotulo.lower() not in ("http", "https") and largura_celulas(rotulo) <= 32:
                     valor_parte = (casamento.group(2) or "").strip()
                     # Campo de link legado seguido de nota ("Faixa
                     # Qobuz: https://... | Nota: ..."): a URL isolada
@@ -652,9 +646,7 @@ def partes_comentario(valor: Any) -> list[Par]:
                     )
                     if url_nota:
                         partes.append(Par(rotulo=rotulo, valor=url_nota.group(1)))
-                        partes.append(
-                            Par(rotulo=url_nota.group(2).strip(), valor=url_nota.group(3).strip())
-                        )
+                        partes.append(Par(rotulo=url_nota.group(2).strip(), valor=url_nota.group(3).strip()))
                     else:
                         partes.append(Par(rotulo=rotulo, valor=valor_parte))
                 else:
@@ -733,11 +725,7 @@ def _grupos_partes_comentario(
     classificadas.sort(key=lambda item: (_ORDEM_SLOT_COMENTARIO[item[2]], item[0]))
     grupos: list[tuple[Any, list[tuple[int, Par, str, str]]]] = []
     for categoria in CATEGORIAS_COMENTARIO:
-        do_grupo = [
-            item
-            for item in classificadas
-            if item[2] in {slot.chave for slot in categoria.slots}
-        ]
+        do_grupo = [item for item in classificadas if item[2] in {slot.chave for slot in categoria.slots}]
         if do_grupo:
             grupos.append((categoria, do_grupo))
     return grupos
@@ -907,10 +895,7 @@ class Apresentacao:
         # Coluna fixa (COMMENT agrupado): o valor quebra sob a coluna
         # mesmo no estreito -- a coluna não anda nem some por atalho.
         empilhar = largura_celulas(rotulo) > largura_rotulo or (
-            not coluna_fixa
-            and bool(texto)
-            and espaco_valor < 20
-            and largura_celulas(texto) > espaco_valor
+            not coluna_fixa and bool(texto) and espaco_valor < 20 and largura_celulas(texto) > espaco_valor
         )
         if empilhar:
             cabeca = self._pintar(cor_rotulo, f"{rotulo}:")
@@ -990,10 +975,7 @@ class Apresentacao:
             resumo = hashlib.sha256(limpa.encode("utf-8")).hexdigest()[:12]
             identificador_url = f"{identificador}-{resumo}"
             return [
-                recuo
-                + hiperlink(
-                    limpa, segmento, terminal=self.terminal, identificador=identificador_url
-                )
+                recuo + hiperlink(limpa, segmento, terminal=self.terminal, identificador=identificador_url)
                 for segmento in _segmentos_url(limpa, largura_segmento)
             ]
         return [recuo + segmento for segmento in _segmentos_url(limpa, largura_segmento)]
@@ -1040,15 +1022,11 @@ class Apresentacao:
 
         classificadas = _classificar_partes_comentario(partes)
         deve_agrupar = (
-            any(slot != "notas" for _i, _p, slot, _s in classificadas)
-            if agrupar is None
-            else agrupar
+            any(slot != "notas" for _i, _p, slot, _s in classificadas) if agrupar is None else agrupar
         )
         linhas: list[Any] = []
         if deve_agrupar:
-            largura_rotulo = largura_rotulo_comentario(
-                _servico_das_partes(classificadas, servico)
-            )
+            largura_rotulo = largura_rotulo_comentario(_servico_das_partes(classificadas, servico))
             for categoria, do_grupo in _grupos_partes_comentario(partes):
                 linhas.append(prefixo + self._accent(categoria.cabecalho))
                 for indice, parte, _slot, _detectado in do_grupo:
@@ -1062,9 +1040,7 @@ class Apresentacao:
                             identificador=f"ultra-comentario-{indice + 1}",
                         )
                     elif parte.rotulo:
-                        linhas += self._linhas_par(
-                            parte, largura, prefixo, largura_rotulo, coluna_fixa=True
-                        )
+                        linhas += self._linhas_par(parte, largura, prefixo, largura_rotulo, coluna_fixa=True)
                     else:
                         linhas += quebrar_com_prefixo(texto, largura, prefixo, prefixo + "   ")
             return linhas
@@ -1241,9 +1217,7 @@ class Apresentacao:
                 internas += self._linhas_rotulo_texto(rotulo, descricao, interno)
             elif descricao:
                 internas += quebrar_linhas(descricao, interno)
-            internas += self._linhas_url(
-                link.url, interno, "", identificador=f"ultra-links-{i + 1}"
-            )
+            internas += self._linhas_url(link.url, interno, "", identificador=f"ultra-links-{i + 1}")
         return self.terminal.caixa(str(titulo), internas, largura_exata=self.largura)
 
     def painel_opcao_alterada(
@@ -1371,9 +1345,7 @@ class Apresentacao:
                     continue
                 if eh_comentario:
                     classificadas = _classificar_partes_comentario(partes)
-                    largura_rotulo = largura_rotulo_comentario(
-                        _servico_das_partes(classificadas, None)
-                    )
+                    largura_rotulo = largura_rotulo_comentario(_servico_das_partes(classificadas, None))
                     prefixo_parte = prefixo + "  "
                     recuo_parte = " " * len(prefixo_parte)
                     for categoria, do_grupo in _grupos_partes_comentario(partes):
@@ -1385,34 +1357,26 @@ class Apresentacao:
                                 and _eh_url_web(_url_limpa(valor_parte))
                                 and " " not in valor_parte
                             ):
-                                linhas.append(
-                                    self._pintar(cor, prefixo_parte + f"{parte.rotulo}:")
-                                )
+                                linhas.append(self._pintar(cor, prefixo_parte + f"{parte.rotulo}:"))
                                 lado = "antes" if sinal == "-" else "depois"
                                 linhas += self._linhas_url(
                                     valor_parte,
                                     self.largura,
                                     recuo_parte,
                                     identificador=(
-                                        f"ultra-diff-{lado}-{indice_valor + 1}-"
-                                        f"{indice_parte + 1}"
+                                        f"ultra-diff-{lado}-{indice_valor + 1}-{indice_parte + 1}"
                                     ),
                                 )
                                 continue
                             if parte.rotulo:
                                 rotulo_txt = preencher(parte.rotulo, largura_rotulo) + ":"
-                                recuo_valor = " " * (
-                                    len(prefixo_parte) + largura_rotulo + 2
-                                )
+                                recuo_valor = " " * (len(prefixo_parte) + largura_rotulo + 2)
                                 segmentos = quebrar_com_prefixo(
                                     valor_parte, self.largura, recuo_valor, recuo_valor
                                 )
                                 if segmentos:
                                     segmentos[0] = (
-                                        prefixo_parte
-                                        + rotulo_txt
-                                        + " "
-                                        + segmentos[0][len(recuo_valor) :]
+                                        prefixo_parte + rotulo_txt + " " + segmentos[0][len(recuo_valor) :]
                                     )
                                 else:
                                     segmentos = [prefixo_parte + rotulo_txt]

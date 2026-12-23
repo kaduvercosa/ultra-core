@@ -223,8 +223,6 @@ def _audios_de(folder: Path) -> list[Path]:
         return sorted(folder / e.name for e in entradas if _entrada_audio(e))
 
 
-
-
 def audio_files(folder: Path) -> list[Path]:
     """Áudios da pasta; se ela só tem subpastas ``CD N``, junta os dos discos."""
     direct = _audios_de(folder)
@@ -233,11 +231,7 @@ def audio_files(folder: Path) -> list[Path]:
     out: list[Path] = []
     with os.scandir(folder) as entradas:
         discos = sorted(
-            (
-                folder / e.name
-                for e in entradas
-                if _eh_dir_sem_seguir(e) and not _eh_juncao(e)
-            ),
+            (folder / e.name for e in entradas if _eh_dir_sem_seguir(e) and not _eh_juncao(e)),
             key=lambda p: p.name,
         )
     for d in discos:
@@ -572,9 +566,7 @@ class InventarioPasta:
     tem_sentinela: bool = False
 
 
-def inventario_album_folders(
-    root: Path, max_depth: int = 4
-) -> tuple[list[InventarioPasta], list[str]]:
+def inventario_album_folders(root: Path, max_depth: int = 4) -> tuple[list[InventarioPasta], list[str]]:
     """Descoberta única: pastas de álbum + áudios + sentinela, num walk só.
 
     Mesmas regras de :func:`find_album_folders` (pasta com áudio
@@ -599,6 +591,7 @@ def inventario_album_folders(
         # DirEntry traz o tipo do scandir: is_file/is_dir/is_symlink
         # não viram um stat por filho, como viravam com Path.iterdir.
         audios = tuple(sorted(folder / e.name for e in children if _entrada_audio(e)))
+
         def _tem_sentinela() -> bool:
             for e in children:
                 if e.name != ".streamrip.json":
@@ -848,8 +841,14 @@ async def run_scan(
             proxima += 1
             tarefa = asyncio.ensure_future(
                 rodar(
-                    "disco", _ler_e_classificar_pasta,
-                    item, vocabulario, rescan, index, source, fuzzy_threshold,
+                    "disco",
+                    _ler_e_classificar_pasta,
+                    item,
+                    vocabulario,
+                    rescan,
+                    index,
+                    source,
+                    fuzzy_threshold,
                 )
             )
             pendentes.append((proxima, item, tarefa))
@@ -882,7 +881,8 @@ async def run_scan(
                     }
                     if apply:
                         album = await rodar(
-                            "sqlite", mark_album_downloaded,
+                            "sqlite",
+                            mark_album_downloaded,
                             lib,
                             result.album_id,
                             folder=folder,
@@ -922,7 +922,8 @@ async def run_scan(
                         }
                         if apply:
                             new_id = await rodar(
-                                "sqlite", lib.upsert_album,
+                                "sqlite",
+                                lib.upsert_album,
                                 source,
                                 meta.service_album_id,
                                 meta.album,
@@ -933,7 +934,8 @@ async def run_scan(
                                 upc=meta.upc,
                             )
                             album = await rodar(
-                                "sqlite", mark_album_downloaded,
+                                "sqlite",
+                                mark_album_downloaded,
                                 lib,
                                 new_id,
                                 folder=folder,

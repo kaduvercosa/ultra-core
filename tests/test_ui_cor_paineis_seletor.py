@@ -291,9 +291,7 @@ def test_home_so_comandos_coloridos():
     assert "\033[38;5;245mmeu-dl 1.0\033[0m" in texto
     assert "\033[38;2;255;100;100mmeu-dl 1.0" not in texto
     # texto_versao é a linha pronta (logo com outro nome que o uso).
-    outra = render_home(
-        "udl", COMANDOS, texto_versao="ultra-core v1.0", largura=80, terminal=ui
-    )
+    outra = render_home("udl", COMANDOS, texto_versao="ultra-core v1.0", largura=80, terminal=ui)
     assert "\033[38;5;245multra-core v1.0\033[0m" in outra
     assert "Uso:" in outra and "udl" in outra
 

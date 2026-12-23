@@ -109,13 +109,11 @@ def rotear(
         do_host = _programa_do_host(partes.hostname or "")
         if do_host is None:
             raise ErroRoteamento(
-                f"URL não é do Qobuz nem do Tidal: {bruto!r} "
-                "(o orquestrador só roteia esses dois)"
+                f"URL não é do Qobuz nem do Tidal: {bruto!r} (o orquestrador só roteia esses dois)"
             )
         if forcado and forcado != do_host:
             raise ErroRoteamento(
-                f"a URL é do {do_host}, mas --em pediu {forcado}: "
-                "remova o --em ou corrija a URL"
+                f"a URL é do {do_host}, mas --em pediu {forcado}: remova o --em ou corrija a URL"
             )
         return Referencia(do_host, url, "url", bruto)
 
@@ -140,8 +138,7 @@ def rotear(
         return Referencia(programa, bruto, "id", bruto)
 
     raise ErroRoteamento(
-        f"não reconheci a referência {bruto!r}: "
-        "use uma URL do Qobuz/Tidal, qobuz:<id>, tidal:<id> ou um ISRC"
+        f"não reconheci a referência {bruto!r}: use uma URL do Qobuz/Tidal, qobuz:<id>, tidal:<id> ou um ISRC"
     )
 
 

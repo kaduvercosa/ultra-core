@@ -31,9 +31,7 @@ def _programa_falso(bin_dir, nome, corpo):
         (bin_dir / f"{nome}.py").write_text(corpo, encoding="utf-8")
         lancador = bin_dir / f"{nome}.bat"
         lancador.write_text(
-            "@echo off\r\n"
-            f'"{sys.executable}" "%~dp0{nome}.py" %*\r\n'
-            "exit /b %ERRORLEVEL%\r\n",
+            f'@echo off\r\n"{sys.executable}" "%~dp0{nome}.py" %*\r\nexit /b %ERRORLEVEL%\r\n',
             encoding="utf-8",
             newline="",
         )
@@ -607,9 +605,7 @@ def test_ctrl_c_para_o_lote_e_ausente_nao_bloqueia(ambiente, monkeypatch):
 def test_linux_em_venv_instala_no_mesmo_ambiente():
     from ultra_core.orquestrador.programas import aviso_ausente, comandos_instalacao
 
-    comandos = comandos_instalacao(
-        "tidal", "linux", em_venv=True, interpretador="/home/x/.venv/bin/python"
-    )
+    comandos = comandos_instalacao("tidal", "linux", em_venv=True, interpretador="/home/x/.venv/bin/python")
     assert comandos == ["/home/x/.venv/bin/python -m pip install -U tidal-dl-ultra"]
     aviso = aviso_ausente("tidal", "linux", em_venv=True, interpretador="/home/x/.venv/bin/python")
     assert "--user" not in aviso and "pipx" not in aviso
@@ -648,8 +644,7 @@ def test_windows_em_venv_comando_por_shell():
         interpretador="C:\\Users\\Ana Silva\\projeto\\.venv\\Scripts\\python.exe",
     )
     assert comandos == [
-        'CMD: "C:\\Users\\Ana Silva\\projeto\\.venv\\Scripts\\python.exe"'
-        " -m pip install -U tidal-dl-ultra",
+        'CMD: "C:\\Users\\Ana Silva\\projeto\\.venv\\Scripts\\python.exe" -m pip install -U tidal-dl-ultra',
         'PowerShell: & "C:\\Users\\Ana Silva\\projeto\\.venv\\Scripts\\python.exe"'
         " -m pip install -U tidal-dl-ultra",
     ]
@@ -747,16 +742,14 @@ def test_falha_importacao_so_mostra_linha_do_erro(monkeypatch):
     from ultra_core.orquestrador import programas
 
     programas._IMPORT_OK.clear()
-    monkeypatch.setattr(
-        programas.importlib.util, "find_spec", lambda nome: object()
-    )
+    monkeypatch.setattr(programas.importlib.util, "find_spec", lambda nome: object())
 
     class Resultado:
         returncode = 1
         stdout = ""
         stderr = (
             "Traceback (most recent call last):\n"
-            "  File \"x\", line 1, in <module>\n"
+            '  File "x", line 1, in <module>\n'
             "ImportError: cannot import name 'Optional' from 'ultra_core.apple.links'\n"
         )
 
@@ -772,13 +765,11 @@ def test_programa_quebrado_nao_bloqueia_o_outro(ambiente, monkeypatch, capsys):
     monkeypatch.setattr(
         programas,
         "falha_importacao",
-        lambda programa, comando=None: "ImportError: cannot import name 'Optional'"
-        if programa == "tidal"
-        else "",
+        lambda programa, comando=None: (
+            "ImportError: cannot import name 'Optional'" if programa == "tidal" else ""
+        ),
     )
-    codigo = main(
-        ["dl", "https://tidal.com/album/1", "https://qobuz.com/album/a"]
-    )
+    codigo = main(["dl", "https://tidal.com/album/1", "https://qobuz.com/album/a"])
     assert codigo == 1
     assert chamadas(ambiente) == [["qdl", "dl", "https://qobuz.com/album/a"]]
     erro = capsys.readouterr().err
@@ -811,9 +802,7 @@ def test_reparo_mira_python_do_venv_nao_ativado(tmp_path, monkeypatch):
     python_venv.write_text("", encoding="utf-8")
     tdl = _script(
         venv / pasta_bin / "tdl",
-        "import sys\n"
-        "print(\"ImportError: cannot import name 'Optional'\", file=sys.stderr)\n"
-        "sys.exit(1)\n",
+        "import sys\nprint(\"ImportError: cannot import name 'Optional'\", file=sys.stderr)\nsys.exit(1)\n",
     )
     programas._IMPORT_OK.clear()
     monkeypatch.setattr(programas, "_em_venv", lambda: False)
@@ -826,9 +815,7 @@ def test_reparo_mira_python_do_venv_nao_ativado(tmp_path, monkeypatch):
     # Lançador relativo ao venv: o reparo sai com o caminho absoluto do
     # Python dele, copiável de qualquer pasta.
     monkeypatch.chdir(tmp_path)
-    aviso_relativo = programas._aviso_quebrado(
-        "tidal", "ImportError: x", [f".venv/{pasta_bin}/{tdl.name}"]
-    )
+    aviso_relativo = programas._aviso_quebrado("tidal", "ImportError: x", [f".venv/{pasta_bin}/{tdl.name}"])
     assert f"{python_venv} -m pip install -U tidal-dl-ultra ultra-core" in aviso_relativo
     # Forma ``python -m modulo``: manda no interpretador nomeado, mesmo
     # sendo outro ambiente que o do orquestrador.
@@ -961,9 +948,7 @@ def test_sonda_lancador_relativo_dependente_da_pasta(tmp_path, monkeypatch):
     )
     quebrado = _script(
         tmp_path / "quebrado",
-        "import sys\n"
-        "print(\"ImportError: cannot import name 'Optional'\", file=sys.stderr)\n"
-        "sys.exit(1)\n",
+        "import sys\nprint(\"ImportError: cannot import name 'Optional'\", file=sys.stderr)\nsys.exit(1)\n",
     )
     programas._IMPORT_OK.clear()
     monkeypatch.chdir(tmp_path)
@@ -980,9 +965,7 @@ def test_sonda_lancador_relativo_dependente_da_pasta(tmp_path, monkeypatch):
     pacote.mkdir()
     (pacote / "__init__.py").write_text("", encoding="utf-8")
     (pacote / "__main__.py").write_text("print('tdl 1.0')\n", encoding="utf-8")
-    assert programas.falha_importacao(
-        "tidal", [os.path.basename(sys.executable), "-m", "tidal_dl"]
-    ) == ""
+    assert programas.falha_importacao("tidal", [os.path.basename(sys.executable), "-m", "tidal_dl"]) == ""
 
 
 def test_sonda_cache_por_caminho_e_mtime_sem_perder_dessincronia(tmp_path, monkeypatch):

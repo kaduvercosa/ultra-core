@@ -210,10 +210,7 @@ def test_definir_no_texto_nao_apaga_opcao_recuada_seguinte():
 def test_definir_no_texto_remove_continuacao_apos_branco():
     # Branco/comentário no meio não encerra a continuação: a parte
     # recuada depois deles é do valor antigo e sai junto.
-    texto = (
-        "[qobuz]\nuser_auth_token = parte1\n\n    parte2\n"
-        "# comentário\n    parte3\nquality = 27\n"
-    )
+    texto = "[qobuz]\nuser_auth_token = parte1\n\n    parte2\n# comentário\n    parte3\nquality = 27\n"
     novo, _antigo = definir_no_texto(texto, "qobuz", "user_auth_token", "novo")
     assert "parte2" not in novo and "parte3" not in novo
     # Comentário do usuário entre continuações fica no arquivo.
