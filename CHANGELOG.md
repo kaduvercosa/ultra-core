@@ -32,7 +32,7 @@
   posição/estado mais antigos, `.andamento` órfão volta pendente,
   falhos/flags/tentativas/perfis preservados e fontes como backup
   marcado. API antiga `orquestrador.fila` preservada sobre a
-  compartilhada. 30 testes novos; sem tag/release/PyPI.
+  compartilhada. 40 testes novos; sem tag/release/PyPI.
 
 - **Cobertura de testes (Codecov, sem baixar meta, sem publicar):**
   48 testes novos nos módulos puros que a suíte só exercitava de

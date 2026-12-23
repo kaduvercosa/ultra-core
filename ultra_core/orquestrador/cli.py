@@ -170,6 +170,10 @@ def _baixar(config: Config, args: list[str]) -> int:
     if em == "ambos":
         raise ErroUso("--em ambos não vale para baixar: cada URL vai para o seu programa")
     expandido = _expandir_listas(resto)
+    if TOKEN_FILA in expandido and any(arg in ("--help", "-h") for arg in expandido):
+        # Pedido de ajuda nunca consome a fila (delegar --help sairia
+        # com código 0 e o item seria concluído sem baixar).
+        return _mostrar_home(config)
     if TOKEN_FILA in expandido:
         # --atalho/--atalho-json podem vir antes do @fila
         # (udl dl --atalho @fila): são do consumidor, não referência.

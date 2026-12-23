@@ -268,10 +268,11 @@ def test_consumidor_falha_motivo_repetir_e_segue(tmp_path):
 def test_consumidor_ocupado_e_ctrl_c_devolve(tmp_path):
     fila = FilaCompartilhada(str(tmp_path / "fila"))
     fila.adicionar_varios([Q1, T1])
-    fila.marcar_ativo()
+    outra = FilaCompartilhada(str(tmp_path / "fila"))
+    outra.adquirir_ativo()  # outra rodada em execução
     with pytest.raises(FilaOcupada, match="Outro download da fila já está rodando"):
         consumir_sincrono(lambda i, a, b: 0, fila)
-    fila.limpar_ativo()
+    outra.limpar_ativo()
 
     def interrompe(item, indice, total):
         raise KeyboardInterrupt
@@ -395,9 +396,10 @@ def test_migracao_so_sem_consumidor_ativo(tmp_path, monkeypatch):
         monkeypatch.delenv(variavel, raising=False)
     _item_antigo(irmaos / "qobuz-dl" / "fila", 1_700_000_000_000_000_000, Q1)
     fila = FilaCompartilhada()
-    fila.marcar_ativo()  # consumidor rodando: migração espera
+    outra = FilaCompartilhada()
+    outra.adquirir_ativo()  # consumidor rodando: migração espera
     assert fila.todos() == []
-    fila.limpar_ativo()
+    outra.limpar_ativo()
     assert [i.link for i in FilaCompartilhada().todos()] == [Q1]
 
 
@@ -532,13 +534,14 @@ def test_udl_fila_programa_ausente_falha_e_segue(ambiente, capsys, monkeypatch):
 def test_udl_fila_ocupada_avisa_e_sai(ambiente, capsys):
     assert main(["fila", "adicionar", Q1]) == 0
     capsys.readouterr()
-    FilaCompartilhada().marcar_ativo()
+    rodando = FilaCompartilhada()
+    rodando.adquirir_ativo()
     try:
         assert main(["fila", "baixar"]) == 0
         assert "Outro download da fila já está rodando" in capsys.readouterr().out
         assert chamadas(ambiente) == []
     finally:
-        FilaCompartilhada().limpar_ativo()
+        rodando.limpar_ativo()
 
 
 def test_porta_leve_baixar_delega(ambiente, capsys, tmp_path):
@@ -601,3 +604,152 @@ def test_batimento_durante_delegacao(ambiente, monkeypatch):
     )
     assert codigo == 0 and "ok" in saida
     assert len(batidas) >= 2
+
+
+# --- regressões do review (devin PR #50) ---------------------------------------
+
+
+def test_dl_fila_help_nao_apaga_a_fila(ambiente, capsys):
+    assert main(["fila", "adicionar", Q1]) == 0
+    capsys.readouterr()
+    assert main(["dl", "@fila", "--help"]) == 0
+    capsys.readouterr()
+    assert chamadas(ambiente) == []  # nada foi delegado
+    assert len(fila_compat.ler()) == 1  # item continua na fila
+
+
+def test_flag_help_guardada_no_item_nao_conclui_sem_baixar(ambiente, capsys):
+    assert main(["fila", "adicionar", Q1, "--help"]) == 0
+    capsys.readouterr()
+    assert main(["fila", "baixar"]) == 2
+    capsys.readouterr()
+    assert chamadas(ambiente) == []
+    itens = fila_compat.ler()
+    assert len(itens) == 1 and itens[0]["estado"] == "falhou"
+
+
+def test_ultimo_orfao_nao_e_fila_vazia(ambiente, capsys):
+    fila = FilaCompartilhada()
+    fila.adicionar(Q1)
+    fila.reivindicar()  # processo morreu no único download
+    assert main(["fila", "baixar"]) == 0
+    assert "1 link(s) baixados" in capsys.readouterr().out
+    assert fila_compat.ler() == []
+
+
+def test_posse_da_marca_ativo(tmp_path):
+    pasta = str(tmp_path / "fila")
+    uma, outra = FilaCompartilhada(pasta), FilaCompartilhada(pasta)
+    uma.adquirir_ativo()
+    with pytest.raises(FilaOcupada):
+        outra.adquirir_ativo()
+    outra.marcar_ativo()  # não rouba a marca da rodada alheia
+    outra.limpar_ativo()  # nem limpa
+    assert uma.esta_ativo() and uma._sou_dono_ativo()
+    uma.limpar_ativo()
+    assert not uma.esta_ativo()
+    outra.adquirir_ativo()  # livre: outra rodada assume
+    assert outra._sou_dono_ativo()
+
+
+def test_segunda_rodada_durante_preparacao_nao_entra(tmp_path, monkeypatch):
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    fila.adicionar(Q1)
+    outra = FilaCompartilhada(str(tmp_path / "fila"))
+    original = fila.recuperar_andamento
+
+    def recuperar_e_tentar_entrar():
+        with pytest.raises(FilaOcupada):
+            consumir_sincrono(lambda i, a, b: 0, outra)
+        return original()
+
+    monkeypatch.setattr(fila, "recuperar_andamento", recuperar_e_tentar_entrar)
+    assert consumir_sincrono(lambda i, a, b: 0, fila).ok
+
+
+def test_backoff_renova_marca_ativo(ambiente, capsys, monkeypatch):
+    assert main(["fila", "adicionar", Q1, "--falhar"]) == 0
+    capsys.readouterr()
+    marcas = []
+    original = FilaCompartilhada.marcar_ativo
+
+    def contar(self):
+        marcas.append(1)
+        return original(self)
+
+    monkeypatch.setattr(FilaCompartilhada, "marcar_ativo", contar)
+    monkeypatch.setattr("ultra_core.orquestrador.consumo.time.sleep", lambda _s: None)
+    assert main(["fila", "baixar", "--tentativas", "2", "--espera", "60"]) == 3
+    capsys.readouterr()
+    # Espera de 60 s em pedaços de 5 s: marca renovada durante o backoff.
+    assert len(marcas) >= 12
+
+
+def test_migracao_id_e_isrc_com_padrao_do_config(tmp_path, monkeypatch):
+    config = tmp_path / "config"
+    monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(config))
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "irmaos"))
+    for variavel in ("ULTRA_DL_FILA_DIR", "QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR"):
+        monkeypatch.delenv(variavel, raising=False)
+    config.mkdir(parents=True)
+    (config / "config.ini").write_text("[geral]\nid_padrao = tidal\nisrc_padrao = qobuz\n", encoding="utf-8")
+    (config / "fila.json").write_text(
+        json.dumps(
+            [
+                {"id": "a1", "referencia": "417186058", "flags": []},
+                {"id": "a2", "referencia": "BRXXX2600001", "flags": []},
+                {"id": "a3", "referencia": "sem-dono!!", "flags": []},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    fila = FilaCompartilhada()
+    itens = fila.todos()
+    assert [(i.link, i.programa) for i in itens] == [
+        ("417186058", "tidal"),
+        ("BRXXX2600001", "qobuz"),
+    ]
+    # Sem dono: pendência exposta e não marcada como importada.
+    relatorio = FilaCompartilhada().migrar()
+    assert relatorio["ignorados"] == 1
+
+
+def test_migracao_pedido_novo_do_mesmo_link_importa(tmp_path, monkeypatch):
+    config = tmp_path / "config"
+    irmaos = tmp_path / "irmaos"
+    monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(config))
+    monkeypatch.setenv("CONFIG_DIR", str(irmaos))
+    for variavel in ("ULTRA_DL_FILA_DIR", "QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR"):
+        monkeypatch.delenv(variavel, raising=False)
+    pasta_antiga = irmaos / "qobuz-dl" / "fila"
+    _item_antigo(pasta_antiga, 1_700_000_000_000_000_000, Q1)
+    assert [i.link for i in FilaCompartilhada().todos()] == [Q1]
+    consumir_sincrono(lambda i, a, b: 0, FilaCompartilhada())
+    assert FilaCompartilhada().todos() == []
+    # Versão antiga pede o mesmo álbum de novo: entrada nova importa.
+    _item_antigo(pasta_antiga, 1_700_000_100_000_000_000, Q1)
+    assert [i.link for i in FilaCompartilhada().todos()] == [Q1]
+
+
+def test_delegacao_normaliza_prefixo_e_url_sem_esquema(ambiente, capsys):
+    assert main(["fila", "adicionar", "tidal:417186058", "qobuz.com/album/abc123"]) == 0
+    capsys.readouterr()
+    assert main(["fila", "baixar"]) == 0
+    capsys.readouterr()
+    feitas = chamadas(ambiente)
+    assert feitas[0][1:3] == ["dl", "417186058"]  # prefixo sai
+    assert feitas[1][1:3] == ["dl", "https://qobuz.com/album/abc123"]
+
+
+def test_repetir_grava_antes_de_publicar_pendente(tmp_path, monkeypatch):
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    fila.adicionar(Q1)
+    item = fila.reivindicar()
+    fila.falhar(item, "rede caiu")
+    ordem = []
+    gravar, mover = fila._gravar_item, fila._mover
+    monkeypatch.setattr(fila, "_gravar_item", lambda i: (ordem.append("gravar"), gravar(i))[1])
+    monkeypatch.setattr(fila, "_mover", lambda i, e: (ordem.append("mover"), mover(i, e))[1])
+    assert fila.repetir() == 1
+    assert ordem == ["gravar", "mover"]
+    assert fila.todos()[0].erro == ""

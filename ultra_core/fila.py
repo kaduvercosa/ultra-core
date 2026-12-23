@@ -503,6 +503,7 @@ class FilaCompartilhada:
             )
         self._migrar_automatico = migrar_automatico
         self._migracao_feita = False
+        self._token_ativo = uuid.uuid4().hex
 
     # -- arquivos ----------------------------------------------------------
     def _garantir(self) -> None:
@@ -690,8 +691,10 @@ class FilaCompartilhada:
                     existente.perfil = perfil
                 if flags_lista:
                     existente.flags = flags_lista
-                self._mover(existente, "pendente")
+                # Grava antes de publicar pendente: reivindicar no
+                # meio não pode ler flags velhas nem recriar o arquivo.
                 self._gravar_item(existente)
+                self._mover(existente, "pendente")
                 resultado.append(Adicao(link, dono, "novo", posicao_de[chave], rodando))
                 continue
             item = self._criar_item(
@@ -808,8 +811,8 @@ class FilaCompartilhada:
         for item in self._listar("falhou"):
             try:
                 item.erro = ""
+                self._gravar_item(item)  # antes de publicar pendente
                 self._mover(item, "pendente")
-                self._gravar_item(item)
                 total += 1
             except OSError:
                 pass  # sumiu ou já voltou por outra porta: segue
@@ -849,23 +852,93 @@ class FilaCompartilhada:
     def _caminho_ativo(self) -> str:
         return os.path.join(self.dir, ARQUIVO_ATIVO)
 
+    def _ler_ativo(self) -> tuple[float, str] | None:
+        """(mtime, token do dono) da marca; token vazio = marca legada."""
+        try:
+            modificado = os.path.getmtime(self._caminho_ativo)
+            with open(self._caminho_ativo, encoding="utf-8") as arquivo:
+                linhas = arquivo.read().splitlines()
+        except OSError:
+            return None
+        token = linhas[1].strip() if len(linhas) > 1 else ""
+        return modificado, token
+
+    def _sou_dono_ativo(self) -> bool:
+        marca = self._ler_ativo()
+        return marca is not None and marca[1] == self._token_ativo
+
+    def adquirir_ativo(self) -> None:
+        """Reserva a rodada para esta instância, ou levanta FilaOcupada.
+
+        A aquisição é atômica entre processos: criar a marca com
+        ``O_EXCL`` quando ela não existe e, se expirou, renomear a
+        marca velha (só um processo consegue) antes de criar a nova.
+        Sem isso, duas rodadas preparando ao mesmo tempo (migração,
+        recuperação de órfãos) baixavam o mesmo link. A marca guarda
+        o token do dono: só ele renova e só ele limpa.
+        """
+        self._garantir()
+        for _ in range(10):
+            try:
+                descritor = os.open(self._caminho_ativo, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except FileExistsError:
+                marca = self._ler_ativo()
+                if marca is None:
+                    continue  # sumiu entre o open e a leitura: tenta de novo
+                modificado, token = marca
+                if token == self._token_ativo:
+                    self.marcar_ativo()
+                    return
+                if self._relogio() - modificado <= ATIVO_VALIDADE_S:
+                    raise FilaOcupada(
+                        "Outro download da fila já está rodando "
+                        f"(se ele foi encerrado, aguarde {ATIVO_VALIDADE_S:.0f} s)."
+                    ) from None
+                # Marca expirada: renomear é o desempate atômico.
+                lixo = os.path.join(self.dir, f".ativo-expirado-{uuid.uuid4().hex}")
+                try:
+                    os.rename(self._caminho_ativo, lixo)
+                except OSError:
+                    continue  # outro processo foi mais rápido
+                with contextlib.suppress(OSError):
+                    os.remove(lixo)
+                continue
+            with os.fdopen(descritor, "w", encoding="utf-8", newline="\n") as arquivo:
+                arquivo.write(f"{self._relogio():.0f}\n{self._token_ativo}\n")
+            return
+        raise FilaOcupada(
+            "Outro download da fila já está rodando "
+            f"(se ele foi encerrado, aguarde {ATIVO_VALIDADE_S:.0f} s)."
+        )
+
     def marcar_ativo(self) -> None:
+        """Renova a marca se ela for desta instância (ou estiver livre)."""
+        marca = self._ler_ativo()
+        if marca is not None:
+            modificado, token = marca
+            if token and token != self._token_ativo and self._relogio() - modificado <= ATIVO_VALIDADE_S:
+                return  # rodada de outro consumidor: não rouba a marca
+            if not token and self._relogio() - modificado <= ATIVO_VALIDADE_S:
+                return  # marca legada fresca: consumidor antigo rodando
         try:
             self._garantir()
-            _gravar_atomico(self._caminho_ativo, f"{self._relogio():.0f}\n")
+            _gravar_atomico(self._caminho_ativo, f"{self._relogio():.0f}\n{self._token_ativo}\n")
         except OSError as exc:
             logger.debug("fila: não consegui renovar a marca (%s)", exc)
 
     def limpar_ativo(self) -> None:
+        """Remove a marca só se ela for desta instância."""
+        marca = self._ler_ativo()
+        if marca is not None and marca[1] and marca[1] != self._token_ativo:
+            return  # marca de outra rodada ainda em execução
         with contextlib.suppress(OSError):  # a marca já não existe
             _com_retry_windows(lambda: os.remove(self._caminho_ativo))
 
     def esta_ativo(self) -> bool:
-        try:
-            idade = self._relogio() - os.path.getmtime(self._caminho_ativo)
-        except OSError:
+        marca = self._ler_ativo()
+        if marca is None:
             return False
-        return idade <= ATIVO_VALIDADE_S
+        return self._relogio() - marca[0] <= ATIVO_VALIDADE_S
 
     # -- andamento ao vivo (banner) -----------------------------------------
     def gravar_andamento(self, titulo: str, nome: str = "", *, programa: str = "", posicao: str = "") -> None:
@@ -969,7 +1042,7 @@ class FilaCompartilhada:
     def _garantir_migracao(self) -> None:
         if not self._migrar_automatico or self._migracao_feita:
             return
-        if self.esta_ativo():
+        if self.esta_ativo() and not self._sou_dono_ativo():
             return  # migração só sem consumidor ativo; tenta na próxima
         self._migracao_feita = True
         try:
@@ -979,7 +1052,7 @@ class FilaCompartilhada:
 
     def migrar(self, fontes: Iterable[Mapping[str, Any]] | None = None) -> dict[str, Any]:
         """Funde as filas antigas nesta (idempotente, sem consumidor ativo)."""
-        if self.esta_ativo():
+        if self.esta_ativo() and not self._sou_dono_ativo():
             return {"importados": 0, "duplicados": 0, "fontes": [], "ocupada": True}
         lista_fontes: list[Mapping[str, Any]] = (
             list(fontes) if fontes is not None else list(fontes_migracao(self._ambiente))
@@ -1193,12 +1266,41 @@ def _candidatos_da_pasta(fonte: Mapping[str, Any]) -> list[dict[str, Any]]:
                 "estado": "pendente" if estado == "andamento" else estado,
                 "criado_em": item.criado_em,
                 "instante_ns": _instante_do_nome(nome),
+                # Identidade da ENTRADA (não da mídia): pedir o mesmo
+                # link de novo na fila velha é uma entrada nova.
+                "identidade": nome.rsplit(".", 1)[0],
             }
         )
     return candidatos
 
 
-def _candidatos_do_udl(fonte: Mapping[str, Any]) -> list[dict[str, Any]]:
+def _padroes_roteamento_udl(ambiente: Mapping[str, str], perfil: str = "") -> tuple[str, str]:
+    """``(isrc_padrao, id_padrao)`` do config do udl, sem importar a CLI.
+
+    O udl antigo aceitava ISRC/ID pelado com esses padrões e só
+    gravava ``em`` quando a flag vinha na linha: sem lê-los aqui, a
+    migração deixava esses itens para trás no backup.
+    """
+    import configparser
+
+    caminho = os.path.join(pasta_config_ultra(ambiente), "config.ini")
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read(caminho, encoding="utf-8")
+    except (OSError, configparser.Error):
+        return "", ""
+    valores = {"isrc_padrao": "", "id_padrao": ""}
+    for secao in ("geral", f"perfil:{perfil}" if perfil else ""):
+        if secao and parser.has_section(secao):
+            for chave in valores:
+                if parser.has_option(secao, chave):
+                    valores[chave] = parser.get(secao, chave).strip().lower()
+    return valores["isrc_padrao"], valores["id_padrao"]
+
+
+def _candidatos_do_udl(
+    fonte: Mapping[str, Any], ambiente: Mapping[str, str] | None = None
+) -> list[dict[str, Any]]:
     caminho = str(fonte["caminho"])
     try:
         with open(caminho, encoding="utf-8") as arquivo:
@@ -1219,12 +1321,34 @@ def _candidatos_do_udl(fonte: Mapping[str, Any]) -> list[dict[str, Any]]:
             if em in PROGRAMAS:
                 programa = em
             else:
+                isrc_padrao, id_padrao = _padroes_roteamento_udl(
+                    ambiente or os.environ, _texto(bruto.get("perfil"))
+                )
                 try:
-                    programa = rotear(link).programa
+                    programa = rotear(link, isrc_padrao=isrc_padrao, id_padrao=id_padrao).programa
                 except Exception:
                     programa = programa_do_link(link) or ""
+        identidade = (
+            str(bruto.get("id") or "")
+            or hashlib.sha256(
+                json.dumps(bruto, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
+            ).hexdigest()
+        )
         if programa not in PROGRAMAS:
-            continue  # sem dono inequívoco não migra (fica no backup)
+            # Sem dono inequívoco: não migra agora, mas também não é
+            # marcado como importado -- corrigido o padrão no config,
+            # a próxima leitura importa (pendência exposta no relatório).
+            candidatos.append(
+                {
+                    "item": None,
+                    "estado": "pendente",
+                    "criado_em": modificado,
+                    "instante_ns": int(modificado * 1_000_000_000) + posicao * 1000,
+                    "identidade": identidade,
+                    "ignorado": link,
+                }
+            )
+            continue
         criado = _numero(bruto.get("criado_em")) or modificado
         # Itens do fila.json não têm instante próprio: o mtime do
         # arquivo é a chegada aproximada e a ordem do arquivo desempata
@@ -1244,7 +1368,15 @@ def _candidatos_do_udl(fonte: Mapping[str, Any]) -> list[dict[str, Any]]:
             estado=estado,
             dados=dict(bruto),
         )
-        candidatos.append({"item": item, "estado": estado, "criado_em": criado, "instante_ns": instante_ns})
+        candidatos.append(
+            {
+                "item": item,
+                "estado": estado,
+                "criado_em": criado,
+                "instante_ns": instante_ns,
+                "identidade": identidade,
+            }
+        )
     return candidatos
 
 
@@ -1318,17 +1450,26 @@ def _migrar_para(fila: FilaCompartilhada, fontes: list[Mapping[str, Any]]) -> di
         marca = _ler_marca(caminho_marca)
         if marca.get("assinatura") == assinatura and marca.get("destino") == os.path.abspath(fila.dir):
             continue  # nada novo nesta fonte desde a última importação
-        ja_importados = {str(chave) for chave in marca.get("importados", []) if isinstance(chave, str)}
+        gravados = {str(chave) for chave in marca.get("importados", []) if isinstance(chave, str)}
+        # Marca v2 guarda a identidade de cada ENTRADA antiga; marca
+        # antiga guardava a chave da mídia (pedido novo do mesmo link
+        # era ignorado) -- ela vira só dica de dedup, não bloqueio.
+        ja_importados = gravados if marca.get("versao") == 2 else set()
+        legado_chaves = set() if marca.get("versao") == 2 else gravados
         registro: dict[str, Any] = {
             "fonte": fonte,
             "caminho": caminho,
             "caminho_marca": caminho_marca,
             "assinatura": assinatura,
             "ja_importados": ja_importados,
+            "legado_chaves": legado_chaves,
             "importados": 0,
+            "incompleto": False,
         }
         pendentes_fontes.append(registro)
-        da_fonte = _candidatos_da_pasta(fonte) if tipo == "pasta" else _candidatos_do_udl(fonte)
+        da_fonte = (
+            _candidatos_da_pasta(fonte) if tipo == "pasta" else _candidatos_do_udl(fonte, fila._ambiente)
+        )
         for candidato in da_fonte:
             candidato["registro"] = registro
             candidatos.append(candidato)
@@ -1336,12 +1477,24 @@ def _migrar_para(fila: FilaCompartilhada, fontes: list[Mapping[str, Any]]) -> di
     # 2) Importa na ordem global de chegada: o mais antigo vence o dedup.
     candidatos.sort(key=lambda c: (c["criado_em"], c["instante_ns"]))
     for candidato in candidatos:
-        item: Item = candidato["item"]
         registro = candidato["registro"]
-        chave = item.chave
-        if chave in registro["ja_importados"]:
+        identidade = str(candidato.get("identidade") or "")
+        if candidato.get("ignorado"):
+            registro["incompleto"] = True
+            relatorio["ignorados"] = relatorio.get("ignorados", 0) + 1
             continue
-        registro["ja_importados"].add(chave)
+        item: Item = candidato["item"]
+        chave = item.chave
+        if identidade and identidade in registro["ja_importados"]:
+            continue
+        if chave in registro["legado_chaves"] and chave in existentes:
+            # Marca antiga: entrada já está na fila única, só registra
+            # a identidade dela na marca nova.
+            if identidade:
+                registro["ja_importados"].add(identidade)
+            continue
+        if identidade:
+            registro["ja_importados"].add(identidade)
         existente = existentes.get(chave)
         if existente is not None:
             relatorio["duplicados"] += 1
@@ -1368,8 +1521,11 @@ def _migrar_para(fila: FilaCompartilhada, fontes: list[Mapping[str, Any]]) -> di
         _gravar_marca(
             registro["caminho_marca"],
             {
+                "versao": 2,
                 "destino": os.path.abspath(fila.dir),
-                "assinatura": registro["assinatura"],
+                # Fonte incompleta (item sem dono) não fecha a
+                # assinatura: a próxima leitura tenta de novo.
+                "assinatura": "" if registro["incompleto"] else registro["assinatura"],
                 "importados": sorted(registro["ja_importados"]),
                 "em": fila._relogio(),
             },
@@ -1391,14 +1547,7 @@ def _fundir_duplicado(fila: FilaCompartilhada, existente: Item, candidato: Mappi
     instante = int(candidato["instante_ns"])
     if not instante or instante >= _instante_do_nome(existente.nome):
         return
-    _renomear_para_instante(fila, existente, instante)
-    if existente.estado == "andamento":
-        return
     item: Item = candidato["item"]
-    estado = str(candidato["estado"])
-    if estado != existente.estado:
-        with contextlib.suppress(OSError):
-            fila._mover(existente, estado)
     if item.erro:
         existente.erro = item.erro
     existente.tentativas = max(existente.tentativas, item.tentativas)
@@ -1407,8 +1556,17 @@ def _fundir_duplicado(fila: FilaCompartilhada, existente: Item, candidato: Mappi
     if item.flags and not existente.flags:
         existente.flags = list(item.flags)
     existente.criado_em = float(candidato["criado_em"]) or existente.criado_em
+    # Dados finais gravados antes de qualquer renomeação: publicar
+    # estado novo com conteúdo velho (ou regravar depois) duplicava.
     with contextlib.suppress(OSError):
         fila._gravar_item(existente)
+    _renomear_para_instante(fila, existente, instante)
+    if existente.estado == "andamento":
+        return
+    estado = str(candidato["estado"])
+    if estado != existente.estado:
+        with contextlib.suppress(OSError):
+            fila._mover(existente, estado)
 
 
 def _renomear_para_instante(fila: FilaCompartilhada, item: Item, instante_ns: int) -> None:
@@ -1434,11 +1592,10 @@ def migrar_filas_antigas(
 # Consumidor: esvazia a fila inteira, um link por vez, na ordem global
 # ----------------------------------------------------------------------------
 def _preparar_consumo(fila: FilaCompartilhada) -> None:
-    if fila.esta_ativo():
-        raise FilaOcupada(
-            "Outro download da fila já está rodando "
-            f"(se ele foi encerrado, aguarde {ATIVO_VALIDADE_S:.0f} s)."
-        )
+    # Reserva a rodada ANTES de migrar/recuperar órfãos: preparar sem
+    # posse deixava outra rodada entrar no meio e o mesmo link baixar
+    # duas vezes (a primeira confundia o item dela com órfão).
+    fila.adquirir_ativo()
     fila._garantir_migracao()
     voltaram = fila.recuperar_andamento()
     if voltaram:

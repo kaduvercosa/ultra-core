@@ -46,7 +46,8 @@ from ultra_core.fila import (
 )
 from ultra_core.orquestrador import programas
 from ultra_core.orquestrador.config import Config
-from ultra_core.orquestrador.exceptions import ProgramaAusente
+from ultra_core.orquestrador.exceptions import ErroUso, ProgramaAusente
+from ultra_core.orquestrador.referencia import rotear
 from ultra_core.plataforma import juntar_comando, notificar
 
 __all__ = ["baixar_fila", "comando_do_item", "resumo_texto"]
@@ -64,7 +65,14 @@ def comando_do_item(
     base = programas.resolver(item.programa, config)
     if base is None:
         return None
-    args = ["dl", item.link, *item.flags, *flags_extras]
+    # Argumento normalizado pelo roteamento com o dono já gravado:
+    # prefixo sai (tidal:123 -> 123), ISRC normaliza e URL sem
+    # esquema ganha https://, igual ao download direto do udl.
+    try:
+        valor = rotear(item.link, em=item.programa).valor
+    except ErroUso:
+        valor = item.link
+    args = ["dl", valor, *item.flags, *flags_extras]
     if item.perfil:
         args.extend(["--perfil", item.perfil])
     if atalho:
@@ -156,7 +164,8 @@ def baixar_fila(
     lista_iniciais = list(iniciais)
 
     if simular:
-        itens = lista_iniciais + f.pendentes()
+        orfaos = [] if f.esta_ativo() else f.em_andamento()
+        itens = lista_iniciais + orfaos + f.pendentes()
         if not itens:
             print("Fila vazia: nada para rodar.")
             return 0
@@ -171,12 +180,14 @@ def baixar_fila(
                 print(f"Fila {indice}/{len(itens)} · {juntar_comando(montado[0])}")
         return 0
 
-    if f.esta_ativo():
+    if f.esta_ativo() and not f._sou_dono_ativo():
         raise FilaOcupada(
             "Outro download da fila já está rodando "
             f"(se ele foi encerrado, aguarde {ATIVO_VALIDADE_S:.0f} s)."
         )
-    if not lista_iniciais and not f.pendentes():
+    # .andamento órfão (comando morto no último link) não é fila
+    # vazia: o consumidor recupera e baixa.
+    if not lista_iniciais and not f.pendentes() and not f.em_andamento():
         # Sem nada para baixar, nem marca ativo nem resumo de rodada:
         # no Atalho, uma linha só dizendo que a fila está vazia.
         if atalho:
@@ -198,6 +209,12 @@ def baixar_fila(
             programa=item.programa,
             posicao=posicao,
         )
+        if any(flag in ("--help", "-h", "--version", "-V") for flag in (*item.flags, *extras)):
+            # Ajuda/versão saem com código 0 sem baixar nada: delegar
+            # concluiria o item e o link sumia da fila sem download.
+            motivos[id(item)] = "flag --help/--version não baixa: remova o item ou a flag"
+            print(f"[!] {motivos[id(item)]}: {item.link}", file=sys.stderr)
+            return 2
         montado = comando_do_item(config, item, atalho=atalho, atalho_json=atalho_json, flags_extras=extras)
         if montado is None:
             # Dono ausente: falhou com a instrução de instalação e a
@@ -245,7 +262,14 @@ def baixar_fila(
                     # última ao marcar .falhou; as anteriores entram aqui.
                     item.tentativas += tentativa - 1
                 break
-            (dormir or time.sleep)(min(espera * (2 ** (tentativa - 1)), 300.0))
+            # Espera em pedaços renovando a marca: backoff maior que
+            # a validade (30 s) não libera a fila no meio da rodada.
+            restante = min(espera * (2 ** (tentativa - 1)), 300.0)
+            while restante > 0:
+                passo = min(5.0, restante)
+                (dormir or time.sleep)(passo)
+                restante -= passo
+                f.marcar_ativo()
         if codigo and id(item) not in motivos:
             motivos[id(item)] = f"{programas.info(item.programa)['nome']} saiu com código {codigo}"
         return codigo
