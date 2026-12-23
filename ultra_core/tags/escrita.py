@@ -44,9 +44,11 @@ Detalhes de ida-e-volta:
   arquivo; campo de link entregue explicitamente no dicionário vence a
   derivação.
 - COMMENT entregue sai na ordem canônica do registro único
-  (``ultra_core.comentario``: categorias 01--08, duplicata de slot fica
-  com a primeira ocorrência, nota do usuário em 08, texto legado
-  preservado). Quem chama monta/mescla com
+  (``ultra_core.comentario``: categorias 01--08, duplicata do mesmo
+  serviço fica com a primeira ocorrência, excedente de outro serviço
+  no mesmo slot -- biblioteca mista -- é preservado na 08 e continua
+  alimentando a tag de link derivada dele, nota do usuário em 08,
+  texto legado preservado). Quem chama monta/mescla com
   ``montar_comentario``/``mesclar_comentario``; aqui só se ordena o que
   foi entregue -- COMMENT ausente do dicionário continua preservado, e
   COMMENT vazio continua significando remover a chave.

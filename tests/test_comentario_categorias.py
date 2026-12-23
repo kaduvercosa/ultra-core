@@ -528,11 +528,17 @@ def test_forcar_ordem_legado_duplicata_e_vazio():
     legado = "Fonte: Qobuz\nCover: Apple\nLetra: Genius (sincronizada)"
     assert not precisa_reordenar_comentario(legado)
     assert not precisa_canonicalizar_comentario(legado)
-    # Duplicata/vazio não é reordenação, mas canonicalizar muda o texto.
+    # Fonte de outro serviço é excedente misto: desce para a 08 (não
+    # cai), então está fora de ordem no meio e canonicalizar a move.
     duplicado = "Fonte: Qobuz\nFonte: Tidal\nMáx. no Qobuz:\nHi-res: Sim"
-    assert not precisa_reordenar_comentario(duplicado)
+    assert precisa_reordenar_comentario(duplicado)
     assert precisa_canonicalizar_comentario(duplicado)
-    assert forcar_ordem_canonica_comentario(duplicado) == "Fonte: Qobuz\nHi-res: Sim"
+    assert forcar_ordem_canonica_comentario(duplicado) == (
+        "Fonte: Qobuz\nHi-res: Sim\nFonte: Tidal"
+    )
+    assert not precisa_canonicalizar_comentario(
+        forcar_ordem_canonica_comentario(duplicado)
+    )
     # Legado MP3 fora de ordem força mantendo o separador antigo.
     pipe = "Qobuz | Letra: Genius (sincronizada) | Trk ID: 555"
     assert precisa_canonicalizar_comentario(pipe)
@@ -667,3 +673,164 @@ def test_devin_nota_multilinha_com_servico_nao_vira_origem():
         "Minha cópia de referência",
     ]
 
+
+def test_biblioteca_mista_qobuz_tidal_excedente_e_tag_derivada(tmp_path):
+    """Biblioteca mista: link do outro serviço no mesmo slot não some.
+
+    Achado do tidal: ``ordenar_comentario``/``gravar_tags``
+    deduplicavam por slot e derrubavam o excedente misto (``Faixa
+    Tidal:`` ao lado de ``Faixa Qobuz:``), e com ele a tag de link
+    derivada do Tidal. O excedente desce com o texto exato para a
+    categoria 08 (fim/notas), continua alimentando a tag do serviço
+    dele e a do ocupante do slot segue intacta. Duplicata do mesmo
+    serviço continua caindo.
+    """
+    vocabulario_qobuz = VocabularioServico(
+        nome_fonte="Qobuz",
+        links=(
+            ("Faixa Qobuz:", "QOBUZ_TRACK_URL", "Qobuz (faixa)"),
+            ("Álbum Qobuz:", "QOBUZ_ALBUM_URL", "Qobuz (álbum)"),
+            ("Artista Qobuz:", "QOBUZ_ARTIST_URL", "Qobuz (artista)"),
+        ),
+    )
+    vocabulario_tidal = VocabularioServico(
+        nome_fonte="Tidal",
+        links=(
+            ("Faixa Tidal:", "TIDAL_TRACK_URL", "Tidal (faixa)"),
+            ("Álbum Tidal:", "TIDAL_ALBUM_URL", "Tidal (álbum)"),
+            ("Artista Tidal:", "TIDAL_ARTIST_URL", "Tidal (artista)"),
+        ),
+    )
+    misto = (
+        "minha nota\n"
+        "Fonte: Qobuz\n"
+        "Qualidade: FLAC 24-bit / 96 kHz\n"
+        "Máx. no Qobuz: FLAC 24-bit / 192 kHz\n"
+        "Máx. no Tidal: FLAC 24-bit / 192 kHz\n"
+        "Faixa Qobuz: https://open.qobuz.com/track/555\n"
+        "Faixa Tidal: https://tidal.com/track/777\n"
+        "Faixa Tidal: https://tidal.com/track/778\n"
+        "Álbum Qobuz: https://open.qobuz.com/album/999\n"
+        "Álbum Tidal: https://tidal.com/album/888\n"
+        "Artista Qobuz: https://open.qobuz.com/artist/111\n"
+        "Artista Tidal: https://tidal.com/artist/222\n"
+        "Letra: Genius (sincronizada)"
+    )
+    canonico = (
+        "Fonte: Qobuz\n"
+        "Qualidade: FLAC 24-bit / 96 kHz\n"
+        "Máx. no Qobuz: FLAC 24-bit / 192 kHz\n"
+        "Faixa Qobuz: https://open.qobuz.com/track/555\n"
+        "Álbum Qobuz: https://open.qobuz.com/album/999\n"
+        "Artista Qobuz: https://open.qobuz.com/artist/111\n"
+        "Letra: Genius (sincronizada)\n"
+        "minha nota\n"
+        "Máx. no Tidal: FLAC 24-bit / 192 kHz\n"
+        "Faixa Tidal: https://tidal.com/track/777\n"
+        "Álbum Tidal: https://tidal.com/album/888\n"
+        "Artista Tidal: https://tidal.com/artist/222"
+    )
+    # Ordenar preserva o excedente na 08, na ordem relativa dele com a
+    # nota; a duplicata do mesmo serviço (track/778) é a única que cai.
+    assert ordenar_comentario(misto) == canonico
+    assert ordenar_comentario(canonico) == canonico
+    assert precisa_reordenar_comentario(misto)
+    assert not precisa_reordenar_comentario(canonico)
+    assert precisa_canonicalizar_comentario(misto)
+    assert not precisa_canonicalizar_comentario(canonico)
+    assert comentarios_equivalentes(misto, canonico)
+    # Derrubar o excedente é perda de conteúdo, não reordenação.
+    sem_excedente = canonico.replace("Faixa Tidal: https://tidal.com/track/777\n", "")
+    assert not comentarios_equivalentes(canonico, sem_excedente)
+    # As tags derivadas dos dois serviços saem do COMMENT canônico: a
+    # do Tidal, do excedente na 08; a do Qobuz, do ocupante do slot.
+    assert urls_do_comentario(canonico, vocabulario_tidal) == {
+        "TIDAL_TRACK_URL": "https://tidal.com/track/777",
+        "TIDAL_ALBUM_URL": "https://tidal.com/album/888",
+        "TIDAL_ARTIST_URL": "https://tidal.com/artist/222",
+    }
+    assert urls_do_comentario(canonico, vocabulario_qobuz) == {
+        "QOBUZ_TRACK_URL": "https://open.qobuz.com/track/555",
+        "QOBUZ_ALBUM_URL": "https://open.qobuz.com/album/999",
+        "QOBUZ_ARTIST_URL": "https://open.qobuz.com/artist/111",
+    }
+    # Caminho parcial (só capa) não derruba o excedente.
+    parcial = mesclar_comentario(canonico, {"capa": "Tidal"}, servico="Tidal")
+    assert parcial == canonico.replace(
+        "Letra: Genius (sincronizada)", "Capa: Tidal\nLetra: Genius (sincronizada)"
+    )
+    # Troca completa para o Tidal: o Qobuz deslocado desce para a 08
+    # com o texto exato, sem duplicar o excedente Tidal substituído.
+    trocado = mesclar_comentario(
+        canonico,
+        {
+            "fonte": "Tidal",
+            "maximo_servico": "FLAC 24-bit / 192 kHz",
+            "faixa_servico": "https://tidal.com/track/777",
+            "album_servico": "https://tidal.com/album/888",
+            "artista_servico": "https://tidal.com/artist/222",
+        },
+        servico="Tidal",
+    )
+    assert trocado == (
+        "Fonte: Tidal\n"
+        "Qualidade: FLAC 24-bit / 96 kHz\n"
+        "Máx. no Tidal: FLAC 24-bit / 192 kHz\n"
+        "Faixa Tidal: https://tidal.com/track/777\n"
+        "Álbum Tidal: https://tidal.com/album/888\n"
+        "Artista Tidal: https://tidal.com/artist/222\n"
+        "Letra: Genius (sincronizada)\n"
+        "Fonte: Qobuz\n"
+        "Máx. no Qobuz: FLAC 24-bit / 192 kHz\n"
+        "Faixa Qobuz: https://open.qobuz.com/track/555\n"
+        "Álbum Qobuz: https://open.qobuz.com/album/999\n"
+        "Artista Qobuz: https://open.qobuz.com/artist/111\n"
+        "minha nota"
+    )
+    assert ordenar_comentario(trocado) == trocado
+    # gravar_tags com o vocabulário do Tidal: COMMENT exato, tags do
+    # Tidal derivadas do excedente e tag do Qobuz já gravada intacta.
+    arquivo = _flac_minimo(tmp_path / "mista.flac")
+    audio = FLAC(arquivo)
+    audio["QOBUZ_TRACK_URL"] = ["https://open.qobuz.com/track/555"]
+    audio.save()
+    gravar_tags(
+        arquivo,
+        {"TITLE": "Faixa mista", "COMMENT": misto},
+        vocabulario=vocabulario_tidal,
+    )
+    tags = ler_tags(arquivo, vocabulario_tidal)
+    assert tags["COMMENT"] == [canonico]
+    assert tags["TIDAL_TRACK_URL"] == ["https://tidal.com/track/777"]
+    assert tags["TIDAL_ALBUM_URL"] == ["https://tidal.com/album/888"]
+    assert tags["TIDAL_ARTIST_URL"] == ["https://tidal.com/artist/222"]
+    assert tags["QOBUZ_TRACK_URL"] == ["https://open.qobuz.com/track/555"]
+    # Depois, gravar com o vocabulário do Qobuz (sem COMMENT novo)
+    # deriva as tags do Qobuz e preserva as do Tidal.
+    gravar_tags(arquivo, {"TITLE": "Faixa mista 2"}, vocabulario=vocabulario_qobuz)
+    tags = ler_tags(arquivo, vocabulario_qobuz)
+    assert tags["COMMENT"] == [canonico]
+    assert tags["QOBUZ_TRACK_URL"] == ["https://open.qobuz.com/track/555"]
+    assert tags["QOBUZ_ALBUM_URL"] == ["https://open.qobuz.com/album/999"]
+    assert tags["QOBUZ_ARTIST_URL"] == ["https://open.qobuz.com/artist/111"]
+    assert tags["TIDAL_TRACK_URL"] == ["https://tidal.com/track/777"]
+    # Invertido (Tidal ocupante, Qobuz excedente): a tag do Qobuz sai
+    # do excedente na 08.
+    invertido = (
+        "Fonte: Tidal\n"
+        "Faixa Tidal: https://tidal.com/track/777\n"
+        "Faixa Qobuz: https://open.qobuz.com/track/555"
+    )
+    assert ordenar_comentario(invertido) == invertido
+    assert urls_do_comentario(invertido, vocabulario_qobuz) == {
+        "QOBUZ_TRACK_URL": "https://open.qobuz.com/track/555"
+    }
+    # Legado MP3 de linha única também preserva o excedente.
+    legado = (
+        "Qobuz | Faixa Qobuz: https://open.qobuz.com/track/555 | "
+        "Faixa Tidal: https://tidal.com/track/777 | Trk ID: 555"
+    )
+    assert ordenar_comentario(legado) == (
+        "Qobuz | Trk ID: 555 | Faixa Qobuz: https://open.qobuz.com/track/555 | "
+        "Faixa Tidal: https://tidal.com/track/777"
+    )

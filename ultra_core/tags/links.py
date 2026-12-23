@@ -52,15 +52,17 @@ def urls_do_comentario(
 
     Aceita o COMMENT em qualquer formato já usado pelos programas: uma
     linha por item (FLAC/MP3 novo), linha única separada por ``" | "``
-    (MP3 antigo) ou lista de valores. A primeira ocorrência de cada campo
-    vence.
+    (MP3 antigo) ou lista de valores. A primeira ocorrência válida de
+    cada campo vence -- inclusive o excedente de outro serviço que a
+    ordenação preservou na categoria 08 (biblioteca mista qobuz+tidal:
+    a tag do Tidal sai do ``Faixa Tidal:`` no fim, e a do Qobuz, do
+    ocupante do slot, sem um derrubar o outro).
     """
     links = _links_de(vocabulario)
     if not links or not comentario:
         return {}
     # Deriva pelo slot do registro: legado EN ("Track Qobuz:") e
-    # "Álbum na Apple Music:" alimentam a mesma tag do rótulo canônico,
-    # e duplicata de slot fica com a primeira ocorrência.
+    # "Álbum na Apple Music:" alimentam a mesma tag do rótulo canônico.
     linhas = analisar_comentario(comentario)
     achadas: dict[str, str] = {}
     for prefixo, campo, _descricao in links:
@@ -68,13 +70,20 @@ def urls_do_comentario(
         if slot is not None:
             # O slot é compartilhado entre serviços: link de OUTRO
             # serviço não alimenta a tag deste vocabulário ("Faixa
-            # Tidal:" não vira QOBUZ_APP_TRACK_URL -- devin-ai).
+            # Tidal:" não vira QOBUZ_APP_TRACK_URL -- devin-ai), mas
+            # também não bloqueia o link deste serviço que vem depois
+            # dele no COMMENT misto. "Amazon" e "Amazon Music" são o
+            # mesmo serviço.
             palavras = prefixo.rstrip(":").split()
             servico_prefixo = " ".join(palavras[1:]).strip().casefold()
+            if servico_prefixo == "amazon":
+                servico_prefixo = "amazon music"
             for linha in linhas:
                 if linha.slot != slot.chave or not linha.valor.strip():
                     continue
                 detectado = linha.servico_detectado.strip().casefold()
+                if detectado == "amazon":
+                    detectado = "amazon music"
                 if servico_prefixo and detectado and detectado != servico_prefixo:
                     continue
                 url = linha.valor.strip()
@@ -82,7 +91,7 @@ def urls_do_comentario(
                     c.isspace() for c in url
                 ):
                     achadas[campo] = url
-                break
+                    break
             continue
         for trecho in _comentario.split_segments(comentario):  # type: ignore[arg-type]
             url_legado = url_da_linha(trecho, prefixo)

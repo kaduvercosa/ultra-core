@@ -13,8 +13,14 @@
   `notas`). `montar_comentario`/`mesclar_comentario`/
   `atualizar_comentario` são o caminho de todos os modos: valor novo
   troca o slot no lugar, sem valor novo mantém o antigo (vazio nunca
-  apaga, inclusive capa/letra/Apple no re-download), duplicata sem
-  novo fica com a primeira ocorrência, fragmento preenche depois no
+  apaga, inclusive capa/letra/Apple no re-download), duplicata do
+  mesmo serviço sem novo fica com a primeira ocorrência e excedente
+  de outro serviço no mesmo slot (biblioteca mista qobuz+tidal:
+  `Faixa Tidal:` ao lado de `Faixa Qobuz:`) é preservado com o texto
+  exato na categoria 08 -- inclusive o ocupante antigo deslocado por
+  valor novo de outro serviço --, continuando a alimentar a tag de
+  link derivada do serviço dele em `gravar_tags`/`urls_do_comentario`
+  (teste exato da biblioteca mista), fragmento preenche depois no
   lugar certo e nota do usuário fecha na categoria 08 na ordem
   relativa dela. Cabeçalho de categoria só no painel (na tag, as
   linhas de sempre na ordem canônica); slot vazio colapsa, sem

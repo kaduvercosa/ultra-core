@@ -35,6 +35,14 @@ ninguém anexa no fim à mão):
   apaga (inclui capa/letra/links Apple num re-download sem eles).
 - **Duplicata de slot**: com valor novo explícito, o novo vence; sem
   novo, vale a **primeira** ocorrência (links e Apple, a mesma regra).
+  Exceção da biblioteca mista: excedente de **outro serviço** no mesmo
+  slot (``Faixa Tidal:`` ao lado de ``Faixa Qobuz:``) não é duplicata
+  -- é informação de outro programa e é preservado com o texto exato
+  na categoria 08 (fim/notas), na ordem relativa dele; duplicata do
+  mesmo serviço continua caindo. Valor novo de outro serviço também
+  não apaga o ocupante antigo: ele desce para a 08. É esse excedente
+  preservado que continua alimentando a tag de link derivada do
+  serviço dele.
 - **Legado reconhecido pelo slot**, com o texto antigo preservado até a
   parte ser reescrita por outro motivo (aí sai o rótulo canônico):
   ``Cover:`` -> 06.1, ``Álbum na Apple Music:`` -> 05.2, rótulos EN
@@ -733,8 +741,92 @@ def _primeiras_por_slot(
     return primeiras
 
 
+def _chave_servico(nome: str) -> str:
+    """Nome de serviço comparável (``Amazon`` e ``Amazon Music`` são um)."""
+    normalizado = _normalizar_rotulo(nome)
+    conhecido = _SERVICOS_CONHECIDOS.get(normalizado)
+    return _normalizar_rotulo(conhecido) if conhecido else normalizado
+
+
+# Hosts conhecidos para o link pelado ("Faixa: https://tidal.com/...")
+# ou o valor novo entregue sem ``servico=``: o serviço sai da URL.
+_HOSTS_SERVICO = (
+    ("qobuz", "Qobuz"),
+    ("tidal", "Tidal"),
+    ("deezer", "Deezer"),
+    ("amazon", "Amazon Music"),
+    ("music.apple", "Apple Music"),
+)
+
+
+def _servico_da_url(valor: str) -> str:
+    casamento = re.match(r"https?://([^/\s]+)", str(valor or "").strip(), re.IGNORECASE)
+    if not casamento:
+        return ""
+    host = casamento.group(1).casefold()
+    for marca, nome in _HOSTS_SERVICO:
+        if marca in host:
+            return _chave_servico(nome)
+    return ""
+
+
+def _servico_da_linha(linha: LinhaComentario) -> str:
+    """Serviço dono da linha técnica (``""`` se a linha não o nomeia).
+
+    Vem do sufixo do rótulo (``Faixa Tidal:``, ``Máx. no Qobuz:``), do
+    valor da fonte (``Fonte: Tidal``/``Qobuz`` solto), do slot Apple
+    ou, no link pelado, do host da URL. Slot sem serviço no nome
+    (qualidade, capa, letra...) devolve ``""``: duplicata dele é
+    duplicata mesmo, não excedente misto.
+    """
+    if linha.servico_detectado:
+        return _chave_servico(linha.servico_detectado)
+    if linha.slot == "fonte":
+        return _chave_servico(linha.valor)
+    if linha.slot in ("faixa_apple", "album_apple"):
+        return _chave_servico("Apple Music")
+    if linha.slot in ("faixa_servico", "album_servico", "artista_servico"):
+        return _servico_da_url(linha.valor)
+    return ""
+
+
+def _excedentes_mistos(linhas: Iterable[LinhaComentario]) -> list[LinhaComentario]:
+    """Linhas técnicas fora do slot por serem de outro serviço.
+
+    A primeira ocorrência de cada slot é a ocupante; ocorrência
+    seguinte de serviço ainda não visto naquele slot é excedente
+    misto (biblioteca qobuz+tidal) e se preserva na categoria 08.
+    Ocorrência do mesmo serviço já visto é duplicata e cai. Ocupante
+    sem serviço nomeado (link pelado de host desconhecido) não prova
+    ser do mesmo serviço do excedente: o excedente fica.
+    """
+    vistos: dict[str, set[str]] = {}
+    excedentes: list[LinhaComentario] = []
+    for linha in linhas:
+        if not linha.tecnica or not linha.valor:
+            continue
+        servico = _servico_da_linha(linha)
+        if linha.slot not in vistos:
+            vistos[linha.slot] = {servico}
+        elif servico and servico not in vistos[linha.slot]:
+            vistos[linha.slot].add(servico)
+            excedentes.append(linha)
+    return excedentes
+
+
+def _itens_categoria_08(
+    linhas: Iterable[LinhaComentario],
+) -> list[tuple[int, str]]:
+    """(índice original, texto) das notas + excedentes mistos, em ordem."""
+    lista = list(linhas)
+    itens = [(linha.indice, linha.texto) for linha in lista if not linha.tecnica]
+    itens.extend((linha.indice, linha.texto) for linha in _excedentes_mistos(lista))
+    return sorted(itens)
+
+
 def _notas_de(linhas: Iterable[LinhaComentario]) -> list[str]:
-    return [linha.texto for linha in linhas if not linha.tecnica]
+    """Textos da categoria 08: notas e excedentes mistos, ordem relativa."""
+    return [texto for _indice, texto in _itens_categoria_08(linhas)]
 
 
 def _servico_detectado(
@@ -789,8 +881,10 @@ def valor_do_slot_comentario(comentario: Any, slot: str) -> str | None:
 def linhas_ordenadas_comentario(comentario: Any) -> list[str]:
     """Linhas na ordem canônica, texto preservado (legado inclusive).
 
-    Duplicata de slot: fica a primeira ocorrência. Slot vazio colapsa.
-    Notas vão para a categoria 08, na ordem relativa delas.
+    Duplicata de slot: fica a primeira ocorrência -- mas excedente de
+    outro serviço no mesmo slot (biblioteca mista) não cai: desce com
+    o texto exato para a categoria 08. Slot vazio colapsa. Notas e
+    excedentes vão para a 08, na ordem relativa deles.
     """
     linhas = analisar_comentario(comentario)
     primeiras = _primeiras_por_slot(linhas)
@@ -933,6 +1027,33 @@ def montar_comentario(
     return "\n".join(montar_linhas_comentario(valores, servico=servico, notas=notas))
 
 
+def _servico_explicito(
+    chave: str,
+    explicitos: Mapping[str, str],
+    linhas_novas: list[LinhaComentario],
+    nome: str | None,
+) -> str:
+    """Serviço dono do valor novo explícito do slot (``""`` se não nomeia).
+
+    Sai da linha nova (quando ``novo`` veio como COMMENT), do valor da
+    fonte, do host da URL ou do ``servico=`` da chamada -- é o que
+    decide se o ocupante antigo é do mesmo serviço (substituído) ou
+    de outro (preservado na categoria 08, biblioteca mista).
+    """
+    linha_nova = _primeiras_por_slot(linhas_novas).get(chave)
+    if linha_nova is not None:
+        servico = _servico_da_linha(linha_nova)
+        if servico:
+            return servico
+    if chave == "fonte":
+        return _chave_servico(explicitos.get(chave, ""))
+    if chave in ("faixa_apple", "album_apple"):
+        return _chave_servico("Apple Music")
+    if chave in ("maximo_servico", "faixa_servico", "album_servico", "artista_servico"):
+        return _servico_da_url(explicitos.get(chave, "")) or _chave_servico(nome or "")
+    return ""
+
+
 def linhas_mescladas_comentario(
     antigo: Any,
     novo: Any = None,
@@ -945,7 +1066,10 @@ def linhas_mescladas_comentario(
     novo mantém a linha antiga como estava (legado preservado, vazio
     nunca apaga). Fragmento antigo (só capa/letra) ganha a espinha que
     ``novo`` trouxer, cada parte no endereço dela. Notas antigas ficam
-    em 08 e nota nova soma sem duplicar texto já presente.
+    em 08 e nota nova soma sem duplicar texto já presente. Biblioteca
+    mista: excedente de outro serviço fica na 08 e ocupante antigo de
+    outro serviço deslocado por valor novo também desce para a 08 --
+    nada do outro programa some na mesclagem.
     """
     linhas_antigas = analisar_comentario(antigo)
     antigas = _primeiras_por_slot(linhas_antigas)
@@ -972,7 +1096,38 @@ def linhas_mescladas_comentario(
             saida.append(f"{_SLOT_POR_CHAVE[chave].rotulo(nome)}: {explicitos[chave]}")
         elif chave in antigas:
             saida.append(antigas[chave].texto)
-    notas = _notas_de(linhas_antigas)
+    # Categoria 08 final: notas antigas e excedentes mistos na ordem
+    # relativa deles, mais o ocupante de outro serviço deslocado por
+    # valor novo explícito. Excedente do mesmo serviço do valor novo
+    # foi substituído por ele e sai (duplicata do mesmo serviço).
+    servicos_explicitos = {
+        chave: _servico_explicito(chave, explicitos, linhas_novas, nome)
+        for chave in explicitos
+    }
+    indices_excedentes = {linha.indice for linha in _excedentes_mistos(linhas_antigas)}
+    itens_08: list[tuple[int, str]] = []
+    for linha in linhas_antigas:
+        if not linha.tecnica:
+            itens_08.append((linha.indice, linha.texto))
+        elif linha.indice in indices_excedentes:
+            novo_servico = servicos_explicitos.get(linha.slot, "")
+            if not novo_servico or _servico_da_linha(linha) != novo_servico:
+                itens_08.append((linha.indice, linha.texto))
+    textos_08 = {texto for _indice, texto in itens_08}
+    for linha in linhas_antigas:
+        if not linha.tecnica or not linha.valor or linha.slot not in explicitos:
+            continue
+        servico_linha = _servico_da_linha(linha)
+        novo_servico = servicos_explicitos.get(linha.slot, "")
+        if (
+            servico_linha
+            and novo_servico
+            and servico_linha != novo_servico
+            and linha.texto not in textos_08
+        ):
+            itens_08.append((linha.indice, linha.texto))
+            textos_08.add(linha.texto)
+    notas = [texto for _indice, texto in sorted(itens_08)]
     for nota in notas_novas:
         if nota not in notas:
             notas.append(nota)
@@ -1020,10 +1175,12 @@ def _mapa_comparacao(comentario: Any) -> tuple[dict[str, str], tuple[str, ...]]:
 def comparar_comentarios(antigo: Any, novo: Any) -> tuple[DiferencaComentario, ...]:
     """Diferenças slot a slot entre dois COMMENTs, na ordem dos endereços.
 
-    Compara o **valor** da primeira ocorrência de cada slot e as notas
-    na ordem relativa: reordenação pura, separador legado ``" | "`` x
-    linhas e rótulo legado x canônico com o mesmo valor não são
-    diferença -- nada de diff fantasma em massa ao canonicalizar.
+    Compara o **valor** da primeira ocorrência de cada slot e a
+    categoria 08 (notas + excedentes mistos) na ordem relativa:
+    reordenação pura, separador legado ``" | "`` x linhas e rótulo
+    legado x canônico com o mesmo valor não são diferença -- nada de
+    diff fantasma em massa ao canonicalizar. Derrubar o excedente de
+    outro serviço, ao contrário, **é** diferença (perda de conteúdo).
     """
     valores_antigos, notas_antigas = _mapa_comparacao(antigo)
     valores_novos, notas_novas = _mapa_comparacao(novo)
@@ -1062,10 +1219,17 @@ def comentarios_equivalentes(antigo: Any, novo: Any) -> bool:
 # Forçar a ordem canônica (modo retroativo ``tags``)
 # ---------------------------------------------------------------------------
 def _sequencia_enderecos(comentario: Any) -> list[str]:
-    """Slots na ordem gravada (nota = ``"notas"``; slot vazio não conta)."""
+    """Slots na ordem gravada (nota = ``"notas"``; slot vazio não conta).
+
+    Excedente misto conta como ``"notas"``: o endereço dele é a
+    categoria 08, então excedente já no fim está na ordem canônica e
+    excedente no meio dos slots técnicos está fora de ordem.
+    """
+    linhas = analisar_comentario(comentario)
+    indices_excedentes = {linha.indice for linha in _excedentes_mistos(linhas)}
     return [
-        linha.slot
-        for linha in analisar_comentario(comentario)
+        "notas" if linha.indice in indices_excedentes else linha.slot
+        for linha in linhas
         if not linha.tecnica or linha.valor
     ]
 
@@ -1134,9 +1298,10 @@ def forcar_ordem_canonica_comentario(comentario: Any) -> str:
 def precisa_canonicalizar_comentario(comentario: Any) -> bool:
     """True se forçar a ordem canônica mudaria o texto gravado.
 
-    Cobre reordenação pura, nota fora da categoria 08, duplicata de
-    slot (fica a primeira) e slot vazio (colapsa). É a decisão de
-    regravar do ``tags`` retroativo quando nenhum valor novo entrou:
+    Cobre reordenação pura, nota/excedente misto fora da categoria 08,
+    duplicata do mesmo serviço (fica a primeira) e slot vazio
+    (colapsa). É a decisão de regravar do ``tags`` retroativo quando
+    nenhum valor novo entrou:
     ``True`` regrava na ordem canônica; na segunda execução, já
     canônico, devolve ``False`` (sem diff fantasma). Rótulo legado na
     posição certa não dispara: o texto é preservado.

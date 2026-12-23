@@ -218,8 +218,11 @@ As **tags/metadados genéricos** (`ultra_core.tags`, desde a 0.2.0):
   `montar_comentario(valores, servico=...)` monta a espinha,
   `mesclar_comentario(antigo, novo, servico=...)` troca só os slots que
   a execução trouxe (sem valor novo mantém o antigo; vazio nunca apaga;
-  nota do usuário fecha em 08) e `comparar_comentarios` compara por
-  slot (só reordenar não é diff). Cabeçalho de categoria só no painel;
+  excedente de outro serviço no mesmo slot, na biblioteca mista
+  qobuz+tidal, é preservado na 08 e segue alimentando a tag de link
+  derivada dele; nota do usuário fecha em 08) e
+  `comparar_comentarios` compara por slot (só reordenar não é diff).
+  Cabeçalho de categoria só no painel;
   slot vazio colapsa. É o caminho de download, retroativo e parcial dos
   dois programas -- ninguém anexa linha no fim à mão.
 
