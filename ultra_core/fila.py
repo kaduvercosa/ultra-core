@@ -1,0 +1,2019 @@
+"""Fila única compartilhada do udl, do qobuz-dl-ultra e do tidal-dl-ultra.
+
+Uma fila só para os três programas: adicionar, listar, nome, repetir,
+limpar, remover e baixar enxergam exatamente os mesmos itens, não
+importa a porta (``udl fila``, ``qobuz-dl fila``, ``tidal-dl fila`` ou
+``python3 -m ultra_core.fila``). Cada item sabe qual programa é dono
+do link; quem consome esvazia a fila inteira na ordem global de
+chegada, baixando os próprios links e delegando os do outro programa
+ao dono (ver o contrato de delegação em ``docs/ORQUESTRADOR.md`` e no
+``SKILL.md`` do repositório). Perfil não cria fila separada: quem
+adiciona com perfil grava o perfil no item e a delegação usa esse
+perfil no programa dono.
+
+Armazenamento (sem trava, sem banco, Python puro -- a-Shell ok):
+
+- pasta ``<config ultra-dl>/fila`` (``ULTRA_DL_FILA_DIR`` muda o lugar
+  para os três de uma vez; sem ela, ``QOBUZ_DL_FILA_DIR``/
+  ``TIDAL_DL_FILA_DIR`` antigas apontam para o mesmo lugar);
+- um arquivo por item: ``<instante>-<id>.link`` (pendente),
+  ``.andamento`` (baixando agora) ou ``.falhou`` (não baixou, volta
+  com ``repetir``). Criar/renomear é atômico e a ordem global é a do
+  nome do arquivo (instante em nanossegundos);
+- conteúdo JSON com ``link``, ``programa``, ``perfil``, ``flags``,
+  ``tentativas``, ``erro`` e ``criado_em`` (arquivo legado dos irmãos,
+  link na 1ª linha e motivo na 2ª, continua legível);
+- marca ``ativo`` compartilhada: o consumidor renova a cada poucos
+  segundos e ela vale 30 s -- um consumidor só por vez, e se o iPhone
+  matar o comando a marca expira sozinha;
+- ``nomes.json`` compartilhado (chave ``programa:tipo:id``) e
+  ``andamento.json`` do banner, como nas filas antigas dos irmãos.
+
+Migração: na primeira execução as três filas antigas (``fila.json``
+do udl e as pastas ``fila/`` do Qobuz e do Tidal, perfis inclusive)
+são fundidas na ordem de chegada, sem duplicar link (vale a posição
+mais antiga), com falhos/flags/tentativas/perfis preservados e
+``.andamento`` órfão de volta a pendente. As pastas antigas ficam
+como backup com marca de migradas; se uma versão antiga ainda gravar
+na fila velha, a próxima leitura importa só os itens novos. Migração
+só roda sem consumidor ativo e é idempotente.
+
+Este módulo é leve de propósito (o ``adicionar`` do Atalho tem que
+ser rápido): só biblioteca padrão mais ``ultra_core.plataforma`` e o
+roteamento de ``ultra_core.orquestrador.referencia`` -- conhecer os
+hosts dos dois programas é a exceção documentada do orquestrador, e
+a fila compartilhada é dela. Nada de login, rede ou import pesado; o
+``baixar`` importa o consumidor do orquestrador só quando chamado.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import contextlib
+import functools
+import hashlib
+import json
+import logging
+import os
+import re
+import sys
+import time
+import uuid
+from collections.abc import Awaitable, Callable, Iterable, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from ultra_core.orquestrador.referencia import PROGRAMAS, QOBUZ, TIDAL, rotear
+from ultra_core.plataforma import detectar_dispositivo, expandir_caminho, pasta_config_nativa
+
+logger = logging.getLogger(__name__)
+
+__all__ = [
+    "ACOES",
+    "ARQUIVO_ANDAMENTO",
+    "ARQUIVO_ATIVO",
+    "ARQUIVO_NOMES",
+    "ATIVO_VALIDADE_S",
+    "BATIMENTO_S",
+    "ENV_FILA_DIR",
+    "ENV_POSICAO",
+    "ENV_SESSAO",
+    "LIMPAR_OPCOES",
+    "SUFIXO_ANDAMENTO",
+    "SUFIXO_FALHOU",
+    "SUFIXO_PENDENTE",
+    "TOKEN",
+    "Adicao",
+    "Fila",
+    "FilaCompartilhada",
+    "FilaOcupada",
+    "Item",
+    "LinkInvalido",
+    "Resultado",
+    "chave_com_dono",
+    "chave_do_link",
+    "consumir",
+    "consumir_sincrono",
+    "diretorio_padrao",
+    "encerrar_andamento",
+    "executar",
+    "fontes_migracao",
+    "link_curto",
+    "main",
+    "migrar_filas_antigas",
+    "pasta_config_ultra",
+    "programa_do_link",
+    "publicar_andamento",
+    "rotulo_com_nome",
+    "rotulo_do_link",
+]
+
+TOKEN = "@fila"
+
+ENV_FILA_DIR = "ULTRA_DL_FILA_DIR"
+ENV_CONFIG_DIR = "ULTRA_DL_CONFIG_DIR"
+ENV_SEM_MIGRACAO = "ULTRA_DL_FILA_SEM_MIGRACAO"
+# Contrato de delegação (quem consome -> programa dono do link):
+# sessão externa do Atalho, posição do link na rodada e, na linha de
+# comando, a flag --atalho-json que os irmãos já têm. O dono prefixa
+# o banner com "Fila i/N ·", suprime o resumo do link (o resumo final
+# é de quem consumiu) e devolve a linha JSON para agregar.
+ENV_SESSAO = "ULTRA_DL_FILA_SESSAO"
+ENV_POSICAO = "ULTRA_DL_FILA_POSICAO"
+
+SUFIXO_PENDENTE = ".link"
+SUFIXO_ANDAMENTO = ".andamento"
+SUFIXO_FALHOU = ".falhou"
+ARQUIVO_ATIVO = "ativo"
+ARQUIVO_NOMES = "nomes.json"
+ARQUIVO_ANDAMENTO = "andamento.json"
+ARQUIVO_MIGRACAO = "migracao.json"
+MARCA_MIGRADA = "MIGRADA.txt"
+
+ATIVO_VALIDADE_S = 30.0  # idade máxima da marca para "está rodando"
+ANDAMENTO_VALIDADE_S = 30.0  # o andamento é regravado a cada ~2 s
+BATIMENTO_S = 5.0  # de quanto em quanto tempo o consumidor renova a marca
+
+_ESTADO_POR_SUFIXO = {
+    SUFIXO_PENDENTE: "pendente",
+    SUFIXO_ANDAMENTO: "andamento",
+    SUFIXO_FALHOU: "falhou",
+}
+_SUFIXO_POR_ESTADO = {estado: sufixo for sufixo, estado in _ESTADO_POR_SUFIXO.items()}
+
+# Mesmas regras de link aceito dos irmãos (utils.get_url_info do qobuz
+# e utils.parse_url do tidal), exigindo link de verdade: arquivo
+# local ou texto solto não entra na fila compartilhada.
+_LINK_QOBUZ = re.compile(
+    r"^https?://(?:w{3}|open|play)\.qobuz\.com"
+    r"(?:/[a-z]{2}-[a-z]{2})?/(album|artist|track|playlist|label)"
+    # O id é o último segmento: com slug (/album/nome/123) ele não
+    # pode ser confundido com o slug, mesmo slug sem hífen.
+    r"(?:/[-\w]+)?/(\w+)(?:[/?#]|$)",
+    re.IGNORECASE,
+)
+_LINK_TIDAL = re.compile(
+    r"^(?:https?://(?:www\.|listen\.)?tidal\.com/(?:browse/)?(?:album/\d+/)?|tidal://)"
+    r"(album|track|playlist|artist|video)/([0-9A-Za-z-]+)",
+    re.IGNORECASE,
+)
+_TIPOS = {
+    "album": "Álbum",
+    "artist": "Artista",
+    "track": "Faixa",
+    "playlist": "Playlist",
+    "label": "Gravadora",
+    "video": "Vídeo",
+}
+_SLUG_QOBUZ = re.compile(r"/(?:album|artist|track|playlist|label)/([-\w]+)/\w+", re.IGNORECASE)
+
+# Variáveis antigas por programa: sem ULTRA_DL_FILA_DIR, elas apontam
+# para o mesmo lugar (a fila compartilhada mora onde a antiga morava,
+# e a outra fila antiga é importada para lá).
+_ENVS_ANTIGAS = {QOBUZ: "QOBUZ_DL_FILA_DIR", TIDAL: "TIDAL_DL_FILA_DIR"}
+_PASTA_PROGRAMA = {QOBUZ: "qobuz-dl", TIDAL: "tidal-dl"}
+
+
+class FilaOcupada(RuntimeError):
+    """Já existe um consumidor da fila rodando (marca ``ativo`` recente)."""
+
+
+class LinkInvalido(ValueError):
+    """Link que não é do Qobuz nem do Tidal (não entra na fila)."""
+
+
+def chave_do_link(link: str) -> tuple[str, str, str] | None:
+    """``(programa, tipo, id)`` do link, ou ``None`` se não for aceito.
+
+    Roteia pelo host (Qobuz ou Tidal, qualquer porta aceita os dois)
+    e também aceita o prefixo explícito ``qobuz:<id>``/``tidal:<id>``
+    do orquestrador. ISRC e ID pelado não entram por aqui: sem host
+    não há dono inequívoco (o ``udl fila adicionar --em`` cobre isso).
+    """
+    texto = str(link).strip()
+    achado = _LINK_QOBUZ.match(texto)
+    if achado is not None:
+        return QOBUZ, achado.group(1).lower(), achado.group(2)
+    achado = _LINK_TIDAL.match(texto)
+    if achado is not None:
+        tipo, ident = achado.group(1).lower(), achado.group(2)
+        if tipo != "playlist" and not ident.isdigit():
+            return None  # só playlist do Tidal tem id não numérico (UUID)
+        return TIDAL, tipo, ident
+    prefixo = re.match(r"^(qobuz|tidal):(.+)$", texto, re.IGNORECASE)
+    if prefixo is not None:
+        return prefixo.group(1).lower(), "id", prefixo.group(2).strip()
+    return None
+
+
+def programa_do_link(link: str) -> str | None:
+    """Programa dono do link pelo host/prefixo, ou ``None``."""
+    chave = chave_do_link(link)
+    return chave[0] if chave is not None else None
+
+
+def _chave_dedup(link: str, programa: str = "") -> str:
+    """Identidade do link para não duplicar: programa+tipo+id.
+
+    Sem chave de link (ISRC/ID do udl), vale o texto normalizado com
+    o programa: o mesmo ISRC em programas diferentes são itens
+    diferentes, o mesmo link com grafia diferente é um item só.
+    """
+    chave = chave_do_link(link)
+    if chave is not None:
+        return f"{chave[0]}:{chave[1]}:{chave[2].lower()}"
+    return f"{programa}:{str(link).strip().lower()}"
+
+
+def chave_com_dono(link: str, programa: str) -> str:
+    """Chave de dedup com o dono já resolvido (rodada de download).
+
+    Normaliza pelo roteamento antes: URL sem esquema e a mesma URL
+    com ``https://`` são o mesmo item, e ID sem dono resolvido para
+    um catálogo coincide com o mesmo ID gravado com ``--em`` dele.
+    """
+    try:
+        valor = rotear(link, em=programa).valor
+    except Exception:
+        valor = link
+    return _chave_dedup(valor, programa)
+
+
+def link_curto(link: str, limite: int = 40) -> str:
+    """``play.qobuz.com/album/123`` (sem esquema, cortado)."""
+    texto = re.sub(r"^https?://", "", str(link).strip())
+    return texto if len(texto) <= limite else texto[: limite - 1] + "…"
+
+
+def etiqueta_do_tipo(programa: str, tipo: str) -> str:
+    """``[ QOBUZ · ÁLBUM ]``: programa e tipo, como no resumo final."""
+    nome_tipo = _TIPOS.get(tipo, tipo).upper()
+    return f"[ {programa.upper()} · {nome_tipo} ]" if programa else f"[ {nome_tipo} ]"
+
+
+def rotulo_do_link(link: str) -> str:
+    """``[ QOBUZ · ÁLBUM ] 123``: o que dá para dizer sem consultar a rede."""
+    chave = chave_do_link(link)
+    if chave is None:
+        return link_curto(link)
+    return f"{etiqueta_do_tipo(chave[0], chave[1])} {chave[2]}"
+
+
+def rotulo_com_nome(link: str, nome: str = "") -> str:
+    """``[ TIDAL · ÁLBUM ] Artista — Título``; sem nome, o id."""
+    chave = chave_do_link(link)
+    if chave is None:
+        return link_curto(link)
+    return f"{etiqueta_do_tipo(chave[0], chave[1])} {nome or chave[2]}"
+
+
+def nome_do_slug(link: str) -> str:
+    """Plano B sem rede: o trecho do link do Qobuz vira nome legível."""
+    achado = _SLUG_QOBUZ.search(str(link))
+    if achado is None:
+        return ""
+    return " ".join(parte.capitalize() for parte in achado.group(1).split("-") if parte)
+
+
+# ----------------------------------------------------------------------------
+# Onde a fila mora
+# ----------------------------------------------------------------------------
+def _eh_ios(ambiente: Mapping[str, str]) -> bool:
+    casa = ambiente.get("HOME") or os.path.expanduser("~")
+    return sys.platform == "ios" or (
+        sys.platform == "darwin"
+        and "/Containers/Data/Application/" in casa.replace("\\", "/")
+        and os.path.isdir(os.path.join(casa, "Documents"))
+    )
+
+
+def pasta_config_ultra(ambiente: Mapping[str, str] | None = None) -> str:
+    """Pasta de config do ultra-dl (a mesma do orquestrador ``udl``)."""
+    env = os.environ if ambiente is None else ambiente
+    manual = env.get(ENV_CONFIG_DIR, "").strip()
+    if manual:
+        return os.path.normpath(expandir_caminho(manual, env=env))
+    dispositivo = "ios" if _eh_ios(env) else detectar_dispositivo(env)
+    return pasta_config_nativa("ultra-dl", env=env, dispositivo=dispositivo)
+
+
+def diretorio_padrao(ambiente: Mapping[str, str] | None = None) -> str:
+    """``<config ultra-dl>/fila``, com os overrides do ambiente.
+
+    ``ULTRA_DL_FILA_DIR`` manda para os três de uma vez. Sem ela, uma
+    variável antiga (``QOBUZ_DL_FILA_DIR``/``TIDAL_DL_FILA_DIR``)
+    aponta para o mesmo lugar compartilhado -- o Atalho antigo que
+    já define a variável continua enxergando a fila certa.
+    """
+    env = os.environ if ambiente is None else ambiente
+    manual = env.get(ENV_FILA_DIR, "").strip()
+    if manual:
+        return os.path.normpath(expandir_caminho(manual, env=env))
+    antigas = [env.get(nome, "").strip() for nome in _ENVS_ANTIGAS.values()]
+    antigas = [valor for valor in antigas if valor]
+    if antigas:
+        return os.path.normpath(expandir_caminho(antigas[0], env=env))
+    return os.path.join(pasta_config_ultra(env), "fila")
+
+
+def _com_retry_windows(operacao: Callable[[], Any]) -> Any:
+    """Repete rename/replace/remove sob WinError 5/32/33 (arquivo em uso).
+
+    No Windows, outro comando lendo a fila segura o arquivo e a
+    renomeação falha na hora; no POSIX/iOS a primeira tentativa já
+    decide. (Mesmo desenho das filas antigas dos irmãos.)
+    """
+    tentativa = 0
+    while True:
+        try:
+            return operacao()
+        except OSError as exc:
+            if os.name != "nt" or getattr(exc, "winerror", None) not in {5, 32, 33} or tentativa == 49:
+                raise
+            tentativa += 1
+            time.sleep(min(0.01 * tentativa, 0.1))
+
+
+def _gravar_atomico(caminho: str, texto: str) -> None:
+    pasta = os.path.dirname(os.path.abspath(caminho))
+    os.makedirs(pasta, exist_ok=True)
+    temporario = os.path.join(pasta, f".tmp-{uuid.uuid4().hex}")
+    with open(temporario, "w", encoding="utf-8", newline="\n") as arquivo:
+        arquivo.write(texto)
+    _com_retry_windows(lambda: os.replace(temporario, caminho))
+
+
+@dataclass
+class Item:
+    """Um link na fila compartilhada (um arquivo na pasta)."""
+
+    nome: str  # nome do arquivo (<instante>-<id>.link etc.)
+    caminho: str
+    link: str
+    programa: str = ""
+    perfil: str = ""
+    flags: list[str] = field(default_factory=list)
+    tentativas: int = 0
+    erro: str = ""
+    criado_em: float = 0.0
+    estado: str = "pendente"  # "pendente" | "andamento" | "falhou"
+    dados: dict[str, Any] = field(default_factory=dict)  # JSON completo do arquivo
+
+    @property
+    def id(self) -> str:
+        return str(self.dados.get("id") or self.nome.rsplit(".", 1)[0])
+
+    @property
+    def referencia(self) -> str:
+        """Compatibilidade com a fila antiga do udl (``referencia``)."""
+        return self.link
+
+    @property
+    def motivo(self) -> str:
+        """Compatibilidade com as filas antigas dos irmãos (``motivo``)."""
+        return self.erro
+
+    @property
+    def chave(self) -> str:
+        return _chave_dedup(self.link, self.programa)
+
+    def para_dict(self) -> dict[str, Any]:
+        """Dict compatível com a API antiga ``orquestrador.fila.ler``."""
+        dados = dict(self.dados)
+        dados.update(
+            {
+                "id": self.id,
+                "referencia": self.link,
+                "link": self.link,
+                "programa": self.programa,
+                "perfil": self.perfil,
+                "flags": list(self.flags),
+                "tentativas": self.tentativas,
+                "erro": self.erro,
+                "criado_em": self.criado_em,
+                "estado": self.estado,
+                "nome_arquivo": self.nome,
+            }
+        )
+        return dados
+
+
+@dataclass
+class Adicao:
+    link: str
+    programa: str = ""
+    resultado: str = "novo"  # "novo" | "repetido" | "andamento" | "invalido"
+    posicao: int = 0
+    rodando: bool = False
+
+
+@dataclass
+class Resultado:
+    """O que o consumidor fez numa rodada da fila compartilhada."""
+
+    links: int = 0
+    concluidos: list[Item] = field(default_factory=list)
+    falharam: list[Item] = field(default_factory=list)
+    codigo: int = 0
+    cancelado: bool = False
+    # JSON agregado das delegações (--atalho-json dos irmãos), quando houve.
+    agregado: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def ok(self) -> bool:
+        return not self.falharam and self.codigo == 0 and not self.cancelado
+
+
+def _inteiro(valor: object) -> int:
+    return valor if isinstance(valor, int) and not isinstance(valor, bool) else 0
+
+
+def _numero(valor: object) -> float:
+    if isinstance(valor, (int, float)) and not isinstance(valor, bool):
+        return float(valor)
+    return 0.0
+
+
+def _texto(valor: object) -> str:
+    return valor.strip() if isinstance(valor, str) else ""
+
+
+def _instante_do_nome(nome: str) -> int:
+    prefixo, _, _ = nome.partition("-")
+    if len(prefixo) == 20 and prefixo.isascii() and prefixo.isdecimal():
+        return int(prefixo)
+    return 0
+
+
+def _dados_do_arquivo(texto: str) -> dict[str, Any]:
+    """JSON novo ou legado (link na 1ª linha, motivo na 2ª) -> dict."""
+    bruto = texto.strip()
+    if bruto.startswith("{"):
+        try:
+            dados = json.loads(bruto)
+        except ValueError:
+            dados = None
+        if isinstance(dados, dict) and (dados.get("link") or dados.get("referencia")):
+            return dados
+    linhas = [linha.strip() for linha in texto.splitlines()]
+    dados_legado: dict[str, Any] = {"link": linhas[0] if linhas else ""}
+    if len(linhas) > 1 and linhas[1]:
+        dados_legado["erro"] = linhas[1]
+    return dados_legado
+
+
+def _item_de_dados(nome: str, caminho: str, estado: str, dados: dict[str, Any]) -> Item | None:
+    link = _texto(dados.get("link") or dados.get("referencia"))
+    if not link:
+        return None
+    programa = _texto(dados.get("programa")).lower()
+    if programa not in PROGRAMAS:
+        programa = programa_do_link(link) or ""
+    flags_brutas = dados.get("flags")
+    flags = [str(flag) for flag in flags_brutas] if isinstance(flags_brutas, list) else []
+    criado = _numero(dados.get("criado_em"))
+    if not criado:
+        instante = _instante_do_nome(nome)
+        criado = instante / 1_000_000_000 if instante else 0.0
+    erro = _texto(dados.get("erro") or dados.get("motivo"))
+    return Item(
+        nome=nome,
+        caminho=caminho,
+        link=link,
+        programa=programa,
+        perfil=_texto(dados.get("perfil")),
+        flags=flags,
+        tentativas=_inteiro(dados.get("tentativas")),
+        erro=erro,
+        criado_em=criado,
+        estado=estado,
+        dados=dict(dados),
+    )
+
+
+class FilaCompartilhada:
+    """A fila única: armazenamento, marca de ativo, nomes e migração.
+
+    Sem ``diretorio``, resolve o lugar compartilhado do ambiente e
+    migra/importa as filas antigas na primeira operação (só sem
+    consumidor ativo). Com ``diretorio`` explícito (testes, quem já
+    sabe o lugar), não migra sozinha: ``migrar()`` faz isso à mão.
+    """
+
+    def __init__(
+        self,
+        diretorio: str | None = None,
+        relogio: Callable[[], float] = time.time,
+        *,
+        ambiente: Mapping[str, str] | None = None,
+        migrar_automatico: bool | None = None,
+    ) -> None:
+        self._ambiente = os.environ if ambiente is None else ambiente
+        self.dir = diretorio or diretorio_padrao(self._ambiente)
+        self._relogio = relogio
+        if migrar_automatico is None:
+            migrar_automatico = diretorio is None and not _verdadeiro(
+                self._ambiente.get(ENV_SEM_MIGRACAO, "")
+            )
+        self._migrar_automatico = migrar_automatico
+        self._migracao_feita = False
+        self._token_ativo = uuid.uuid4().hex
+
+    # -- arquivos ----------------------------------------------------------
+    def _garantir(self) -> None:
+        os.makedirs(self.dir, exist_ok=True)
+
+    def _ler_item(self, nome: str) -> Item | None:
+        estado = next(
+            (valor for sufixo, valor in _ESTADO_POR_SUFIXO.items() if nome.endswith(sufixo)),
+            "",
+        )
+        if not estado:
+            return None
+        caminho = os.path.join(self.dir, nome)
+        try:
+            with open(caminho, encoding="utf-8") as arquivo:
+                texto = arquivo.read()
+        except OSError:
+            return None  # sumiu entre o listdir e a leitura
+        return _item_de_dados(nome, caminho, estado, _dados_do_arquivo(texto))
+
+    def _nomes_itens(self, estado: str = "") -> list[str]:
+        sufixos = (_SUFIXO_POR_ESTADO[estado],) if estado else tuple(_ESTADO_POR_SUFIXO)
+        try:
+            return sorted(nome for nome in os.listdir(self.dir) if nome.endswith(sufixos))
+        except OSError:
+            return []
+
+    def _listar(self, estado: str) -> list[Item]:
+        itens = (self._ler_item(nome) for nome in self._nomes_itens(estado))
+        return [item for item in itens if item is not None]
+
+    def pendentes(self) -> list[Item]:
+        self._garantir_migracao()
+        return self._listar("pendente")
+
+    def em_andamento(self) -> list[Item]:
+        return self._listar("andamento")
+
+    def falhos(self) -> list[Item]:
+        self._garantir_migracao()
+        return self._listar("falhou")
+
+    def todos(self) -> list[Item]:
+        """Todos os itens na ordem global de chegada (nome do arquivo)."""
+        self._garantir_migracao()
+        itens = (self._ler_item(nome) for nome in self._nomes_itens())
+        return [item for item in itens if item is not None]
+
+    def contar_pendentes(self) -> int:
+        return len(self._nomes_itens("pendente"))
+
+    def _gravar_item(self, item: Item) -> None:
+        dados = dict(item.dados)
+        dados.update(
+            {
+                "id": item.id,
+                "link": item.link,
+                "programa": item.programa,
+                "perfil": item.perfil,
+                "flags": list(item.flags),
+                "tentativas": item.tentativas,
+                "erro": item.erro,
+                "criado_em": item.criado_em,
+            }
+        )
+        item.dados = dados
+        _gravar_atomico(item.caminho, json.dumps(dados, ensure_ascii=False) + "\n")
+
+    def _base_nova(self, instante_ns: int | None = None) -> str:
+        """Nome ordenável estritamente depois dos que já estão na fila.
+
+        ``time.time_ns()`` no Windows tem resolução de ~15 ms: dois
+        links em seguida empatam e o UUID desempatava ao acaso. Ficar
+        um passo acima do maior instante garante a ordem de chegada
+        (inclusive depois de importar item com instante futuro).
+        """
+        if instante_ns is None:
+            instante_ns = max(time.time_ns(), self._maior_instante() + 1)
+        return f"{instante_ns:020d}-{uuid.uuid4().hex}"
+
+    def _maior_instante(self) -> int:
+        maior = 0
+        try:
+            nomes = os.listdir(self.dir)
+        except OSError:
+            nomes = []
+        for nome in nomes:
+            maior = max(maior, _instante_do_nome(nome))
+        return maior
+
+    def _criar_item(
+        self,
+        link: str,
+        programa: str,
+        estado: str,
+        *,
+        perfil: str = "",
+        flags: Iterable[str] = (),
+        tentativas: int = 0,
+        erro: str = "",
+        criado_em: float = 0.0,
+        dados_extra: Mapping[str, Any] | None = None,
+        instante_ns: int | None = None,
+    ) -> Item:
+        self._garantir()
+        base = self._base_nova(instante_ns)
+        nome = base + _SUFIXO_POR_ESTADO[estado]
+        dados: dict[str, Any] = dict(dados_extra or {})
+        item = Item(
+            nome=nome,
+            caminho=os.path.join(self.dir, nome),
+            link=link,
+            programa=programa,
+            perfil=perfil,
+            flags=list(flags),
+            tentativas=tentativas,
+            erro=erro,
+            criado_em=criado_em or self._relogio(),
+            estado=estado,
+            dados=dados,
+        )
+        dados.setdefault("id", base.rsplit("-", 1)[-1])
+        self._gravar_item(item)
+        return item
+
+    # -- quem adiciona -----------------------------------------------------
+    def adicionar(
+        self,
+        link: str,
+        *,
+        programa: str = "",
+        perfil: str = "",
+        flags: Iterable[str] = (),
+        dados_extra: Mapping[str, Any] | None = None,
+    ) -> Adicao:
+        """Adiciona um link (Qobuz ou Tidal, roteado pelo host).
+
+        Link já pendente não duplica (devolve a posição dele); link
+        sendo baixado avisa ``andamento``; link falho volta a pendente
+        na posição original (adicionar de novo é repetir). Sem host
+        inequívoco, ``programa`` explícito decide (ISRC/ID do udl).
+        """
+        return self.adicionar_varios(
+            [link], programa=programa, perfil=perfil, flags=flags, dados_extra=dados_extra
+        )[0]
+
+    def adicionar_varios(
+        self,
+        links: Iterable[str],
+        *,
+        programa: str = "",
+        perfil: str = "",
+        flags: Iterable[str] = (),
+        dados_extra: Mapping[str, Any] | None = None,
+    ) -> list[Adicao]:
+        """Adiciona vários links com uma leitura só da fila."""
+        self._garantir_migracao()
+        rodando = self.esta_ativo()
+        todos = self.todos_sem_migrar()
+        posicao_de: dict[str, int] = {}
+        estado_de: dict[str, Item] = {}
+        for posicao, item in enumerate(todos, start=1):
+            posicao_de.setdefault(item.chave, posicao)
+            estado_de.setdefault(item.chave, item)
+        total = len(todos)
+        flags_lista = list(flags)
+        resultado: list[Adicao] = []
+        for bruto in links:
+            link = str(bruto).strip()
+            dono = programa.strip().lower() or (programa_do_link(link) or "")
+            if dono not in PROGRAMAS or not link:
+                resultado.append(Adicao(link, dono, "invalido", 0, rodando))
+                continue
+            chave = _chave_dedup(link, dono)
+            existente = estado_de.get(chave)
+            if existente is not None and existente.estado == "pendente":
+                resultado.append(Adicao(link, dono, "repetido", posicao_de[chave], rodando))
+                continue
+            if existente is not None and existente.estado == "andamento":
+                resultado.append(Adicao(link, dono, "andamento", 0, rodando))
+                continue
+            if existente is not None:  # falhou: volta a pendente, posição original
+                existente.erro = ""
+                if perfil:
+                    existente.perfil = perfil
+                if flags_lista:
+                    existente.flags = flags_lista
+                # Grava antes de publicar pendente: reivindicar no
+                # meio não pode ler flags velhas nem recriar o arquivo.
+                self._gravar_item(existente)
+                self._mover(existente, "pendente")
+                resultado.append(Adicao(link, dono, "novo", posicao_de[chave], rodando))
+                continue
+            item = self._criar_item(
+                link,
+                dono,
+                "pendente",
+                perfil=perfil,
+                flags=flags_lista,
+                dados_extra=dados_extra,
+            )
+            total += 1
+            posicao_de[chave] = total
+            estado_de[chave] = item
+            resultado.append(Adicao(link, dono, "novo", total, rodando))
+        return resultado
+
+    def todos_sem_migrar(self) -> list[Item]:
+        itens = (self._ler_item(nome) for nome in self._nomes_itens())
+        return [item for item in itens if item is not None]
+
+    # -- quem consome ------------------------------------------------------
+    def reivindicar(self) -> Item | None:
+        """Pega o próximo pendente na ordem global, ou ``None``.
+
+        Renomeia para ``.andamento`` (atômico: outro consumidor mais
+        rápido faz o rename falhar e o próximo é tentado). A pasta é
+        relida a cada reivindicação -- só os nomes, sem ler conteúdo
+        -- então link adicionado durante a rodada entra na mesma
+        rodada, na posição global dele.
+        """
+        for nome in self._nomes_itens("pendente"):
+            origem = os.path.join(self.dir, nome)
+            destino = origem[: -len(SUFIXO_PENDENTE)] + SUFIXO_ANDAMENTO
+            try:
+                _com_retry_windows(functools.partial(os.rename, origem, destino))
+            except OSError:
+                continue  # outro consumidor foi mais rápido / item sumiu
+            return self._ler_item(os.path.basename(destino))
+        return None
+
+    def _mover(self, item: Item, estado: str) -> None:
+        raiz, _ = os.path.splitext(item.caminho)
+        destino = raiz + _SUFIXO_POR_ESTADO[estado]
+        _com_retry_windows(lambda: os.replace(item.caminho, destino))
+        item.caminho, item.estado = destino, estado
+        item.nome = os.path.basename(destino)
+
+    def concluir(self, item: Item) -> None:
+        # Já sumiu (outra porta limpou): nada a concluir.
+        with contextlib.suppress(OSError):
+            _com_retry_windows(lambda: os.remove(item.caminho))
+
+    def devolver(self, item: Item) -> None:
+        """Volta à fila (comando interrompido no meio do link)."""
+        # Já movido/apagado por outra porta: a fila já está certa.
+        with contextlib.suppress(OSError):
+            self._mover(item, "pendente")
+
+    def falhar(self, item: Item, motivo: str = "", *, codigo: int | None = None, quantidade: int = 1) -> int:
+        """Marca ``.falhou`` com motivo e tentativas; devolve o total."""
+        item.tentativas += max(1, quantidade)
+        if motivo:
+            item.erro = " ".join(str(motivo).split())[:300]
+        if codigo is not None:
+            item.dados["ultimo_erro"] = codigo
+        item.dados["ultima_tentativa"] = int(self._relogio())
+        try:
+            self._gravar_item(item)
+            self._mover(item, "falhou")
+        except OSError:
+            pass  # o arquivo sumiu: o link já não está na fila
+        return item.tentativas
+
+    def registrar_falho(
+        self,
+        link: str,
+        motivo: str = "",
+        *,
+        programa: str = "",
+        perfil: str = "",
+        flags: Iterable[str] = (),
+        tentativas: int = 1,
+    ) -> Item | None:
+        """Link dado na linha de comando que falhou: ``repetir`` o traz."""
+        dono = programa.strip().lower() or (programa_do_link(link) or "")
+        if dono not in PROGRAMAS:
+            return None
+        try:
+            return self._criar_item(
+                str(link).strip(),
+                dono,
+                "falhou",
+                perfil=perfil,
+                flags=flags,
+                tentativas=max(1, tentativas),
+                erro=" ".join(str(motivo).split())[:300],
+            )
+        except OSError as exc:
+            logger.debug("fila: não consegui guardar o link que falhou (%s)", exc)
+            return None
+
+    def recuperar_andamento(self) -> int:
+        """``.andamento`` órfão de comando morto volta a pendente."""
+        total = 0
+        for item in self.em_andamento():
+            self.devolver(item)
+            total += 1
+        return total
+
+    def repetir(self) -> int:
+        """``.falhou`` volta a pendente (mantém a posição original)."""
+        self._garantir_migracao()
+        total = 0
+        for item in self._listar("falhou"):
+            try:
+                item.erro = ""
+                self._gravar_item(item)  # antes de publicar pendente
+                self._mover(item, "pendente")
+                total += 1
+            except OSError:
+                pass  # sumiu ou já voltou por outra porta: segue
+        return total
+
+    def limpar(self, pendentes: bool = True, falhos: bool = True) -> int:
+        """Apaga pendentes e/ou falhos (``.andamento`` nunca é apagado)."""
+        self._garantir_migracao()
+        total = 0
+        estados = []
+        if pendentes:
+            estados.append("pendente")
+        if falhos:
+            estados.append("falhou")
+        for estado in estados:
+            for item in self._listar(estado):
+                try:
+                    _com_retry_windows(functools.partial(os.remove, item.caminho))
+                    total += 1
+                except OSError:
+                    pass  # já apagado por outra porta: segue
+        return total
+
+    def remover(self, indice: int) -> Item:
+        """Remove o item de número ``indice`` da listagem global (1-based)."""
+        todos = self.todos()
+        if not 1 <= indice <= len(todos):
+            raise LinkInvalido(f"item {indice} não existe na fila (ela tem {len(todos)})")
+        item = todos[indice - 1]
+        if item.estado == "andamento":
+            raise LinkInvalido(f"item {indice} está sendo baixado agora e não pode ser removido")
+        _com_retry_windows(lambda: os.remove(item.caminho))
+        return item
+
+    # -- marca "está rodando" ----------------------------------------------
+    @property
+    def _caminho_ativo(self) -> str:
+        return os.path.join(self.dir, ARQUIVO_ATIVO)
+
+    def _ler_ativo(self) -> tuple[float, str] | None:
+        """(mtime, token do dono) da marca; token vazio = marca legada."""
+        try:
+            modificado = os.path.getmtime(self._caminho_ativo)
+            with open(self._caminho_ativo, encoding="utf-8") as arquivo:
+                linhas = arquivo.read().splitlines()
+        except OSError:
+            return None
+        token = linhas[1].strip() if len(linhas) > 1 else ""
+        return modificado, token
+
+    def _sou_dono_ativo(self) -> bool:
+        marca = self._ler_ativo()
+        return marca is not None and marca[1] == self._token_ativo
+
+    def adquirir_ativo(self) -> None:
+        """Reserva a rodada para esta instância, ou levanta FilaOcupada.
+
+        A aquisição é atômica entre processos: criar a marca com
+        ``O_EXCL`` quando ela não existe e, se expirou, renomear a
+        marca velha (só um processo consegue) antes de criar a nova.
+        Sem isso, duas rodadas preparando ao mesmo tempo (migração,
+        recuperação de órfãos) baixavam o mesmo link. A marca guarda
+        o token do dono: só ele renova e só ele limpa.
+        """
+        self._garantir()
+        for _ in range(10):
+            try:
+                descritor = os.open(self._caminho_ativo, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except FileExistsError:
+                marca = self._ler_ativo()
+                if marca is None:
+                    continue  # sumiu entre o open e a leitura: tenta de novo
+                modificado, token = marca
+                if token == self._token_ativo:
+                    self.marcar_ativo()
+                    return
+                if self._relogio() - modificado <= ATIVO_VALIDADE_S:
+                    raise FilaOcupada(
+                        "Outro download da fila já está rodando "
+                        f"(se ele foi encerrado, aguarde {ATIVO_VALIDADE_S:.0f} s)."
+                    ) from None
+                # Marca expirada: renomear é o desempate atômico.
+                lixo = os.path.join(self.dir, f".ativo-expirado-{uuid.uuid4().hex}")
+                try:
+                    os.rename(self._caminho_ativo, lixo)
+                except OSError:
+                    continue  # outro processo foi mais rápido
+                with contextlib.suppress(OSError):
+                    os.remove(lixo)
+                continue
+            with os.fdopen(descritor, "w", encoding="utf-8", newline="\n") as arquivo:
+                arquivo.write(f"{self._relogio():.0f}\n{self._token_ativo}\n")
+            return
+        raise FilaOcupada(
+            "Outro download da fila já está rodando "
+            f"(se ele foi encerrado, aguarde {ATIVO_VALIDADE_S:.0f} s)."
+        )
+
+    def marcar_ativo(self) -> None:
+        """Renova a marca se ela for desta instância (ou estiver livre)."""
+        marca = self._ler_ativo()
+        if marca is not None:
+            modificado, token = marca
+            if token and token != self._token_ativo and self._relogio() - modificado <= ATIVO_VALIDADE_S:
+                return  # rodada de outro consumidor: não rouba a marca
+            if not token and self._relogio() - modificado <= ATIVO_VALIDADE_S:
+                return  # marca legada fresca: consumidor antigo rodando
+        try:
+            self._garantir()
+            _gravar_atomico(self._caminho_ativo, f"{self._relogio():.0f}\n{self._token_ativo}\n")
+        except OSError as exc:
+            logger.debug("fila: não consegui renovar a marca (%s)", exc)
+
+    def limpar_ativo(self) -> None:
+        """Remove a marca só se ela for desta instância."""
+        marca = self._ler_ativo()
+        if marca is not None and marca[1] and marca[1] != self._token_ativo:
+            return  # marca de outra rodada ainda em execução
+        with contextlib.suppress(OSError):  # a marca já não existe
+            _com_retry_windows(lambda: os.remove(self._caminho_ativo))
+
+    def esta_ativo(self) -> bool:
+        marca = self._ler_ativo()
+        if marca is None:
+            return False
+        return self._relogio() - marca[0] <= ATIVO_VALIDADE_S
+
+    # -- andamento ao vivo (banner) -----------------------------------------
+    def gravar_andamento(self, titulo: str, nome: str = "", *, programa: str = "", posicao: str = "") -> None:
+        try:
+            self._garantir()
+            dados = {
+                "titulo": titulo,
+                "nome": nome,
+                "programa": programa,
+                "posicao": posicao,
+                "ts": self._relogio(),
+            }
+            _gravar_atomico(
+                os.path.join(self.dir, ARQUIVO_ANDAMENTO),
+                json.dumps(dados, ensure_ascii=False) + "\n",
+            )
+        except OSError:
+            pass  # é só informação: sem ela o download segue igual
+
+    def ler_andamento(self) -> dict[str, str] | None:
+        """O andamento gravado há pouco, ou ``None`` (nada rodando)."""
+        try:
+            with open(os.path.join(self.dir, ARQUIVO_ANDAMENTO), encoding="utf-8") as arquivo:
+                dados = json.load(arquivo)
+            if self._relogio() - float(dados.get("ts", 0)) > ANDAMENTO_VALIDADE_S:
+                return None
+            return {
+                "titulo": str(dados.get("titulo", "")),
+                "nome": str(dados.get("nome", "")),
+                "programa": str(dados.get("programa", "")),
+                "posicao": str(dados.get("posicao", "")),
+            }
+        except (OSError, ValueError, AttributeError):
+            return None
+
+    def limpar_andamento(self) -> None:
+        with contextlib.suppress(OSError):
+            _com_retry_windows(lambda: os.remove(os.path.join(self.dir, ARQUIVO_ANDAMENTO)))
+
+    # -- nomes em cache ------------------------------------------------------
+    def nomes(self) -> dict[str, str]:
+        try:
+            with open(os.path.join(self.dir, ARQUIVO_NOMES), encoding="utf-8") as arquivo:
+                dados = json.load(arquivo)
+        except (OSError, ValueError):
+            return {}
+        return {str(k): str(v) for k, v in dados.items()} if isinstance(dados, dict) else {}
+
+    def guardar_nome(self, chave: str, nome: str) -> None:
+        self.guardar_nomes({chave: nome})
+
+    def guardar_nomes(self, novos: Mapping[str, str]) -> None:
+        """Guarda nomes no cache compartilhado (uma leitura, uma gravação).
+
+        Nome vazio nunca apaga nome guardado. Quem busca o nome na API
+        é o programa dono do link; o núcleo só guarda, com a chave
+        ``programa:tipo:id`` para Qobuz e Tidal não se atropelarem.
+        """
+        limpos = {str(k): str(v) for k, v in novos.items() if str(v).strip()}
+        if not limpos:
+            return
+        try:
+            self._garantir()
+            dados = self.nomes()
+            dados.update(limpos)
+            _gravar_atomico(
+                os.path.join(self.dir, ARQUIVO_NOMES),
+                json.dumps(dados, ensure_ascii=False) + "\n",
+            )
+        except OSError:
+            pass  # o nome é só enfeite: sem cache, a próxima consulta refaz
+
+    def nome_do_link(self, link: str) -> str:
+        """Nome legível do cache compartilhado ou do trecho do link.
+
+        Sem rede: quem consulta a API é o programa dono (login e
+        credencial são dele); aqui o nome vem do ``nomes.json`` que
+        ele guardou, ou do slug do link do Qobuz.
+        """
+        chave = chave_do_link(link)
+        if chave is None:
+            return ""
+        cache = self.nomes()
+        guardado = cache.get(f"{chave[0]}:{chave[1]}:{chave[2]}") or cache.get(f"{chave[1]}:{chave[2]}")
+        return guardado or nome_do_slug(link)
+
+    def nomes_dos_links(self, links: Iterable[str]) -> list[str]:
+        """Nomes legíveis de vários links, com uma leitura do cache."""
+        cache = self.nomes()
+        resultado: list[str] = []
+        for link in links:
+            chave = chave_do_link(link)
+            if chave is None:
+                resultado.append("")
+                continue
+            guardado = cache.get(f"{chave[0]}:{chave[1]}:{chave[2]}") or cache.get(f"{chave[1]}:{chave[2]}")
+            resultado.append(guardado or nome_do_slug(link))
+        return resultado
+
+    # -- migração ------------------------------------------------------------
+    def _garantir_migracao(self) -> None:
+        if not self._migrar_automatico or self._migracao_feita:
+            return
+        if self.esta_ativo() and not self._sou_dono_ativo():
+            return  # migração só sem consumidor ativo; tenta na próxima
+        self._migracao_feita = True
+        try:
+            self.migrar()
+        except Exception as exc:  # migração nunca derruba o comando
+            logger.debug("fila: migração das filas antigas falhou (%s)", exc)
+
+    def migrar(self, fontes: Iterable[Mapping[str, Any]] | None = None) -> dict[str, Any]:
+        """Funde as filas antigas nesta (idempotente, sem consumidor ativo)."""
+        if self.esta_ativo() and not self._sou_dono_ativo():
+            return {"importados": 0, "duplicados": 0, "fontes": [], "ocupada": True}
+        lista_fontes: list[Mapping[str, Any]] = (
+            list(fontes) if fontes is not None else list(fontes_migracao(self._ambiente))
+        )
+        return _migrar_para(self, lista_fontes)
+
+
+# Nome curto, como nas filas antigas dos irmãos (``from ultra_core.fila
+# import Fila`` é a porta que qobuz/tidal adotam).
+Fila = FilaCompartilhada
+
+
+def _verdadeiro(valor: str) -> bool:
+    return str(valor or "").strip().lower() in {"1", "true", "yes", "on", "sim", "s"}
+
+
+_PUBLICADO: list[Any] = ["", 0.0, None]  # último texto, quando, Fila usada
+
+
+def publicar_andamento(
+    titulo: str,
+    nome: str = "",
+    fila: FilaCompartilhada | None = None,
+    agora: float | None = None,
+    *,
+    programa: str = "",
+    posicao: str = "",
+) -> None:
+    """Grava o andamento (no máx. 1x a cada 2 s se o texto não mudou)."""
+    try:
+        instante = time.monotonic() if agora is None else agora
+        texto = f"{posicao}\n{programa}\n{nome}\n{titulo}"
+        if fila is None:
+            if _PUBLICADO[2] is None:
+                _PUBLICADO[2] = FilaCompartilhada()
+            fila = _PUBLICADO[2]
+        if texto == _PUBLICADO[0] and instante - float(_PUBLICADO[1]) < 2.0:
+            return
+        fila.gravar_andamento(titulo, nome, programa=programa, posicao=posicao)
+        _PUBLICADO[0], _PUBLICADO[1] = texto, instante
+    except Exception as exc:  # informação de cortesia: nunca atrapalha
+        logger.debug("fila: não consegui publicar o andamento: %s", exc)
+
+
+def encerrar_andamento(fila: FilaCompartilhada | None = None) -> None:
+    try:
+        (fila or _PUBLICADO[2] or FilaCompartilhada()).limpar_andamento()
+        _PUBLICADO[0], _PUBLICADO[1] = "", 0.0
+    except Exception as exc:
+        logger.debug("fila: não consegui limpar o andamento: %s", exc)
+
+
+# ----------------------------------------------------------------------------
+# Migração das três filas antigas (sem importar os irmãos)
+# ----------------------------------------------------------------------------
+def _bases_config_irmao(programa: str, ambiente: Mapping[str, str]) -> list[str]:
+    """Pastas de config do programa irmão, como ele mesmo as resolve.
+
+    Espelha ``get_config_paths`` dos irmãos sem importá-los: variável
+    antiga da fila, ``CONFIG_DIR``, ``<PROGRAMA>_DL_IOS_HOME``, iOS
+    (``~/Documents/<programa>-dl``), pasta nativa do sistema e o
+    legado que cada um ainda reconhece (Qobuz via platformdirs:
+    ``%LOCALAPPDATA%`` no Windows; Tidal legado idem e ``~/.config``
+    no macOS). Duplicatas saem uma vez só.
+    """
+    pasta = _PASTA_PROGRAMA[programa]
+    bases: list[str] = []
+
+    def juntar(caminho: str) -> None:
+        if caminho and os.path.normpath(caminho) not in [os.path.normpath(b) for b in bases]:
+            bases.append(caminho)
+
+    config_dir = ambiente.get("CONFIG_DIR", "").strip()
+    ios_home = ambiente.get(f"{programa.upper()}_DL_IOS_HOME", "").strip()
+    if config_dir:
+        juntar(os.path.join(expandir_caminho(config_dir, env=ambiente), pasta))
+        return bases
+    if ios_home:
+        juntar(os.path.join(expandir_caminho(ios_home, env=ambiente), pasta))
+        return bases
+    if _eh_ios(ambiente):
+        casa = ambiente.get("HOME") or os.path.expanduser("~")
+        juntar(os.path.join(casa, "Documents", pasta))
+        return bases
+    dispositivo = detectar_dispositivo(ambiente)
+    casa = ambiente.get("HOME") or os.path.expanduser("~")
+    if dispositivo == "windows":
+        if programa == TIDAL:
+            juntar(pasta_config_nativa(pasta, env=ambiente, dispositivo=dispositivo))
+        local = ambiente.get("LOCALAPPDATA", "").strip()
+        if local:
+            juntar(os.path.join(local, pasta))
+        if programa == QOBUZ:
+            juntar(pasta_config_nativa(pasta, env=ambiente, dispositivo=dispositivo))
+    elif dispositivo == "macos":
+        juntar(os.path.join(casa, "Library", "Application Support", pasta))
+        if programa == TIDAL:
+            juntar(os.path.join(casa, ".config", pasta))
+    else:  # linux/termux/outro: XDG ou ~/.config, como os dois irmãos
+        xdg = ambiente.get("XDG_CONFIG_HOME", "").strip()
+        juntar(os.path.join(xdg or os.path.join(casa, ".config"), pasta))
+    return bases
+
+
+def fontes_migracao(ambiente: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
+    """Fontes antigas a importar: fila.json do udl + pastas dos irmãos.
+
+    Cada fonte é ``{"tipo": "udl"|"pasta", "caminho": ..., "programa":
+    ..., "perfil": ...}``. Pastas de perfil (``perfis/<nome>/fila``)
+    entram com o perfil gravado no item: a fila única é de todos os
+    perfis. Fonte que é a própria fila compartilhada fica de fora.
+    """
+    env = os.environ if ambiente is None else ambiente
+    destino = os.path.abspath(diretorio_padrao(env))
+    fontes: list[dict[str, Any]] = []
+    vistos: set[str] = set()
+
+    def juntar_fonte(tipo: str, caminho: str, programa: str = "", perfil: str = "") -> None:
+        absoluto = os.path.abspath(caminho)
+        if absoluto == destino or absoluto in vistos:
+            return
+        vistos.add(absoluto)
+        fontes.append({"tipo": tipo, "caminho": caminho, "programa": programa, "perfil": perfil})
+
+    # udl: fila.json na config ultra-dl e no legado ~/.config/ultra-dl.
+    juntar_fonte("udl", os.path.join(pasta_config_ultra(env), "fila.json"))
+    casa = env.get("HOME") or os.path.expanduser("~")
+    juntar_fonte("udl", os.path.join(casa, ".config", "ultra-dl", "fila.json"))
+
+    for programa in PROGRAMAS:
+        antiga = env.get(_ENVS_ANTIGAS[programa], "").strip()
+        if antiga:
+            juntar_fonte("pasta", os.path.normpath(expandir_caminho(antiga, env=env)), programa)
+        for base in _bases_config_irmao(programa, env):
+            juntar_fonte("pasta", os.path.join(base, "fila"), programa)
+            pasta_perfis = os.path.join(base, "perfis")
+            try:
+                perfis = sorted(os.listdir(pasta_perfis))
+            except OSError:
+                perfis = []
+            for perfil in perfis:
+                juntar_fonte("pasta", os.path.join(pasta_perfis, perfil, "fila"), programa, perfil)
+    return fontes
+
+
+def _assinatura_pasta(caminho: str) -> str:
+    """Assinatura barata da pasta antiga: nomes dos itens (listdir só)."""
+    try:
+        nomes = sorted(nome for nome in os.listdir(caminho) if nome.endswith(tuple(_ESTADO_POR_SUFIXO)))
+    except OSError:
+        return ""
+    return hashlib.sha256("\n".join(nomes).encode("utf-8")).hexdigest()
+
+
+def _ler_marca(caminho_marca: str) -> dict[str, Any]:
+    try:
+        with open(caminho_marca, encoding="utf-8") as arquivo:
+            dados = json.load(arquivo)
+    except (OSError, ValueError):
+        return {}
+    return dados if isinstance(dados, dict) else {}
+
+
+def _gravar_marca(caminho_marca: str, marca: Mapping[str, Any], destino: str) -> None:
+    """Marca de migrada: JSON p/ a importação posterior + texto visível."""
+    try:
+        _gravar_atomico(caminho_marca, json.dumps(dict(marca), ensure_ascii=False) + "\n")
+        pasta = os.path.dirname(caminho_marca)
+        nome_texto = (
+            MARCA_MIGRADA
+            if os.path.basename(caminho_marca) == ARQUIVO_MIGRACAO
+            else (os.path.basename(caminho_marca) + ".txt")
+        )
+        _gravar_atomico(
+            os.path.join(pasta, nome_texto),
+            "Esta fila antiga foi migrada para a fila única compartilhada\n"
+            f"do udl, do qobuz-dl-ultra e do tidal-dl-ultra em:\n  {destino}\n"
+            "Os arquivos daqui ficam como backup; itens novos gravados aqui\n"
+            "por uma versão antiga são importados na próxima leitura.\n",
+        )
+    except OSError as exc:
+        logger.debug("fila: não consegui gravar a marca de migração (%s)", exc)
+
+
+def _candidatos_da_pasta(fonte: Mapping[str, Any]) -> list[dict[str, Any]]:
+    caminho = str(fonte["caminho"])
+    programa = str(fonte.get("programa") or "")
+    perfil = str(fonte.get("perfil") or "")
+    candidatos: list[dict[str, Any]] = []
+    try:
+        nomes = sorted(nome for nome in os.listdir(caminho) if nome.endswith(tuple(_ESTADO_POR_SUFIXO)))
+    except OSError:
+        return candidatos
+    for nome in nomes:
+        estado = next(valor for sufixo, valor in _ESTADO_POR_SUFIXO.items() if nome.endswith(sufixo))
+        try:
+            with open(os.path.join(caminho, nome), encoding="utf-8") as arquivo:
+                dados = _dados_do_arquivo(arquivo.read())
+        except OSError:
+            continue
+        item = _item_de_dados(nome, os.path.join(caminho, nome), estado, dados)
+        if item is None:
+            continue
+        if not item.programa:
+            item.programa = programa
+        if not item.perfil:
+            item.perfil = perfil
+        candidatos.append(
+            {
+                "item": item,
+                "estado": "pendente" if estado == "andamento" else estado,
+                "criado_em": item.criado_em,
+                "instante_ns": _instante_do_nome(nome),
+                # Identidade da ENTRADA (não da mídia): pedir o mesmo
+                # link de novo na fila velha é uma entrada nova.
+                "identidade": nome.rsplit(".", 1)[0],
+            }
+        )
+    return candidatos
+
+
+def _padroes_roteamento_udl(ambiente: Mapping[str, str], perfil: str = "") -> tuple[str, str]:
+    """``(isrc_padrao, id_padrao)`` do config do udl, sem importar a CLI.
+
+    O udl antigo aceitava ISRC/ID pelado com esses padrões e só
+    gravava ``em`` quando a flag vinha na linha: sem lê-los aqui, a
+    migração deixava esses itens para trás no backup.
+    """
+    import configparser
+
+    caminho = os.path.join(pasta_config_ultra(ambiente), "config.ini")
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read(caminho, encoding="utf-8")
+    except (OSError, configparser.Error):
+        return "", ""
+    # Só o perfil GRAVADO no item fixa o dono na migração: perfil
+    # ativo de uma leitura (doctor, simulação, listar) não pode
+    # decidir o catálogo de um download futuro com outro perfil.
+    valores = {"isrc_padrao": "", "id_padrao": ""}
+    for secao in ("geral", f"perfil:{perfil}" if perfil else ""):
+        if secao and parser.has_section(secao):
+            for chave in valores:
+                if parser.has_option(secao, chave):
+                    valores[chave] = parser.get(secao, chave).strip().lower()
+    return valores["isrc_padrao"], valores["id_padrao"]
+
+
+def _candidatos_do_udl(
+    fonte: Mapping[str, Any], ambiente: Mapping[str, str] | None = None
+) -> list[dict[str, Any]]:
+    caminho = str(fonte["caminho"])
+    try:
+        with open(caminho, encoding="utf-8") as arquivo:
+            dados = json.load(arquivo)
+        modificado = os.path.getmtime(caminho)
+    except (OSError, ValueError):
+        return []
+    if not isinstance(dados, list):
+        return []
+    candidatos: list[dict[str, Any]] = []
+    for posicao, bruto in enumerate(dados):
+        if not isinstance(bruto, dict) or not (bruto.get("referencia") or bruto.get("link")):
+            continue
+        link = _texto(bruto.get("referencia") or bruto.get("link"))
+        programa = _texto(bruto.get("programa")).lower()
+        if programa not in PROGRAMAS:
+            em = _texto(bruto.get("em")).lower()
+            if em in PROGRAMAS:
+                programa = em
+            else:
+                programa = programa_do_link(link) or ""
+                if not programa:
+                    # URL sem esquema: host ainda identifica o dono.
+                    try:
+                        programa = rotear(link).programa
+                    except Exception:
+                        programa = ""
+                if not programa and _texto(bruto.get("perfil")):
+                    isrc_padrao, id_padrao = _padroes_roteamento_udl(
+                        ambiente or os.environ, _texto(bruto.get("perfil"))
+                    )
+                    try:
+                        programa = rotear(link, isrc_padrao=isrc_padrao, id_padrao=id_padrao).programa
+                    except Exception:
+                        programa = ""
+        identidade = (
+            str(bruto.get("id") or "")
+            or hashlib.sha256(
+                json.dumps(bruto, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
+            ).hexdigest()
+        )
+        if programa not in PROGRAMAS:
+            # ID/ISRC sem --em e sem perfil gravado: migra SEM dono e
+            # o consumidor resolve pelo padrão do perfil da rodada,
+            # igual ao udl antigo (que só resolvia ao baixar). Leitura
+            # nenhuma (doctor/simulação/listar) fixa o catálogo.
+            try:
+                rotear(link, isrc_padrao="qobuz", id_padrao="qobuz")
+                ambiguo = True
+            except Exception:
+                ambiguo = False
+            if ambiguo:
+                programa = ""
+            else:
+                candidatos.append(
+                    {
+                        "item": None,
+                        "estado": "pendente",
+                        "criado_em": modificado,
+                        "instante_ns": int(modificado * 1_000_000_000) + posicao * 1000,
+                        "identidade": identidade,
+                        "ignorado": link,
+                    }
+                )
+                continue
+        criado = _numero(bruto.get("criado_em")) or modificado
+        # Itens do fila.json não têm instante próprio: o mtime do
+        # arquivo é a chegada aproximada e a ordem do arquivo desempata
+        # (microssegundos por posição, sem embaralhar com os irmãos).
+        instante_ns = int(criado * 1_000_000_000) + posicao * 1000
+        estado = "falhou" if _inteiro(bruto.get("tentativas")) and bruto.get("ultimo_erro") else "pendente"
+        item = Item(
+            nome="",
+            caminho="",
+            link=link,
+            programa=programa,
+            perfil=_texto(bruto.get("perfil")),
+            flags=[str(f) for f in bruto["flags"]] if isinstance(bruto.get("flags"), list) else [],
+            tentativas=_inteiro(bruto.get("tentativas")),
+            erro=_texto(bruto.get("erro")),
+            criado_em=criado,
+            estado=estado,
+            dados=dict(bruto),
+        )
+        candidatos.append(
+            {
+                "item": item,
+                "estado": estado,
+                "criado_em": criado,
+                "instante_ns": instante_ns,
+                "identidade": identidade,
+            }
+        )
+    return candidatos
+
+
+def _mesclar_nomes_antigos(fila: FilaCompartilhada, fonte: Mapping[str, Any]) -> None:
+    """nomes.json da pasta antiga entra com a chave prefixada do programa."""
+    if fonte.get("tipo") != "pasta":
+        return
+    caminho = os.path.join(str(fonte["caminho"]), ARQUIVO_NOMES)
+    try:
+        with open(caminho, encoding="utf-8") as arquivo:
+            dados = json.load(arquivo)
+    except (OSError, ValueError):
+        return
+    if not isinstance(dados, dict):
+        return
+    programa = str(fonte.get("programa") or "")
+    atuais = fila.nomes()
+    novos: dict[str, str] = {}
+    for chave, nome in dados.items():
+        texto_chave, texto_nome = str(chave), str(nome)
+        if not texto_nome.strip():
+            continue
+        prefixada = texto_chave if texto_chave.split(":", 1)[0] in PROGRAMAS else f"{programa}:{texto_chave}"
+        if prefixada not in atuais:
+            novos[prefixada] = texto_nome
+    fila.guardar_nomes(novos)
+
+
+def _migrar_para(fila: FilaCompartilhada, fontes: list[Mapping[str, Any]]) -> dict[str, Any]:
+    """Importa as fontes para a fila: ordem de chegada, sem duplicar.
+
+    Os candidatos das três filas são ordenados juntos (chegada
+    global), então link repetido entra uma vez só, na posição e com
+    o estado do mais antigo. Idempotente e com importação posterior:
+    a marca em cada fonte guarda as chaves já importadas, então item
+    concluído na fila única não ressuscita do backup, e item novo
+    gravado na fila velha por versão antiga entra na próxima leitura.
+    Fonte com consumidor antigo ativo (marca ``ativo`` recente) espera.
+    """
+    relatorio: dict[str, Any] = {"importados": 0, "duplicados": 0, "fontes": []}
+    existentes: dict[str, Item] = {}
+    for existente_inicial in fila.todos_sem_migrar():
+        existentes.setdefault(existente_inicial.chave, existente_inicial)
+
+    # 1) Coleta os candidatos de todas as fontes (sem importar ainda).
+    pendentes_fontes: list[dict[str, Any]] = []
+    candidatos: list[dict[str, Any]] = []
+    for fonte in fontes:
+        caminho = str(fonte["caminho"])
+        tipo = str(fonte.get("tipo") or "pasta")
+        if tipo == "pasta":
+            if not os.path.isdir(caminho):
+                continue
+            ativo_antigo = os.path.join(caminho, ARQUIVO_ATIVO)
+            try:
+                if fila._relogio() - os.path.getmtime(ativo_antigo) <= ATIVO_VALIDADE_S:
+                    continue  # consumidor da fila antiga ainda rodando
+            except OSError:
+                pass
+            caminho_marca = os.path.join(caminho, ARQUIVO_MIGRACAO)
+            assinatura = _assinatura_pasta(caminho)
+        else:
+            if not os.path.isfile(caminho):
+                continue
+            caminho_marca = caminho + ".migracao.json"
+            try:
+                estado_arquivo = os.stat(caminho)
+                assinatura = f"{estado_arquivo.st_mtime_ns}:{estado_arquivo.st_size}"
+            except OSError:
+                continue
+        marca = _ler_marca(caminho_marca)
+        if marca.get("assinatura") == assinatura and marca.get("destino") == os.path.abspath(fila.dir):
+            continue  # nada novo nesta fonte desde a última importação
+        gravados = {str(chave) for chave in marca.get("importados", []) if isinstance(chave, str)}
+        # Marca v2 guarda a identidade de cada ENTRADA antiga; marca
+        # antiga guardava a chave da mídia (pedido novo do mesmo link
+        # era ignorado) -- ela vira só dica de dedup, não bloqueio.
+        ja_importados = gravados if marca.get("versao") == 2 else set()
+        legado_chaves = set() if marca.get("versao") == 2 else gravados
+        registro: dict[str, Any] = {
+            "fonte": fonte,
+            "caminho": caminho,
+            "caminho_marca": caminho_marca,
+            "assinatura": assinatura,
+            "ja_importados": ja_importados,
+            "legado_chaves": legado_chaves,
+            "importados": 0,
+            "incompleto": False,
+        }
+        pendentes_fontes.append(registro)
+        da_fonte = (
+            _candidatos_da_pasta(fonte) if tipo == "pasta" else _candidatos_do_udl(fonte, fila._ambiente)
+        )
+        for candidato in da_fonte:
+            candidato["registro"] = registro
+            candidatos.append(candidato)
+
+    # 2) Importa na ordem global de chegada: o mais antigo vence o dedup.
+    candidatos.sort(key=lambda c: (c["criado_em"], c["instante_ns"]))
+    for candidato in candidatos:
+        registro = candidato["registro"]
+        identidade = str(candidato.get("identidade") or "")
+        if candidato.get("ignorado"):
+            registro["incompleto"] = True
+            relatorio["ignorados"] = relatorio.get("ignorados", 0) + 1
+            continue
+        item: Item = candidato["item"]
+        chave = item.chave
+        if identidade and identidade in registro["ja_importados"]:
+            continue
+        if chave in registro["legado_chaves"] and chave in existentes:
+            # Marca antiga: entrada já está na fila única, só registra
+            # a identidade dela na marca nova.
+            if identidade:
+                registro["ja_importados"].add(identidade)
+            continue
+        if identidade:
+            registro["ja_importados"].add(identidade)
+        existente = existentes.get(chave)
+        if existente is not None:
+            relatorio["duplicados"] += 1
+            _fundir_duplicado(fila, existente, candidato)
+            continue
+        novo = fila._criar_item(
+            item.link,
+            item.programa,
+            str(candidato["estado"]),
+            perfil=item.perfil,
+            flags=item.flags,
+            tentativas=item.tentativas,
+            erro=item.erro,
+            criado_em=float(candidato["criado_em"]),
+            dados_extra={k: v for k, v in item.dados.items() if k not in ("link", "referencia")},
+            instante_ns=int(candidato["instante_ns"]) or None,
+        )
+        existentes[chave] = novo
+        registro["importados"] += 1
+
+    # 3) Marca cada fonte como migrada (backup) e mescla os nomes.
+    for registro in pendentes_fontes:
+        _mesclar_nomes_antigos(fila, registro["fonte"])
+        _gravar_marca(
+            registro["caminho_marca"],
+            {
+                "versao": 2,
+                "destino": os.path.abspath(fila.dir),
+                # Fonte incompleta (item sem dono) não fecha a
+                # assinatura: a próxima leitura tenta de novo.
+                "assinatura": "" if registro["incompleto"] else registro["assinatura"],
+                "importados": sorted(registro["ja_importados"]),
+                "em": fila._relogio(),
+            },
+            fila.dir,
+        )
+        relatorio["importados"] += registro["importados"]
+        relatorio["fontes"].append({"caminho": registro["caminho"], "importados": registro["importados"]})
+    return relatorio
+
+
+def _fundir_duplicado(fila: FilaCompartilhada, existente: Item, candidato: Mapping[str, Any]) -> None:
+    """Link repetido: vale a posição/estado do candidato mais antigo.
+
+    Se o candidato chegou antes do item que já está na fila única, o
+    arquivo existente ganha o instante dele e herda estado, erro,
+    tentativas, perfil e flags do mais antigo (sem apagar valor
+    existente com vazio). Item sendo baixado agora não é tocado.
+    """
+    instante = int(candidato["instante_ns"])
+    if not instante or instante >= _instante_do_nome(existente.nome):
+        return
+    item: Item = candidato["item"]
+    if item.erro:
+        existente.erro = item.erro
+    existente.tentativas = max(existente.tentativas, item.tentativas)
+    if item.perfil and not existente.perfil:
+        existente.perfil = item.perfil
+    if item.flags and not existente.flags:
+        existente.flags = list(item.flags)
+    existente.criado_em = float(candidato["criado_em"]) or existente.criado_em
+    # Dados finais gravados antes de qualquer renomeação: publicar
+    # estado novo com conteúdo velho (ou regravar depois) duplicava.
+    with contextlib.suppress(OSError):
+        fila._gravar_item(existente)
+    _renomear_para_instante(fila, existente, instante)
+    if existente.estado == "andamento":
+        return
+    estado = str(candidato["estado"])
+    if estado != existente.estado:
+        with contextlib.suppress(OSError):
+            fila._mover(existente, estado)
+
+
+def _renomear_para_instante(fila: FilaCompartilhada, item: Item, instante_ns: int) -> None:
+    """Move o item para a posição do instante antigo (dedup mais antigo)."""
+    sufixo = _SUFIXO_POR_ESTADO[item.estado]
+    destino = os.path.join(fila.dir, f"{instante_ns:020d}-{uuid.uuid4().hex}{sufixo}")
+    try:
+        _com_retry_windows(lambda: os.rename(item.caminho, destino))
+    except OSError:
+        return
+    item.caminho, item.nome = destino, os.path.basename(destino)
+
+
+def migrar_filas_antigas(
+    fila: FilaCompartilhada | None = None, ambiente: Mapping[str, str] | None = None
+) -> dict[str, Any]:
+    """Migra/importa as filas antigas para a compartilhada (relatório)."""
+    alvo = fila or FilaCompartilhada(ambiente=ambiente)
+    return alvo.migrar()
+
+
+# ----------------------------------------------------------------------------
+# Consumidor: esvazia a fila inteira, um link por vez, na ordem global
+# ----------------------------------------------------------------------------
+def _preparar_consumo(fila: FilaCompartilhada) -> None:
+    # Reserva a rodada ANTES de migrar/recuperar órfãos: preparar sem
+    # posse deixava outra rodada entrar no meio e o mesmo link baixar
+    # duas vezes (a primeira confundia o item dela com órfão).
+    fila.adquirir_ativo()
+    fila._garantir_migracao()
+    voltaram = fila.recuperar_andamento()
+    if voltaram:
+        logger.debug("fila: %d link(s) de uma execução anterior voltaram", voltaram)
+    fila.marcar_ativo()
+
+
+def consumir_sincrono(
+    baixar: Callable[[Item, int, int], int],
+    fila: FilaCompartilhada | None = None,
+    *,
+    iniciais: Iterable[Item] = (),
+    ao_link: Callable[[Item, int, int], None] | None = None,
+    eh_cancelamento: Callable[[int], bool] | None = None,
+    motivo_falha: Callable[[Item, int], str] | None = None,
+) -> Resultado:
+    """Esvazia a fila chamando ``baixar(item, indice, total)`` por link.
+
+    ``baixar`` devolve o código de saída do link (0 = baixou) e é
+    quem delega ao programa dono quando o link é do outro programa;
+    ``indice``/``total`` são a posição ``Fila i/N`` da rodada (o total
+    cresce se link novo entrar durante a rodada). Link que falha vai
+    para ``.falhou`` com o motivo e a fila segue; Ctrl+C devolve o
+    link atual à fila e a rodada termina cancelada (código 130). Um consumidor só: levanta
+    ``FilaOcupada`` se outro já estiver rodando. Sem thread nova: a
+    marca ``ativo`` é renovada entre links, e quem bloqueia num
+    subprocesso longo renova pelo batimento do próprio executor.
+    """
+    f = fila or FilaCompartilhada()
+    _preparar_consumo(f)
+    resultado = Resultado()
+    restantes = list(iniciais)
+    try:
+        while True:
+            da_fila = True
+            if restantes:
+                item = restantes.pop(0)
+                da_fila = False
+            else:
+                reivindicado = f.reivindicar()
+                if reivindicado is None:
+                    break
+                item = reivindicado
+            resultado.links += 1
+            total = resultado.links + len(restantes) + f.contar_pendentes()
+            if ao_link is not None:
+                ao_link(item, resultado.links, total)
+            f.marcar_ativo()
+            try:
+                codigo = baixar(item, resultado.links, total)
+            except KeyboardInterrupt:
+                if da_fila:
+                    f.devolver(item)
+                resultado.cancelado = True
+                resultado.codigo = 130
+                break
+            except Exception as exc:  # falha do link não derruba a rodada
+                codigo = 1
+                item.erro = f"{type(exc).__name__}: {exc}"
+            f.marcar_ativo()
+            if codigo and eh_cancelamento is not None and eh_cancelamento(codigo):
+                if da_fila:
+                    f.devolver(item)
+                resultado.cancelado = True
+                resultado.codigo = codigo
+                break
+            if codigo:
+                motivo = motivo_falha(item, codigo) if motivo_falha is not None else item.erro
+                if da_fila:
+                    f.falhar(item, motivo or f"código de saída {codigo}", codigo=codigo)
+                else:
+                    registrado = f.registrar_falho(
+                        item.link,
+                        motivo or f"código de saída {codigo}",
+                        programa=item.programa,
+                        perfil=item.perfil,
+                        flags=item.flags,
+                        tentativas=item.tentativas + 1,
+                    )
+                    if registrado is not None:
+                        item = registrado
+                resultado.falharam.append(item)
+                if not resultado.codigo:
+                    resultado.codigo = codigo
+            else:
+                if da_fila:
+                    f.concluir(item)
+                resultado.concluidos.append(item)
+    finally:
+        f.limpar_ativo()
+        f.limpar_andamento()
+    return resultado
+
+
+async def consumir(
+    baixar: Callable[[Item, int, int], Awaitable[int]],
+    fila: FilaCompartilhada | None = None,
+    *,
+    iniciais: Iterable[Item] = (),
+    ao_link: Callable[[Item, int, int], None] | None = None,
+    problemas: Callable[[], int] | None = None,
+    ao_falhar: Callable[[Item], None] | None = None,
+    batimento: float = BATIMENTO_S,
+) -> Resultado:
+    """Versão assíncrona do consumidor, para os programas irmãos.
+
+    ``baixar(item, indice, total)`` baixa o link (nativamente se for
+    do próprio programa, delegando se for do outro) e devolve o
+    código de saída. ``problemas()`` é um contador que só sobe quando
+    algo deu errado dentro do link (faixa falhou, álbum incompleto);
+    se subir durante o link, ele conta como não baixado. A marca
+    ``ativo`` é renovada por uma task de batimento (sem thread).
+    Interrompido no meio, o link volta à fila.
+    """
+    f = fila or FilaCompartilhada()
+    _preparar_consumo(f)
+
+    async def _bater() -> None:
+        while True:
+            await asyncio.sleep(batimento)
+            f.marcar_ativo()
+
+    coracao = asyncio.get_running_loop().create_task(_bater())
+    resultado = Resultado()
+    restantes = list(iniciais)
+    try:
+        while True:
+            da_fila = True
+            if restantes:
+                item = restantes.pop(0)
+                da_fila = False
+            else:
+                reivindicado = f.reivindicar()
+                if reivindicado is None:
+                    break
+                item = reivindicado
+            resultado.links += 1
+            total = resultado.links + len(restantes) + f.contar_pendentes()
+            if ao_link is not None:
+                ao_link(item, resultado.links, total)
+            antes = problemas() if problemas is not None else 0
+            motivo = ""
+            codigo = 0
+            try:
+                codigo = await baixar(item, resultado.links, total)
+            except (asyncio.CancelledError, KeyboardInterrupt):
+                if da_fila:
+                    f.devolver(item)
+                resultado.cancelado = True
+                resultado.codigo = 130
+                raise
+            except Exception as exc:
+                codigo = 1
+                motivo = f"{type(exc).__name__}: {exc}"
+                logger.warning("Falha ao baixar %s: %s", link_curto(item.link), exc)
+            if not motivo and codigo:
+                motivo = f"código de saída {codigo}"
+            if not motivo and problemas is not None and problemas() > antes:
+                motivo = "faixas com falha ou álbum incompleto"
+                codigo = codigo or 1
+            if motivo:
+                if ao_falhar is not None:
+                    ao_falhar(item)
+                if da_fila:
+                    f.falhar(item, motivo, codigo=codigo)
+                else:
+                    registrado = f.registrar_falho(
+                        item.link,
+                        motivo,
+                        programa=item.programa,
+                        perfil=item.perfil,
+                        flags=item.flags,
+                        tentativas=item.tentativas + 1,
+                    )
+                    if registrado is not None:
+                        item = registrado
+                resultado.falharam.append(item)
+                if not resultado.codigo:
+                    resultado.codigo = codigo
+            else:
+                if da_fila:
+                    f.concluir(item)
+                resultado.concluidos.append(item)
+    finally:
+        coracao.cancel()
+        f.limpar_ativo()
+        f.limpar_andamento()
+    return resultado
+
+
+# ----------------------------------------------------------------------------
+# Linha de comando leve: python3 -m ultra_core.fila AÇÃO ...
+# ----------------------------------------------------------------------------
+ACOES = ("adicionar", "listar", "nome", "repetir", "limpar", "baixar", "remover")
+LIMPAR_OPCOES = ("tudo", "falhos", "pendentes")
+
+
+def _texto_adicao(adicao: Adicao, nome: str = "") -> str:
+    rotulo = rotulo_com_nome(adicao.link, nome)
+    if adicao.resultado == "invalido":
+        return (
+            "Link não reconhecido: só link do Qobuz ou do Tidal "
+            f"(álbum, faixa, playlist, artista...).\n{link_curto(adicao.link)}"
+        )
+    if adicao.resultado == "repetido":
+        return f"Já está na fila (posição {adicao.posicao})\n{rotulo}"
+    if adicao.resultado == "andamento":
+        return f"Já está sendo baixado agora\n{rotulo}"
+    if adicao.rodando:
+        aviso = "Há um download em andamento: este link entra sozinho."
+    else:
+        aviso = "Nenhum download rodando: inicie o Long Command."
+    return f"Na fila: posição {adicao.posicao}\n{rotulo}\n{aviso}"
+
+
+def _comando_adicionar(fila: FilaCompartilhada, links: list[str], perfil: str = "") -> int:
+    adicoes = fila.adicionar_varios(links, perfil=perfil)
+    nomes = fila.nomes_dos_links([a.link if a.resultado != "invalido" else "" for a in adicoes])
+    print("\n\n".join(_texto_adicao(a, nome) for a, nome in zip(adicoes, nomes, strict=True)))
+    return 2 if any(a.resultado == "invalido" for a in adicoes) else 0
+
+
+def _comando_listar(fila: FilaCompartilhada) -> int:
+    todos = fila.todos()
+    pendentes = [item for item in todos if item.estado == "pendente"]
+    andamento = [item for item in todos if item.estado == "andamento"]
+    falhos = [item for item in todos if item.estado == "falhou"]
+    partes = [f"{len(pendentes)} esperando"]
+    if andamento:
+        partes.append(f"{len(andamento)} baixando")
+    if falhos:
+        partes.append(f"{len(falhos)} {'falhou' if len(falhos) == 1 else 'falharam'}")
+    ao_vivo = fila.ler_andamento()
+    estado = "Download em andamento." if fila.esta_ativo() or ao_vivo else "Nenhum download rodando."
+    linhas = [f"Fila: {' · '.join(partes)}", estado]
+    if ao_vivo:
+        prefixo = f"Fila {ao_vivo['posicao']} · " if ao_vivo.get("posicao") else ""
+        linhas.append(f"Agora: {prefixo}{ao_vivo['nome'] or ao_vivo['titulo']}")
+        if ao_vivo["nome"] and ao_vivo["titulo"]:
+            linhas.append(f"       {ao_vivo['titulo']}")
+    posicao_de = {id(item): posicao for posicao, item in enumerate(todos, start=1)}
+    nomes = fila.nomes_dos_links([item.link for item in todos])
+    nome_de = {id(item): nome for item, nome in zip(todos, nomes, strict=True)}
+    for titulo, itens in (("Baixando", andamento), ("Esperando", pendentes), ("Falharam", falhos)):
+        if not itens:
+            continue
+        linhas.append("")
+        linhas.append(titulo)
+        for item in itens:
+            extras = []
+            if item.perfil:
+                extras.append(f"perfil {item.perfil}")
+            if item.erro:
+                extras.append(item.erro)
+            extra = f" ({'; '.join(extras)})" if extras else ""
+            linhas.append(f"{posicao_de[id(item)]}. {rotulo_com_nome(item.link, nome_de[id(item)])}{extra}")
+    print("\n".join(linhas))
+    return 0
+
+
+def _comando_nome(fila: FilaCompartilhada, links: list[str]) -> int:
+    nomes = fila.nomes_dos_links(links)
+    linhas = []
+    for link, nome in zip(links, nomes, strict=True):
+        if chave_do_link(link) is None:
+            linhas.append(f"Link não reconhecido: {link_curto(link)}")
+        else:
+            linhas.append(rotulo_com_nome(link, nome))
+    print("\n".join(linhas))
+    return 2 if any(chave_do_link(link) is None for link in links) else 0
+
+
+def _uso(texto: str) -> int:
+    print(texto, file=sys.stderr)
+    return 2
+
+
+def executar(
+    acao: str,
+    argumentos: Iterable[str] = (),
+    fila: FilaCompartilhada | None = None,
+    *,
+    perfil: str = "",
+) -> int:
+    """Roda uma ação da fila compartilhada e devolve o código de saída.
+
+    É a porta leve (sem login nem rede) que os três programas usam;
+    ``baixar`` importa o consumidor do orquestrador só quando chamado.
+    Uso errado devolve 2 e escreve no stderr.
+    """
+    itens = [str(a) for a in argumentos]
+    f = fila or FilaCompartilhada()
+    if acao in ("adicionar", "nome"):
+        if not itens:
+            return _uso(f"Uso: python3 -m ultra_core.fila {acao} LINK [LINK ...]")
+        if acao == "adicionar":
+            return _comando_adicionar(f, itens, perfil)
+        return _comando_nome(f, itens)
+    if acao == "limpar":
+        o_que = itens[0] if itens else "tudo"
+        if len(itens) > 1 or o_que not in LIMPAR_OPCOES:
+            return _uso(f"Uso: python3 -m ultra_core.fila limpar [{' | '.join(LIMPAR_OPCOES)}]")
+        total = f.limpar(pendentes=o_que in ("tudo", "pendentes"), falhos=o_que in ("tudo", "falhos"))
+        print(f"{total} link(s) apagados da fila.")
+        return 0
+    if acao in ("listar", "repetir"):
+        if itens:
+            return _uso(f"Uso: python3 -m ultra_core.fila {acao} (sem argumentos)")
+        if acao == "listar":
+            return _comando_listar(f)
+        print(f"{f.repetir()} link(s) voltaram para a fila.")
+        return 0
+    if acao == "remover":
+        if len(itens) != 1 or not itens[0].isdigit():
+            return _uso("Uso: python3 -m ultra_core.fila remover NÚMERO")
+        try:
+            removido = f.remover(int(itens[0]))
+        except LinkInvalido as erro:
+            return _uso(str(erro))
+        print(f"Removido da fila: {rotulo_com_nome(removido.link, f.nome_do_link(removido.link))}")
+        return 0
+    if acao in ("baixar", "rodar"):
+        # Import tardio: o consumidor conhece os programas instalados;
+        # adicionar/listar continuam leves, sem esse custo.
+        from ultra_core.orquestrador.config import ler_config
+        from ultra_core.orquestrador.consumo import baixar_fila
+
+        atalho = "--atalho" in itens
+        atalho_json = "--atalho-json" in itens
+        sobra = [a for a in itens if a not in ("--atalho", "--atalho-json")]
+        if sobra:
+            return _uso("Uso: python3 -m ultra_core.fila baixar [--atalho] [--atalho-json]")
+        try:
+            return baixar_fila(ler_config(perfil), fila=f, atalho=atalho, atalho_json=atalho_json)
+        except FilaOcupada as erro:
+            print(str(erro))
+            return 0
+    return _uso(f"Ação desconhecida: {acao}. Use: {', '.join(ACOES)}.")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python3 -m ultra_core.fila",
+        description=(
+            "Fila única compartilhada do udl, do Qobuz e do Tidal. Para baixar: "
+            "udl dl --atalho @fila (no Atalho) ou udl fila baixar (no a-Shell)"
+        ),
+    )
+    parser.add_argument("--dir", metavar="PASTA", default=None, help="pasta da fila (avançado)")
+    parser.add_argument("--perfil", metavar="NOME", default="", help="perfil gravado no item")
+    sub = parser.add_subparsers(dest="acao", required=True)
+    add = sub.add_parser("adicionar", help="coloca um ou mais links na fila")
+    add.add_argument("LINK", nargs="+")
+    sub.add_parser("listar", help="mostra o que está na fila e o andamento")
+    nm = sub.add_parser("nome", help="mostra o programa, o tipo e o nome de cada link")
+    nm.add_argument("LINK", nargs="+")
+    sub.add_parser("repetir", help="devolve à fila os links que falharam")
+    lim = sub.add_parser("limpar", help="apaga links da fila")
+    lim.add_argument(
+        "o_que",
+        nargs="?",
+        choices=LIMPAR_OPCOES,
+        default="tudo",
+        help="o que apagar (padrão: pendentes e falhos)",
+    )
+    baixar = sub.add_parser("baixar", help="esvazia a fila delegando ao programa dono")
+    baixar.add_argument("--atalho", action="store_true", help="modo Atalho do iOS")
+    baixar.add_argument("--atalho-json", action="store_true", help="resumo final com linha JSON")
+    remover = sub.add_parser("remover", help="remove um item pelo número da listagem")
+    remover.add_argument("NUMERO")
+    args = parser.parse_args(argv)
+    fila = FilaCompartilhada(args.dir)
+    if args.acao in ("adicionar", "nome"):
+        return executar(args.acao, args.LINK, fila, perfil=args.perfil)
+    if args.acao == "limpar":
+        return executar("limpar", [args.o_que], fila)
+    if args.acao == "baixar":
+        extras = (["--atalho"] if args.atalho else []) + (["--atalho-json"] if args.atalho_json else [])
+        return executar("baixar", extras, fila, perfil=args.perfil)
+    if args.acao == "remover":
+        return executar("remover", [args.NUMERO], fila)
+    return executar(args.acao, (), fila)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

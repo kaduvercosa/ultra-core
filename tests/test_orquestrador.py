@@ -61,6 +61,10 @@ def ambiente(tmp_path, monkeypatch):
             "sys.exit(3 if '--falhar' in sys.argv else 0)\n",
         )
     monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(config_dir))
+    # Fila compartilhada isolada: migração não enxerga filas reais.
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "config-irmaos"))
+    for variavel in ("ULTRA_DL_FILA_DIR", "QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR"):
+        monkeypatch.delenv(variavel, raising=False)
     monkeypatch.setenv("UDL_REGISTRO", str(registro))
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("NO_COLOR", "1")

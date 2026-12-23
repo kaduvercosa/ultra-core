@@ -310,7 +310,10 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
 Entry point opcional do pacote: `udl`/`ultra-dl` reconhece pela URL
 qual programa usar e repassa comandos/flags fiéis ao qobuz-dl-ultra ou
 ao tidal-dl-ultra instalado, sem duplicar lógica de download. Busca e
-comparação nos dois, fila unificada (com `--tentativas` e retry),
+comparação nos dois, fila única compartilhada com os dois programas
+(`udl fila adicionar|listar|nome|repetir|limpar|baixar|remover`,
+`udl dl --atalho @fila`; quem consome esvazia tudo delegando o link
+do outro programa ao dono, com `--tentativas` e retry),
 doctor dos dois (`--json` expandido), config/perfis na pasta nativa
 de cada sistema (com backup sem segredos) e completion
 (bash/zsh/fish/PowerShell). Programa ausente avisa com o dispositivo detectado
@@ -339,6 +342,8 @@ udl https://www.qobuz.com/album/...   # qobuz-dl-ultra
 udl https://tidal.com/album/.../u     # tidal-dl-ultra
 udl dl <url-qobuz> <url-tidal>        # lote misto agrupado
 udl comparar artista álbum            # busca nos dois catálogos
+udl fila adicionar <url>              # fila única udl/Qobuz/Tidal
+udl dl --atalho @fila                 # esvazia a fila (Atalho iOS)
 python3 -m ultra_core doctor          # mesma CLI, sem entry point no PATH
 ```
 
