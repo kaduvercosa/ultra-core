@@ -133,6 +133,12 @@ def merge_mp3(text: str | Iterable[object] | None, line: str) -> str:
 
     Preserva o formato do comentário: uma linha por item (novo) ou
     ' | ' (antigo), com as partes na ordem canônica e a nota em 08.
+    Com nota do usuário sai uma linha por item mesmo no formato
+    antigo: ``Letra: X | minha nota`` seria relido como valor da letra
+    e a nota sumiria na troca seguinte (devin-ai).
     """
     texto = text if isinstance(text, str) else "\n".join(str(part) for part in text or [])
-    return separator_of(texto).join(linhas_mescladas_comentario(texto, {"letra": line}))
+    linhas = linhas_mescladas_comentario(texto, {"letra": line})
+    tem_nota = any(not linha.tecnica for linha in analisar_comentario(linhas))
+    separador = "\n" if tem_nota else separator_of(texto)
+    return separador.join(linhas)

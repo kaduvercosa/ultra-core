@@ -66,8 +66,16 @@ def urls_do_comentario(
     for prefixo, campo, _descricao in links:
         slot = slot_por_rotulo_comentario(prefixo.rstrip(":"), "https://exemplo.invalid/")
         if slot is not None:
+            # O slot é compartilhado entre serviços: link de OUTRO
+            # serviço não alimenta a tag deste vocabulário ("Faixa
+            # Tidal:" não vira QOBUZ_APP_TRACK_URL -- devin-ai).
+            palavras = prefixo.rstrip(":").split()
+            servico_prefixo = " ".join(palavras[1:]).strip().casefold()
             for linha in linhas:
                 if linha.slot != slot.chave or not linha.valor.strip():
+                    continue
+                detectado = linha.servico_detectado.strip().casefold()
+                if servico_prefixo and detectado and detectado != servico_prefixo:
                     continue
                 url = linha.valor.strip()
                 if url.startswith(("http://", "https://")) and not any(

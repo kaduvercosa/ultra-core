@@ -509,6 +509,24 @@ def _classificar_rotulo(rotulo: str, valor: str = "") -> tuple[str, str]:
             # "na/no" é outra coisa ("Faixa na rádio") -- nota.
             if _normalizar_rotulo(sufixo).split(" ")[0] in ("na", "no", "on", "in"):
                 return "notas", ""
+            # Nota com rótulo parecido ("Faixa bônus: versão ao vivo")
+            # não é link: slot de link exige valor URL ou serviço
+            # conhecido no sufixo; "Máx. no volume: alto" idem, exige
+            # serviço conhecido ou valor com cara de qualidade. Sem
+            # isso a nota sumia na deduplicação do slot (devin-ai).
+            servico_conhecido = _normalizar_rotulo(sufixo) in _SERVICOS_CONHECIDOS
+            if slot == "maximo_servico":
+                qualidade = any(
+                    marca in _normalizar_rotulo(valor)
+                    for marca in ("flac", "mp3", "aac", "khz", "kbps", "-bit", "bit /")
+                )
+                if not (servico_conhecido or qualidade):
+                    return "notas", ""
+            elif not (
+                servico_conhecido
+                or str(valor).strip().startswith(("http://", "https://"))
+            ):
+                return "notas", ""
             return slot, sufixo
     pelado = _ROTULOS_LINK_PELADOS.get(normalizado)
     if pelado and str(valor).strip().startswith(("http://", "https://")):
@@ -572,21 +590,52 @@ def _segmentos_de_valor(texto: str) -> list[str]:
     return [segmento for segmento in segmentos if segmento]
 
 
+_RE_NOTA_APOS_CAMPO = re.compile(
+    r"^([^:/|]{1,48}?):\s+([^|]+?)\s+\|\s+(.+)$", re.DOTALL
+)
+
+
 def _partir_nota_apos_link(trecho: str) -> list[str]:
     """``Faixa Qobuz: https://... | Nota: x`` -> link + nota separada.
 
     A URL fecha o campo de link; o resto é trecho próprio (e ainda pode
-    trazer ``" | "`` diante de rótulo técnico). Pipe em valor comum
-    (``Capa: Apple | 3000x3000``) não parte nada.
+    trazer ``" | "`` diante de rótulo técnico). O mesmo vale para a
+    linha de letra (o valor dela nunca contém ``|``) e para a fonte de
+    serviço conhecido: ``Letra: X | minha nota`` é letra + nota, nunca
+    nota engolida pelo valor (devin-ai: a nota sumia na troca seguinte).
+    Pipe em valor comum (``Capa: Apple | 3000x3000``) não parte nada.
     """
     casamento = _RE_NOTA_APOS_LINK.match(trecho)
+    if casamento:
+        rotulo, url, resto = (
+            casamento.group(1).strip(),
+            casamento.group(2),
+            casamento.group(3).strip(),
+        )
+        chave, _servico = _classificar_rotulo(rotulo, url)
+        if chave in (
+            "faixa_servico",
+            "album_servico",
+            "artista_servico",
+            "faixa_apple",
+            "album_apple",
+        ):
+            return [f"{rotulo}: {url}", *_segmentos_de_valor(resto)]
+        return [trecho]
+    casamento = _RE_NOTA_APOS_CAMPO.match(trecho)
     if not casamento:
         return [trecho]
-    rotulo, url, resto = casamento.group(1).strip(), casamento.group(2), casamento.group(3).strip()
-    chave, _servico = _classificar_rotulo(rotulo, url)
-    if chave not in ("faixa_servico", "album_servico", "artista_servico", "faixa_apple", "album_apple"):
-        return [trecho]
-    return [f"{rotulo}: {url}", *_segmentos_de_valor(resto)]
+    rotulo, valor, resto = (
+        casamento.group(1).strip(),
+        casamento.group(2).strip(),
+        casamento.group(3).strip(),
+    )
+    chave, _servico = _classificar_rotulo(rotulo, valor)
+    if chave == "letra" or (
+        chave == "fonte" and _normalizar_rotulo(valor) in _SERVICOS_CONHECIDOS
+    ):
+        return [f"{rotulo}: {valor}", *_segmentos_de_valor(resto)]
+    return [trecho]
 
 
 def _linha_de_segmento(segmento: str, indice: int) -> LinhaComentario:
@@ -741,7 +790,16 @@ def ordenar_comentario(comentario: Any) -> str:
     """
     linhas = linhas_ordenadas_comentario(comentario)
     valores = _valores_entrada(comentario)
-    if len(valores) == 1 and "\n" not in valores[0] and " | " in valores[0]:
+    # Com nota do usuário, o separador legado reuniria nota e campo
+    # técnico numa forma que a releitura não separa ("Letra: X |
+    # minha nota"): sai uma linha por item, sem perder a nota.
+    tem_nota = any(not linha.tecnica for linha in analisar_comentario(comentario))
+    if (
+        not tem_nota
+        and len(valores) == 1
+        and "\n" not in valores[0]
+        and " | " in valores[0]
+    ):
         return " | ".join(linhas)
     return "\n".join(linhas)
 

@@ -540,3 +540,69 @@ def test_forcar_ordem_legado_duplicata_e_vazio():
         "Qobuz | Trk ID: 555 | Letra: Genius (sincronizada)"
     )
 
+
+def test_devin_nota_mp3_nao_some_em_duas_atualizacoes():
+    # Comentário só com nota livre: a primeira letra não pode serializar
+    # "Letra: ... | minha nota" (a releitura engoliria a nota).
+    primeira = letra_comentario.merge_mp3(
+        "minha edição favorita", "Letra: LRCLIB (sincronizada)"
+    )
+    assert primeira == "Letra: LRCLIB (sincronizada)\nminha edição favorita"
+    segunda = letra_comentario.merge_mp3(primeira, "Letra: Musixmatch (sincronizada)")
+    assert segunda == "Letra: Musixmatch (sincronizada)\nminha edição favorita"
+    # Legado que já traz a nota depois da letra: nota separada e mantida.
+    legado = "Letra: LRCLIB (sincronizada) | minha nota"
+    assert letra_comentario.merge_mp3(legado, "Letra: Musixmatch (sincronizada)") == (
+        "Letra: Musixmatch (sincronizada)\nminha nota"
+    )
+
+
+def test_devin_nota_parecida_com_link_nao_some_nem_apaga_link():
+    link = "Faixa Tidal: https://tidal.com/track/999"
+    nota = "Faixa bônus: versão ao vivo"
+    for comentario in (f"{link}\n{nota}", f"{nota}\n{link}"):
+        novo = letra_comentario.merge_flac(comentario, "Letra: Genius (sincronizada)")
+        assert link in novo
+        assert nota in novo
+        assert novo.splitlines()[-1] == nota  # nota em 08
+    # "Máx. no volume" também é nota, não o slot 02.2.
+    assert valor_do_slot_comentario("Máx. no volume: alto", "maximo_servico") is None
+
+
+def test_devin_link_de_outro_servico_nao_alimenta_tag(tmp_path):
+    vocabulario = VocabularioServico(
+        nome_fonte="Qobuz",
+        links=(("Faixa Qobuz:", "QOBUZ_APP_TRACK_URL", "Qobuz (faixa)"),),
+    )
+    assert urls_do_comentario("Faixa Tidal: https://tidal.com/track/999", vocabulario) == {}
+    # Mesmo serviço em rótulo legado EN continua alimentando.
+    assert urls_do_comentario(
+        "Track Qobuz: https://open.qobuz.com/track/555", vocabulario
+    ) == {"QOBUZ_APP_TRACK_URL": "https://open.qobuz.com/track/555"}
+    # Editar outro metadado sem COMMENT novo não grava URL do Tidal na
+    # tag do Qobuz.
+    arquivo = _flac_minimo(tmp_path / "a.flac")
+    audio = FLAC(arquivo)
+    audio["COMMENT"] = "Faixa Tidal: https://tidal.com/track/999"
+    audio.save()
+    gravar_tags(arquivo, {"TITLE": "Novo título"}, vocabulario=vocabulario)
+    assert "QOBUZ_APP_TRACK_URL" not in ler_tags(arquivo, vocabulario)
+
+
+def test_devin_legado_multivalor_mantem_tag_de_link(tmp_path):
+    vocabulario = VocabularioServico(
+        nome_fonte="Qobuz",
+        links=(("Faixa Qobuz:", "QOBUZ_APP_TRACK_URL", "Qobuz (faixa)"),),
+    )
+    arquivo = _flac_minimo(tmp_path / "a.flac")
+    audio = FLAC(arquivo)
+    audio["COMMENT"] = [
+        "Fonte: Qobuz | Faixa Qobuz: https://open.qobuz.com/track/555",
+        "Letra: Qobuz (sincronizada)",
+    ]
+    audio.save()
+    gravar_tags(arquivo, {"TITLE": "Novo título"}, vocabulario=vocabulario)
+    assert ler_tags(arquivo, vocabulario)["QOBUZ_APP_TRACK_URL"] == [
+        "https://open.qobuz.com/track/555"
+    ]
+

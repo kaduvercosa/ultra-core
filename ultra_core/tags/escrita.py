@@ -228,11 +228,18 @@ def _gravar_flac(
     audio.save()
 
 
-def _comentario_fonte(novas: dict[str, list[str]], existentes: dict[str, list[str]]) -> str:
-    """COMMENT do qual derivar os links: o novo, senão o já existente."""
+def _comentario_fonte(
+    novas: dict[str, list[str]], existentes: dict[str, list[str]]
+) -> list[str]:
+    """Valores do COMMENT do qual derivar os links: o novo, senão o existente.
+
+    Sem fundir os valores: um valor legado de linha única ("Fonte:
+    Qobuz | Faixa Qobuz: https://...") ao lado de outro valor só é
+    reconhecido se o parser vir cada valor separado (devin-ai).
+    """
     if "COMMENT" in novas:
-        return "\n".join(novas["COMMENT"])
-    return "\n".join(existentes.get("COMMENT", []))
+        return list(novas["COMMENT"])
+    return list(existentes.get("COMMENT", []))
 
 
 def _aplicar_links_flac(
