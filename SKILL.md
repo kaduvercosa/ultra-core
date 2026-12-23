@@ -6,7 +6,7 @@
 
 ## 1. O que é
 
-Pacote `ultra-core` (versão `0.9.3` no código, publicada no PyPI
+Pacote `ultra-core` (versão `0.9.4` no código, publicada no PyPI
 em 2026-12-22 -- antes, 0.9.2 publicada em 2026-12-21 e
 0.9.1/0.9.0 em 2026-12-20; a `main` segue à frente sem bump, com
 a correção da raiz do caminho multibyte e do backup sem segredos
