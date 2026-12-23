@@ -1,3 +1,3 @@
 """ultra-core: núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra."""
 
-__version__ = "0.9.3"
+__version__ = "0.9.4"
