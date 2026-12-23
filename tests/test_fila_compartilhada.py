@@ -753,3 +753,24 @@ def test_repetir_grava_antes_de_publicar_pendente(tmp_path, monkeypatch):
     assert fila.repetir() == 1
     assert ordem == ["gravar", "mover"]
     assert fila.todos()[0].erro == ""
+
+
+def test_migracao_id_respeita_perfil_ativo(tmp_path, monkeypatch, capsys):
+    config = tmp_path / "config"
+    monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(config))
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "irmaos"))
+    for variavel in ("ULTRA_DL_FILA_DIR", "QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR"):
+        monkeypatch.delenv(variavel, raising=False)
+    config.mkdir(parents=True)
+    (config / "config.ini").write_text(
+        "[geral]\nid_padrao = qobuz\n\n[perfil:viagem]\nid_padrao = tidal\n",
+        encoding="utf-8",
+    )
+    (config / "fila.json").write_text(
+        json.dumps([{"id": "a1", "referencia": "417186058", "flags": []}]),
+        encoding="utf-8",
+    )
+    # Perfil ativo discorda do geral: o ID migra para o dono do perfil.
+    assert main(["--perfil", "viagem", "fila", "listar"]) == 0
+    capsys.readouterr()
+    assert [(i.link, i.programa) for i in FilaCompartilhada().todos()] == [("417186058", "tidal")]

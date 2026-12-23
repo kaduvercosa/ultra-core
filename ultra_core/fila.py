@@ -1289,8 +1289,12 @@ def _padroes_roteamento_udl(ambiente: Mapping[str, str], perfil: str = "") -> tu
         parser.read(caminho, encoding="utf-8")
     except (OSError, configparser.Error):
         return "", ""
+    # Perfil efetivo: o gravado no item vence; sem ele, o perfil
+    # ativo do udl (ULTRA_DL_PERFIL ou --perfil repassado pela CLI),
+    # igual à resolução do udl antigo ao baixar.
+    perfil_efetivo = perfil or ambiente.get("ULTRA_DL_PERFIL", "").strip()
     valores = {"isrc_padrao": "", "id_padrao": ""}
-    for secao in ("geral", f"perfil:{perfil}" if perfil else ""):
+    for secao in ("geral", f"perfil:{perfil_efetivo}" if perfil_efetivo else ""):
         if secao and parser.has_section(secao):
             for chave in valores:
                 if parser.has_option(secao, chave):

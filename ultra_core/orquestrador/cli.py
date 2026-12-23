@@ -443,7 +443,7 @@ def _dados_doctor(config: Config) -> tuple[dict[str, object], int, list[str]]:
                 "falha_importacao": detalhe or None,
             }
     try:
-        fila_doctor = FilaCompartilhada()
+        fila_doctor = FilaCompartilhada(ambiente={**os.environ, "ULTRA_DL_PERFIL": config.perfil})
         todos_fila = fila_doctor.todos()
         dados_fila: dict[str, object] = {
             "itens": len(todos_fila),
@@ -623,7 +623,9 @@ def _fila(config: Config, args: list[str]) -> int:
     acao = args[0] if args else "listar"
     resto = args[1:]
     ap = apresentacao(config)
-    fila = FilaCompartilhada()
+    # Perfil efetivo repassado: migração de ID/ISRC antigo sem --em
+    # resolve pelo perfil ativo, como o udl antigo ao baixar.
+    fila = FilaCompartilhada(ambiente={**os.environ, "ULTRA_DL_PERFIL": config.perfil})
     if acao in ("adicionar", "add"):
         em, _simular, limpos = _extrair_orquestrador(resto)
         refs, flags = _separar_refs_flags(_expandir_listas(limpos))

@@ -29,6 +29,7 @@ e em ``docs/ORQUESTRADOR.md``.
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from collections.abc import Callable, Iterable
@@ -159,7 +160,7 @@ def baixar_fila(
     130/143 se cancelada). Levanta ``FilaOcupada`` se outro consumidor
     já estiver rodando -- quem chama avisa e sai, sem baixar nada.
     """
-    f = fila or FilaCompartilhada()
+    f = fila or FilaCompartilhada(ambiente={**os.environ, "ULTRA_DL_PERFIL": config.perfil})
     extras = list(flags_extras)
     lista_iniciais = list(iniciais)
 
