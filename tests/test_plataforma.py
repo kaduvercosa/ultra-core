@@ -283,6 +283,16 @@ def test_ajustar_caminho_componentes_curtos_e_impossivel():
         ajustar_caminho_total("C:\\" + "x" * 254, "a/b", sistema="win32")
 
 
+def test_ajustar_caminho_pasta_pontuada_nao_rejeita():
+    # Pasta curta pontuada (raiz de 1 caractere): preservar o sufixo
+    # como "extensão" não encolhe; o corte genérico resolve e a
+    # faixa mantém a extensão (devin-ai).
+    base = "C:\\" + "x" * 245
+    caminho = ajustar_caminho_total(base, "A.1234567890/faixa.flac", sistema="win32")
+    assert len(caminho) <= 260
+    assert caminho.endswith(".flac")
+
+
 def test_truncar_componente_bytes_limite_zero():
     assert truncar_componente_bytes("abc", 0) == ""
     assert len(truncar_componente_bytes("Ｍ" * 10, 8).encode("utf-8")) <= 8

@@ -746,26 +746,36 @@ def ajustar_caminho_total(
         indice = max(candidatos, key=lambda i: len(partes[i]) - piso(i))
         atual = partes[indice]
         excesso = len(montar()) - teto
+        raiz, ext = os.path.splitext(atual)
+        ext_curta = bool(ext and raiz and _bytes(ext) <= 16)
         novo_limite_bytes = max(8, _bytes(atual) - excesso)
         novo = truncar_componente_bytes(atual, novo_limite_bytes)
-        if len(novo) >= len(atual):
+        # O passo em bytes também não pode furar o piso nem comer a
+        # extensão da faixa: se furar, o corte forçado abaixo decide.
+        if (
+            len(novo) >= len(atual)
+            or len(novo) < piso(indice)
+            or (indice == len(partes) - 1 and ext_curta and not novo.endswith(ext))
+        ):
             # Bytes x caracteres: força redução estrita em caracteres.
-            # Extensão curta de verdade (.flac) é preservada; sufixo
-            # longo depois do ponto é parte do nome, não extensão.
-            raiz, ext = os.path.splitext(atual)
-            if ext and raiz and _bytes(ext) <= 16:
-                corte = max(1, len(atual) - excesso - 3 - len(ext))
-                candidato = f"{raiz[:corte]}...{ext}"
-                if len(candidato) < len(atual):
+            # Extensão curta de verdade (.flac) é preservada quando
+            # isso encolhe; sufixo de pasta pontuada (raiz de 1
+            # caractere) não é extensão e cai no corte genérico.
+            alvo = max(piso(indice), len(atual) - excesso)
+            novo = ""
+            if ext_curta:
+                corte = alvo - len(ext) - 3
+                candidato = f"{raiz[:corte]}...{ext}" if corte >= 1 else ""
+                minimo = raiz[: max(1, alvo - len(ext))] + ext
+                if candidato and len(candidato) < len(atual):
                     novo = candidato
-                else:
-                    # Sem espaço para o "...": nome mínimo + extensão.
-                    novo = raiz[: max(1, len(atual) - excesso - len(ext))] + ext
-            else:
-                corte = max(1, len(atual) - excesso - 3)
+                elif len(minimo) < len(atual):
+                    novo = minimo
+            if not novo:
+                corte = max(1, alvo - 3)
                 novo = f"{atual[:corte]}..."
                 if len(novo) >= len(atual):
-                    novo = atual[: max(1, len(atual) - excesso)]
+                    novo = atual[: max(1, alvo)]
         if len(novo) >= len(atual):  # rede de segurança: nunca girar
             raise ValueError(
                 f"caminho não cabe em {teto} caracteres mesmo truncando: {montar()!r}; "
