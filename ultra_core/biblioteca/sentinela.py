@@ -364,23 +364,35 @@ def discover_sentinels(
     failures: list[dict] = []
     scanned = 0
 
-    def walk_error(error: OSError) -> None:
-        failures.append({"folder": error.filename or str(root), "error": str(error)})
-
-    for current, dirs, files in os.walk(root, followlinks=False, onerror=walk_error):
-        folder = Path(current)
+    # Pilha explícita em pré-ordem (mesma ordem do os.walk topdown),
+    # com a profundidade rastreada: nenhum resolve() por pasta. A
+    # raiz já veio resolvida e nenhum diretório symlink é atravessado,
+    # então o caminho lexical sob a raiz É o caminho real da pasta.
+    # O tipo de cada entrada vem do scandir (DirEntry), sem stat por
+    # filho na maioria dos sistemas de arquivos.
+    pilha: list[tuple[Path, int]] = [(root, 0)]
+    while pilha:
+        folder, depth = pilha.pop()
         try:
-            actual = folder.resolve(strict=True)
-            depth = len(actual.relative_to(root).parts)
-        except (OSError, ValueError) as exc:
-            dirs[:] = []
+            with os.scandir(folder) as entradas:
+                children = list(entradas)
+        except OSError as exc:
             failures.append({"folder": str(folder), "error": str(exc)})
             continue
 
-        kept = []
-        for name in dirs:
-            candidate = folder / name
-            if candidate.is_symlink():
+        subpastas: list[Path] = []
+        sentinela: os.DirEntry | None = None
+        for entry in children:
+            if entry.is_symlink():
+                # Só symlink para DIRETÓRIO entra na regra (o os.walk
+                # punha symlink de arquivo/quebrado nos arquivos, sem
+                # falha); a sentinela symlink é recusada abaixo.
+                if entry.name == SENTINEL_FILENAME and not entry.is_dir():
+                    sentinela = entry
+                    continue
+                if not entry.is_dir():
+                    continue
+                candidate = folder / entry.name
                 try:
                     target = candidate.resolve(strict=True)
                 except OSError as exc:
@@ -396,18 +408,23 @@ def discover_sentinels(
                     )
                     scanned += 1
                 continue
-            kept.append(name)
-        dirs[:] = kept if depth < max_depth else []
+            if entry.is_dir(follow_symlinks=False):
+                subpastas.append(folder / entry.name)
+            elif entry.name == SENTINEL_FILENAME:
+                sentinela = entry
 
-        if SENTINEL_FILENAME not in files:
+        if depth < max_depth:
+            # Reverso na pilha = ordem original ao desempilhar.
+            pilha.extend((sub, depth + 1) for sub in reversed(subpastas))
+
+        if sentinela is None:
             continue
         scanned += 1
-        sentinel = folder / SENTINEL_FILENAME
-        if sentinel.is_symlink():
-            failures.append({"folder": str(actual), "error": "Sentinela é um symlink; recusada"})
+        if sentinela.is_symlink():
+            failures.append({"folder": str(folder), "error": "Sentinela é um symlink; recusada"})
             continue
         try:
-            with sentinel.open(encoding="utf-8") as fh:
+            with open(folder / SENTINEL_FILENAME, encoding="utf-8") as fh:
                 payload = json.load(fh)
             if not isinstance(payload, dict):
                 raise SentinelValidationError("O JSON da sentinela deve ser um objeto")
@@ -417,9 +434,9 @@ def discover_sentinels(
             json.JSONDecodeError,
             SentinelValidationError,
         ) as exc:
-            failures.append({"folder": str(actual), "error": f"Sentinela inválida: {exc}"})
+            failures.append({"folder": str(folder), "error": f"Sentinela inválida: {exc}"})
             continue
-        records.append(SentinelRecord(folder=actual, payload=normalizar_payload(payload)))
+        records.append(SentinelRecord(folder=folder, payload=normalizar_payload(payload)))
 
     return records, failures, scanned
 
@@ -433,17 +450,24 @@ def count_audio_files(folder: str | os.PathLike, *, max_depth: int = 2) -> int:
     """Conta arquivos de áudio (não-symlink) na pasta e em ``Disc N/`` abaixo."""
     root = Path(folder)
     total = 0
-    for current, dirs, names in os.walk(root, followlinks=False):
-        cur = Path(current)
+    # Profundidade rastreada na pilha e tipo vindo do scandir: sem
+    # relative_to/is_symlink (stat) por entrada como no os.walk.
+    pilha: list[tuple[Path, int]] = [(root, 0)]
+    while pilha:
+        cur, depth = pilha.pop()
         try:
-            depth = len(cur.relative_to(root).parts)
-        except ValueError:
-            # Pasta fora da raiz: ignorada.
-            continue
-        dirs[:] = [d for d in dirs if not (cur / d).is_symlink()] if depth < max_depth else []
-        for name in names:
-            p = cur / name
-            if p.suffix.lower() in AUDIO_EXTENSIONS and not p.is_symlink():
+            with os.scandir(cur) as entradas:
+                children = list(entradas)
+        except OSError:
+            continue  # pasta ilegível/ausente: o os.walk também pulava
+        for entry in children:
+            if entry.is_dir(follow_symlinks=False):
+                if depth < max_depth:
+                    pilha.append((cur / entry.name, depth + 1))
+            elif (
+                Path(entry.name).suffix.lower() in AUDIO_EXTENSIONS
+                and not entry.is_symlink()
+            ):
                 total += 1
     return total
 

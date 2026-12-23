@@ -139,10 +139,18 @@ def anexar_letras(
         return False
     exts = tuple(extensoes)
     audio_files = []
+    # Índice por caminho exato do que o walk já viu: conferir a letra
+    # ao lado de cada áudio vira consulta ao conjunto, sem dois
+    # ``exists`` (stat) por faixa. A semântica é a mesma do exists
+    # sobre o nome exato (``.lrc``/``.txt`` minúsculos ao lado do
+    # áudio), só sem voltar ao disco.
+    presentes: set[str] = set()
     for root, _, files in os.walk(dirn):
         for nome in files:
+            caminho = os.path.join(root, nome)
+            presentes.add(caminho)
             if nome.lower().endswith(exts):
-                audio_files.append(os.path.join(root, nome))
+                audio_files.append(caminho)
     audio_files.sort()
 
     lyrics_to_append = []
@@ -151,7 +159,7 @@ def anexar_letras(
         lrc_path, txt_path = f"{base_path}.lrc", f"{base_path}.txt"
         base_name = os.path.basename(base_path)
         lyrics_text = ""
-        if os.path.exists(lrc_path):
+        if lrc_path in presentes:
             with open(lrc_path, encoding="utf-8") as f:
                 raw_lyrics = f.read()
             clean_lyrics = re.sub(r"\[[a-zA-Z]+:.*?\]\n?|\[\d{2,}:\d{2}\.\d{2,3}\]", "", raw_lyrics)
@@ -161,7 +169,7 @@ def anexar_letras(
                 if line.strip() or (lyrics_text and lyrics_text[-1] != "")
             ]
             lyrics_text = "\n".join(clean_lines).strip()
-        elif os.path.exists(txt_path) and "Tracklist" not in txt_path:
+        elif txt_path in presentes and "Tracklist" not in txt_path:
             with open(txt_path, encoding="utf-8") as f:
                 lyrics_text = f.read().strip()
         if lyrics_text:

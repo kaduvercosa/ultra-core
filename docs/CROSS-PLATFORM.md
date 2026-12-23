@@ -34,7 +34,10 @@ permite testar Windows/Termux rodando no Linux.
   programas; truncamentos de pasta/faixa também respeitam os bytes.
 - `chave_colisao`/`resolver_colisao`: `Álbum.flac` NFC, NFD e
   `álbum.FLAC` são o mesmo arquivo no Windows/macOS. Colisão ganha
-  ` (2)`, ` (3)`... antes da extensão, sem apagar nada.
+  ` (2)`, ` (3)`... antes da extensão, sem apagar nada. Em lote na
+  mesma pasta, `IndiceColisao` lê a pasta uma vez e
+  `resolver_e_registrar` faz cada destino escolhido contar como
+  ocupado para o próximo.
 
 ## Escrita atômica em todos os escritores
 

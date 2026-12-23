@@ -44,6 +44,7 @@ Só biblioteca padrão (a-Shell/Termux sem compilar nada).
 from __future__ import annotations
 
 import contextlib
+import functools
 import hashlib
 import logging
 import os
@@ -65,6 +66,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "LIMITE_CAMINHO_WINDOWS",
     "LIMITE_COMPONENTE_BYTES",
+    "IndiceColisao",
     "ajustar_caminho_total",
     "aplicar_permissao_privada",
     "chave_colisao",
@@ -615,15 +617,123 @@ def truncar_componente_bytes(nome: str, limite: int = LIMITE_COMPONENTE_BYTES) -
     return resultado if _bytes(resultado) <= limite else _cortar_bytes(resultado, limite)
 
 
+@functools.lru_cache(maxsize=8192)
+def _chave_colisao_texto(caminho: str) -> str:
+    texto = unicodedata.normalize("NFC", caminho).replace("\\", "/")
+    return "/".join(parte.casefold() for parte in texto.split("/"))
+
+
 def chave_colisao(caminho: str) -> str:
     """Chave de colisão: NFC + casefold, separador único.
 
     ``Álbum/01 - Música.flac`` em NFC, NFD ou caixa trocada produz a
     mesma chave -- é assim que Windows e macOS (APFS) enxergam os dois
-    como um arquivo só.
+    como um arquivo só. Cacheada (limitada): a mesma pasta/nome é
+    conferida faixa a faixa num lote.
     """
-    texto = unicodedata.normalize("NFC", str(caminho)).replace("\\", "/")
-    return "/".join(parte.casefold() for parte in texto.split("/"))
+    return _chave_colisao_texto(str(caminho))
+
+
+class IndiceColisao:
+    """Índice reutilizável de nomes ocupados para resolver colisões em lote.
+
+    ``resolver_colisao`` solto reconstrói o conjunto de ocupados (e,
+    sem ``existentes``, relê a pasta) a cada chamada: num álbum de
+    100 faixas na mesma pasta são 100 ``listdir`` + 100 reconstruções
+    do mesmo conjunto. O índice lê uma vez, resolve cada destino em
+    O(1) amortizado e ``registrar``/``resolver_e_registrar`` faz o
+    destino já escolhido contar como ocupado para o próximo -- sem
+    isso, duas faixas novas de mesmo nome no mesmo lote resolveriam
+    para o MESMO caminho livre.
+
+    ``existentes``: nomes/caminhos já ocupados (gerador é consumido
+    uma vez só). ``pasta``: lê os nomes da pasta uma vez (pasta
+    ausente/ilegível = nenhum ocupado, como em ``resolver_colisao``).
+    Sem nenhum dos dois, começa vazio e só ``registrar`` povoa.
+    """
+
+    def __init__(
+        self,
+        existentes: Iterable[str] | None = None,
+        *,
+        pasta: str | os.PathLike[str] | None = None,
+    ) -> None:
+        self._por_pasta = pasta is not None
+        self._ocupados: set[str] = set()
+        if pasta is not None:
+            pasta_abs = os.path.abspath(os.fspath(pasta))
+            try:
+                nomes = os.listdir(pasta_abs)
+            except OSError:
+                nomes = []
+            self._ocupados = {chave_colisao(os.path.join(pasta_abs, nome)) for nome in nomes}
+        elif existentes is not None:
+            for item in existentes:
+                self._ocupados.add(chave_colisao(item))
+                self._ocupados.add(chave_colisao(os.path.basename(item)))
+
+    def registrar(self, caminho: str) -> None:
+        """Marca ``caminho`` como ocupado para as próximas resoluções."""
+        if self._por_pasta:
+            self._ocupados.add(chave_colisao(os.path.abspath(str(caminho))))
+        else:
+            self._ocupados.add(chave_colisao(caminho))
+            self._ocupados.add(chave_colisao(os.path.basename(str(caminho))))
+
+    def ocupado(self, caminho: str) -> bool:
+        """``caminho`` colide com algum nome já ocupado/registrado?"""
+        destino = unicodedata.normalize("NFC", str(caminho))
+        if self._por_pasta:
+            return chave_colisao(os.path.abspath(destino)) in self._ocupados
+        return bool(
+            {chave_colisao(destino), chave_colisao(os.path.basename(destino))} & self._ocupados
+        )
+
+    def resolver(self, caminho: str) -> str:
+        """``caminho`` livre de colisão (mesma regra de ``resolver_colisao``).
+
+        Não registra o resultado: duas chamadas iguais devolvem o
+        mesmo caminho. Em lote, use :meth:`resolver_e_registrar`.
+        """
+        destino = unicodedata.normalize("NFC", str(caminho))
+        if self._por_pasta:
+            alvo = chave_colisao(os.path.abspath(destino))
+        else:
+            alvo = chave_colisao(destino)
+            # Existentes podem vir como nome pelado do mesmo nível.
+            if chave_colisao(os.path.basename(destino)) in self._ocupados:
+                alvo = chave_colisao(os.path.basename(destino))
+        if alvo not in self._ocupados:
+            return destino
+        raiz, ext = os.path.splitext(destino)
+        pasta, nome_raiz = os.path.split(raiz)
+        for numero in range(2, 1000):
+            sufixo = f" ({numero})"
+            # O sufixo não pode estourar o teto de bytes do componente:
+            # corta a raiz (nunca o sufixo nem a extensão) e só então
+            # confere a colisão do candidato final, já cortado.
+            orcamento = LIMITE_COMPONENTE_BYTES - _bytes(sufixo) - _bytes(ext)
+            if orcamento < 1:  # "extensão" gigante: o teto de bytes manda
+                nome = truncar_componente_bytes(f"{nome_raiz}{sufixo}{ext}")
+            else:
+                nome = f"{_cortar_bytes(nome_raiz, orcamento)}{sufixo}{ext}"
+            candidato = os.path.join(pasta, nome) if pasta else nome
+            chaves = {chave_colisao(candidato), chave_colisao(os.path.basename(candidato))}
+            if not chaves & self._ocupados:
+                return candidato
+        sufixo = f" ({uuid.uuid4().hex[:8]})"
+        orcamento = LIMITE_COMPONENTE_BYTES - _bytes(sufixo) - _bytes(ext)
+        if orcamento < 1:
+            nome = truncar_componente_bytes(f"{nome_raiz}{sufixo}{ext}")
+        else:
+            nome = f"{_cortar_bytes(nome_raiz, orcamento)}{sufixo}{ext}"
+        return os.path.join(pasta, nome) if pasta else nome
+
+    def resolver_e_registrar(self, caminho: str) -> str:
+        """Resolve e já registra o resultado como ocupado (lote)."""
+        resolvido = self.resolver(caminho)
+        self.registrar(resolvido)
+        return resolvido
 
 
 def resolver_colisao(
@@ -636,48 +746,13 @@ def resolver_colisao(
     só por caixa/acentuação -- ou com ele mesmo -- ganha `` (2)``,
     `` (3)``... antes da extensão. ``existentes`` é a lista de nomes
     já ocupados (caminhos completos ou só nomes do mesmo nível); sem
-    ela, lê a pasta do destino quando ela existe.
+    ela, lê a pasta do destino quando ela existe. Para vários
+    destinos na mesma pasta, :class:`IndiceColisao` lê uma vez só.
     """
-    destino = unicodedata.normalize("NFC", str(caminho))
     if existentes is None:
-        pasta = os.path.dirname(os.path.abspath(destino))
-        try:
-            ocupados = {chave_colisao(os.path.join(pasta, nome)) for nome in os.listdir(pasta)}
-        except OSError:
-            ocupados = set()
-        alvo = chave_colisao(os.path.abspath(destino))
-    else:
-        ocupados = {chave_colisao(item) for item in existentes}
-        alvo = chave_colisao(destino)
-        # Existentes podem vir como nome pelado do mesmo nível.
-        ocupados |= {chave_colisao(os.path.basename(item)) for item in existentes}
-        if chave_colisao(os.path.basename(destino)) in ocupados:
-            alvo = chave_colisao(os.path.basename(destino))
-    if alvo not in ocupados:
-        return destino
-    raiz, ext = os.path.splitext(destino)
-    pasta, nome_raiz = os.path.split(raiz)
-    for numero in range(2, 1000):
-        sufixo = f" ({numero})"
-        # O sufixo não pode estourar o teto de bytes do componente:
-        # corta a raiz (nunca o sufixo nem a extensão) e só então
-        # confere a colisão do candidato final, já cortado.
-        orcamento = LIMITE_COMPONENTE_BYTES - _bytes(sufixo) - _bytes(ext)
-        if orcamento < 1:  # "extensão" gigante: o teto de bytes manda
-            nome = truncar_componente_bytes(f"{nome_raiz}{sufixo}{ext}")
-        else:
-            nome = f"{_cortar_bytes(nome_raiz, orcamento)}{sufixo}{ext}"
-        candidato = os.path.join(pasta, nome) if pasta else nome
-        chaves = {chave_colisao(candidato), chave_colisao(os.path.basename(candidato))}
-        if not chaves & ocupados:
-            return candidato
-    sufixo = f" ({uuid.uuid4().hex[:8]})"
-    orcamento = LIMITE_COMPONENTE_BYTES - _bytes(sufixo) - _bytes(ext)
-    if orcamento < 1:
-        nome = truncar_componente_bytes(f"{nome_raiz}{sufixo}{ext}")
-    else:
-        nome = f"{_cortar_bytes(nome_raiz, orcamento)}{sufixo}{ext}"
-    return os.path.join(pasta, nome) if pasta else nome
+        pasta = os.path.dirname(os.path.abspath(str(caminho)))
+        return IndiceColisao(pasta=pasta).resolver(caminho)
+    return IndiceColisao(existentes).resolver(caminho)
 
 
 def ajustar_caminho_total(
