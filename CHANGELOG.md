@@ -2,6 +2,20 @@
 
 ## Em desenvolvimento
 
+- **Cobertura de testes (Codecov, sem baixar meta, sem publicar):**
+  48 testes novos nos módulos puros que a suíte só exercitava de
+  passagem -- seletor interativo (layouts de tabela por categoria,
+  linha compacta apertada, painel de detalhes, histórico de busca),
+  quebra/medição de texto por células (prefixo, ANSI, recuo de
+  marcador), provedores de letra (apelidos/ordem da cascata), capa
+  (MIME e dimensões JPEG/PNG/GIF/WebP de cabeçalho truncado/corrompido),
+  tracklist + anexo de letras, escrita atômica, links/diário Apple e
+  retry HTTP (429/cooldown/orçamento). Cobertura local medida:
+  81,02% -> 83,52% (meta project 74% e piso `fail_under` intactos).
+  De quebra, três testes do orquestrador que dependiam de a suíte não
+  rodar num venv agora fixam `em_venv=False`/`_em_venv`, então a suíte
+  passa também dentro de ambiente virtual.
+
 - **Desempenho dos outros modos, fatia 2 -- um parse, inventário
   único, lotes e dedup de rede (sem bump, sem publicar):** nova
   `SessaoArquivo`/`ler_arquivo`/`gravar_tags_e_letra` em
