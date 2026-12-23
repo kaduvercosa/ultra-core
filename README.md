@@ -7,7 +7,7 @@ Núcleo compartilhado do **qobuz-dl-ultra** e do **tidal-dl-ultra**: o código
 que os dois programas têm em comum, num pacote só, para parar de portar
 melhorias à mão de um para o outro.
 
-## O que tem aqui (0.9.3)
+## O que tem aqui (0.9.4)
 
 > **Estado:** a 0.9.3 está **publicada no PyPI** (2026-12-22):
 > o cross-platform (Windows/macOS/Linux/Termux), a caça a bugs do
