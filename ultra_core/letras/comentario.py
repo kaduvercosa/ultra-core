@@ -14,6 +14,10 @@ No FLAC o COMMENT tem uma linha por item. No MP3 também é uma linha por item
 separada por " | ", e continuam sendo lidos e preservados nesse formato. Por
 isso o texto da linha nunca contém " | " nem quebra de linha.
 
+A linha mora no slot 07.1 do registro único do COMMENT
+(``ultra_core.comentario``): trocar a letra troca o slot no lugar, sem
+descer para o fim absoluto nem passar da nota do usuário (categoria 08).
+
 Este módulo não importa nada pesado (nem mutagen) de propósito: é usado pelo
 motor de letras, pelo leitor de letras do `lyrics` e pelo gravador de tags
 (`metadata`), que precisam preservar a linha quando reescrevem o COMMENT.
@@ -23,6 +27,8 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
+
+from ultra_core.comentario import analisar_comentario, linhas_mescladas_comentario, mesclar_comentario
 
 PREFIX = "Letra:"
 _SEPARATOR = " | "  # formato antigo do MP3: tudo numa linha só
@@ -75,17 +81,11 @@ def extract_flac_lines(
     values: str | Iterable[object] | None,
 ) -> list[str]:
     """Linhas de origem da letra de um COMMENT Vorbis (str ou lista de str)."""
-    if not values:
-        return []
-    if isinstance(values, str):
-        values = [values]
-    lines: list[str] = []
-    for value in values:
-        for line in str(value).splitlines():
-            line = line.strip()
-            if line.startswith(PREFIX) and line not in lines:
-                lines.append(line)
-    return lines
+    linhas: list[str] = []
+    for linha in analisar_comentario(values):
+        if linha.slot == "letra" and linha.texto not in linhas:
+            linhas.append(linha.texto)
+    return linhas
 
 
 def split_segments(text: str | Iterable[object] | None) -> list[str]:
@@ -112,41 +112,27 @@ def extract_mp3_segments(
     text: str | Iterable[object] | None,
 ) -> list[str]:
     """Trechos de origem da letra de um COMM ID3 (formato novo ou antigo)."""
-    segments: list[str] = []
-    for segment in split_segments(text):
-        if segment.startswith(PREFIX) and segment not in segments:
-            segments.append(segment)
-    return segments
+    return extract_flac_lines(text)
 
 
 def merge_flac(
     values: str | Iterable[object] | None,
     line: str,
 ) -> str:
-    """COMMENT Vorbis com a linha de letra atualizada (as demais linhas ficam)."""
-    if not values:
-        values = []
-    if isinstance(values, str):
-        values = [values]
-    lines = [
-        existing
-        for value in values
-        for existing in str(value).splitlines()
-        if existing.strip() and not existing.strip().startswith(PREFIX)
-    ]
-    lines.append(line)
-    return "\n".join(lines)
+    """COMMENT Vorbis com a linha de letra trocada no slot 07.1.
+
+    As demais linhas ficam nos endereços delas (ordem canônica do
+    registro) e a nota do usuário continua na categoria 08, depois da
+    letra -- nunca mais a letra anexada no fim absoluto.
+    """
+    return mesclar_comentario(values, {"letra": line})
 
 
 def merge_mp3(text: str | Iterable[object] | None, line: str) -> str:
-    """COMM ID3 com o trecho de letra atualizado (os demais trechos ficam).
+    """COMM ID3 com o trecho de letra trocado no slot 07.1.
 
-    Preserva o formato do comentário: uma linha por item (novo) ou ' | ' (antigo).
+    Preserva o formato do comentário: uma linha por item (novo) ou
+    ' | ' (antigo), com as partes na ordem canônica e a nota em 08.
     """
-    if not text:
-        text = ""
-    if not isinstance(text, str):
-        text = "\n".join(str(part) for part in text)
-    segments = [part for part in split_segments(text) if not part.startswith(PREFIX)]
-    segments.append(line)
-    return separator_of(text).join(segments)
+    texto = text if isinstance(text, str) else "\n".join(str(part) for part in text or [])
+    return separator_of(texto).join(linhas_mescladas_comentario(texto, {"letra": line}))

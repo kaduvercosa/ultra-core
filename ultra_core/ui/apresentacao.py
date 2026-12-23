@@ -53,13 +53,16 @@ cleanup, organize, scan, library, stats, inspect, sync, config...):
   (``NO_COLOR``/sem TTY/``--no-color``/espelho do Atalho) não há
   retângulo nem ANSI nenhum: a URL vai pura e íntegra numa linha só,
   fora da caixa, pronta para copiar.
-- **COMMENT destrinchado** (:func:`partes_comentario` +
-  :meth:`Apresentacao.linhas_comentario`): o COMMENT técnico
-  (``Fonte:``/``Qualidade:``/links/``Letra:``...) nunca sai como uma
-  massa só -- cada parte ganha a própria linha, com o rótulo em
-  accent e o valor na cor padrão (link vira segmento clicável como
-  no painel LINKS). Vale no painel de pares, no ``Painel.kv`` do
-  inspect (``OUTRAS TAGS``) e no diff de tags.
+- **COMMENT destrinchado e agrupado** (:func:`partes_comentario` +
+  :meth:`Apresentacao.linhas_comentario`): o COMMENT técnico nunca sai
+  como uma massa só -- cada parte ganha a própria linha, agrupada pela
+  categoria do registro único (``ultra_core.comentario``: ``01 ORIGEM``
+  ... ``08 NOTAS``, cabeçalho só no painel, nunca na tag), na ordem dos
+  endereços fixos, com o rótulo em accent, o valor na cor padrão e a
+  coluna de valores fixa no maior rótulo canônico (sem ``Máx.``, a
+  coluna não anda; slot vazio colapsa). Link vira segmento clicável
+  como no painel LINKS, dentro do retângulo. Vale no painel de pares,
+  no ``Painel.kv`` do inspect (``OUTRAS TAGS``) e no diff de tags.
 - **painel de opção alterada**
   (:meth:`Apresentacao.painel_opcao_alterada`): ``OPÇÃO ALTERADA``
   com pares ``Opção``/``Antes``/``Agora`` no mesmo desenho.
@@ -115,6 +118,13 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from ultra_core.comentario import (
+    CATEGORIAS_COMENTARIO,
+    SLOTS_COMENTARIO,
+    analisar_comentario,
+    largura_rotulo_comentario,
+    slot_por_rotulo_comentario,
+)
 from ultra_core.ui.cor import AMARELO, CINZA, NEGRITO, RESET, VERDE, VERMELHO
 from ultra_core.ui.terminal import BOX_RULE, LinhaLogica, TerminalUI
 from ultra_core.ui.texto import (
@@ -673,6 +683,82 @@ def _destrinchavel(rotulo: str, valor: Any) -> list[Par]:
     return []
 
 
+_ORDEM_SLOT_COMENTARIO = {slot.chave: indice for indice, slot in enumerate(SLOTS_COMENTARIO)}
+
+
+def _classificar_partes_comentario(
+    partes: list[Par],
+) -> list[tuple[int, Par, str, str]]:
+    """(índice original, parte, slot, serviço detectado) de cada parte.
+
+    Classifica pelo registro único (legado inclusive); parte sem slot
+    técnico é nota (08). O índice original mantém a ordem relativa das
+    notas e o ``id`` estável dos links segmentados.
+    """
+    classificadas: list[tuple[int, Par, str, str]] = []
+    for indice, parte in enumerate(partes):
+        texto = str(parte.valor or "")
+        slot = slot_por_rotulo_comentario(parte.rotulo, texto) if parte.rotulo else None
+        servico = ""
+        if slot is not None:
+            analisada = analisar_comentario(f"{parte.rotulo}: {texto}")
+            servico = analisada[0].servico_detectado if analisada else ""
+            classificadas.append((indice, parte, slot.chave, servico))
+            continue
+        if not parte.rotulo:
+            analisada = analisar_comentario(texto)
+            if analisada and analisada[0].tecnica:
+                linha = analisada[0]
+                classificadas.append((indice, parte, linha.slot, linha.servico_detectado))
+                continue
+        classificadas.append((indice, parte, "notas", ""))
+    return classificadas
+
+
+def _grupos_partes_comentario(
+    partes: list[Par],
+) -> list[tuple[Any, list[tuple[int, Par, str, str]]]]:
+    """Partes agrupadas por categoria, na ordem dos endereços fixos.
+
+    Slot técnico vazio colapsa; duplicata aparece (o painel mostra o
+    que está no arquivo); notas fecham em 08 na ordem relativa.
+    """
+    classificadas = [
+        item
+        for item in _classificar_partes_comentario(partes)
+        if item[2] == "notas" or str(item[1].valor or "").strip()
+    ]
+    classificadas.sort(key=lambda item: (_ORDEM_SLOT_COMENTARIO[item[2]], item[0]))
+    grupos: list[tuple[Any, list[tuple[int, Par, str, str]]]] = []
+    for categoria in CATEGORIAS_COMENTARIO:
+        do_grupo = [
+            item
+            for item in classificadas
+            if item[2] in {slot.chave for slot in categoria.slots}
+        ]
+        if do_grupo:
+            grupos.append((categoria, do_grupo))
+    return grupos
+
+
+def _servico_das_partes(
+    classificadas: Iterable[tuple[int, Par, str, str]], servico: str | None
+) -> str | None:
+    if servico:
+        return servico
+    for _indice, parte, slot, detectado in classificadas:
+        if detectado:
+            return detectado
+        if slot == "fonte" and str(parte.valor or "").strip().casefold() in (
+            "qobuz",
+            "tidal",
+            "amazon music",
+            "deezer",
+        ):
+            return str(parte.valor).strip()
+    return None
+
+
 def juntar_blocos(*blocos: Any) -> str:
     """Junta blocos com exatamente UMA linha em branco entre eles.
 
@@ -773,7 +859,15 @@ class Apresentacao:
         ]
         return max(candidatos, default=teto)
 
-    def _linhas_par(self, par: Par, largura_linha: int, prefixo: str, largura_rotulo: int) -> list[str]:
+    def _linhas_par(
+        self,
+        par: Par,
+        largura_linha: int,
+        prefixo: str,
+        largura_rotulo: int,
+        *,
+        coluna_fixa: bool = False,
+    ) -> list[str]:
         rotulo = str(par.rotulo).rstrip(":")
         valor = "" if par.valor is None else str(par.valor)
         explicacao = str(par.explicacao or "")
@@ -790,7 +884,14 @@ class Apresentacao:
             recuo = " " * largura_celulas(prefixo) + "   "
             return [
                 cabeca,
-                *self.linhas_comentario(par.valor, largura_linha=largura_linha, prefixo=recuo),
+                *self.linhas_comentario(
+                    par.valor,
+                    largura_linha=largura_linha,
+                    prefixo=recuo,
+                    agrupar=True
+                    if rotulo.strip().upper() in ("COMMENT", "COMENTÁRIO", "COMENTARIO")
+                    else None,
+                ),
             ]
         texto = valor
         if explicacao:
@@ -801,8 +902,13 @@ class Apresentacao:
         # do valor espremeria o texto numa tirinha (resumo explicado em
         # tela estreita: "Erros : 0 falhas ao / gravar no / arquivo").
         # Valor curto continua na mesma linha, alinhado como sempre.
+        # Coluna fixa (COMMENT agrupado): o valor quebra sob a coluna
+        # mesmo no estreito -- a coluna não anda nem some por atalho.
         empilhar = largura_celulas(rotulo) > largura_rotulo or (
-            bool(texto) and espaco_valor < 20 and largura_celulas(texto) > espaco_valor
+            not coluna_fixa
+            and bool(texto)
+            and espaco_valor < 20
+            and largura_celulas(texto) > espaco_valor
         )
         if empilhar:
             cabeca = self._pintar(cor_rotulo, f"{rotulo}:")
@@ -896,32 +1002,72 @@ class Apresentacao:
         *,
         largura_linha: int | None = None,
         prefixo: str = "",
+        servico: str | None = None,
+        agrupar: bool | None = None,
     ) -> list[Any]:
-        """COMMENT destrinchado: cada parte na própria linha, rótulo accent.
+        """COMMENT destrinchado e agrupado por categoria, coluna fixa.
 
-        ``Fonte:``/``Qualidade:``/``Máx. no Tidal:``/``Trk ID:``/links/
-        ``Letra:`` -- uma linha por parte (valor longo quebra alinhado
-        sob o valor; no estreito, empilha recuado), rótulos alinhados
-        numa coluna só e valor na cor padrão. Parte cujo valor é uma
-        URL sozinha ganha o rótulo na linha e a URL abaixo, segmentada
-        clicável como no painel LINKS (sem clique, íntegra e copiável
-        numa linha lógica). Parte livre (sem rótulo) sai como texto
-        recuado. É o desenho do COMMENT em OUTRAS TAGS do inspect,
-        igual nos dois programas; ``largura_linha`` é a largura interna
-        disponível (padrão: a interna do painel) e ``prefixo`` o recuo
-        de todas as linhas.
+        Cada parte na própria linha, sob o cabeçalho da categoria dela
+        (``01 ORIGEM`` ... ``08 NOTAS`` -- só no painel, nunca na tag),
+        na ordem dos endereços fixos do registro único, rótulo em
+        accent e valor na cor padrão alinhado na coluna fixa do maior
+        rótulo canônico (``largura_rotulo_comentario``: sem ``Máx.``, a
+        coluna não anda; slot vazio colapsa; valor longo quebra alinhado
+        sob a coluna fixa, inclusive no estreito). Parte cujo valor
+        é uma URL sozinha ganha o rótulo na linha e a URL abaixo,
+        segmentada clicável dentro do retângulo como no painel LINKS
+        (sem clique, íntegra e copiável numa linha lógica; qualquer
+        segmento abre o endereço inteiro). Nota do usuário/desconhecida
+        fecha em ``08 NOTAS``, na ordem relativa dela. É o desenho do
+        COMMENT em OUTRAS TAGS do inspect, igual nos dois programas;
+        ``largura_linha`` é a largura interna disponível (padrão: a
+        interna do painel), ``prefixo`` o recuo de todas as linhas,
+        ``servico`` fixa o nome usado na largura canônica (detectado do
+        próprio COMMENT sem ele) e ``agrupar`` força/desliga o
+        agrupamento (``None``: agrupa quando há slot técnico; massa
+        rotulada comum continua no desenho antigo).
         """
         partes = partes_comentario(valor)
         if not partes:
             return []
         largura = self.largura - 4 if largura_linha is None else int(largura_linha)
+
         def _parte_url(parte: Par) -> bool:
             texto = str(parte.valor or "")
             return bool(parte.rotulo) and _eh_url_web(_url_limpa(texto)) and " " not in texto
 
+        classificadas = _classificar_partes_comentario(partes)
+        deve_agrupar = (
+            any(slot != "notas" for _i, _p, slot, _s in classificadas)
+            if agrupar is None
+            else agrupar
+        )
+        linhas: list[Any] = []
+        if deve_agrupar:
+            largura_rotulo = largura_rotulo_comentario(
+                _servico_das_partes(classificadas, servico)
+            )
+            for categoria, do_grupo in _grupos_partes_comentario(partes):
+                linhas.append(prefixo + self._accent(categoria.cabecalho))
+                for indice, parte, _slot, _detectado in do_grupo:
+                    texto = str(parte.valor or "")
+                    if _parte_url(parte):
+                        linhas.append(prefixo + self._accent(f"{parte.rotulo}:"))
+                        linhas += self._linhas_url(
+                            texto,
+                            largura,
+                            prefixo,
+                            identificador=f"ultra-comentario-{indice + 1}",
+                        )
+                    elif parte.rotulo:
+                        linhas += self._linhas_par(
+                            parte, largura, prefixo, largura_rotulo, coluna_fixa=True
+                        )
+                    else:
+                        linhas += quebrar_com_prefixo(texto, largura, prefixo, prefixo + "   ")
+            return linhas
         comuns = [parte for parte in partes if parte.rotulo and not _parte_url(parte)]
         largura_rotulo = self._largura_rotulo(comuns, largura, prefixo) if comuns else 0
-        linhas: list[Any] = []
         for indice, parte in enumerate(partes):
             texto = str(parte.valor or "")
             if _parte_url(parte):
@@ -1188,6 +1334,11 @@ class Apresentacao:
     # -- bloco por item -------------------------------------------------------------
     def _linhas_diff(self, diff: DiffCampo) -> list[str]:
         linhas = ["      " + self._pintar(VERDE, f"~ {diff.campo}:")]
+        eh_comentario = str(diff.campo).strip().upper() in (
+            "COMMENT",
+            "COMENTÁRIO",
+            "COMENTARIO",
+        )
         for sinal, cor, valores in (
             ("-", AMARELO, diff.antigos),
             ("+", VERDE, diff.novos),
@@ -1197,25 +1348,81 @@ class Apresentacao:
                 texto = str(valor) if str(valor) else "(vazio)"
                 prefixo = f"          {sinal} "
                 recuo = " " * len(prefixo)
-                # COMMENT no diff também destrincha: uma parte por
-                # linha, em vez da massa com os "\n" colapsados -- e
-                # link vai pelo mesmo renderizador dos painéis
-                # (segmento OSC 8 para a URL inteira; sem clique, URL
-                # íntegra copiável), nunca partido como texto comum.
-                # Multi-valor: cada valor chega isolado, então um par
-                # rótulo-URL sozinho também é parte do COMMENT.
+                # COMMENT no diff também destrincha e agrupa: uma parte
+                # por linha sob o cabeçalho da categoria (01--08, só na
+                # exibição), na ordem dos endereços fixos e com a coluna
+                # de valores fixa -- reordenação pura não vira massa
+                # diferente. Link vai pelo mesmo renderizador dos
+                # painéis (segmento OSC 8 para a URL inteira; sem
+                # clique, URL íntegra copiável), nunca partido como
+                # texto comum. Multi-valor: cada valor chega isolado,
+                # então um par rótulo-URL sozinho também é parte do
+                # COMMENT.
                 partes = _destrinchavel(diff.campo, texto)
-                if not partes and str(diff.campo).strip().upper() in (
-                    "COMMENT",
-                    "COMENTÁRIO",
-                    "COMENTARIO",
-                ):
+                if not partes and eh_comentario:
                     candidatas = partes_comentario(texto)
                     if len(candidatas) == 1 and candidatas[0].rotulo:
                         partes = candidatas
                 if not partes:
                     for segmento in quebrar_com_prefixo(texto, self.largura, prefixo, recuo):
                         linhas.append(self._pintar(cor, segmento))
+                    continue
+                if eh_comentario:
+                    classificadas = _classificar_partes_comentario(partes)
+                    largura_rotulo = largura_rotulo_comentario(
+                        _servico_das_partes(classificadas, None)
+                    )
+                    prefixo_parte = prefixo + "  "
+                    recuo_parte = " " * len(prefixo_parte)
+                    for categoria, do_grupo in _grupos_partes_comentario(partes):
+                        linhas.append(self._pintar(cor, prefixo + categoria.cabecalho))
+                        for indice_parte, parte, _slot, _detectado in do_grupo:
+                            valor_parte = str(parte.valor or "")
+                            if (
+                                parte.rotulo
+                                and _eh_url_web(_url_limpa(valor_parte))
+                                and " " not in valor_parte
+                            ):
+                                linhas.append(
+                                    self._pintar(cor, prefixo_parte + f"{parte.rotulo}:")
+                                )
+                                lado = "antes" if sinal == "-" else "depois"
+                                linhas += self._linhas_url(
+                                    valor_parte,
+                                    self.largura,
+                                    recuo_parte,
+                                    identificador=(
+                                        f"ultra-diff-{lado}-{indice_valor + 1}-"
+                                        f"{indice_parte + 1}"
+                                    ),
+                                )
+                                continue
+                            if parte.rotulo:
+                                rotulo_txt = preencher(parte.rotulo, largura_rotulo) + ":"
+                                recuo_valor = " " * (
+                                    len(prefixo_parte) + largura_rotulo + 2
+                                )
+                                segmentos = quebrar_com_prefixo(
+                                    valor_parte, self.largura, recuo_valor, recuo_valor
+                                )
+                                if segmentos:
+                                    segmentos[0] = (
+                                        prefixo_parte
+                                        + rotulo_txt
+                                        + " "
+                                        + segmentos[0][len(recuo_valor) :]
+                                    )
+                                else:
+                                    segmentos = [prefixo_parte + rotulo_txt]
+                            else:
+                                segmentos = quebrar_com_prefixo(
+                                    valor_parte,
+                                    self.largura,
+                                    prefixo_parte,
+                                    recuo_parte + "   ",
+                                )
+                            for segmento in segmentos:
+                                linhas.append(self._pintar(cor, segmento))
                     continue
                 for indice_parte, parte in enumerate(partes):
                     valor_parte = str(parte.valor or "")

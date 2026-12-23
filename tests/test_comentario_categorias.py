@@ -1,0 +1,466 @@
+"""COMMENT com categorias e endereço fixo (registro único do núcleo).
+
+Decisões de Eduardo (2026-12-23): cabeçalho de categoria só no painel,
+slot vazio colapsa, notas do usuário na categoria 08 (fim). Estes testes
+são o contrato que qobuz/tidal consomem em todos os caminhos.
+"""
+
+from __future__ import annotations
+
+import re
+import struct
+from unittest.mock import MagicMock
+
+import pytest
+from mutagen.mp4 import MP4
+
+from ultra_core.apple.links import extrair_linhas as extrair_apple
+from ultra_core.apple.links import mesclar as mesclar_apple
+from ultra_core.comentario import (
+    CATEGORIAS_COMENTARIO,
+    CHAVES_SLOTS_COMENTARIO,
+    SLOTS_COMENTARIO,
+    agrupar_comentario,
+    analisar_comentario,
+    atualizar_comentario,
+    comentarios_equivalentes,
+    comparar_comentarios,
+    extrair_linha_comentario,
+    largura_rotulo_comentario,
+    mesclar_comentario,
+    montar_comentario,
+    ordenar_comentario,
+    rotulo_canonico_comentario,
+    valor_do_slot_comentario,
+)
+from ultra_core.letras import comentario as letra_comentario
+from ultra_core.letras.engine import LyricsEngine
+from ultra_core.tags import VocabularioServico, gravar_tags, ler_tags, urls_do_comentario
+from ultra_core.ui import Apresentacao, DiffCampo, TerminalUI
+from ultra_core.ui.texto import largura_celulas, sem_ansi
+
+pytestmark = pytest.mark.unit
+
+ESPINHA = {
+    "fonte": "Qobuz",
+    "qualidade": "FLAC 24-bit / 96 kHz",
+    "maximo_servico": "FLAC 24-bit / 192 kHz",
+    "hi_res": "Sim",
+    "duracao": "3:45",
+    "tipo": "Album",
+    "lancamento": "2020-05-01",
+    "trk_id": "555",
+    "faixa_servico": "https://open.qobuz.com/track/555",
+    "album_servico": "https://open.qobuz.com/album/999",
+    "artista_servico": "https://open.qobuz.com/artist/111",
+    "faixa_apple": "https://music.apple.com/br/album/x/999?i=555",
+    "album_apple": "https://music.apple.com/br/album/x/999",
+    "capa_embutida": "Apple | 3000x3000",
+    "capa": "Apple/iTunes",
+    "letra": "Qobuz (sincronizada, EN)",
+}
+
+
+def test_registro_categorias_e_slots_na_ordem_aprovada():
+    assert [(c.endereco, c.titulo) for c in CATEGORIAS_COMENTARIO] == [
+        ("01", "ORIGEM"),
+        ("02", "QUALIDADE"),
+        ("03", "FAIXA"),
+        ("04", "LINKS DO SERVIÇO"),
+        ("05", "LINKS EXTERNOS"),
+        ("06", "CAPA"),
+        ("07", "LETRA"),
+        ("08", "NOTAS"),
+    ]
+    assert CHAVES_SLOTS_COMENTARIO == (
+        "fonte",
+        "qualidade",
+        "maximo_servico",
+        "hi_res",
+        "duracao",
+        "tipo",
+        "lancamento",
+        "trk_id",
+        "faixa_servico",
+        "album_servico",
+        "artista_servico",
+        "faixa_apple",
+        "album_apple",
+        "capa_embutida",
+        "capa",
+        "letra",
+        "notas",
+    )
+    enderecos = {slot.chave: slot.endereco for slot in SLOTS_COMENTARIO}
+    assert enderecos["maximo_servico"] == "02.2"
+    assert enderecos["hi_res"] == "02.3"
+    assert enderecos["album_apple"] == "05.2"
+    assert enderecos["capa_embutida"] == "06.1"
+    assert enderecos["letra"] == "07.1"
+    assert rotulo_canonico_comentario("maximo_servico", "Tidal") == "Máx. no Tidal"
+    assert rotulo_canonico_comentario("artista_servico", "Qobuz") == "Artista Qobuz"
+    assert largura_rotulo_comentario() == 17
+    assert largura_rotulo_comentario("Amazon Music") == 20
+
+
+def test_montar_espinha_completa_sem_cabecalho_na_tag():
+    comentario = montar_comentario(ESPINHA, servico="Qobuz", notas=["minha nota"])
+    assert comentario.splitlines() == [
+        "Fonte: Qobuz",
+        "Qualidade: FLAC 24-bit / 96 kHz",
+        "Máx. no Qobuz: FLAC 24-bit / 192 kHz",
+        "Hi-res: Sim",
+        "Duração: 3:45",
+        "Tipo: Album",
+        "Lançamento: 2020-05-01",
+        "Trk ID: 555",
+        "Faixa Qobuz: https://open.qobuz.com/track/555",
+        "Álbum Qobuz: https://open.qobuz.com/album/999",
+        "Artista Qobuz: https://open.qobuz.com/artist/111",
+        "Faixa Apple Music: https://music.apple.com/br/album/x/999?i=555",
+        "Álbum Apple Music: https://music.apple.com/br/album/x/999",
+        "Capa embutida: Apple | 3000x3000",
+        "Capa: Apple/iTunes",
+        "Letra: Qobuz (sincronizada, EN)",
+        "minha nota",
+    ]
+    assert "01 ORIGEM" not in comentario
+
+
+def test_slot_vazio_colapsa_e_vizinhos_nao_mudam_de_endereco():
+    valores = dict(ESPINHA, maximo_servico=None, faixa_apple="", capa=None)
+    linhas = montar_comentario(valores, servico="Qobuz").splitlines()
+    assert "Hi-res: Sim" in linhas
+    assert not any(linha.startswith("Máx.") for linha in linhas)
+    assert not any("—" in linha for linha in linhas)
+    analisadas = {linha.slot: linha.endereco for linha in analisar_comentario(linhas)}
+    assert analisadas["hi_res"] == "02.3"
+    assert analisadas["album_apple"] == "05.2"
+    assert analisadas["capa_embutida"] == "06.1"
+
+
+def test_mesclar_troca_no_slot_e_sem_novo_mantem_o_antigo():
+    antigo = montar_comentario(ESPINHA, servico="Qobuz", notas=["nota do Eduardo"])
+    # Caminho parcial (--covers-only): só a capa nova entra, no 06.2.
+    novo = mesclar_comentario(antigo, {"capa": "Qobuz"}, servico="Qobuz")
+    linhas = novo.splitlines()
+    assert linhas[14] == "Capa: Qobuz"
+    assert linhas[15] == "Letra: Qobuz (sincronizada, EN)"
+    assert linhas[16] == "nota do Eduardo"
+    # Re-download sem capa/letra/Apple novos: nada some (vazio não apaga).
+    rebaixado = mesclar_comentario(
+        antigo,
+        {"fonte": "Qobuz", "qualidade": "FLAC 24-bit / 96 kHz", "capa": None, "letra": ""},
+        servico="Qobuz",
+    )
+    assert rebaixado == antigo
+    # atualizar_comentario é o mesmo contrato com palavras-chave.
+    assert atualizar_comentario(antigo, servico="Qobuz", capa="Qobuz") == novo
+
+
+def test_letra_nova_nao_desce_pro_fim_nem_passa_da_nota():
+    antigo = "Fonte: Tidal\nminha nota\nLetra: LRCLIB (sincronizada)\noutra nota"
+    novo = letra_comentario.merge_flac(antigo, "Letra: Musixmatch (sincronizada)")
+    assert novo.splitlines() == [
+        "Fonte: Tidal",
+        "Letra: Musixmatch (sincronizada)",
+        "minha nota",
+        "outra nota",
+    ]
+    legado = "Tidal | Trk ID: 1 | Letra: LRCLIB (sincronizada) | Capa: Tidal"
+    assert letra_comentario.merge_mp3(legado, "Letra: Genius (sincronizada)") == (
+        "Tidal | Trk ID: 1 | Capa: Tidal | Letra: Genius (sincronizada)"
+    )
+
+
+def test_fragmento_preenche_depois_no_lugar_certo():
+    fragmento = "Capa: Apple/iTunes\nLetra: Genius (sincronizada)"
+    completo = mesclar_comentario(fragmento, ESPINHA | {"capa": None, "letra": None}, servico="Qobuz")
+    linhas = completo.splitlines()
+    assert linhas[0] == "Fonte: Qobuz"
+    assert linhas[13] == "Capa embutida: Apple | 3000x3000"
+    assert linhas[14] == "Capa: Apple/iTunes"
+    assert linhas[15] == "Letra: Genius (sincronizada)"
+
+
+def test_duplicata_primeira_ocorrencia_e_novo_explicito_vence():
+    antigo = (
+        "Faixa Qobuz: https://open.qobuz.com/track/1\n"
+        "Faixa Qobuz: https://open.qobuz.com/track/2\n"
+        "Álbum Apple Music: https://music.apple.com/br/album/x/1\n"
+        "Álbum Apple Music: https://music.apple.com/br/album/x/2"
+    )
+    ordenado = ordenar_comentario(antigo)
+    assert "track/1" in ordenado and "track/2" not in ordenado
+    assert ordenado.endswith("album/x/1")
+    novo = mesclar_comentario(
+        antigo,
+        {"faixa_servico": "https://open.qobuz.com/track/9"},
+        servico="Qobuz",
+    )
+    assert "track/9" in novo and "track/1" not in novo
+    # Apple segue a mesma regra (antes a última ocorrência vencia).
+    assert mesclar_apple([], extrair_apple(antigo)) == [
+        "Álbum Apple Music: https://music.apple.com/br/album/x/1"
+    ]
+
+
+def test_legado_reconhecido_preservando_texto_ate_reescrever():
+    antigo = (
+        "minha nota\n"
+        "Cover: Apple\n"
+        "Álbum na Apple Music: https://music.apple.com/br/album/x/999\n"
+        "Artist Qobuz: https://open.qobuz.com/artist/111\n"
+        "Track Qobuz: https://open.qobuz.com/track/555\n"
+        "Album Qobuz: https://open.qobuz.com/album/999\n"
+        "Fonte: Qobuz"
+    )
+    assert ordenar_comentario(antigo).splitlines() == [
+        "Fonte: Qobuz",
+        "Track Qobuz: https://open.qobuz.com/track/555",
+        "Album Qobuz: https://open.qobuz.com/album/999",
+        "Artist Qobuz: https://open.qobuz.com/artist/111",
+        "Álbum na Apple Music: https://music.apple.com/br/album/x/999",
+        "Cover: Apple",
+        "minha nota",
+    ]
+    # Mesclar outra parte não reescreve o legado; reescrever o slot, sim.
+    mesclado = mesclar_comentario(antigo, {"letra": "Genius (sincronizada)"}, servico="Qobuz")
+    assert "Cover: Apple" in mesclado
+    assert "Track Qobuz:" in mesclado
+    reescrito = mesclar_comentario(
+        antigo,
+        {"capa_embutida": "Apple | 3000x3000", "faixa_servico": "https://open.qobuz.com/track/555"},
+        servico="Qobuz",
+    )
+    assert "Capa embutida: Apple | 3000x3000" in reescrito
+    assert "Faixa Qobuz: https://open.qobuz.com/track/555" in reescrito
+    assert "Cover:" not in reescrito and "Track Qobuz:" not in reescrito
+
+
+def test_legado_mp3_pipe_e_fonte_sem_rotulo():
+    legado = "Qobuz | Letra: LRCLIB (sincronizada) | Trk ID: 555 | Capa: Apple/iTunes"
+    assert ordenar_comentario(legado) == (
+        "Qobuz | Trk ID: 555 | Capa: Apple/iTunes | Letra: LRCLIB (sincronizada)"
+    )
+    assert valor_do_slot_comentario(legado, "fonte") == "Qobuz"
+    assert extrair_linha_comentario(legado, "capa") == "Capa: Apple/iTunes"
+    # Pipe dentro de valor/nota não vira campo novo.
+    nota = "Fonte: Qobuz\nNota: edição remasterizada | Mix: original"
+    assert ordenar_comentario(nota) == nota
+    capa = "Capa embutida: Apple | 3000x3000"
+    assert valor_do_slot_comentario(capa, "capa_embutida") == "Apple | 3000x3000"
+
+
+def test_so_reordenar_nao_e_diff():
+    antigo = "minha nota\nLetra: Genius (sincronizada)\nCover: Apple\nFonte: Qobuz"
+    canonico = (
+        "Fonte: Qobuz\nCapa embutida: Apple\nLetra: Genius (sincronizada)\nminha nota"
+    )
+    assert comentarios_equivalentes(antigo, ordenar_comentario(antigo))
+    # Rótulo legado x canônico com o mesmo valor também não é diff.
+    assert comentarios_equivalentes(antigo, canonico)
+    assert comparar_comentarios(antigo, canonico) == ()
+    diferencas = comparar_comentarios(
+        antigo, canonico.replace("Genius", "Musixmatch").replace("minha nota", "outra")
+    )
+    assert [(d.slot, d.endereco, d.antigo, d.novo) for d in diferencas] == [
+        ("letra", "07.1", "Genius (sincronizada)", "Musixmatch (sincronizada)"),
+        ("notas", "08", "minha nota", "outra"),
+    ]
+
+
+def test_notas_sempre_categoria_08_ordem_relativa_e_somam():
+    antigo = "primeira nota\nFonte: Tidal\nsegunda nota\nLetra: Genius (sincronizada)"
+    novo = mesclar_comentario(antigo, {"capa": "Tidal", "notas": ["terceira nota"]}, servico="Tidal")
+    assert novo.splitlines()[-3:] == ["primeira nota", "segunda nota", "terceira nota"]
+    # Nota nova repetida não duplica; omitir nota nunca apaga.
+    assert mesclar_comentario(novo, {"notas": ["primeira nota"]}) == novo
+    assert mesclar_comentario(novo, {"capa": "Apple"}) .splitlines()[-3:] == [
+        "primeira nota",
+        "segunda nota",
+        "terceira nota",
+    ]
+
+
+def test_album_apple_novo_derruba_faixa_apple_antiga():
+    antigo = montar_comentario(ESPINHA, servico="Qobuz")
+    novo = mesclar_comentario(
+        antigo,
+        {"album_apple": "https://music.apple.com/br/album/y/111"},
+        servico="Qobuz",
+    )
+    assert "Faixa Apple Music:" not in novo
+    assert "Álbum Apple Music: https://music.apple.com/br/album/y/111" in novo
+    # Com faixa nova junto, as duas trocam no slot.
+    par = mesclar_comentario(
+        antigo,
+        {
+            "faixa_apple": "https://music.apple.com/br/album/y/111?i=222",
+            "album_apple": "https://music.apple.com/br/album/y/111",
+        },
+        servico="Qobuz",
+    )
+    assert "album/y/111?i=222" in par
+
+
+def test_agrupar_categorias_duplicata_mantida_e_vazio_colapsa():
+    grupos = agrupar_comentario(
+        "nota\nLetra: Genius\nFonte: Qobuz\nFonte: Tidal\nMáx. no Qobuz:\nHi-res: Sim"
+    )
+    assert [grupo.cabecalho for grupo in grupos] == [
+        "01 ORIGEM",
+        "02 QUALIDADE",
+        "07 LETRA",
+        "08 NOTAS",
+    ]
+    assert [linha.texto for linha in grupos[0].linhas] == ["Fonte: Qobuz", "Fonte: Tidal"]
+    assert [linha.slot for linha in grupos[1].linhas] == ["hi_res"]
+
+
+def test_urls_derivadas_do_comentario_final_inclusive_legado():
+    vocabulario = VocabularioServico(
+        nome_fonte="Qobuz",
+        links=(
+            ("Faixa Qobuz:", "QOBUZ_TRACK_URL", "Qobuz (faixa)"),
+            ("Álbum Apple Music:", "APPLE_MUSIC_ALBUM_URL", "Apple Music (álbum)"),
+        ),
+    )
+    comentario = (
+        "Track Qobuz: https://open.qobuz.com/track/555\n"
+        "Álbum na Apple Music: https://music.apple.com/br/album/x/999"
+    )
+    assert urls_do_comentario(comentario, vocabulario) == {
+        "QOBUZ_TRACK_URL": "https://open.qobuz.com/track/555",
+        "APPLE_MUSIC_ALBUM_URL": "https://music.apple.com/br/album/x/999",
+    }
+
+
+def _flac_minimo(caminho):
+    info = (
+        struct.pack(">HH", 4096, 4096)
+        + (0).to_bytes(3, "big")
+        + (0).to_bytes(3, "big")
+        + ((44100 << 44) | (1 << 41) | (15 << 36)).to_bytes(8, "big")
+        + bytes(16)
+    )
+    caminho.write_bytes(b"fLaC" + bytes([0x80, 0, 0, 34]) + info)
+    return str(caminho)
+
+
+def test_gravar_tags_ordena_comment_entregue(tmp_path):
+    arquivo = _flac_minimo(tmp_path / "a.flac")
+    gravar_tags(
+        arquivo,
+        {"COMMENT": "minha nota\nLetra: Genius (sincronizada)\nFonte: Qobuz\nCapa: Apple"},
+    )
+    assert ler_tags(arquivo)["COMMENT"] == [
+        "Fonte: Qobuz\nCapa: Apple\nLetra: Genius (sincronizada)\nminha nota"
+    ]
+
+
+def _m4a_minimo(caminho):
+    def box(tipo, payload):
+        return struct.pack(">I", 8 + len(payload)) + tipo + payload
+
+    caminho.write_bytes(box(b"ftyp", b"M4A \x00\x00\x00\x00M4A mp42") + box(b"moov", b""))
+    return str(caminho)
+
+
+def test_motor_de_letras_m4a_cmt_no_slot(tmp_path):
+    arquivo = _m4a_minimo(tmp_path / "a.m4a")
+    gravar_tags(arquivo, {"COMMENT": "minha nota\nFonte: Tidal\nCapa: Tidal"})
+    engine = LyricsEngine(session=MagicMock())
+    try:
+        ok = engine._inject_metadata(
+            arquivo,
+            "[00:01.000]Letra",
+            source="Musixmatch",
+            language="pt",
+            bilingual=False,
+        )
+    finally:
+        engine.close()
+    assert ok is True
+    audio = MP4(arquivo)
+    assert audio["©lyr"] == ["[00:01.000]Letra"]
+    assert audio["©cmt"] == [
+        "Fonte: Tidal\nCapa: Tidal\nLetra: Musixmatch (sincronizada, PT)\nminha nota"
+    ]
+    fonte = audio["----:com.apple.iTunes:LYRICS_SOURCE"][0]
+    assert bytes(fonte).decode("utf-8") == "Musixmatch"
+
+
+def _painel(largura, comentario):
+    ap = Apresentacao(TerminalUI(accent="255;128;0", cor=True, unicode=True, largura=largura))
+    return ap.painel("OUTRAS TAGS (1)", pares=[("COMMENT", comentario)])
+
+
+def test_painel_agrupado_coluna_fixa_sem_maximo():
+    com_maximo = (
+        "Fonte: Tidal\nQualidade: FLAC 24-bit / 96 kHz\n"
+        "Máx. no Tidal: FLAC 24-bit / 192 kHz\nHi-res: Sim\nminha nota"
+    )
+    sem_maximo = "Fonte: Tidal\nQualidade: FLAC 24-bit / 96 kHz\nHi-res: Sim\nminha nota"
+    for comentario in (com_maximo, sem_maximo):
+        texto = "\n".join(sem_ansi(linha) for linha in _painel(72, comentario))
+        assert "01 ORIGEM" in texto
+        assert "02 QUALIDADE" in texto
+        assert "08 NOTAS" in texto
+        # Coluna de valores fixa: o ":" cai sempre na mesma coluna.
+        colunas = {
+            linha.index(":")
+            for linha in texto.splitlines()
+            if re.search(r"(Fonte|Qualidade|Máx\. no Tidal|Hi-res)\s+:", linha)
+        }
+        assert len(colunas) == 1
+    # Sem Máx., Hi-res sobe mas a coluna não anda (mesma posição do ":").
+    def coluna_hi_res(comentario):
+        for linha in sem_ansi("\n".join(_painel(72, comentario))).splitlines():
+            if "Hi-res" in linha:
+                return linha.index(":")
+        raise AssertionError("Hi-res fora do painel")
+
+    assert coluna_hi_res(com_maximo) == coluna_hi_res(sem_maximo)
+
+
+def test_painel_link_segmentado_dentro_do_retangulo_estreito():
+    url = "https://music.apple.com/br/album/mare-alta/1234567890?i=1234567891"
+    comentario = f"Fonte: Tidal\nÁlbum Apple Music: {url}\nLetra: Genius (sincronizada)"
+    linhas = _painel(40, comentario)
+    assert all(largura_celulas(linha) == 39 for linha in linhas)
+    segmentos = re.findall(
+        r"\x1b\]8;id=([^;]*);([^\x1b]*)\x1b\\([^\x1b]*)\x1b\]8;;\x1b\\",
+        "\n".join(linhas),
+    )
+    do_link = [(ident, visivel) for ident, alvo, visivel in segmentos if alvo == url]
+    assert do_link
+    assert len({ident for ident, _visivel in do_link}) == 1  # um link só
+    assert "".join(visivel for _ident, visivel in do_link) == url
+    texto = "\n".join(sem_ansi(linha) for linha in linhas)
+    assert "05 LINKS EXTERNOS" in texto
+    assert texto.index("05 LINKS EXTERNOS") < texto.index("07 LETRA")
+
+
+def test_diff_agrupado_e_reordenacao_nao_vira_massa():
+    ap = Apresentacao(TerminalUI(accent="255;128;0", cor=True, unicode=True, largura=72))
+    linhas = ap.bloco_item(
+        "a.flac",
+        status="alterado",
+        diffs=[
+            DiffCampo(
+                "COMMENT",
+                antigos="minha nota\nLetra: Genius (sincronizada)\nFonte: Tidal",
+                novos="Fonte: Tidal\nLetra: Musixmatch (sincronizada)\nminha nota",
+            )
+        ],
+    )
+    texto = "\n".join(sem_ansi(linha) for linha in linhas)
+    assert texto.index("- 01 ORIGEM") < texto.index("- 07 LETRA") < texto.index("- 08 NOTAS")
+    assert "-   Fonte            : Tidal" in texto
+    assert "+   Letra            : Musixmatch (sincronizada)" in texto
+
+
+def test_montar_slot_desconhecido_e_erro_claro():
+    with pytest.raises(ValueError, match="slot"):
+        montar_comentario({"fontee": "Qobuz"}, servico="Qobuz")

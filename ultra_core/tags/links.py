@@ -5,7 +5,8 @@ mas muitos players mostram só a primeira linha de um comentário com várias
 linhas, e copiar o texto leva junto o rótulo. Numa tag própria a URL
 aparece inteira, sozinha, e dá para copiar ou abrir.
 
-As tags são SEMPRE derivadas do COMMENT já montado, então os dois nunca
+As tags são SEMPRE derivadas do COMMENT final já montado/ordenado pelo
+registro único (``ultra_core.comentario``), então os dois nunca
 divergem; o COMMENT continua com os links. Quais links existem é do
 vocabulário de quem chama (``VocabularioServico.links``) -- aqui só mora a
 mecânica, extraída do ``link_tags.py`` do qobuz-dl-ultra. Quem grava no
@@ -16,8 +17,8 @@ freeform).
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import cast
 
+from ultra_core.comentario import analisar_comentario, slot_por_rotulo_comentario
 from ultra_core.letras import comentario as _comentario
 from ultra_core.tags.modelo import LinkServico, VocabularioServico
 
@@ -57,10 +58,27 @@ def urls_do_comentario(
     links = _links_de(vocabulario)
     if not links or not comentario:
         return {}
+    # Deriva pelo slot do registro: legado EN ("Track Qobuz:") e
+    # "Álbum na Apple Music:" alimentam a mesma tag do rótulo canônico,
+    # e duplicata de slot fica com a primeira ocorrência.
+    linhas = analisar_comentario(comentario)
     achadas: dict[str, str] = {}
-    for trecho in _comentario.split_segments(cast("str | Iterable[object]", comentario)):
-        for prefixo, campo, _descricao in links:
-            url = url_da_linha(trecho, prefixo)
-            if url:
-                achadas.setdefault(campo, url)
+    for prefixo, campo, _descricao in links:
+        slot = slot_por_rotulo_comentario(prefixo.rstrip(":"), "https://exemplo.invalid/")
+        if slot is not None:
+            for linha in linhas:
+                if linha.slot != slot.chave or not linha.valor.strip():
+                    continue
+                url = linha.valor.strip()
+                if url.startswith(("http://", "https://")) and not any(
+                    c.isspace() for c in url
+                ):
+                    achadas[campo] = url
+                break
+            continue
+        for trecho in _comentario.split_segments(comentario):  # type: ignore[arg-type]
+            url_legado = url_da_linha(trecho, prefixo)
+            if url_legado:
+                achadas.setdefault(campo, url_legado)
+                break
     return achadas

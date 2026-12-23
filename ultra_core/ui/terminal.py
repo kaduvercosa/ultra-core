@@ -1012,7 +1012,12 @@ class TerminalUI:
             if _destrinchavel(rotulo, valor):
                 linhas.append(f"{self.accent.escape}{rotulo.upper()}{self.c(RESET)}")
                 linhas += self.apresentacao().linhas_comentario(
-                    valor, largura_linha=interno, prefixo="   "
+                    valor,
+                    largura_linha=interno,
+                    prefixo="   ",
+                    agrupar=True
+                    if rotulo.strip().upper() in ("COMMENT", "COMENTÁRIO", "COMENTARIO")
+                    else None,
                 )
                 continue
             partes = quebrar_linhas(valor, espaco_valor)

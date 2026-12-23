@@ -40,6 +40,7 @@ from typing import Optional as Optional  # reexport p/ shims dos programas
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from ultra_core.apple.vocabulario import VocabularioApple, vocabulario_de
+from ultra_core.comentario import analisar_comentario
 
 PREFIXO_FAIXA = "Faixa Apple Music:"
 PREFIXO_ALBUM = "Álbum Apple Music:"
@@ -296,34 +297,54 @@ def montar_linhas(faixa_url: str | None, album_url: str | None) -> list:
 
 
 def extrair_linhas(comentario: Any) -> list:
-    """Linhas de link Apple de um COMMENT existente (FLAC ou MP3, qualquer formato)."""
-    from ultra_core.letras.comentario import split_segments
+    """Linhas de link Apple de um COMMENT existente (FLAC ou MP3, qualquer formato).
 
+    Reconhece pelo slot (05.1/05.2) do registro único, legado
+    ``Álbum na Apple Music:`` inclusive, com o texto como estava.
+    """
     achadas: list = []
-    for trecho in split_segments(comentario):
-        if trecho.startswith(PREFIXOS) and trecho not in achadas:
-            achadas.append(trecho)
+    for linha in analisar_comentario(comentario):
+        if linha.slot in ("faixa_apple", "album_apple") and linha.texto not in achadas:
+            achadas.append(linha.texto)
     return achadas
 
 
 def mesclar(novas: Iterable[str], existentes: Iterable[str]) -> list:
     """Linhas finais: as novas valem; o que elas não trazem é mantido do arquivo.
 
-    A ordem é sempre Faixa e depois Álbum. Se o álbum novo é outro (edição
-    diferente), a linha de faixa antiga também sai: apontaria para o álbum errado.
+    Troca no slot (05.1/05.2), ordem sempre Faixa e depois Álbum,
+    duplicata sem valor novo fica com a primeira ocorrência (a mesma
+    regra dos links do serviço) e linha antiga não reescrita preserva o
+    texto (legado inclusive). Se o álbum novo é outro (edição
+    diferente) e não veio faixa nova, a faixa antiga também sai:
+    apontaria para o álbum errado.
     """
-    novas = list(novas)
-    existentes = list(existentes)
-    album_novo = next((x for x in novas if x.startswith(PREFIXO_ALBUM)), None)
-    album_antigo = next((x for x in existentes if x.startswith(PREFIXO_ALBUM)), None)
-    if album_novo and album_antigo and album_novo != album_antigo:
-        existentes = [x for x in existentes if not x.startswith(PREFIXO_FAIXA)]
-    por_prefixo: dict = {}
-    for linha in existentes + novas:  # as novas sobrescrevem
-        for prefixo in PREFIXOS:
-            if linha.startswith(prefixo):
-                por_prefixo[prefixo] = linha
-    return [por_prefixo[p] for p in PREFIXOS if p in por_prefixo]
+
+    def primeiras(linhas: Iterable[str]) -> dict:
+        achadas: dict = {}
+        for linha in analisar_comentario(list(linhas)):
+            if linha.slot in ("faixa_apple", "album_apple") and linha.valor:
+                achadas.setdefault(linha.slot, linha)
+        return achadas
+
+    novas_por_slot = primeiras(novas)
+    existentes_por_slot = primeiras(existentes)
+    album_novo = novas_por_slot.get("album_apple")
+    album_antigo = existentes_por_slot.get("album_apple")
+    if (
+        album_novo
+        and album_antigo
+        and album_novo.valor != album_antigo.valor
+        and "faixa_apple" not in novas_por_slot
+    ):
+        existentes_por_slot.pop("faixa_apple", None)
+    saida: list = []
+    for slot in ("faixa_apple", "album_apple"):
+        if slot in novas_por_slot:
+            saida.append(novas_por_slot[slot].linha_canonica())
+        elif slot in existentes_por_slot:
+            saida.append(existentes_por_slot[slot].texto)
+    return saida
 
 
 def linhas_para(

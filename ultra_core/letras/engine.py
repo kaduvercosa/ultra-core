@@ -24,6 +24,7 @@ from typing import Any, ClassVar, TypedDict
 
 from mutagen.flac import FLAC
 from mutagen.id3 import COMM, ID3, TXXX, USLT, ID3NoHeaderError
+from mutagen.mp4 import MP4, MP4FreeForm
 from tqdm import tqdm
 
 from ultra_core import __version__
@@ -1954,7 +1955,9 @@ class LyricsEngine:
         translation_kind: Any = "",
     ) -> bool:
         """
-        FLAC usa campos Vorbis; MP3 usa USLT e TXXX para idioma/bilinguismo.
+        FLAC usa campos Vorbis; MP3 usa USLT e TXXX para idioma/bilinguismo;
+        M4A usa (c)lyr, freeform para fonte/idioma/bilinguismo e (c)cmt no
+        mesmo contrato de slot do COMMENT (07.1, nota em 08).
         Falhas de tagging sao REPORTADAS (tqdm.write + logger.debug com o
         traceback resumido), nao mais engolidas em silencio.
         Retorna True/False para permitir que o chamador confira o resultado real.
@@ -2030,6 +2033,37 @@ class LyricsEngine:
                     else:
                         audio_id3.add(COMM(encoding=3, lang="eng", desc="", text=[linha_letra]))
                 audio_id3.save(file_path)
+            elif ext in (".m4a", ".mp4"):
+                audio_mp4 = MP4(file_path)
+                if audio_mp4.tags is None:
+                    audio_mp4.add_tags()
+                audio_mp4["\xa9lyr"] = [lyrics]
+
+                def _freeform(chave: str, valor: Any) -> None:
+                    audio_mp4[f"----:com.apple.iTunes:{chave}"] = [
+                        MP4FreeForm(str(valor).encode("utf-8"))
+                    ]
+
+                if source:
+                    _freeform("LYRICS_SOURCE", source)
+                if language:
+                    _freeform("LYRICS_LANG", language)
+                _freeform("LYRICS_BILINGUAL", "1" if bilingual else "0")
+                if source:
+                    # Origem tambem no (c)cmt, trocada no slot 07.1 do
+                    # registro unico (nota do usuario segue em 08).
+                    audio_mp4["\xa9cmt"] = [
+                        lyrics_comment.merge_flac(
+                            audio_mp4.get("\xa9cmt"),
+                            lyrics_comment.build_line(
+                                source,
+                                bilingual=bilingual,
+                                language=language,
+                                translation_kind=translation_kind,
+                            ),
+                        )
+                    ]
+                audio_mp4.save()
             else:
                 return False
             return True
