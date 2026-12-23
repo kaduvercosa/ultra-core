@@ -25,8 +25,10 @@ permite testar Windows/Termux rodando no Linux.
 
 - `ajustar_caminho_total(base, relativo)`: no Windows o caminho
   **total** cabe em 260 caracteres (trunca o componente relativo mais
-  longo, extensão preservada; base sozinha longa demais é erro claro,
-  nunca truncar a base e baixar em outra pasta). Cada componente cabe
+  longo, extensão curta preservada e progresso garantido a cada
+  corte -- componente multibyte com ponto não trava o ajuste; base
+  sozinha longa demais é erro claro, nunca truncar a base e baixar
+  em outra pasta). Cada componente cabe
   em 255 **bytes** UTF-8 — 120 caracteres fullwidth/emoji estouram
   contando caractere. `biblioteca.nomes.caminho_final` é a porta dos
   programas; truncamentos de pasta/faixa também respeitam os bytes.
@@ -63,9 +65,14 @@ origem fica onde estava. Programas irmãos usam
 
 Backup sem segredos: `udl config backup [destino]` (e
 `configuracao.backup_sem_segredos` para os irmãos) troca valor de
-chave sensível (`password`, `*_token`, `*_secret`...) por
-`<redacted>`, grava atômico/privado e nunca sobrescreve backup
-anterior.
+chave sensível (`password`, `*_token`, `*_secret`, `proxy` com
+senha na URL, `webhook_url`, `ntfy`...) por `<redacted>` --
+inclusive com separador `:` e continuação multilinha, que vira
+`<redacted>` recuado e mantém o backup um INI legível. Sem destino
+grava `config.ini.backup.ini` ao lado do config (ocupado ganha
+` (2)`, ` (3)`...), privado (0600/ACL) e com criação exclusiva:
+nunca sobrescreve backup anterior; destino explícito existente é
+erro claro.
 
 ## Termux
 

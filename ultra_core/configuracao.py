@@ -31,7 +31,6 @@ Regras que não se quebram:
 from __future__ import annotations
 
 import configparser
-import datetime
 import logging
 import os
 import re
@@ -46,7 +45,11 @@ from ultra_core.biblioteca.nomes import (
     DEFAULT_TRACK,
     TEMPLATE_PASTA_PLAYLIST,
 )
-from ultra_core.plataforma import migrar_arquivo_sem_perda, pasta_config_nativa
+from ultra_core.plataforma import (
+    aplicar_permissao_privada,
+    migrar_arquivo_sem_perda,
+    pasta_config_nativa,
+)
 from ultra_core.ui.cor import ACCENT_PADRAO, analisar_rgb, formatar_rgb
 from ultra_core.ui.terminal import LAYOUTS_INTERATIVOS
 
@@ -477,9 +480,34 @@ def definir_no_texto(
         casamento_chave = _LINHA_CHAVE.match(linha)
         if casamento_chave and casamento_chave.group("chave").strip().lower() == chave.lower():
             antigo = casamento_chave.group("valor").rstrip()
+            # Continuação do INI é recuo MAIOR que o da chave; opção
+            # seguinte com o mesmo recuo é preferência, não valor, e
+            # não pode sumir junto. Linha em branco/comentário no meio
+            # não encerra a continuação (o ConfigParser segue lendo o
+            # valor depois deles): só sai junto se houver continuação
+            # de verdade depois, senão fica onde estava.
+            recuo_chave = len(casamento_chave.group("recuo"))
             fim = i + 1
-            while fim < len(linhas) and linhas[fim][:1] in (" ", "\t") and linhas[fim].strip():
-                fim += 1
+            while fim < len(linhas):
+                seguinte = linhas[fim]
+                if not seguinte.strip() or seguinte.lstrip(" \t")[:1] in ("#", ";"):
+                    adiante = fim + 1
+                    while adiante < len(linhas) and (
+                        not linhas[adiante].strip()
+                        or linhas[adiante].lstrip(" \t")[:1] in ("#", ";")
+                    ):
+                        adiante += 1
+                    if (
+                        adiante < len(linhas)
+                        and len(linhas[adiante]) - len(linhas[adiante].lstrip(" \t")) > recuo_chave
+                    ):
+                        fim = adiante + 1
+                        continue
+                    break
+                if len(seguinte) - len(seguinte.lstrip(" \t")) > recuo_chave:
+                    fim += 1
+                    continue
+                break
             linhas[i:fim] = [
                 f"{casamento_chave.group('recuo')}{casamento_chave.group('chave')}"
                 f"{casamento_chave.group('sep')}{valor}"
@@ -522,29 +550,72 @@ def migrar_config_legada(origem: str, destino: str) -> bool:
 
 
 _RE_SENSIVEL_BACKUP = re.compile(
-    r"(token|password|senha|secret|cookie|auth|credential|api[_-]?key)", re.IGNORECASE
+    r"(token|password|senha|secret|cookie|auth|credential|api[_-]?key|"
+    r"^\s*(proxy|webhook_url|webhook_secret|ntfy|ntfy_token|app_id|"
+    r"secrets|email)\s*$)",
+    re.IGNORECASE,
+)
+
+# Opções reais dos programas: linha recuada com uma destas é opção
+# nova, não continuação de segredo multilinha (contrato do backup do
+# qobuz-dl-ultra, que a reserva local dele implementava enquanto o
+# núcleo divergia). A tabela comum entra inteira, com as antigas.
+_CHAVES_CONHECIDAS_BACKUP = frozenset(
+    {chave.nome for chave in CHAVES_COMUNS}
+    | {antiga for chave in CHAVES_COMUNS for antiga, _inverter in chave.antigas}
+    | {
+        "notificar",
+        "webhook_events",
+        "ntfy_events",
+        "on_complete",
+        "on_finish",
+        "on_error",
+        "rescan",
+        "interactive_layout",
+    }
 )
 
 
 def texto_sem_segredos(texto: str, sensiveis: Container[str] = CHAVES_SENSIVEIS) -> str:
     """Texto do INI com valor de chave sensível trocado por ``<redacted>``.
 
-    Vale a tabela :data:`CHAVES_SENSIVEIS` e qualquer chave cujo nome
-    pareça credencial (``*_token``, ``*_secret``...): backup é para
-    compartilhar/restaurar preferência, nunca sessão.
+    Contrato dos programas: vale a tabela :data:`CHAVES_SENSIVEIS`,
+    qualquer chave cujo nome pareça credencial (``*_token``,
+    ``*_secret``...) e os destinos secretos dos hooks (``proxy`` com
+    senha na URL, ``webhook_url``, ``ntfy``). Separador ``:`` do INI
+    também redige. Continuação multilinha (recuo maior que o da
+    chave) vira ``<redacted>`` recuado da chave + 4 -- o backup
+    continua um INI legível -- e linha em branco/comentário no meio
+    não encerra a continuação, como no ``ConfigParser``. Opção
+    conhecida recuada é opção nova, não segredo.
     """
     linhas: list[str] = []
     redigindo = False
+    recuo_chave = 0
     for linha in texto.splitlines():
-        # Continuação recuada de valor sensível também é segredo.
-        if redigindo and linha[:1] in (" ", "\t") and linha.strip():
+        recuo = len(linha) - len(linha.lstrip(" \t"))
+        if redigindo and (not linha.strip() or linha.lstrip(" \t")[:1] in ("#", ";")):
+            # Branco/comentário não encerra valor multilinha: mantém
+            # a redação aberta para a continuação que vem depois.
+            linhas.append(linha)
             continue
+        if redigindo and recuo > recuo_chave:
+            casamento_indentado = _LINHA_CHAVE.match(linha)
+            chave_indentada = (
+                casamento_indentado.group("chave").strip().lower()
+                if casamento_indentado
+                else ""
+            )
+            if chave_indentada not in _CHAVES_CONHECIDAS_BACKUP:
+                linhas.append(f"{' ' * (recuo_chave + 4)}<redacted>")
+                continue
         redigindo = False
         casamento = _LINHA_CHAVE.match(linha)
         if casamento:
             chave = casamento.group("chave").strip().lower()
             if chave in sensiveis or _RE_SENSIVEL_BACKUP.search(chave):
                 redigindo = True
+                recuo_chave = len(casamento.group("recuo"))
                 if casamento.group("valor").strip():
                     linha = (
                         f"{casamento.group('recuo')}{casamento.group('chave')}"
@@ -557,28 +628,41 @@ def texto_sem_segredos(texto: str, sensiveis: Container[str] = CHAVES_SENSIVEIS)
 
 
 def backup_sem_segredos(caminho: str, destino: str | None = None) -> str:
-    """Backup do config sem segredos, atômico e privado; devolve o destino.
+    """Backup do config sem segredos, privado; devolve o destino.
 
-    Sem ``destino``, grava ao lado como
-    ``config-backup-AAAAMMDD-HHMMSS.ini`` (colisão ganha sufixo
-    numérico). Destino explícito que já existe -- inclusive o próprio
-    config ativo -- é ``FileExistsError``: backup nunca sobrescreve.
+    Sem ``destino``, grava ao lado como ``config.ini.backup.ini``
+    (o contrato dos programas); ocupado, ganha sufixo `` (2)``,
+    `` (3)``... sem sobrescrever anterior. Destino explícito que já
+    existe -- inclusive o próprio config ativo -- é
+    ``FileExistsError``: backup nunca sobrescreve. A criação é
+    exclusiva (``O_EXCL``): dois backups ao mesmo tempo não caem no
+    mesmo arquivo nem um apaga o outro.
     """
     with open(caminho, encoding="utf-8") as arquivo:
         texto = arquivo.read()
-    if destino is None:
-        carimbo = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-        pasta = os.path.dirname(os.path.abspath(caminho))
-        destino = os.path.join(pasta, f"config-backup-{carimbo}.ini")
-        numero = 2
-        while os.path.exists(destino):
-            destino = os.path.join(pasta, f"config-backup-{carimbo}-{numero}.ini")
-            numero += 1
-    if os.path.exists(destino):
-        raise FileExistsError(f"o destino do backup já existe: {destino}")
-    atomic_write_text(destino, texto_sem_segredos(texto), privada=True)
-    return destino
-
+    conteudo = texto_sem_segredos(texto)
+    if destino is not None:
+        if os.path.exists(destino):
+            raise FileExistsError(f"o destino do backup já existe: {destino}")
+        candidatos = [destino]
+    else:
+        alvo = f"{caminho}.backup.ini"
+        raiz, ext = os.path.splitext(alvo)
+        candidatos = [alvo] + [f"{raiz} ({numero}){ext}" for numero in range(2, 1000)]
+    for candidato in candidatos:
+        pasta = os.path.dirname(os.path.abspath(candidato))
+        os.makedirs(pasta, exist_ok=True)
+        try:
+            fd = os.open(candidato, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            if destino is not None:
+                raise
+            continue
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as arquivo:
+            arquivo.write(conteudo)
+        aplicar_permissao_privada(candidato)
+        return candidato
+    raise FileExistsError(f"sem nome livre para o backup de {caminho}")
 
 def definir(
     caminho: str,

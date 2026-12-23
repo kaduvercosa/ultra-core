@@ -15,6 +15,7 @@ from ultra_core.configuracao import (
     ErroConfig,
     completar,
     definir,
+    definir_no_texto,
     ler_config,
     ler_valores,
     obter,
@@ -194,3 +195,25 @@ def test_set_accent_color_nomeado_grava_rgb_canonico(tmp_path):
     assert "accent_color = 255;0;0" in Path(caminho).read_text(encoding="utf-8")
     definir(caminho, "amazon", "accent_color", "95;168;211")
     assert "accent_color = 95;168;211" in Path(caminho).read_text(encoding="utf-8")
+
+
+def test_definir_no_texto_nao_apaga_opcao_recuada_seguinte():
+    # Continuação é recuo MAIOR que o da chave: opção seguinte com o
+    # mesmo recuo (config todo recuado) não pode sumir na troca.
+    texto = "[qobuz]\n    max_workers = 3\n    quality = 27\n"
+    novo, antigo = definir_no_texto(texto, "qobuz", "max_workers", "4")
+    assert antigo == "3"
+    assert "max_workers = 4" in novo
+    assert "quality = 27" in novo
+
+
+def test_definir_no_texto_remove_continuacao_apos_branco():
+    # Branco/comentário no meio não encerra a continuação: a parte
+    # recuada depois deles é do valor antigo e sai junto.
+    texto = (
+        "[qobuz]\nuser_auth_token = parte1\n\n    parte2\n"
+        "# comentário\n    parte3\nquality = 27\n"
+    )
+    novo, _antigo = definir_no_texto(texto, "qobuz", "user_auth_token", "novo")
+    assert "parte2" not in novo and "parte3" not in novo
+    assert "quality = 27" in novo

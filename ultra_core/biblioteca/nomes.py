@@ -401,9 +401,20 @@ sanitize_component = sanitizar_componente
 
 
 def truncar_meio(nome: str, limite: int, inicio: int, fim: int) -> str:
-    """Corta ``nome`` p/ ``limite`` mantendo ``inicio``+``...``+``fim``."""
+    """Corta ``nome`` p/ ``limite`` mantendo ``inicio``+``...``+``fim``.
+
+    ``limite`` manda: se ``inicio``+``fim``+``...`` não cabe nele, os
+    dois lados encolhem na mesma proporção -- nunca sai nome maior
+    que o limite pedido.
+    """
     if len(nome) <= limite:
         return nome
+    if limite <= 3:
+        return nome[: max(0, limite)]
+    orcamento = limite - 3  # "..."
+    if inicio + fim > orcamento:
+        inicio = orcamento * inicio // (inicio + fim) if inicio + fim else 0
+        fim = orcamento - inicio
     comeco = nome[:inicio].rstrip(" .\"-_'")
     final = nome[-fim:].lstrip(" .\"-_'") if fim else ""
     return f"{comeco}...{final}"
@@ -428,7 +439,10 @@ def truncar_nome_faixa(nome: str, limite: int = LIMITE_NOME_FAIXA, extensao: str
     # 180 caracteres com emoji/fullwidth passam de 255 bytes: o teto
     # do sistema de arquivos é em bytes, extensão incluída.
     if ext:
-        return truncar_componente_bytes(truncado + ext)[: -len(ext)]
+        com_ext = truncar_componente_bytes(truncado + ext)
+        # Só tira a extensão se ela sobreviveu inteira ao teto de
+        # bytes; cortar às cegas comia o fim do nome.
+        return com_ext[: -len(ext)] if com_ext.endswith(ext) else com_ext
     return truncar_componente_bytes(truncado)
 
 
