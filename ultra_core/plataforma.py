@@ -665,7 +665,16 @@ class IndiceColisao:
             try:
                 nomes = os.listdir(pasta_abs)
             except OSError:
-                nomes = []
+                # A pasta pode ter sido nomeada em NFD enquanto no
+                # disco ela é NFC (ou o contrário em sistema que
+                # distingue): tenta a outra grafia antes de concluir
+                # que não há ocupados. A chave já normaliza, então
+                # os nomes listados casam com o destino em NFC.
+                pasta_nfc = unicodedata.normalize("NFC", pasta_abs)
+                try:
+                    nomes = os.listdir(pasta_nfc) if pasta_nfc != pasta_abs else []
+                except OSError:
+                    nomes = []
             self._ocupados = {chave_colisao(os.path.join(pasta_abs, nome)) for nome in nomes}
         elif existentes is not None:
             for item in existentes:
@@ -696,14 +705,7 @@ class IndiceColisao:
         mesmo caminho. Em lote, use :meth:`resolver_e_registrar`.
         """
         destino = unicodedata.normalize("NFC", str(caminho))
-        if self._por_pasta:
-            alvo = chave_colisao(os.path.abspath(destino))
-        else:
-            alvo = chave_colisao(destino)
-            # Existentes podem vir como nome pelado do mesmo nível.
-            if chave_colisao(os.path.basename(destino)) in self._ocupados:
-                alvo = chave_colisao(os.path.basename(destino))
-        if alvo not in self._ocupados:
+        if not self.ocupado(destino):
             return destino
         raiz, ext = os.path.splitext(destino)
         pasta, nome_raiz = os.path.split(raiz)
@@ -718,8 +720,12 @@ class IndiceColisao:
             else:
                 nome = f"{_cortar_bytes(nome_raiz, orcamento)}{sufixo}{ext}"
             candidato = os.path.join(pasta, nome) if pasta else nome
-            chaves = {chave_colisao(candidato), chave_colisao(os.path.basename(candidato))}
-            if not chaves & self._ocupados:
+            # ocupado() aplica a MESMA regra do destino inicial
+            # (absoluto no índice por pasta; nome pelado no índice
+            # por existentes). Conferir o candidato relativo cru
+            # contra ocupados absolutos deixava duas faixas do lote
+            # caírem no mesmo " (2)".
+            if not self.ocupado(candidato):
                 return candidato
         sufixo = f" ({uuid.uuid4().hex[:8]})"
         orcamento = LIMITE_COMPONENTE_BYTES - _bytes(sufixo) - _bytes(ext)
@@ -750,7 +756,13 @@ def resolver_colisao(
     destinos na mesma pasta, :class:`IndiceColisao` lê uma vez só.
     """
     if existentes is None:
-        pasta = os.path.dirname(os.path.abspath(str(caminho)))
+        # O destino devolvido é NFC, então é a pasta NFC que tem de
+        # ser listada: caminho em NFD listava a pasta errada em
+        # sistema que distingue as grafias e não via o arquivo que
+        # já existe no destino NFC.
+        pasta = os.path.dirname(
+            os.path.abspath(unicodedata.normalize("NFC", str(caminho)))
+        )
         return IndiceColisao(pasta=pasta).resolver(caminho)
     return IndiceColisao(existentes).resolver(caminho)
 

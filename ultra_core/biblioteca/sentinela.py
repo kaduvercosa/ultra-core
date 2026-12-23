@@ -339,6 +339,68 @@ def _inside(path: Path, root: Path) -> bool:
     return True
 
 
+# FILE_ATTRIBUTE_REPARSE_POINT: junção e outros pontos de nova
+# análise do Windows.
+_ATRIBUTO_REPARSE = 0x400
+
+
+def _eh_juncao(entry: os.DirEntry) -> bool:
+    """Junção/ponto de nova análise de diretório do Windows?
+
+    Junção NÃO é symlink para ``DirEntry.is_symlink()`` e
+    ``is_dir(follow_symlinks=False)`` a trata como pasta comum: sem
+    esta conferência a varredura atravessava a junção e reconciliava
+    álbuns de fora da raiz como se fossem da biblioteca. Python
+    3.12+ tem ``os.path.isjunction``; 3.10/3.11 conferem o atributo
+    de reparse do ``stat`` sem seguir o link. Fora do Windows, nunca.
+    """
+    if os.name != "nt":
+        return False
+    isjunction = getattr(os.path, "isjunction", None)
+    if callable(isjunction):
+        try:
+            return bool(isjunction(entry.path))
+        except OSError:
+            return False
+    try:
+        # st_file_attributes só existe no Windows (mypy no Linux
+        # não conhece o atributo).
+        atributos = getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)
+    except OSError:
+        return False
+    return bool(atributos & _ATRIBUTO_REPARSE)
+
+
+def _eh_dir_seguindo(entry: os.DirEntry) -> bool:
+    """``is_dir()`` seguindo link, sem deixar OSError escapar.
+
+    Link para subpasta de diretório sem permissão de travessia faz
+    ``is_dir()`` lançar ``PermissionError``; o ``os.walk`` antigo
+    classificava a entrada como não-diretório e seguia -- uma
+    entrada inacessível não pode abortar a reconciliação inteira.
+    """
+    try:
+        return entry.is_dir()
+    except OSError:
+        return False
+
+
+def _eh_dir_sem_seguir(entry: os.DirEntry) -> bool:
+    """``is_dir(follow_symlinks=False)`` sem deixar OSError escapar."""
+    try:
+        return entry.is_dir(follow_symlinks=False)
+    except OSError:
+        return False
+
+
+def _eh_symlink(entry: os.DirEntry) -> bool:
+    """``is_symlink()`` sem deixar OSError escapar."""
+    try:
+        return entry.is_symlink()
+    except OSError:
+        return False
+
+
 def discover_sentinels(
     download_root: str | os.PathLike, *, max_depth: int = 4
 ) -> tuple[list[SentinelRecord], list[dict], int]:
@@ -383,14 +445,19 @@ def discover_sentinels(
         subpastas: list[Path] = []
         sentinela: os.DirEntry | None = None
         for entry in children:
-            if entry.is_symlink():
-                # Só symlink para DIRETÓRIO entra na regra (o os.walk
+            # Symlink de diretório e junção do Windows seguem a
+            # mesma regra: nunca atravessar; fora da raiz (ou alvo
+            # inacessível) vira falha contada, dentro é ignorado.
+            # Classificação que lança OSError (link para pasta sem
+            # permissão) vira "não é diretório", como no os.walk.
+            if _eh_symlink(entry) or _eh_juncao(entry):
+                # Só link para DIRETÓRIO entra na regra (o os.walk
                 # punha symlink de arquivo/quebrado nos arquivos, sem
                 # falha); a sentinela symlink é recusada abaixo.
-                if entry.name == SENTINEL_FILENAME and not entry.is_dir():
+                if entry.name == SENTINEL_FILENAME and not _eh_dir_seguindo(entry):
                     sentinela = entry
                     continue
-                if not entry.is_dir():
+                if not _eh_dir_seguindo(entry):
                     continue
                 candidate = folder / entry.name
                 try:
@@ -408,7 +475,7 @@ def discover_sentinels(
                     )
                     scanned += 1
                 continue
-            if entry.is_dir(follow_symlinks=False):
+            if _eh_dir_sem_seguir(entry):
                 subpastas.append(folder / entry.name)
             elif entry.name == SENTINEL_FILENAME:
                 sentinela = entry
@@ -420,7 +487,7 @@ def discover_sentinels(
         if sentinela is None:
             continue
         scanned += 1
-        if sentinela.is_symlink():
+        if _eh_symlink(sentinela):
             failures.append({"folder": str(folder), "error": "Sentinela é um symlink; recusada"})
             continue
         try:
@@ -461,12 +528,14 @@ def count_audio_files(folder: str | os.PathLike, *, max_depth: int = 2) -> int:
         except OSError:
             continue  # pasta ilegível/ausente: o os.walk também pulava
         for entry in children:
-            if entry.is_dir(follow_symlinks=False):
+            if _eh_juncao(entry):
+                continue  # junção nunca é atravessada nem contada
+            if _eh_dir_sem_seguir(entry):
                 if depth < max_depth:
                     pilha.append((cur / entry.name, depth + 1))
             elif (
                 Path(entry.name).suffix.lower() in AUDIO_EXTENSIONS
-                and not entry.is_symlink()
+                and not _eh_symlink(entry)
             ):
                 total += 1
     return total
