@@ -705,8 +705,16 @@ def analisar_comentario(comentario: Any) -> list[LinhaComentario]:
     """
     linhas: list[LinhaComentario] = []
     for valor in _valores_entrada(comentario):
-        for segmento in _segmentos_de_valor(valor):
-            linhas.append(_linha_de_segmento(segmento, len(linhas), primeiro=not linhas))
+        segmentos = _segmentos_de_valor(valor)
+        for indice_segmento, segmento in enumerate(segmentos):
+            # Serviço solto é fonte no primeiro trecho do COMMENT ou no
+            # início de um valor independente com estrutura legada
+            # (multi-valor: ["Letra: X", "Qobuz | Trk ID: 555"] --
+            # devin-ai); depois de outro campo, é nota.
+            primeiro = not linhas or (indice_segmento == 0 and len(segmentos) > 1)
+            linhas.append(
+                _linha_de_segmento(segmento, len(linhas), primeiro=primeiro)
+            )
     return linhas
 
 

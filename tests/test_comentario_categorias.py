@@ -645,3 +645,14 @@ def test_devin_nota_por_pipe_dispara_primeira_gravacao_do_tags():
         forcar_ordem_canonica_comentario(multi)
     )
 
+
+def test_devin_origem_legada_em_segundo_valor_multivalor():
+    valores = ["Letra: LRCLIB (sincronizada)", "Qobuz | Trk ID: 555"]
+    novo = letra_comentario.merge_flac(valores, "Letra: Genius (sincronizada)")
+    assert novo.splitlines() == [
+        "Qobuz",
+        "Trk ID: 555",
+        "Letra: Genius (sincronizada)",
+    ]
+    assert valor_do_slot_comentario(novo, "fonte") == "Qobuz"
+
