@@ -66,7 +66,9 @@ def test_resolver_colisao_aceita_gerador_de_existentes() -> None:
     # Antes o gerador era consumido duas vezes e a segunda passada
     # (nomes pelados) vinha vazia.
     assert resolver_colisao("a.flac", iter(["A.flac"])) == "a (2).flac"
-    assert resolver_colisao("pasta/a.flac", iter(["pasta/A.flac"])) == "pasta/a (2).flac"
+    # No Windows o separador do candidato volta como barra invertida.
+    com_pasta = resolver_colisao("pasta/a.flac", iter(["pasta/A.flac"]))
+    assert com_pasta.replace("\\", "/") == "pasta/a (2).flac"
 
 
 def test_anexar_letras_sem_exists_por_faixa(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

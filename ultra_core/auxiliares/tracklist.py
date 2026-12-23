@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import re
 import textwrap
+import unicodedata
 from collections.abc import Callable, Iterable
 from typing import Any
 
@@ -139,16 +140,27 @@ def anexar_letras(
         return False
     exts = tuple(extensoes)
     audio_files = []
-    # Índice por caminho exato do que o walk já viu: conferir a letra
-    # ao lado de cada áudio vira consulta ao conjunto, sem dois
-    # ``exists`` (stat) por faixa. A semântica é a mesma do exists
-    # sobre o nome exato (``.lrc``/``.txt`` minúsculos ao lado do
-    # áudio), só sem voltar ao disco.
-    presentes: set[str] = set()
+    # Índice do que o walk já viu: conferir a letra ao lado de cada
+    # áudio vira consulta ao índice, sem dois ``exists`` (stat) por
+    # faixa. A chave é NFC + casefold porque o ``exists`` antigo
+    # achava ``Faixa.LRC``/``faixa.lrc`` no Windows/macOS
+    # (case-insensitive); o nome exato ``.lrc``/``.txt`` tem
+    # prioridade quando há variantes que só diferem por caixa.
+    presentes: dict[str, str] = {}
+
+    def _chave(caminho: str) -> str:
+        return unicodedata.normalize("NFC", caminho).replace("\\", "/").casefold()
+
     for root, _, files in os.walk(dirn):
         for nome in files:
             caminho = os.path.join(root, nome)
-            presentes.add(caminho)
+            chave = _chave(caminho)
+            atual = presentes.get(chave)
+            if atual is None or (
+                nome.endswith((".lrc", ".txt"))
+                and not os.path.basename(atual).endswith((".lrc", ".txt"))
+            ):
+                presentes[chave] = caminho
             if nome.lower().endswith(exts):
                 audio_files.append(caminho)
     audio_files.sort()
@@ -159,8 +171,10 @@ def anexar_letras(
         lrc_path, txt_path = f"{base_path}.lrc", f"{base_path}.txt"
         base_name = os.path.basename(base_path)
         lyrics_text = ""
-        if lrc_path in presentes:
-            with open(lrc_path, encoding="utf-8") as f:
+        lrc_real = presentes.get(_chave(lrc_path))
+        txt_real = presentes.get(_chave(txt_path))
+        if lrc_real is not None:
+            with open(lrc_real, encoding="utf-8") as f:
                 raw_lyrics = f.read()
             clean_lyrics = re.sub(r"\[[a-zA-Z]+:.*?\]\n?|\[\d{2,}:\d{2}\.\d{2,3}\]", "", raw_lyrics)
             clean_lines = [
@@ -169,8 +183,8 @@ def anexar_letras(
                 if line.strip() or (lyrics_text and lyrics_text[-1] != "")
             ]
             lyrics_text = "\n".join(clean_lines).strip()
-        elif txt_path in presentes and "Tracklist" not in txt_path:
-            with open(txt_path, encoding="utf-8") as f:
+        elif txt_real is not None and "Tracklist" not in txt_real:
+            with open(txt_real, encoding="utf-8") as f:
                 lyrics_text = f.read().strip()
         if lyrics_text:
             lyrics_to_append.append(f"--- {base_name} ---\n\n{lyrics_text}\n\n")
