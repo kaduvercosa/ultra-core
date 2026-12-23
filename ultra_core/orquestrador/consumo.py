@@ -1,7 +1,8 @@
 """Consumidor da fila compartilhada no udl: delega cada link ao dono.
 
 Quem consome esvazia a fila inteira na ordem global, um link por vez
-(anel por link, ``Fila i/N`` no título). Link do Qobuz vai ao
+(anel por link; ``Fila i/N`` no título só quando a rodada tem mais
+de 1 link -- desenho de 32 caracteres aprovado). Link do Qobuz vai ao
 qobuz-dl-ultra, link do Tidal ao tidal-dl-ultra -- o udl não baixa
 nada por conta própria, delega em sessão externa do Atalho:
 
@@ -10,10 +11,17 @@ nada por conta própria, delega em sessão externa do Atalho:
 - linha de comando: ``<programa> dl LINK [flags do item] [--perfil
   NOME] [--atalho --atalho-json]`` (perfil gravado no item; flags do
   config do udl continuam anexadas como em toda chamada);
-- o dono prefixa o banner com ``Fila i/N ·``, suprime o resumo do
-  link e devolve a linha JSON do ``--atalho-json``; quem consumiu
-  agrega os JSONs e imprime o resumo final único, com o programa em
-  cada item;
+- o dono prefixa o banner com ``Fila i/N ·`` (só com mais de 1
+  link), suprime o resumo do link e devolve a linha JSON do
+  ``--atalho-json``; quem consumiu agrega os JSONs e imprime o
+  resumo final único, com o programa em cada item. No modo Atalho
+  o JSON é pedido sempre como canal interno capturado (o resultado
+  devolvido continua só texto puro) e é lido mesmo com código de
+  saída 1: código 1 com itens = parcial (X/Y prontas, faixa que
+  faltou e motivo curto), nunca descarte nem ``saiu com código 1``.
+  O nome nunca é só o ID: JSON do dono > ``nomes.json`` > nome
+  aprendido gravado no item > ID com o motivo ao lado. Item parcial
+  vai para ``.falhou``: ``repetir`` baixa só o que faltou;
 - programa dono ausente/quebrado: o item vai para ``.falhou`` com a
   instrução de instalação/reparo e os demais seguem (``repetir``
   depois de instalar resolve);
@@ -33,6 +41,7 @@ import sys
 import time
 from collections.abc import Callable, Iterable
 
+from ultra_core.atalho import motivo_curto, nome_curto, prefixo_fila
 from ultra_core.fila import (
     ATIVO_VALIDADE_S,
     ENV_POSICAO,
@@ -42,7 +51,10 @@ from ultra_core.fila import (
     Item,
     Resultado,
     chave_com_dono,
+    chave_do_link,
     consumir_sincrono,
+    etiqueta_do_tipo,
+    nome_do_slug,
     rotulo_com_nome,
 )
 from ultra_core.orquestrador import programas
@@ -51,7 +63,7 @@ from ultra_core.orquestrador.exceptions import ErroUso, ProgramaAusente
 from ultra_core.orquestrador.referencia import rotear
 from ultra_core.plataforma import juntar_comando, notificar
 
-__all__ = ["baixar_fila", "comando_do_item", "resumo_texto"]
+__all__ = ["baixar_fila", "comando_do_item", "detalhe_do_json", "eh_parcial", "resumo_texto"]
 
 
 def resolver_dono(config: Config, item: Item) -> str:
@@ -132,23 +144,162 @@ def _agregar(agregado: dict[str, object], parcial: dict[str, object] | None) -> 
     for chave, valor in parcial.items():
         if chave == "ok":
             agregado["ok"] = bool(agregado.get("ok", True)) and bool(valor)
+        elif chave == "itens" and isinstance(valor, list):
+            atuais = agregado.get("itens")
+            agregado["itens"] = (atuais if isinstance(atuais, list) else []) + [
+                item for item in valor if isinstance(item, dict)
+            ]
         elif isinstance(valor, int) and not isinstance(valor, bool):
             atual = agregado.get(chave)
             agregado[chave] = (atual if isinstance(atual, int) else 0) + valor
 
 
-def resumo_texto(resultado: Resultado, fila: FilaCompartilhada) -> str:
+def _inteiro_json(valor: object) -> int:
+    return valor if isinstance(valor, int) and not isinstance(valor, bool) else 0
+
+
+def _numero_json(valor: object) -> float:
+    if isinstance(valor, (int, float)) and not isinstance(valor, bool):
+        return float(valor)
+    return 0.0
+
+
+def _texto_json(valor: object) -> str:
+    return " ".join(valor.split()) if isinstance(valor, str) else ""
+
+
+def detalhe_do_json(dados: dict[str, object] | None) -> dict[str, object]:
+    """Resumo de um link a partir do JSON do dono (mesmo código 1).
+
+    Lê os ``itens`` do dono (nome, novas, falhas, total/prontas,
+    faixas que faltaram com motivo) tolerando o formato antigo
+    (só nome/novas/falhas/ok) e o novo do desenho de 32 caracteres
+    (``total``/``prontas``/``faltaram``/``motivo``). Sem ``itens``,
+    usa os totais da raiz. Parcial = prontas > 0 e faltou algo.
+    """
+    detalhe: dict[str, object] = {
+        "nome": "",
+        "tipo": "",
+        "novas": 0,
+        "falhas": 0,
+        "prontas": 0,
+        "total": 0,
+        "faltaram": [],
+        "motivo": "",
+        "duracao_s": 0.0,
+    }
+    if not dados:
+        return detalhe
+    itens = dados.get("itens")
+    lista = [item for item in itens if isinstance(item, dict)] if isinstance(itens, list) else []
+    if not lista:
+        lista = [dados]
+    faltaram: list[dict[str, str]] = []
+    for item in lista:
+        if not detalhe["nome"]:
+            detalhe["nome"] = _texto_json(item.get("nome"))
+        if not detalhe["tipo"]:
+            detalhe["tipo"] = _texto_json(item.get("tipo"))
+        detalhe["novas"] = _inteiro_json(detalhe["novas"]) + _inteiro_json(item.get("novas"))
+        detalhe["falhas"] = _inteiro_json(detalhe["falhas"]) + _inteiro_json(item.get("falhas"))
+        prontas = _inteiro_json(item.get("prontas")) or _inteiro_json(item.get("concluidas"))
+        total_item = _inteiro_json(item.get("total")) or _inteiro_json(item.get("faixas"))
+        detalhe["prontas"] = _inteiro_json(detalhe["prontas"]) + prontas
+        detalhe["total"] = _inteiro_json(detalhe["total"]) + total_item
+        if not detalhe["motivo"]:
+            detalhe["motivo"] = _texto_json(item.get("motivo") or item.get("erro"))
+        brutos = item.get("faltaram") or item.get("falhas_detalhe") or item.get("faixas_faltaram")
+        if isinstance(brutos, list):
+            for bruto in brutos:
+                if isinstance(bruto, dict):
+                    numero_bruto = bruto.get("numero")
+                    numero = (
+                        str(numero_bruto)
+                        if isinstance(numero_bruto, int) and not isinstance(numero_bruto, bool)
+                        else _texto_json(numero_bruto)
+                    )
+                    titulo = _texto_json(bruto.get("titulo") or bruto.get("nome"))
+                    nome_faixa = f"{numero.zfill(2)} {titulo}".strip() if numero else titulo
+                    faltaram.append(
+                        {"nome": nome_faixa, "motivo": _texto_json(bruto.get("motivo") or bruto.get("erro"))}
+                    )
+                elif isinstance(bruto, str) and bruto.strip():
+                    faltaram.append({"nome": " ".join(bruto.split()), "motivo": ""})
+    detalhe["faltaram"] = faltaram
+    if not detalhe["motivo"]:
+        detalhe["motivo"] = _texto_json(dados.get("motivo") or dados.get("erro"))
+    duracao = dados.get("duracao_s")
+    if isinstance(duracao, (int, float)) and not isinstance(duracao, bool):
+        detalhe["duracao_s"] = float(duracao)
+    # Sem total/prontas explícitos, novas+falhas é o que se sabe.
+    if not detalhe["total"] and (detalhe["novas"] or detalhe["falhas"]):
+        detalhe["prontas"] = _inteiro_json(detalhe["novas"])
+        detalhe["total"] = _inteiro_json(detalhe["novas"]) + _inteiro_json(detalhe["falhas"])
+    return detalhe
+
+
+def eh_parcial(detalhe: dict[str, object]) -> bool:
+    """Parcial: algo pronto e algo faltando (não é falha total)."""
+    prontas = _inteiro_json(detalhe.get("prontas"))
+    total = _inteiro_json(detalhe.get("total"))
+    return prontas > 0 and total > prontas
+
+
+def _nome_resolvido(
+    item: Item, fila: FilaCompartilhada, detalhe: dict[str, object] | None
+) -> str:
+    """Nome na ordem aprovada: JSON > nomes.json > item > slug > ID."""
+    do_json = _texto_json((detalhe or {}).get("nome"))
+    return (
+        do_json
+        or fila.nome_cache(item.link)
+        or item.nome_aprendido
+        or nome_do_slug(item.link)
+    )
+
+
+def _duracao_curta(segundos: float) -> str:
+    total = int(segundos)
+    if total <= 0:
+        return ""
+    minutos, resto = divmod(total, 60)
+    horas, minutos = divmod(minutos, 60)
+    if horas:
+        return f"{horas} h {minutos:02d} min"
+    if minutos:
+        return f"{minutos} min {resto:02d} s"
+    return f"{resto} s"
+
+
+def resumo_texto(
+    resultado: Resultado,
+    fila: FilaCompartilhada,
+    detalhes: dict[int, dict[str, object]] | None = None,
+) -> str:
     """Resumo final único de quem consumiu (texto puro, modo Atalho).
 
-    Primeira linha com status e totais (é o que a notificação
-    mostra), depois um bloco por item com o programa e o tipo, e o
-    bloco dos links que falharam com o motivo de cada um.
+    Primeira linha curta com status e totais (é o que a notificação
+    mostra): parcial vira ``⚠ Parcial · 12/13 faixas``, nunca
+    ``saiu com código 1``. Depois um bloco por item com programa e
+    tipo; parcial mostra X/Y, a faixa que faltou e o motivo curto,
+    e link inteiro falho fica em ``[ LINKS QUE FALHARAM ]`` com
+    nome (JSON > ``nomes.json`` > nome gravado no item > ID) e
+    motivo. Item parcial está em ``.falhou``: repetir baixa só o
+    que faltou e as prontas são puladas.
     """
+    detalhes = detalhes or {}
     total = resultado.links
     ok = len(resultado.concluidos)
     falhas = len(resultado.falharam)
+    parciais = [
+        item for item in resultado.falharam if eh_parcial(detalhes.get(id(item), {}))
+    ]
     if resultado.cancelado:
         primeira = f"⚠ Fila interrompida: {ok} de {total} link(s) baixados"
+    elif parciais and len(parciais) == falhas and not ok:
+        prontas = sum(_inteiro_json(detalhes[id(item)]["prontas"]) for item in parciais)
+        total_faixas = sum(_inteiro_json(detalhes[id(item)]["total"]) for item in parciais)
+        primeira = f"⚠ Parcial · {prontas}/{total_faixas} faixas"
     elif falhas:
         primeira = f"⚠ Fila: {ok} de {total} link(s) baixados, {falhas} falharam"
     elif total:
@@ -156,19 +307,51 @@ def resumo_texto(resultado: Resultado, fila: FilaCompartilhada) -> str:
     else:
         primeira = "✓ Fila vazia: nada para baixar"
     linhas = [primeira]
-    nomes = fila.nomes_dos_links([item.link for item in resultado.concluidos + resultado.falharam])
-    nome_de = {
-        id(item): nome for item, nome in zip(resultado.concluidos + resultado.falharam, nomes, strict=True)
-    }
     for item in resultado.concluidos:
-        linhas.append(f"✓ {rotulo_com_nome(item.link, nome_de[id(item)])}")
-    if resultado.falharam:
+        nome = _nome_resolvido(item, fila, detalhes.get(id(item)))
+        linhas.append(f"✓ {rotulo_com_nome(item.link, nome)}")
+    for item in parciais:
+        detalhe = detalhes[id(item)]
+        nome = _nome_resolvido(item, fila, detalhe)
+        chave = chave_do_link(item.link)
+        tipo = _texto_json(detalhe.get("tipo")) or (chave[1] if chave else "Álbum")
+        programa = item.programa or (chave[0] if chave else "")
+        linhas.append("")
+        linhas.append(etiqueta_do_tipo(programa, tipo))
+        linhas.append(f"⚠ {nome_curto(nome, 40) if nome else rotulo_com_nome(item.link)}")
+        novas, n_falhas = _inteiro_json(detalhe["novas"]), _inteiro_json(detalhe["falhas"])
+        partes = [f"{_inteiro_json(detalhe['prontas'])}/{_inteiro_json(detalhe['total'])} prontas"]
+        if novas:
+            partes.append(f"{novas} {'nova' if novas == 1 else 'novas'}")
+        if n_falhas:
+            partes.append(f"{n_falhas} {'falha' if n_falhas == 1 else 'falhas'}")
+        tempo = _duracao_curta(_numero_json(detalhe.get("duracao_s")))
+        if tempo:
+            partes.append(tempo)
+        linhas.append("  " + " · ".join(partes))
+        faltaram = detalhe.get("faltaram")
+        lista_faltaram = faltaram if isinstance(faltaram, list) else []
+        for falta in lista_faltaram[:5]:
+            if isinstance(falta, dict) and falta.get("nome"):
+                linhas.append(f"    falhou: {falta['nome']}")
+                motivo_faixa = motivo_curto(falta.get("motivo") or detalhe.get("motivo"))
+                linhas.append(f"    motivo: {motivo_faixa}")
+        if len(lista_faltaram) > 5:
+            linhas.append(f"    … e mais {len(lista_faltaram) - 5}")
+        if not lista_faltaram:
+            linhas.append(f"    motivo: {motivo_curto(detalhe.get('motivo'))}")
+    inteiros = [item for item in resultado.falharam if item not in parciais]
+    if inteiros:
         linhas.append("[ LINKS QUE FALHARAM ]")
-        for item in resultado.falharam:
-            motivo = f" ({item.erro})" if item.erro else ""
-            linhas.append(f"⚠ {rotulo_com_nome(item.link, nome_de[id(item)])}{motivo}")
+        for item in inteiros:
+            detalhe = detalhes.get(id(item), {})
+            nome = _nome_resolvido(item, fila, detalhe)
+            motivo = motivo_curto(detalhe.get("motivo") or item.erro)
+            linhas.append(f"⚠ {rotulo_com_nome(item.link, nome)} ({motivo})")
+    if parciais:
+        linhas.append("")
+        linhas.append("repetir baixa só a que faltou; as prontas são puladas.")
     return "\n".join(linhas)
-
 
 def baixar_fila(
     config: Config,
@@ -234,13 +417,21 @@ def baixar_fila(
 
     agregado: dict[str, object] = {"ok": True}
     motivos: dict[int, str] = {}
+    detalhes: dict[int, dict[str, object]] = {}
     concluidas: set[tuple[str, str, tuple[str, ...]]] = set()
 
     def baixar(item: Item, indice: int, total: int) -> int:
         posicao = f"{indice}/{total}"
+        nome_conhecido = f.nome_do_item(item)
+        prefixo = prefixo_fila(indice, total)
+        corpo = (
+            nome_curto(nome_conhecido, 32 - len(prefixo))
+            if nome_conhecido
+            else rotulo_com_nome(item.link)
+        )
         f.gravar_andamento(
-            f"Fila {posicao} · {rotulo_com_nome(item.link)}",
-            f.nome_do_link(item.link),
+            prefixo + corpo,
+            nome_conhecido,
             programa=resolver_dono(config, item) or item.programa,
             posicao=posicao,
         )
@@ -265,7 +456,12 @@ def baixar_fila(
             # conclui sem delegar de novo.
             print(f"Fila {posicao} · já baixado nesta rodada: {item.link}")
             return 0
-        montado = comando_do_item(config, item, atalho=atalho, atalho_json=atalho_json, flags_extras=extras)
+        # No Atalho o JSON do dono é canal interno capturado: pedido
+        # sempre (mesmo sem --atalho-json do pai) para o resumo ter
+        # nome/parcial/motivo; o resultado devolvido é só texto puro.
+        montado = comando_do_item(
+            config, item, atalho=atalho, atalho_json=atalho_json or atalho, flags_extras=extras
+        )
         if montado is None:
             if not resolver_dono(config, item):
                 motivos[id(item)] = (
@@ -298,7 +494,19 @@ def baixar_fila(
                     )
                     if erro_texto.strip():
                         print(erro_texto.rstrip("\n"), file=sys.stderr)
-                    _agregar(agregado, _json_da_saida(saida))
+                    dados_dono = _json_da_saida(saida)
+                    _agregar(agregado, dados_dono)
+                    detalhe = detalhe_do_json(dados_dono)
+                    if dados_dono:
+                        detalhes[id(item)] = detalhe
+                    nome_aprendido = _texto_json(detalhe.get("nome"))
+                    if nome_aprendido:
+                        # Nome aprendido grava no item (sobrevive ao
+                        # .falhou) e no nomes.json compartilhado.
+                        item.dados["nome"] = nome_aprendido
+                        chave = chave_do_link(item.link)
+                        if chave is not None:
+                            f.guardar_nome(f"{chave[0]}:{chave[1]}:{chave[2]}", nome_aprendido)
                 else:
                     codigo = programas.executar(
                         comando,
@@ -330,7 +538,26 @@ def baixar_fila(
         if codigo == 0 and dono:
             concluidas.add(destino)
         if codigo and id(item) not in motivos:
-            motivos[id(item)] = f"{programas.info(dono)['nome']} saiu com código {codigo}"
+            detalhe = detalhes.get(id(item), {})
+            if eh_parcial(detalhe):
+                faltaram = detalhe.get("faltaram")
+                nomes_faltaram = [
+                    str(falta["nome"])
+                    for falta in (faltaram if isinstance(faltaram, list) else [])
+                    if isinstance(falta, dict) and falta.get("nome")
+                ]
+                motivo = motivo_curto(detalhe.get("motivo"))
+                prontas = _inteiro_json(detalhe["prontas"])
+                total_faixas = _inteiro_json(detalhe["total"])
+                motivos[id(item)] = (
+                    f"parcial: {prontas}/{total_faixas} faixas prontas"
+                    + (f"; faltou {', '.join(nomes_faltaram[:5])}" if nomes_faltaram else "")
+                    + f" ({motivo})"
+                )
+            elif detalhe.get("motivo"):
+                motivos[id(item)] = motivo_curto(detalhe.get("motivo"), codigo=codigo)
+            else:
+                motivos[id(item)] = motivo_curto(codigo=codigo)
         return codigo
 
     resultado = consumir_sincrono(
@@ -342,7 +569,7 @@ def baixar_fila(
     )
     resultado.agregado = agregado
     if atalho:
-        print(resumo_texto(resultado, f))
+        print(resumo_texto(resultado, f, detalhes))
         if atalho_json:
             final = dict(agregado)
             final["ok"] = bool(agregado.get("ok", True)) and resultado.ok

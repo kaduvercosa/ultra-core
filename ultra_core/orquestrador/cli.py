@@ -659,9 +659,9 @@ def _fila(config: Config, args: list[str]) -> int:
         if resto:
             raise ErroUso("uso: udl fila listar (sem argumentos)")
         itens = fila.todos()
-        nomes = fila.nomes_dos_links([item.link for item in itens])
         linhas = []
-        for i, (item, nome) in enumerate(zip(itens, nomes, strict=True), 1):
+        for i, item in enumerate(itens, 1):
+            nome = fila.nome_do_item(item)
             sufixo = ""
             if item.estado == "andamento":
                 sufixo += " (baixando agora)"
@@ -676,7 +676,8 @@ def _fila(config: Config, args: list[str]) -> int:
                 sufixo += f" {' '.join(item.flags)}"
             if item.tentativas:
                 sufixo += f" (tentativas: {item.tentativas})"
-            rotulo = rotulo_com_nome(item.link, nome) if nome else item.link
+            # Nome nunca é o link cru: sem nome, o rótulo com o ID.
+            rotulo = rotulo_com_nome(item.link, nome)
             dono = item.programa or "sem dono (ID/ISRC)"
             linhas.append(f"[{i:02d}] {dono}: {rotulo}{sufixo}")
         print(
@@ -753,7 +754,7 @@ def _fila(config: Config, args: list[str]) -> int:
             removido = fila.remover(int(resto[0]))
         except ValueError as erro:
             raise ErroUso(str(erro)) from None
-        print(f"Removido da fila: {removido.link}")
+        print(f"Removido da fila: {rotulo_com_nome(removido.link, fila.nome_do_item(removido))}")
         return 0
     if acao in ("limpar", "clear"):
         # Argumento inesperado nunca apaga a fila: --help pede ajuda

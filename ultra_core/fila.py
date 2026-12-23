@@ -117,8 +117,10 @@ ENV_SEM_MIGRACAO = "ULTRA_DL_FILA_SEM_MIGRACAO"
 # Contrato de delegação (quem consome -> programa dono do link):
 # sessão externa do Atalho, posição do link na rodada e, na linha de
 # comando, a flag --atalho-json que os irmãos já têm. O dono prefixa
-# o banner com "Fila i/N ·", suprime o resumo do link (o resumo final
-# é de quem consumiu) e devolve a linha JSON para agregar.
+# o banner com "Fila i/N ·" só quando a rodada tem mais de 1 link
+# (desenho de 32 caracteres: "Fila 1/1 ·" sai), suprime o resumo do
+# link (o resumo final é de quem consumiu) e devolve a linha JSON
+# para agregar -- lida mesmo com código de saída 1 (parcial).
 ENV_SESSAO = "ULTRA_DL_FILA_SESSAO"
 ENV_POSICAO = "ULTRA_DL_FILA_POSICAO"
 
@@ -271,8 +273,8 @@ def rotulo_com_nome(link: str, nome: str = "") -> str:
 def nome_do_slug(link: str) -> str:
     """Plano B sem rede: o trecho do link do Qobuz vira nome legível."""
     achado = _SLUG_QOBUZ.search(str(link))
-    if achado is None:
-        return ""
+    if achado is None or len(achado.group(1)) < 3:
+        return ""  # trecho de 1-2 letras não é nome (é só o caminho)
     return " ".join(parte.capitalize() for parte in achado.group(1).split("-") if parte)
 
 
@@ -370,6 +372,17 @@ class Item:
         return self.link
 
     @property
+    def nome_aprendido(self) -> str:
+        """Nome aprendido durante o download, gravado no item.
+
+        É a 3ª fonte do nome no resumo/listar (JSON do dono >
+        ``nomes.json`` > nome gravado no item > ID com motivo):
+        quem baixou grava aqui ao marcar ``.falhou``/parcial, para
+        o item nunca aparecer só pelo ID depois.
+        """
+        return _texto(self.dados.get("nome"))
+
+    @property
     def motivo(self) -> str:
         """Compatibilidade com as filas antigas dos irmãos (``motivo``)."""
         return self.erro
@@ -391,6 +404,7 @@ class Item:
                 "flags": list(self.flags),
                 "tentativas": self.tentativas,
                 "erro": self.erro,
+                "nome": self.nome_aprendido,
                 "criado_em": self.criado_em,
                 "estado": self.estado,
                 "nome_arquivo": self.nome,
@@ -584,6 +598,8 @@ class FilaCompartilhada:
                 "criado_em": item.criado_em,
             }
         )
+        if item.nome_aprendido:
+            dados["nome"] = item.nome_aprendido
         item.dados = dados
         _gravar_atomico(item.caminho, json.dumps(dados, ensure_ascii=False) + "\n")
 
@@ -768,8 +784,24 @@ class FilaCompartilhada:
         with contextlib.suppress(OSError):
             self._mover(item, "pendente")
 
-    def falhar(self, item: Item, motivo: str = "", *, codigo: int | None = None, quantidade: int = 1) -> int:
-        """Marca ``.falhou`` com motivo e tentativas; devolve o total."""
+    def falhar(
+        self,
+        item: Item,
+        motivo: str = "",
+        *,
+        codigo: int | None = None,
+        quantidade: int = 1,
+        nome: str = "",
+    ) -> int:
+        """Marca ``.falhou`` com motivo e tentativas; devolve o total.
+
+        ``nome`` é o nome aprendido durante o download (evento de
+        lançamento iniciado / JSON do dono): grava no item para o
+        resumo e o ``listar`` seguintes nunca mostrarem só o ID.
+        Nome vazio nunca apaga o que já estava gravado.
+        """
+        if nome.strip():
+            item.dados["nome"] = " ".join(nome.split())[:200]
         item.tentativas += max(1, quantidade)
         if motivo:
             item.erro = " ".join(str(motivo).split())[:300]
@@ -792,6 +824,7 @@ class FilaCompartilhada:
         perfil: str = "",
         flags: Iterable[str] = (),
         tentativas: int = 1,
+        nome: str = "",
     ) -> Item | None:
         """Link dado na linha de comando que falhou: ``repetir`` o traz."""
         dono = programa.strip().lower() or (programa_do_link(link) or "")
@@ -806,6 +839,7 @@ class FilaCompartilhada:
                 flags=flags,
                 tentativas=max(1, tentativas),
                 erro=" ".join(str(motivo).split())[:300],
+                dados_extra={"nome": " ".join(nome.split())[:200]} if nome.strip() else None,
             )
         except OSError as exc:
             logger.debug("fila: não consegui guardar o link que falhou (%s)", exc)
@@ -959,8 +993,13 @@ class FilaCompartilhada:
     def gravar_andamento(self, titulo: str, nome: str = "", *, programa: str = "", posicao: str = "") -> None:
         try:
             self._garantir()
+            # O título é a tela do banner do iOS: nunca passa de 32
+            # caracteres (corte no meio, preservando começo e fim).
+            from ultra_core.atalho import cortar_meio
+
+            titulo_limpo = re.sub(r"^(?:Fila|Álbum) \d+/1 · ", "", str(titulo))
             dados = {
-                "titulo": titulo,
+                "titulo": cortar_meio(titulo_limpo),
                 "nome": nome,
                 "programa": programa,
                 "posicao": posicao,
@@ -1025,6 +1064,23 @@ class FilaCompartilhada:
             )
         except OSError:
             pass  # o nome é só enfeite: sem cache, a próxima consulta refaz
+
+    def nome_cache(self, link: str) -> str:
+        """Nome só do ``nomes.json`` compartilhado (sem slug do link).
+
+        É a 2ª fonte do nome (depois do JSON do dono, antes do nome
+        gravado no item); quem precisa da ordem completa usa esta,
+        e o slug entra só como plano B antes do ID.
+        """
+        chave = chave_do_link(link)
+        if chave is None:
+            return ""
+        cache = self.nomes()
+        return cache.get(f"{chave[0]}:{chave[1]}:{chave[2]}") or cache.get(f"{chave[1]}:{chave[2]}") or ""
+
+    def nome_do_item(self, item: Item) -> str:
+        """Nome do item na ordem: ``nomes.json`` > gravado > slug."""
+        return self.nome_cache(item.link) or item.nome_aprendido or nome_do_slug(item.link)
 
     def nome_do_link(self, link: str) -> str:
         """Nome legível do cache compartilhado ou do trecho do link.
@@ -1709,6 +1765,7 @@ def consumir_sincrono(
                         perfil=item.perfil,
                         flags=item.flags,
                         tentativas=item.tentativas + 1,
+                        nome=item.nome_aprendido,
                     )
                     if registrado is not None:
                         item = registrado
@@ -1804,6 +1861,7 @@ async def consumir(
                         perfil=item.perfil,
                         flags=item.flags,
                         tentativas=item.tentativas + 1,
+                        nome=item.nome_aprendido,
                     )
                     if registrado is not None:
                         item = registrado
@@ -1867,13 +1925,14 @@ def _comando_listar(fila: FilaCompartilhada) -> int:
     estado = "Download em andamento." if fila.esta_ativo() or ao_vivo else "Nenhum download rodando."
     linhas = [f"Fila: {' · '.join(partes)}", estado]
     if ao_vivo:
-        prefixo = f"Fila {ao_vivo['posicao']} · " if ao_vivo.get("posicao") else ""
+        posicao = ao_vivo.get("posicao") or ""
+        total_posicao = posicao.partition("/")[2]
+        prefixo = f"Fila {posicao} · " if posicao and total_posicao not in ("", "1") else ""
         linhas.append(f"Agora: {prefixo}{ao_vivo['nome'] or ao_vivo['titulo']}")
         if ao_vivo["nome"] and ao_vivo["titulo"]:
             linhas.append(f"       {ao_vivo['titulo']}")
     posicao_de = {id(item): posicao for posicao, item in enumerate(todos, start=1)}
-    nomes = fila.nomes_dos_links([item.link for item in todos])
-    nome_de = {id(item): nome for item, nome in zip(todos, nomes, strict=True)}
+    nome_de = {id(item): fila.nome_do_item(item) for item in todos}
     for titulo, itens in (("Baixando", andamento), ("Esperando", pendentes), ("Falharam", falhos)):
         if not itens:
             continue
@@ -1950,7 +2009,7 @@ def executar(
             removido = f.remover(int(itens[0]))
         except LinkInvalido as erro:
             return _uso(str(erro))
-        print(f"Removido da fila: {rotulo_com_nome(removido.link, f.nome_do_link(removido.link))}")
+        print(f"Removido da fila: {rotulo_com_nome(removido.link, f.nome_do_item(removido))}")
         return 0
     if acao in ("baixar", "rodar"):
         # Import tardio: o consumidor conhece os programas instalados;

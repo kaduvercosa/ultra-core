@@ -1,0 +1,438 @@
+"""Desenho aprovado Atalho 32 caracteres (ultra-core, sem publicar).
+
+Toda tela do banner ≤ 32 caracteres Unicode (propriedade, com nomes
+longos/Unicode), sem ``Fila 1/1``/``Álbum 1/1``, rotação 2,5 s com
+progresso como tela-casa, nome artista—título com corte no meio,
+etapa de mapa curto, sequencial com faixa atual + %, paralelo com
+agregado/em voo por fase/última pronta rotulada/falhas, nome nunca
+só ID (JSON do dono mesmo com código 1 > nomes.json > nome gravado
+no item > ID + motivo), parcial X/Y com faixa e motivo curto indo
+para ``.falhou`` (repetir baixa só o que faltou) e resultado do
+Atalho só texto puro.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+import sys
+from pathlib import Path
+
+import pytest
+
+from ultra_core.atalho import (
+    ROTACAO_S,
+    TITULO_MAX,
+    EstadoBanner,
+    cortar_meio,
+    etapa_curta,
+    motivo_curto,
+    nome_curto,
+    prefixo_fila,
+    tela_do_ciclo,
+    tela_em_voo,
+    tela_espera,
+    tela_faixa_atual,
+    tela_falha,
+    tela_nome,
+    tela_progresso,
+    tela_ultima_pronta,
+    tela_varios_albuns,
+    telas_banner,
+)
+from ultra_core.fila import FilaCompartilhada, Item, Resultado, executar
+from ultra_core.orquestrador.consumo import detalhe_do_json, eh_parcial, resumo_texto
+
+T1 = "https://tidal.com/album/152663613/u"
+Q1 = "https://play.qobuz.com/album/abc123"
+
+NOMES_LONGOS = [
+    "Tyler, The Creator — Chromakopia (Edição Deluxe Remasterizada)",
+    "Antônio Carlos Jobim & Elis Regina — Águas de Março Ao Vivo em Montreux 1979",
+    "🎧 Artista Com Emoji Muito Longo Mesmo — Título Também Enormemente Longo 🎶",
+    " Björk Guðmundsdóttir — Homogenic (Íslensk Útgáfa Með Aukalögum) ",
+    "A" * 80 + " — " + "B" * 80,
+    "Artista — " + "Título " * 20,
+    "nome-sem-separador-" + "x" * 100,
+    "日本語のアーティスト名がとても長いです — とても長いタイトルです追加情報",
+    "",
+    "—",
+]
+
+
+def assert_tela(texto: str) -> None:
+    assert len(texto) <= TITULO_MAX, f"{len(texto)} caracteres: {texto!r}"
+    assert "\n" not in texto and "\x1b" not in texto
+
+
+# --- propriedade: toda tela ≤ 32 --------------------------------------------
+
+
+@pytest.mark.parametrize("nome", NOMES_LONGOS)
+def test_propriedade_telas_com_nomes_longos_unicode(nome):
+    telas = [
+        nome_curto(nome),
+        tela_nome(nome),
+        tela_nome(nome, indice_fila=2, total_fila=5),
+        tela_progresso(feitas=12, total=13, nome=nome),
+        tela_progresso(feitas=12, total=13, nome=nome, indice_fila=2, total_fila=5, paralelo=True),
+        tela_progresso(feitas=1, total=1, nome=nome),
+        tela_faixa_atual(7, 13, nome, 62),
+        tela_ultima_pronta(7, nome, faltam=1),
+        tela_falha(0, nome=nome),
+        cortar_meio(nome),
+    ]
+    for ciclo in range(4):
+        telas += telas_banner(
+            EstadoBanner(
+                feitas=12,
+                total=13,
+                nome=nome,
+                faixa_atual=7,
+                nome_faixa=nome,
+                percentual_faixa=62,
+                fase="letra",
+                indice_fila=2,
+                total_fila=5,
+            ),
+            ciclo=ciclo,
+        )
+        telas += telas_banner(
+            EstadoBanner(
+                feitas=12,
+                total=13,
+                falhas=1,
+                nome=nome,
+                em_voo=5,
+                fases={"baixando": 4, "letra": 1},
+                ultima_pronta=(7, nome),
+                nomes_ativos=[nome, "Outro Artista — Outro Álbum Bem Longo Também"],
+                indice_fila=2,
+                total_fila=5,
+            ),
+            ciclo=ciclo,
+        )
+    for tela in telas:
+        assert_tela(tela)
+
+
+def test_propriedade_numeros_grandes_e_fases():
+    for feitas, total in [(0, 0), (1, 1), (999, 1000), (12345, 99999)]:
+        assert_tela(tela_progresso(feitas=feitas, total=total, falhas=99, paralelo=True))
+        assert_tela(tela_varios_albuns(123, feitas, total))
+        assert_tela(tela_faixa_atual(feitas, total, "Nome", 100))
+    assert_tela(tela_em_voo({"baixando": 40, "letra": 30, "capa": 20, "tags": 10, "esperando": 5}))
+    assert_tela(tela_em_voo({"fase-inventada-muito-longa": 3}))
+    assert tela_em_voo({}) == "Baixando"
+    assert tela_em_voo({"baixando": 0, "letra": 0}) == "Baixando"
+
+
+# --- desenho: prefixo, nome, etapa -------------------------------------------
+
+
+def test_sem_fila_1_1_nem_album_1_1():
+    assert prefixo_fila(1, 1) == ""
+    assert prefixo_fila(2, 5) == "Fila 2/5 · "
+    assert tela_progresso(feitas=12, total=13, nome="KATSEYE — WILD") == "Álbum 12/13 · KATSEYE"
+    assert tela_progresso(feitas=1, total=1, nome="KATSEYE — WILD") == "KATSEYE — WILD"
+    assert "1/1" not in tela_nome("KATSEYE — WILD", indice_fila=1, total_fila=1)
+    assert tela_nome("KATSEYE — WILD", indice_fila=2, total_fila=5).startswith("Fila 2/5 · ")
+
+
+def test_nome_corte_no_meio_preserva_titulo():
+    assert nome_curto("Tyler, The Creator — Chromakopia", 27) == "Tyler, The C… — Chromakopia"
+    cortado = nome_curto("Artista Extremamente Longo Mesmo — Título Curto")
+    assert cortado.endswith("Título Curto") and "…" in cortado
+    cortado = nome_curto("Curto — Título Extremamente Longo Que Não Cabe Aqui")
+    assert cortado.startswith("Curto — ") and "…" in cortado
+    assert nome_curto("KATSEYE — WILD") == "KATSEYE — WILD"
+    assert nome_curto("") == ""
+
+
+def test_etapa_mapa_curto_nunca_linha_crua():
+    assert etapa_curta("lendo_link") == "Lendo o link"
+    assert etapa_curta("apple") == "Consultando Apple · capa"
+    assert etapa_curta("letra", faixa=7) == "Buscando letra · faixa 07"
+    assert etapa_curta("tags", feitas=12, total=13) == "Gravando tags · 12/13"
+    # Mensagem crua conhecida cai na fase; desconhecida, na genérica.
+    assert etapa_curta("  ├─ Buscando letra da faixa 07 no LRCLIB...") == "Buscando letra"
+    assert etapa_curta("qualquer coisa estranha do terminal xyz") == "Baixando"
+    assert etapa_curta("") == "Baixando"
+    for fase in ("lendo", "consultando", "capa", "convertendo", "login", "replaygain"):
+        assert_tela(etapa_curta(fase, faixa=123, total=999))
+
+
+def test_espera_e_falha_preemptam():
+    assert tela_espera(programa="tidal", tentativa=2, tentativas=5) == "⚠ Tidal lento · tenta 2/5"
+    assert tela_espera(segundos=18) == "Nova tentativa em 18 s"
+    assert tela_falha(7, proxima=8) == "⚠ 07 falhou · segue p/ 08"
+    estado = EstadoBanner(feitas=3, total=13, nome="A — B", aviso=tela_falha(7, proxima=8))
+    assert telas_banner(estado) == ["⚠ 07 falhou · segue p/ 08"]
+
+
+# --- sequencial x paralelo, rotação ------------------------------------------
+
+
+def test_sequencial_faixa_atual_com_percentual():
+    assert tela_faixa_atual(7, 13, "Hootie Frutti", 62) == "07/13 · Hootie Frutti · 62%"
+    estado = EstadoBanner(
+        feitas=6, total=13, nome="KATSEYE — WILD", faixa_atual=7,
+        nome_faixa="Hootie Frutti", percentual_faixa=62, fase="letra", em_voo=1,
+    )
+    telas = telas_banner(estado)
+    assert telas[0] == "Álbum 6/13 · KATSEYE"  # progresso é a casa
+    assert telas[1] == "07/13 · Hootie Frutti · 62%"
+    assert telas[2] == telas[0]  # metade do tempo no progresso
+    assert telas[3] == "Buscando letra · faixa 07"
+
+
+def test_paralelo_agregado_em_voo_ultima_pronta_e_falhas():
+    assert tela_progresso(feitas=12, total=13, indice_fila=2, total_fila=5, paralelo=True) == (
+        "Fila 2/5 · 12/13 prontas"
+    )
+    assert tela_em_voo({"baixando": 4, "letra": 1, "capa": 0}) == "4 baixando · 1 na letra"
+    assert tela_ultima_pronta(7, "Hootie Frutti", faltam=1) == "✓ 07 Hootie Frutti · falta 1"
+    assert tela_progresso(feitas=12, total=13, falhas=1, paralelo=True) == "12/13 prontas · ⚠ 1 falha"
+    assert tela_varios_albuns(2, 31, 48) == "2 álbuns · 31/48 faixas"
+    estado = EstadoBanner(
+        feitas=12, total=13, falhas=1, em_voo=5,
+        fases={"baixando": 4, "letra": 1}, ultima_pronta=(7, "Hootie Frutti"),
+        nomes_ativos=["KATSEYE — WILD", "Outro — Álbum"],
+    )
+    telas = telas_banner(estado, ciclo=0)
+    assert telas[0] == "12/13 prontas · ⚠ 1 falha"
+    assert telas[1] == "KATSEYE — WILD"  # nome cicla em ordem estável
+    assert telas_banner(estado, ciclo=1)[1] == "4 baixando · 1 na letra"
+    assert telas[3] == "✓ 07 Hootie Frutti · falta 1"
+    # % de uma faixa só não aparece no paralelo.
+    assert "%" not in " ".join(telas)
+
+
+def test_um_em_voo_e_sequencial_mesmo_com_paralelo_configurado():
+    estado = EstadoBanner(feitas=1, total=3, em_voo=1, faixa_atual=2, nome_faixa="Faixa", percentual_faixa=10)
+    assert not estado.paralelo
+    assert telas_banner(estado)[1].endswith("10%")
+
+
+def test_rotacao_2_5s_progresso_casa():
+    assert ROTACAO_S == 2.5
+    telas = ["progresso", "nome", "progresso", "etapa"]
+    assert tela_do_ciclo(telas, 0) == "progresso"
+    assert tela_do_ciclo(telas, 2.4) == "progresso"
+    assert tela_do_ciclo(telas, 2.5) == "nome"
+    assert tela_do_ciclo(telas, 5.0) == "progresso"
+    assert tela_do_ciclo(telas, 7.5) == "etapa"
+    assert tela_do_ciclo(telas, 10.0) == "progresso"
+    assert tela_do_ciclo([], 3) == ""
+
+
+# --- motivo curto -------------------------------------------------------------
+
+
+def test_motivo_curto_nunca_saiu_com_codigo():
+    assert motivo_curto("tidal-dl-ultra saiu com código 1", codigo=1) == "falha sem detalhe do programa"
+    assert motivo_curto("HTTP 429 Too Many Requests") == "limite de requisições (429)"
+    assert motivo_curto("ReadTimeout: tempo esgotado") == "tempo esgotado (rede)"
+    assert motivo_curto("track not available in your region") == "indisponível na região"
+    assert motivo_curto("401 Unauthorized") == "login expirado"
+    assert motivo_curto("rede caiu") == "falha de rede"
+    assert motivo_curto("") == "motivo não informado"
+    assert len(motivo_curto("x " * 100)) <= 48
+
+
+# --- JSON do dono: parcial mesmo com código 1 ---------------------------------
+
+
+def test_detalhe_do_json_parcial_e_legado():
+    detalhe = detalhe_do_json(
+        {
+            "ok": False,
+            "itens": [
+                {
+                    "programa": "tidal",
+                    "tipo": "Álbum",
+                    "nome": "KATSEYE — WILD",
+                    "novas": 12,
+                    "falhas": 1,
+                    "prontas": 12,
+                    "total": 13,
+                    "faltaram": [{"numero": 7, "titulo": "Hootie Frutti", "motivo": "timeout"}],
+                }
+            ],
+        }
+    )
+    assert eh_parcial(detalhe)
+    assert detalhe["nome"] == "KATSEYE — WILD"
+    assert detalhe["faltaram"] == [{"nome": "07 Hootie Frutti", "motivo": "timeout"}]
+    legado = detalhe_do_json({"ok": False, "novas": 2, "falhas": 1})
+    assert eh_parcial(legado) and legado["prontas"] == 2 and legado["total"] == 3
+    assert not eh_parcial(detalhe_do_json({"ok": True, "novas": 13, "falhas": 0}))
+    assert not eh_parcial(detalhe_do_json(None))
+    assert not eh_parcial(detalhe_do_json({"ok": False, "novas": 0, "falhas": 1}))
+
+
+def test_resumo_parcial_nome_motivo_texto_puro(tmp_path):
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    item = Item(nome="", caminho="", link=T1, programa="tidal", estado="falhou", erro="parcial")
+    detalhe = detalhe_do_json(
+        {
+            "ok": False,
+            "duracao_s": 182,
+            "itens": [
+                {
+                    "tipo": "Álbum",
+                    "nome": "KATSEYE — WILD",
+                    "novas": 12,
+                    "falhas": 1,
+                    "prontas": 12,
+                    "total": 13,
+                    "faltaram": [{"numero": "7", "titulo": "Hootie Frutti", "motivo": "timeout de rede"}],
+                }
+            ],
+        }
+    )
+    texto = resumo_texto(Resultado(links=1, falharam=[item], codigo=1), fila, {id(item): detalhe})
+    linhas = texto.splitlines()
+    assert linhas[0] == "⚠ Parcial · 12/13 faixas"
+    assert "[ TIDAL · ÁLBUM ]" in texto
+    assert "⚠ KATSEYE — WILD" in texto
+    assert "12/13 prontas · 12 novas · 1 falha · 3 min 02 s" in texto
+    assert "falhou: 07 Hootie Frutti" in texto
+    assert "motivo: tempo esgotado (rede)" in texto
+    assert "repetir baixa só a que faltou" in texto
+    assert "152663613" not in texto and "código 1" not in texto
+    assert "{" not in texto and "\x1b" not in texto
+
+
+def test_resumo_nome_ordem_json_cache_item_id(tmp_path):
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    # nomes.json vence o nome gravado no item; JSON vence os dois.
+    fila.guardar_nome("tidal:album:152663613", "Do Cache — Álbum")
+    item = Item(
+        nome="", caminho="", link=T1, programa="tidal", estado="falhou",
+        erro="rede caiu", dados={"nome": "Aprendido — Álbum"},
+    )
+    resultado = Resultado(links=1, falharam=[item], codigo=1)
+    texto = resumo_texto(resultado, fila)
+    assert "Do Cache — Álbum" in texto and "Aprendido" not in texto
+    assert "(falha de rede)" in texto
+    detalhe = detalhe_do_json({"itens": [{"nome": "Do JSON — Álbum", "novas": 0, "falhas": 1}]})
+    texto = resumo_texto(resultado, fila, {id(item): detalhe})
+    assert "Do JSON — Álbum" in texto
+    # Sem JSON nem cache: nome gravado no item.
+    fila2 = FilaCompartilhada(str(tmp_path / "fila2"))
+    texto = resumo_texto(resultado, fila2)
+    assert "Aprendido — Álbum" in texto
+    # Sem nome nenhum: ID com tipo/programa e motivo ao lado.
+    item2 = Item(nome="", caminho="", link=T1, programa="tidal", estado="falhou", erro="timeout")
+    texto = resumo_texto(Resultado(links=1, falharam=[item2], codigo=1), fila2)
+    assert "[ TIDAL · ÁLBUM ] 152663613 (tempo esgotado (rede))" in texto
+
+
+# --- consumidor: parcial vai para .falhou, nome gravado, repetir --------------
+
+
+def _programa_parcial(bin_dir: Path) -> None:
+    corpo = (
+        "import json, os, sys\n"
+        "sys.exit(0) if '--version' in sys.argv else None\n"
+        "with open(os.environ['UDL_REGISTRO'], 'a') as f:\n"
+        "    f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+        "print('resumo do link (suprimido)')\n"
+        "if '--atalho-json' in sys.argv:\n"
+        "    print(json.dumps({'ok': False, 'novas': 12, 'falhas': 1, 'itens': ["
+        "{'programa': 'tidal', 'tipo': 'Álbum', 'nome': 'KATSEYE — WILD', "
+        "'novas': 12, 'falhas': 1, 'prontas': 12, 'total': 13, "
+        "'faltaram': [{'numero': 7, 'titulo': 'Hootie Frutti', 'motivo': 'timeout'}]}]}))\n"
+        "sys.exit(1)\n"
+    )
+    if sys.platform == "win32":
+        (bin_dir / "tdl.py").write_text(corpo, encoding="utf-8")
+        (bin_dir / "tdl.bat").write_text(
+            f'@echo off\r\n"{sys.executable}" "%~dp0tdl.py" %*\r\nexit /b %ERRORLEVEL%\r\n',
+            encoding="utf-8", newline="",
+        )
+    else:
+        script = bin_dir / "tdl"
+        script.write_text("#!/usr/bin/env python3\n" + corpo, encoding="utf-8")
+        script.chmod(script.stat().st_mode | stat.S_IEXEC)
+
+
+@pytest.fixture()
+def ambiente_parcial(tmp_path, monkeypatch):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _programa_parcial(bin_dir)
+    registro = tmp_path / "chamadas.jsonl"
+    monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "irmaos"))
+    monkeypatch.setenv("ULTRA_DL_FILA_DIR", str(tmp_path / "fila"))
+    monkeypatch.setenv("ULTRA_DL_FILA_SEM_MIGRACAO", "1")
+    monkeypatch.setenv("HOME", str(tmp_path / "casa"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "casa"))
+    monkeypatch.setenv("UDL_REGISTRO", str(registro))
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    return registro
+
+
+def test_consumidor_parcial_codigo1_texto_puro_e_falhou(ambiente_parcial, capsys):
+    fila = FilaCompartilhada()
+    fila.adicionar(T1)
+    # --atalho sozinho: JSON é canal interno capturado, resultado é texto.
+    assert executar("baixar", ["--atalho"], fila) == 1
+    saida = capsys.readouterr()
+    assert saida.out.splitlines()[0] == "⚠ Parcial · 12/13 faixas"
+    assert "KATSEYE — WILD" in saida.out
+    assert "falhou: 07 Hootie Frutti" in saida.out
+    assert "motivo: tempo esgotado (rede)" in saida.out
+    assert "152663613" not in saida.out and "código 1" not in saida.out
+    assert "{" not in saida.out and "\x1b" not in saida.out
+    assert "resumo do link" not in saida.out
+    # O dono foi chamado com o JSON interno mesmo sem --atalho-json.
+    feita = json.loads(ambiente_parcial.read_text().splitlines()[0])
+    assert "--atalho" in feita and "--atalho-json" in feita
+    # Parcial fica .falhou com nome aprendido gravado: repetir traz de volta.
+    falhos = fila.falhos()
+    assert len(falhos) == 1
+    assert falhos[0].nome_aprendido == "KATSEYE — WILD"
+    assert "parcial: 12/13" in falhos[0].erro
+    assert fila.nome_cache(T1) == "KATSEYE — WILD"
+    assert executar("listar", (), fila) == 0
+    assert "KATSEYE — WILD" in capsys.readouterr().out
+    assert fila.repetir() == 1
+    assert [item.estado for item in fila.todos()] == ["pendente"]
+
+
+def test_andamento_titulo_32_sem_fila_1_1(tmp_path):
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    fila.gravar_andamento(
+        "Fila 1/1 · Artista Extremamente Longo — Título Também Muito Longo",
+        "Artista — Título",
+        programa="tidal",
+        posicao="1/1",
+    )
+    ao_vivo = fila.ler_andamento()
+    assert ao_vivo is not None
+    assert len(ao_vivo["titulo"]) <= 32
+    assert not ao_vivo["titulo"].startswith("Fila 1/1")
+    fila.gravar_andamento("Fila 2/5 · 12/13 prontas", "", programa="tidal", posicao="2/5")
+    ao_vivo = fila.ler_andamento()
+    assert ao_vivo is not None and ao_vivo["titulo"] == "Fila 2/5 · 12/13 prontas"
+
+
+def test_falhar_grava_nome_aprendido_sem_apagar(tmp_path):
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    fila.adicionar(Q1)
+    item = fila.reivindicar()
+    assert item is not None
+    fila.falhar(item, "parcial: 1/2", codigo=1, nome="Artista — Álbum")
+    falho = fila.falhos()[0]
+    assert falho.nome_aprendido == "Artista — Álbum"
+    assert fila.nome_do_item(falho) == "Artista — Álbum"
+    # Nome vazio nunca apaga o gravado.
+    fila.repetir()
+    item = fila.reivindicar()
+    assert item is not None
+    fila.falhar(item, "rede caiu", codigo=1, nome="")
+    assert fila.falhos()[0].nome_aprendido == "Artista — Álbum"
