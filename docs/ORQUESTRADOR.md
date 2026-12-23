@@ -37,7 +37,7 @@ abaixo disso o logo degrada para o texto `ULTRA-CORE`. Nos comandos
 próprios do orquestrador (`rotear`, `doctor`, `config`, `fila`,
 `completion`, `update`), `-h`/`--help` também abre esta home em vez
 de executar a ação — pedir ajuda nunca apaga a fila; argumento
-inesperado em `fila listar|rodar|limpar` é erro de uso. Nos comandos
+inesperado em `fila listar|baixar|limpar` é erro de uso. Nos comandos
 de repasse/compartilhados, `--help` é do programa irmão e vai fiel.
 
 ## Uso
@@ -81,15 +81,63 @@ interpretação. Flags do orquestrador: `--em qobuz|tidal|ambos`,
 
 Nada de chute: referência ambígua é erro claro pedindo a escolha.
 
-## Fila unificada
+## Fila única compartilhada (udl + Qobuz + Tidal)
+
+Uma fila só para os três programas: adicionar, listar, nome, repetir,
+limpar, remover e baixar enxergam exatamente os mesmos itens, não
+importa a porta (`udl fila`, `qobuz-dl fila`, `tidal-dl fila` ou o
+módulo leve `python3 -m ultra_core.fila`, sem login nem rede, que
+aceita link do Qobuz ou do Tidal roteando pelo host). Cada item sabe
+qual programa é dono do link e com qual perfil foi adicionado
+(perfil não cria fila separada: fica gravado no item).
 
 ```text
 udl fila adicionar <url> [url...] [flags]
 udl fila listar
-udl fila rodar        # item que falha continua na fila
+udl fila nome <url>
+udl fila repetir      # devolve os que falharam
+udl fila limpar [tudo|pendentes|falhos]
+udl fila baixar       # esvazia a fila (rodar é apelido antigo)
 udl fila remover 2
-udl fila limpar
+udl dl --atalho @fila # baixar no Atalho do iOS (Long Command)
+udl dl <url> @fila    # link direto primeiro, depois a fila
+python3 -m ultra_core.fila adicionar "LINK"   # Atalho rápido
 ```
+
+Quem consome esvazia a fila inteira na ordem global de chegada, um
+link por vez (anel por link, `Fila i/N` no título do banner),
+baixando os próprios e delegando os do outro programa ao dono em
+sessão externa do Atalho: ambiente `ULTRA_DL_FILA_SESSAO=1` e
+`ULTRA_DL_FILA_POSICAO=i/N`, comando `<programa> dl LINK [flags do
+item] [--perfil NOME] --atalho --atalho-json`. O dono prefixa o
+banner com `Fila i/N ·`, suprime o resumo do link e devolve a linha
+JSON para quem consumiu agregar no resumo final único, com o
+programa em cada item (`[ QOBUZ · ÁLBUM ]`, `[ TIDAL · PLAYLIST ]`,
+`[ LINKS QUE FALHARAM ]`). Um consumidor só por vez (marca `ativo`
+compartilhada, válida por 30 s): se outro já está rodando, o comando
+avisa `Outro download da fila já está rodando` e sai; link
+adicionado durante a rodada entra na mesma rodada. Item que falha
+vai para `.falhou` com o motivo e a rodada segue (`repetir` devolve);
+Ctrl+C devolve o link atual à fila. Programa dono não instalado: o
+item falha com a instrução de instalação e os demais seguem;
+`repetir` depois de instalar resolve.
+
+A fila mora em `<config ultra-dl>/fila`, um arquivo por item
+(`.link`/`.andamento`/`.falhou`, JSON com link, programa, perfil,
+flags, tentativas, erro e criado_em), com a marca `ativo` e o cache
+`nomes.json` compartilhados. `ULTRA_DL_FILA_DIR` muda o lugar para
+os três de uma vez; as variáveis antigas `QOBUZ_DL_FILA_DIR`/
+`TIDAL_DL_FILA_DIR` apontam para o mesmo lugar.
+
+Na primeira execução, as três filas antigas (`fila.json` do udl e as
+pastas `fila/` do Qobuz e do Tidal, perfis inclusive) são fundidas
+na fila única na ordem original de chegada, preservando pendentes,
+falhos, flags, tentativas e perfis; link repetido entra uma vez só,
+na posição mais antiga, e `.andamento` órfão volta a pendente. As
+pastas antigas ficam como backup com marca de migradas. A migração
+só roda sem consumidor ativo, é idempotente e, se uma versão antiga
+ainda gravar na fila velha, a próxima leitura importa só os itens
+novos.
 
 ## Configuração e perfis
 
@@ -184,8 +232,9 @@ têm pip próprio.
   `Register-ArgumentCompleter` para colar no `$PROFILE`.
 - `udl hooks exemplos`: hook por shell (PowerShell/CMD/bash/Termux),
   caminho sempre por variável de ambiente.
-- `udl fila rodar --tentativas N --espera SEGUNDOS`: retry com
-  backoff exponencial; falha registra tentativas/erro e o item fica.
+- `udl fila baixar --tentativas N --espera SEGUNDOS` (apelido
+  `rodar`): retry com backoff exponencial; falha registra
+  tentativas/erro e o item fica como `.falhou` para o `repetir`.
 - SIGTERM/SIGINT são repassados ao programa irmão (sai 143/130).
   Filho morto por sinal entrega `128 + sinal` (143/137), nunca
   código de saída negativo; sinal só no filho não cancela o lote

@@ -1,12 +1,16 @@
-"""Fila unificada: links dos dois programas numa fila só, em JSON.
+"""Compatibilidade: a fila do udl é a fila única compartilhada.
 
-Item guarda ``tentativas``/``ultimo_erro`` quando o ``fila rodar
---tentativas N`` falha: a próxima rodada sabe que já tentou, e o
-item nunca some por falha (só sai concluído ou removido à mão).
-Gravação sempre atômica (``atomic_write_json``). Concluir e
-registrar falhas de um lote inteiro é uma leitura + uma gravação só
-(``concluir`` indexado por ID/conteúdo, ``registrar_falhas`` em
-lote): rodar a fila não relê nem regrava o arquivo por item.
+A implementação mora em ``ultra_core.fila`` (dono canônico, usado
+pelos três programas). Este módulo preserva a API antiga do
+orquestrador -- ``ler``/``adicionar``/``remover``/``limpar``/
+``concluir``/``registrar_falha(s)`` com itens em dict -- sobre a fila
+compartilhada, para quem já importava daqui não quebrar.
+
+Com ``caminho`` explícito apontando para um arquivo ``.json``, vale o
+formato antigo do ``fila.json`` (leitura/gravação atômica da lista
+inteira), como antes: é o caminho de migração e dos testes de
+desempenho do lote. Sem caminho (ou com uma pasta), é a fila
+compartilhada de verdade.
 """
 
 from __future__ import annotations
@@ -17,12 +21,26 @@ import time
 import uuid
 
 from ultra_core.auxiliares.arquivos import atomic_write_json
+from ultra_core.fila import FilaCompartilhada, Item
 from ultra_core.orquestrador.config import caminho_fila
 from ultra_core.orquestrador.exceptions import ErroUso
+from ultra_core.orquestrador.referencia import rotear
 
 
-def ler(caminho: str | None = None) -> list[dict[str, object]]:
-    caminho = caminho or caminho_fila()
+def _eh_legado(caminho: str | None) -> bool:
+    return caminho is not None and caminho.endswith(".json")
+
+
+def _fila(caminho: str | None) -> FilaCompartilhada:
+    if caminho is not None and not _eh_legado(caminho):
+        return FilaCompartilhada(caminho)
+    return FilaCompartilhada()
+
+
+# ----------------------------------------------------------------------------
+# Formato antigo (fila.json), preservado para caminho explícito
+# ----------------------------------------------------------------------------
+def _ler_legado(caminho: str) -> list[dict[str, object]]:
     if not os.path.isfile(caminho):
         return []
     try:
@@ -39,45 +57,6 @@ def _gravar(itens: list[dict[str, object]], caminho: str) -> None:
     atomic_write_json(caminho, itens)
 
 
-def adicionar(
-    referencias: list[str],
-    flags: list[str],
-    caminho: str | None = None,
-    *,
-    em: str = "",
-) -> int:
-    caminho = caminho or caminho_fila()
-    itens = ler(caminho)
-    for referencia in referencias:
-        item: dict[str, object] = {
-            "id": uuid.uuid4().hex,
-            "referencia": referencia,
-            "flags": list(flags),
-        }
-        if em:
-            item["em"] = em
-        itens.append(item)
-    _gravar(itens, caminho)
-    return len(itens)
-
-
-def remover(indice: int, caminho: str | None = None) -> dict[str, object]:
-    caminho = caminho or caminho_fila()
-    itens = ler(caminho)
-    if not 1 <= indice <= len(itens):
-        raise ErroUso(f"item {indice} não existe na fila (ela tem {len(itens)})")
-    removido = itens.pop(indice - 1)
-    _gravar(itens, caminho)
-    return removido
-
-
-def limpar(caminho: str | None = None) -> int:
-    caminho = caminho or caminho_fila()
-    total = len(ler(caminho))
-    _gravar([], caminho)
-    return total
-
-
 def _chave_item(item: dict[str, object]) -> tuple[str, str]:
     """Identidade estável do item: ID, ou conteúdo canônico (legado)."""
     if item.get("id"):
@@ -85,21 +64,10 @@ def _chave_item(item: dict[str, object]) -> tuple[str, str]:
     return ("conteudo", json.dumps(item, ensure_ascii=False, sort_keys=True, default=str))
 
 
-def concluir(concluidos: list[dict[str, object]], caminho: str | None = None) -> None:
-    """Remove só os concluídos da fila atual.
-
-    Item adicionado por outra sessão durante o download não está na
-    leitura inicial e sobrevive: a remoção é por ID estável (ou pelo
-    conteúdo exato, para itens antigos sem ID), nunca sobrescrevendo
-    a fila inteira com a leitura velha. Indexado por chave: concluir
-    N itens de uma fila de M é O(N+M), não N*M com ``remove`` em
-    lista a cada acerto. Duplicatas de mesma chave saem uma a uma,
-    na ordem, como antes.
-    """
+def _concluir_legado(concluidos: list[dict[str, object]], caminho: str) -> None:
     if not concluidos:
         return
-    caminho = caminho or caminho_fila()
-    atuais = ler(caminho)
+    atuais = _ler_legado(caminho)
     pendentes: dict[tuple[str, str], int] = {}
     for candidato in concluidos:
         chave = _chave_item(candidato)
@@ -115,25 +83,15 @@ def concluir(concluidos: list[dict[str, object]], caminho: str | None = None) ->
         _gravar(restantes, caminho)
 
 
-def registrar_falhas(
+def _registrar_falhas_legado(
     falhas: list[tuple[dict[str, object], int]],
-    caminho: str | None = None,
+    caminho: str,
     *,
     quantidade: int = 1,
 ) -> list[int]:
-    """``registrar_falha`` em lote: uma leitura e uma gravação só.
-
-    ``falhas`` é ``[(item, codigo), ...]``; devolve o total de
-    tentativas de cada um, na ordem (0 quando o item não está mais
-    na fila). Casa pelo ID estável (ou, nos itens antigos sem ID,
-    pela referência, como sempre): item de outra sessão não é
-    tocado e ``tentativas``/``ultimo_erro``/``ultima_tentativa``
-    são preservados/atualizados igual ao um-a-um.
-    """
     if not falhas:
         return []
-    caminho = caminho or caminho_fila()
-    atuais = ler(caminho)
+    atuais = _ler_legado(caminho)
     por_id: dict[str, dict[str, object]] = {}
     por_referencia: dict[object, dict[str, object]] = {}
     for item_atual in atuais:
@@ -163,6 +121,138 @@ def registrar_falhas(
     return totais
 
 
+# ----------------------------------------------------------------------------
+# API antiga sobre a fila compartilhada
+# ----------------------------------------------------------------------------
+def ler(caminho: str | None = None) -> list[dict[str, object]]:
+    """Itens da fila (pendentes e falhos, ordem global) como dicts."""
+    if _eh_legado(caminho):
+        assert caminho is not None
+        return _ler_legado(caminho)
+    fila = _fila(caminho)
+    return [item.para_dict() for item in fila.todos() if item.estado != "andamento"]
+
+
+def adicionar(
+    referencias: list[str],
+    flags: list[str],
+    caminho: str | None = None,
+    *,
+    em: str = "",
+    perfil: str = "",
+) -> int:
+    """Adiciona referências e devolve o total da fila.
+
+    Referência sem host inequívoco (ISRC/ID) usa ``em``; link com
+    host roteia sozinho. Link já na fila não duplica.
+    """
+    if _eh_legado(caminho):
+        assert caminho is not None
+        itens = _ler_legado(caminho)
+        for referencia in referencias:
+            item: dict[str, object] = {
+                "id": uuid.uuid4().hex,
+                "referencia": referencia,
+                "flags": list(flags),
+            }
+            if em:
+                item["em"] = em
+            itens.append(item)
+        _gravar(itens, caminho)
+        return len(itens)
+    fila = _fila(caminho)
+    for referencia in referencias:
+        programa = em
+        if not programa:
+            try:
+                programa = rotear(referencia).programa
+            except Exception:
+                programa = ""
+        extra: dict[str, object] = {"em": em} if em else {}
+        fila.adicionar(referencia, programa=programa, perfil=perfil, flags=flags, dados_extra=extra)
+    return len([item for item in fila.todos_sem_migrar() if item.estado != "andamento"])
+
+
+def remover(indice: int, caminho: str | None = None) -> dict[str, object]:
+    if _eh_legado(caminho):
+        assert caminho is not None
+        itens = _ler_legado(caminho)
+        if not 1 <= indice <= len(itens):
+            raise ErroUso(f"item {indice} não existe na fila (ela tem {len(itens)})")
+        removido = itens.pop(indice - 1)
+        _gravar(itens, caminho)
+        return removido
+    fila = _fila(caminho)
+    todos = [item for item in fila.todos() if item.estado != "andamento"]
+    if not 1 <= indice <= len(todos):
+        raise ErroUso(f"item {indice} não existe na fila (ela tem {len(todos)})")
+    item = todos[indice - 1]
+    removido = item.para_dict()
+    fila.concluir(item)  # remove o arquivo do item
+    return removido
+
+
+def limpar(caminho: str | None = None) -> int:
+    if _eh_legado(caminho):
+        assert caminho is not None
+        total = len(_ler_legado(caminho))
+        _gravar([], caminho)
+        return total
+    return _fila(caminho).limpar()
+
+
+def concluir(concluidos: list[dict[str, object]], caminho: str | None = None) -> None:
+    """Remove só os concluídos; adição concorrente sobrevive."""
+    if not concluidos:
+        return
+    if _eh_legado(caminho):
+        assert caminho is not None
+        _concluir_legado(concluidos, caminho)
+        return
+    fila = _fila(caminho)
+    ids = {str(item["id"]) for item in concluidos if item.get("id")}
+    referencias = {
+        str(item.get("referencia") or item.get("link"))
+        for item in concluidos
+        if not item.get("id") and (item.get("referencia") or item.get("link"))
+    }
+    for item in fila.todos_sem_migrar():
+        if item.id in ids or item.link in referencias:
+            fila.concluir(item)
+
+
+def registrar_falhas(
+    falhas: list[tuple[dict[str, object], int]],
+    caminho: str | None = None,
+    *,
+    quantidade: int = 1,
+) -> list[int]:
+    """Marca as falhas em lote; devolve o total de tentativas de cada."""
+    if not falhas:
+        return []
+    if _eh_legado(caminho):
+        assert caminho is not None
+        return _registrar_falhas_legado(falhas, caminho, quantidade=quantidade)
+    fila = _fila(caminho)
+    atuais = fila.todos_sem_migrar()
+    por_id = {item.id: item for item in atuais}
+    por_link: dict[str, Item] = {}
+    for item in atuais:
+        por_link.setdefault(item.link, item)
+    totais: list[int] = []
+    for dados, codigo in falhas:
+        atual = (
+            por_id.get(str(dados["id"]))
+            if dados.get("id")
+            else por_link.get(str(dados.get("referencia") or dados.get("link") or ""))
+        )
+        if atual is None:
+            totais.append(0)
+            continue
+        totais.append(fila.falhar(atual, codigo=codigo, quantidade=quantidade))
+    return totais
+
+
 def registrar_falha(
     item: dict[str, object],
     codigo: int,
@@ -170,9 +260,17 @@ def registrar_falha(
     *,
     quantidade: int = 1,
 ) -> int:
-    """Marca a falha no item da fila atual; devolve o total de tentativas.
-
-    Casa pelo ID estável (ou conteúdo exato nos itens antigos), igual
-    ao :func:`concluir`: item de outra sessão não é tocado.
-    """
+    """Marca a falha no item; devolve o total de tentativas."""
     return registrar_falhas([(item, codigo)], caminho, quantidade=quantidade)[0]
+
+
+__all__ = [
+    "adicionar",
+    "caminho_fila",
+    "concluir",
+    "ler",
+    "limpar",
+    "registrar_falha",
+    "registrar_falhas",
+    "remover",
+]

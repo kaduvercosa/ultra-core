@@ -109,9 +109,9 @@ COMANDOS: tuple[ComandoInfo, ...] = (
     ),
     ComandoInfo(
         "fila",
-        "fila unificada dos dois programas",
+        "fila compartilhada udl/Qobuz/Tidal (@fila)",
         "queue",
-        "fila adicionar|listar|rodar|remover|limpar",
+        "fila adicionar|listar|nome|repetir|limpar|baixar|remover",
     ),
     ComandoInfo(
         "config",

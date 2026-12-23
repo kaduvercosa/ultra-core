@@ -12,14 +12,15 @@ import json
 import os
 import platform
 import sys
-import time
 import urllib.request
 
 from ultra_core import __version__
 from ultra_core.configuracao import backup_sem_segredos
-from ultra_core.orquestrador import fila as fila_mod
+from ultra_core.fila import TOKEN as TOKEN_FILA
+from ultra_core.fila import FilaCompartilhada, FilaOcupada, Item, rotulo_com_nome
 from ultra_core.orquestrador import programas
 from ultra_core.orquestrador.config import CHAVES, Config, gravar, ler_config, perfis_disponiveis
+from ultra_core.orquestrador.consumo import baixar_fila
 from ultra_core.orquestrador.exceptions import ErroUltra, ErroUso, ProgramaAusente
 from ultra_core.orquestrador.home import apresentacao, home_texto
 from ultra_core.orquestrador.referencia import PROGRAMAS, Referencia, agrupar, rotear
@@ -27,7 +28,6 @@ from ultra_core.plataforma import (
     estado_terminal,
     exemplos_hooks,
     juntar_comando,
-    notificar,
     pasta_cache_nativa,
     pasta_downloads_padrao,
     preparar_terminal,
@@ -108,7 +108,9 @@ def _extrair_orquestrador(args: list[str]) -> tuple[str, bool, list[str]]:
 def _expandir_listas(args: list[str]) -> list[str]:
     saida: list[str] = []
     for arg in args:
-        if arg.startswith("@") and len(arg) > 1:
+        if arg == TOKEN_FILA:
+            saida.append(arg)  # @fila é a fila compartilhada, não arquivo
+        elif arg.startswith("@") and len(arg) > 1:
             caminho = os.path.expanduser(arg[1:])
             try:
                 with open(caminho, encoding="utf-8") as arquivo:
@@ -167,9 +169,51 @@ def _baixar(config: Config, args: list[str]) -> int:
     em, simular, resto = _extrair_orquestrador(args)
     if em == "ambos":
         raise ErroUso("--em ambos não vale para baixar: cada URL vai para o seu programa")
-    refs_brutas, flags = _separar_refs_flags(_expandir_listas(resto))
+    expandido = _expandir_listas(resto)
+    if TOKEN_FILA in expandido:
+        # --atalho/--atalho-json podem vir antes do @fila
+        # (udl dl --atalho @fila): são do consumidor, não referência.
+        atalho_pre = "--atalho" in expandido
+        atalho_json_pre = "--atalho-json" in expandido
+        expandido = [a for a in expandido if a not in ("--atalho", "--atalho-json")]
+    else:
+        atalho_pre = atalho_json_pre = False
+    refs_brutas, flags = _separar_refs_flags(expandido)
     if not refs_brutas:
         raise ErroUso("informe ao menos uma URL do Qobuz ou do Tidal (ex.: udl dl <url>)")
+    if TOKEN_FILA in refs_brutas:
+        # Consumidor da fila compartilhada: links diretos primeiro,
+        # depois a fila inteira na ordem global, delegando cada link
+        # ao programa dono. --atalho/--atalho-json são do consumidor
+        # aqui (repassados a cada delegação); sem @fila, seguem do
+        # programa irmão, como sempre.
+        atalho, atalho_json = atalho_pre, atalho_json_pre
+        iniciais = []
+        for ref in refs_brutas:
+            if ref == TOKEN_FILA:
+                continue
+            referencia = rotear(ref, em=em, isrc_padrao=config["isrc_padrao"], id_padrao=config["id_padrao"])
+            iniciais.append(
+                Item(
+                    nome="",
+                    caminho="",
+                    link=referencia.valor,
+                    programa=referencia.programa,
+                    perfil=config.perfil,
+                )
+            )
+        try:
+            return baixar_fila(
+                config,
+                iniciais=iniciais,
+                atalho=atalho,
+                atalho_json=atalho_json,
+                simular=simular,
+                flags_extras=flags,
+            )
+        except FilaOcupada as erro:
+            print(str(erro))
+            return 0
     referencias = [
         rotear(
             ref,
@@ -395,9 +439,17 @@ def _dados_doctor(config: Config) -> tuple[dict[str, object], int, list[str]]:
                 "falha_importacao": detalhe or None,
             }
     try:
-        itens_fila = len(fila_mod.ler())
+        fila_doctor = FilaCompartilhada()
+        todos_fila = fila_doctor.todos()
+        dados_fila: dict[str, object] = {
+            "itens": len(todos_fila),
+            "pendentes": sum(1 for item in todos_fila if item.estado == "pendente"),
+            "falhos": sum(1 for item in todos_fila if item.estado == "falhou"),
+            "ativo": fila_doctor.esta_ativo(),
+            "pasta": fila_doctor.dir,
+        }
     except Exception:  # fila ilegível não derruba o doctor
-        itens_fila = -1
+        dados_fila = {"itens": -1}
     dados: dict[str, object] = {
         "orquestrador": {"nome": "udl", "ultra_core": __version__},
         "dispositivo": dispositivo,
@@ -419,7 +471,7 @@ def _dados_doctor(config: Config) -> tuple[dict[str, object], int, list[str]]:
             "downloads_padrao": pasta_downloads_padrao(dispositivo=dispositivo),
         },
         "terminal": estado_terminal(),
-        "fila": {"itens": itens_fila},
+        "fila": dados_fila,
         "programas": programas_dados,
         "ok": faltando < len(PROGRAMAS),
     }
@@ -563,9 +615,11 @@ def _config(config: Config, args: list[str]) -> int:
 
 
 def _fila(config: Config, args: list[str]) -> int:
+    """Fila única compartilhada: mesma fila do Qobuz e do Tidal."""
     acao = args[0] if args else "listar"
     resto = args[1:]
     ap = apresentacao(config)
+    fila = FilaCompartilhada()
     if acao in ("adicionar", "add"):
         em, _simular, limpos = _extrair_orquestrador(resto)
         refs, flags = _separar_refs_flags(_expandir_listas(limpos))
@@ -583,43 +637,70 @@ def _fila(config: Config, args: list[str]) -> int:
             for programa in dict.fromkeys(ref.programa for ref in referencias)
             if programas.resolver(programa, config) is None
         ]
-        total = fila_mod.adicionar(refs, flags, em=em)
+        for ref, referencia in zip(refs, referencias, strict=True):
+            extra = {"em": em} if em else {}
+            fila.adicionar(
+                ref,
+                programa=referencia.programa,
+                perfil=config.perfil,
+                flags=flags,
+                dados_extra=extra,
+            )
         for programa in ausentes:
             print(f"[!] {programas.diagnostico_ausente(programa, config)}", file=sys.stderr)
-        print(f"{len(refs)} item(ns) na fila unificada (total {total})")
+        total = len([item for item in fila.todos_sem_migrar() if item.estado != "andamento"])
+        print(f"{len(refs)} item(ns) na fila compartilhada (total {total})")
         return 0
     if acao in ("listar", "list", "ls"):
         if resto:
             raise ErroUso("uso: udl fila listar (sem argumentos)")
-        itens = fila_mod.ler()
+        itens = fila.todos()
+        nomes = fila.nomes_dos_links([item.link for item in itens])
         linhas = []
-        for i, item in enumerate(itens, 1):
-            referencia = rotear(
-                str(item["referencia"]),
-                em=str(item.get("em") or ""),
-                isrc_padrao=config["isrc_padrao"],
-                id_padrao=config["id_padrao"],
-            )
-            brutas = item.get("flags")
-            flags = [str(f) for f in brutas] if isinstance(brutas, list) else []
-            sufixo = f" {' '.join(flags)}" if flags else ""
-            tentativas = item.get("tentativas")
-            if isinstance(tentativas, int) and tentativas:
-                sufixo += f" (tentativas: {tentativas}, último erro: {item.get('ultimo_erro')})"
-            linhas.append(f"[{i:02d}] {referencia.programa}: {item['referencia']}{sufixo}")
+        for i, (item, nome) in enumerate(zip(itens, nomes, strict=True), 1):
+            sufixo = ""
+            if item.estado == "andamento":
+                sufixo += " (baixando agora)"
+            elif item.estado == "falhou":
+                sufixo += " (falhou"
+                if item.erro:
+                    sufixo += f": {item.erro}"
+                sufixo += ")"
+            if item.perfil:
+                sufixo += f" (perfil {item.perfil})"
+            if item.flags:
+                sufixo += f" {' '.join(item.flags)}"
+            if item.tentativas:
+                sufixo += f" (tentativas: {item.tentativas})"
+            rotulo = rotulo_com_nome(item.link, nome) if nome else item.link
+            linhas.append(f"[{i:02d}] {item.programa}: {rotulo}{sufixo}")
         print(
             ap.juntar(
                 ap.painel(
-                    "FILA UNIFICADA",
+                    "FILA COMPARTILHADA",
                     linhas=linhas or ["vazia: adicione com udl fila adicionar <url>"],
                 )
             )
         )
         return 0
-    if acao in ("rodar", "run"):
+    if acao == "nome":
+        if not resto:
+            raise ErroUso("uso: udl fila nome <url> [url...]")
+        nomes = fila.nomes_dos_links(resto)
+        for link, nome in zip(resto, nomes, strict=True):
+            print(rotulo_com_nome(link, nome))
+        return 0
+    if acao == "repetir":
+        if resto:
+            raise ErroUso("uso: udl fila repetir (sem argumentos)")
+        print(f"{fila.repetir()} link(s) voltaram para a fila.")
+        return 0
+    if acao in ("baixar", "rodar", "run"):
+        # rodar é o apelido antigo de baixar (mesmo consumidor).
         _em, simular, sobra = _extrair_orquestrador(resto)
         tentativas_max = 1
         espera = 5.0
+        atalho = atalho_json = False
         sobra_limpa: list[str] = []
         i = 0
         while i < len(sobra):
@@ -633,84 +714,54 @@ def _fila(config: Config, args: list[str]) -> int:
                 except ValueError:
                     raise ErroUso(f"{arg} pede um número (veio {sobra[i + 1]!r})") from None
                 i += 2
+            elif arg == "--atalho":
+                atalho = True
+                i += 1
+            elif arg == "--atalho-json":
+                atalho_json = True
+                i += 1
             else:
                 sobra_limpa.append(arg)
                 i += 1
         if sobra_limpa:
-            raise ErroUso("uso: udl fila rodar [--simular] [--tentativas N] [--espera SEGUNDOS]")
-        itens = fila_mod.ler()
-        if not itens:
-            print("Fila vazia: nada para rodar.")
-            return 0
-        concluidos: list[dict[str, object]] = []
-        falhas: list[tuple[dict[str, object], int]] = []
-        codigo = 0
-
-        def _persistir_lote() -> None:
-            if not simular:
-                fila_mod.registrar_falhas(falhas, quantidade=tentativas_max)
-                fila_mod.concluir(concluidos)
-
-        try:
-            for item in itens:
-                brutas = item.get("flags")
-                flags = [str(f) for f in brutas] if isinstance(brutas, list) else []
-                em_item = str(item.get("em") or "")
-                args_item = [str(item["referencia"]), *flags]
-                if em_item:
-                    args_item = ["--em", em_item, *args_item]
-                if simular:
-                    args_item = ["--simular", *args_item]
-                resultado = 1
-                for tentativa in range(1, tentativas_max + 1):
-                    resultado = _baixar(config, args_item)
-                    if resultado == 0 or _cancelado(resultado) or simular:
-                        break
-                    if tentativa < tentativas_max:
-                        # Backoff exponencial com teto: rede fora não vira
-                        # martelo, e o item continua na fila se desistir.
-                        time.sleep(min(espera * (2 ** (tentativa - 1)), 300.0))
-                if _cancelado(resultado):
-                    # Falhas acumuladas entram em lote (uma leitura/
-                    # gravação), como os concluídos: cancelar no meio
-                    # não perde o registro de quem já falhou.
-                    _persistir_lote()
-                    return resultado
-                if resultado:
-                    if not simular:
-                        falhas.append((item, resultado))
-                    if not codigo:
-                        codigo = resultado
-                elif not simular:
-                    concluidos.append(item)
-        except KeyboardInterrupt:
-            # Ctrl+C na espera/download: quem já esgotou tentativas
-            # fica registrado (o item interrompido, não).
-            _persistir_lote()
-            raise
-        if not simular:
-            _persistir_lote()
-            restantes = len(fila_mod.ler())
-            notificar(
-                "ultra-dl: fila concluída",
-                f"{len(concluidos)} item(ns) baixados, {restantes} restante(s) na fila.",
-                habilitado=config.notificar,
+            raise ErroUso(
+                "uso: udl fila baixar [--atalho] [--atalho-json] [--simular] "
+                "[--tentativas N] [--espera SEGUNDOS]"
             )
-        return codigo
+        try:
+            return baixar_fila(
+                config,
+                fila=fila,
+                atalho=atalho,
+                atalho_json=atalho_json,
+                tentativas_max=tentativas_max,
+                espera=espera,
+                simular=simular,
+            )
+        except FilaOcupada as erro:
+            print(str(erro))
+            return 0
     if acao in ("remover", "remove", "rm"):
         if len(resto) != 1 or not resto[0].isdigit():
             raise ErroUso("uso: udl fila remover <número>")
-        removido = fila_mod.remover(int(resto[0]))
-        print(f"Removido da fila: {removido['referencia']}")
+        try:
+            removido = fila.remover(int(resto[0]))
+        except ValueError as erro:
+            raise ErroUso(str(erro)) from None
+        print(f"Removido da fila: {removido.link}")
         return 0
     if acao in ("limpar", "clear"):
         # Argumento inesperado nunca apaga a fila: --help pede ajuda
         # (tratado na entrada) e qualquer outra sobra é erro de uso.
-        if resto:
-            raise ErroUso("uso: udl fila limpar (sem argumentos)")
-        print(f"Fila limpa ({fila_mod.limpar()} item(ns) removidos).")
+        o_que = resto[0] if resto else "tudo"
+        if len(resto) > 1 or o_que not in ("tudo", "pendentes", "falhos"):
+            raise ErroUso("uso: udl fila limpar [tudo|pendentes|falhos]")
+        total = fila.limpar(pendentes=o_que in ("tudo", "pendentes"), falhos=o_que in ("tudo", "falhos"))
+        print(f"Fila limpa ({total} item(ns) removidos).")
         return 0
-    raise ErroUso(f"ação de fila desconhecida: {acao!r} (adicionar, listar, rodar, remover, limpar)")
+    raise ErroUso(
+        f"ação de fila desconhecida: {acao!r} (adicionar, listar, nome, repetir, limpar, baixar, remover)"
+    )
 
 
 def _completion(shell: str) -> int:

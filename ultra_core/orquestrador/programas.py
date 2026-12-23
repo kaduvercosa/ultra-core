@@ -21,7 +21,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
+from typing import Any
 
 from ultra_core.orquestrador.config import Config
 from ultra_core.orquestrador.exceptions import ProgramaAusente, ProgramaQuebrado
@@ -645,13 +647,61 @@ def cancelado_por_sinal() -> bool:
     return _CANCELADO_POR_SINAL
 
 
-def executar(comando: list[str], programa: str = "", base: list[str] | None = None) -> int:
+def _ambiente_extra(ambiente: Mapping[str, str] | None) -> dict[str, str] | None:
+    """Ambiente do filho: herdado, com as variáveis extras por cima."""
+    if not ambiente:
+        return None
+    return {**os.environ, **ambiente}
+
+
+def _esperar(
+    processo: subprocess.Popen[Any],
+    *,
+    batimento: Callable[[], None] | None = None,
+    intervalo_batimento: float = 5.0,
+    timeout: float | None = None,
+) -> int:
+    """Espera o filho acordando para o batimento (sem thread nova).
+
+    O consumidor da fila compartilhada renova a marca ``ativo`` por
+    aqui enquanto o programa dono baixa: download longo não deixa a
+    marca expirar nem outro consumidor entrar no meio.
+    """
+    limite = None if timeout is None else time.monotonic() + timeout
+    while True:
+        espera = intervalo_batimento if batimento is not None else None
+        if limite is not None:
+            restante = limite - time.monotonic()
+            if restante <= 0:
+                raise subprocess.TimeoutExpired(processo.args, timeout or 0)
+            espera = restante if espera is None else min(espera, restante)
+        try:
+            return processo.wait(timeout=espera)
+        except subprocess.TimeoutExpired:
+            if limite is not None and time.monotonic() >= limite:
+                raise
+            if batimento is not None:
+                batimento()
+
+
+def executar(
+    comando: list[str],
+    programa: str = "",
+    base: list[str] | None = None,
+    *,
+    ambiente: Mapping[str, str] | None = None,
+    batimento: Callable[[], None] | None = None,
+    intervalo_batimento: float = 5.0,
+) -> int:
     """Roda herdando o terminal; Ctrl+C vira 130, SIGTERM vira 143.
 
     Com ``programa``, pré-verifica a importação: falha vira aviso
     claro (ProgramaQuebrado), nunca traceback cru do irmão. SIGTERM/
     SIGINT são repassados ao filho (``terminate``) em vez de deixar
     download órfão rodando depois que o orquestrador morreu.
+    ``ambiente`` acrescenta variáveis ao filho (contrato da fila
+    compartilhada) e ``batimento`` é chamado a cada
+    ``intervalo_batimento`` segundos enquanto ele roda.
     """
     global _CANCELADO_POR_SINAL
     _CANCELADO_POR_SINAL = False
@@ -660,7 +710,7 @@ def executar(comando: list[str], programa: str = "", base: list[str] | None = No
         if detalhe:
             raise ProgramaQuebrado(_aviso_quebrado(programa, detalhe, base or comando))
     try:
-        processo = subprocess.Popen(_argv_executavel(comando))
+        processo = subprocess.Popen(_argv_executavel(comando), env=_ambiente_extra(ambiente))
     except OSError as erro:
         raise ProgramaAusente(f"não consegui executar {comando[0]!r}: {erro}") from erro
     recebido: list[int] = []
@@ -672,7 +722,7 @@ def executar(comando: list[str], programa: str = "", base: list[str] | None = No
 
     try:
         with sinais_encerramento(_encerrar):
-            codigo = processo.wait()
+            codigo = _esperar(processo, batimento=batimento, intervalo_batimento=intervalo_batimento)
     except KeyboardInterrupt:
         with contextlib.suppress(OSError):
             processo.terminate()
@@ -685,26 +735,88 @@ def executar(comando: list[str], programa: str = "", base: list[str] | None = No
     return _codigo_saida(codigo)
 
 
-def executar_capturado(comando: list[str], *, timeout: float = 60) -> tuple[int, str, str]:
-    """Roda capturando saída (doctor --json --completo); nunca levanta."""
+def executar_capturado(
+    comando: list[str],
+    *,
+    timeout: float | None = 60,
+    programa: str = "",
+    base: list[str] | None = None,
+    ambiente: Mapping[str, str] | None = None,
+    batimento: Callable[[], None] | None = None,
+    intervalo_batimento: float = 5.0,
+) -> tuple[int, str, str]:
+    """Roda capturando saída; nunca levanta (exceto programa quebrado).
+
+    Doctor ``--json --completo`` e a delegação da fila no modo Atalho
+    (capturar a linha ``--atalho-json`` do dono para agregar). Com
+    ``programa``, pré-verifica a importação como :func:`executar`.
+    Ctrl+C/SIGTERM encerram o filho e devolvem 130/143 com
+    :func:`cancelado_por_sinal` ligado, para o consumidor devolver o
+    link atual à fila em vez de marcá-lo como falho.
+    """
+    global _CANCELADO_POR_SINAL
+    _CANCELADO_POR_SINAL = False
+    if programa:
+        detalhe = falha_importacao(programa, base or comando)
+        if detalhe:
+            raise ProgramaQuebrado(_aviso_quebrado(programa, detalhe, base or comando))
     try:
-        resultado = subprocess.run(
+        processo = subprocess.Popen(
             _argv_executavel(comando),
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=timeout,
-            check=False,
+            env=_ambiente_extra(ambiente),
         )
-    except subprocess.TimeoutExpired as erro:
-        saida_parcial: str | bytes | None = erro.stdout
-        if isinstance(saida_parcial, bytes):
-            saida_parcial = saida_parcial.decode("utf-8", errors="replace")
-        return 124, str(saida_parcial or ""), f"tempo esgotado ({timeout:g}s)"
     except OSError as erro:
         return 1, "", str(erro)
-    return _codigo_saida(resultado.returncode), resultado.stdout or "", resultado.stderr or ""
+    recebido: list[int] = []
+
+    def _encerrar(numero: int) -> None:
+        recebido.append(numero)
+        with contextlib.suppress(OSError):
+            processo.terminate()
+
+    # communicate em laço (não wait + communicate): saída maior que o
+    # pipe travaria o filho esperando leitura. TimeoutExpired permite
+    # chamar communicate de novo sem perder o que já saiu.
+    limite = None if timeout is None else time.monotonic() + timeout
+    saida = erro_texto = ""
+    try:
+        with sinais_encerramento(_encerrar):
+            while True:
+                espera = intervalo_batimento if batimento is not None else None
+                if limite is not None:
+                    restante = limite - time.monotonic()
+                    if restante <= 0:
+                        raise subprocess.TimeoutExpired(processo.args, timeout or 0)
+                    espera = restante if espera is None else min(espera, restante)
+                try:
+                    saida, erro_texto = processo.communicate(timeout=espera)
+                    break
+                except subprocess.TimeoutExpired:
+                    if limite is not None and time.monotonic() >= limite:
+                        raise
+                    if batimento is not None:
+                        batimento()
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(OSError):
+            processo.kill()
+        saida, erro_texto = processo.communicate()
+        return 124, saida or "", erro_texto or f"tempo esgotado ({timeout:g}s)"
+    except KeyboardInterrupt:
+        with contextlib.suppress(OSError):
+            processo.terminate()
+        processo.communicate()
+        _CANCELADO_POR_SINAL = True
+        return 130, "", ""
+    codigo = processo.returncode or 0
+    if recebido:
+        _CANCELADO_POR_SINAL = True
+        return 128 + recebido[0], saida or "", erro_texto or ""
+    return _codigo_saida(codigo), saida or "", erro_texto or ""
 
 
 def versao(comando: list[str]) -> str:

@@ -1,0 +1,81 @@
+# Fila única compartilhada (udl, Qobuz e Tidal)
+
+> Página preparada para a wiki do ultra-core (fonte em
+> `docs/wiki/Fila compartilhada.md` na `main`). Publicação é manual:
+> rodar o workflow **Publicar wiki** a partir da branch de staging.
+> Estado: implementada no núcleo em 2026-12-23, ainda não publicada
+> (sem tag/release/PyPI); os programas irmãos adotam a mesma fila nas
+> fatias deles.
+
+Uma fila só para os três programas. Não existe fila "do Qobuz" nem
+"do Tidal": existe a fila, e cada item sabe qual programa é dono do
+link e com qual perfil foi adicionado.
+
+## Comandos — três portas, mesma fila
+
+```bash
+# Adicionar (Atalho rápido ou terminal) — qualquer porta aceita os dois links
+python3 -m ultra_core.fila adicionar "LINK"
+python3 -m qobuz_dl.fila  adicionar "LINK"   # link do Tidal entra igual
+python3 -m tidal_dl.fila  adicionar "LINK"   # link do Qobuz entra igual
+udl fila adicionar "LINK"                    # idem qobuz-dl / tidal-dl fila
+
+# Listar / nome / repetir / limpar / remover — mesmo resultado nas três portas
+udl fila listar
+udl fila nome "LINK"
+udl fila repetir       # devolve os que falharam
+udl fila limpar [tudo|pendentes|falhos]
+udl fila remover 2
+
+# Baixar (Long Command ou terminal) — qualquer consumidor esvazia tudo
+udl dl --atalho @fila
+qobuz-dl dl --atalho @fila   # baixa os Qobuz e delega os Tidal
+tidal-dl dl --atalho @fila   # baixa os Tidal e delega os Qobuz
+udl fila baixar              # = qobuz-dl fila baixar = tidal-dl fila baixar
+udl dl "LINK" @fila          # link direto primeiro, depois a fila
+```
+
+## Como o consumidor trata link do outro programa
+
+- A rodada segue a **ordem global** de chegada, Qobuz e Tidal
+  intercalados, um link por vez, com anel por link e `Fila i/N` no
+  título do banner.
+- Link do próprio programa: baixa nativamente. Link do outro: o
+  consumidor chama o programa dono em sessão externa do Atalho
+  (banner com prefixo `Fila i/N ·`, resumo do link suprimido, JSON
+  devolvido para agregar no resumo final único, com o programa em
+  cada item).
+- Um consumidor só por vez (marca `ativo` compartilhada, válida por
+  30 s): se outro já está rodando, o comando avisa e sai. Link
+  adicionado durante a rodada, por qualquer porta, entra na mesma
+  rodada.
+- Programa dono não instalado: o item vai para `.falhou` com a
+  instrução de instalação, os demais seguem; `repetir` depois de
+  instalar resolve. Ctrl+C devolve o link atual à fila.
+- Perfil não cria fila separada: quem adiciona com `--perfil NOME`
+  grava o perfil no item, e a delegação usa esse perfil no programa
+  dono. Sem perfil, vale o padrão de cada programa.
+
+## Armazenamento e migração
+
+A fila mora em `<config ultra-dl>/fila`, um arquivo por item
+(`.link`/`.andamento`/`.falhou`, JSON com link, programa, perfil,
+flags, tentativas, erro e criado_em), com a marca `ativo` e o cache
+`nomes.json` compartilhados. `ULTRA_DL_FILA_DIR` muda o lugar para
+os três de uma vez; as variáveis antigas `QOBUZ_DL_FILA_DIR`/
+`TIDAL_DL_FILA_DIR` apontam para o mesmo lugar.
+
+Na primeira execução da versão nova, as três filas existentes
+(`fila.json` do udl e as pastas `fila/` do Qobuz e do Tidal, perfis
+inclusive) são fundidas na fila única, na ordem original de
+chegada, preservando pendentes, falhos, flags, tentativas e
+perfis. Link repetido entra uma vez só, na posição mais antiga;
+`.andamento` órfão volta a pendente; as pastas antigas ficam como
+backup com marca de migradas. A migração só roda sem consumidor
+ativo, é idempotente e importa itens novos gravados na fila velha
+por uma versão antiga.
+
+Um Atalho único serve aos dois serviços por qualquer porta: o
+rápido adiciona com `python3 -m ultra_core.fila adicionar "LINK"` e
+o Long Command baixa com `udl dl --atalho @fila` (ou o `dl --atalho
+@fila` de qualquer um dos programas).

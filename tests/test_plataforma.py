@@ -541,6 +541,10 @@ def ambiente_udl(tmp_path, monkeypatch):
             script.write_text("#!/usr/bin/env python3\n" + corpo, encoding="utf-8")
             script.chmod(script.stat().st_mode | stat.S_IEXEC)
     monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(config_dir))
+    # Fila compartilhada isolada: migração não enxerga filas reais.
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "config-irmaos"))
+    for variavel in ("ULTRA_DL_FILA_DIR", "QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR"):
+        monkeypatch.delenv(variavel, raising=False)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("NO_COLOR", "1")
     return config_dir
@@ -580,7 +584,7 @@ def test_fila_retry_registra_tentativas(ambiente_udl, capsys, monkeypatch):
     capsys.readouterr()
     # Programa falso sai 3 fora de --version/doctor: retry esgota e o
     # item fica na fila com tentativas/erro registrados.
-    monkeypatch.setattr("ultra_core.orquestrador.cli.time.sleep", lambda _s: None)
+    monkeypatch.setattr("ultra_core.orquestrador.consumo.time.sleep", lambda _s: None)
     assert main(["fila", "rodar", "--tentativas", "2", "--espera", "0"]) == 3
     itens = fila_mod.ler()
     assert len(itens) == 1

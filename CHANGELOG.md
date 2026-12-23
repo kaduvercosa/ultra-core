@@ -2,6 +2,38 @@
 
 ## Em desenvolvimento
 
+- **Fila única compartilhada udl/Qobuz/Tidal (sem bump, sem
+  publicar):** desenho aprovado por Eduardo -- uma fila só para os
+  três programas, consumidor esvazia tudo delegando o link do outro
+  programa ao dono, perfil gravado no item (fila única para todos os
+  perfis) e anel por link com `Fila i/N`. Novo módulo leve
+  `ultra_core.fila` (stdlib + plataforma + roteamento, sem
+  login/rede): `python3 -m ultra_core.fila
+  adicionar|listar|nome|repetir|limpar|baixar|remover` aceita link
+  Qobuz ou Tidal roteando pelo host; armazenamento em
+  `<config ultra-dl>/fila` (`ULTRA_DL_FILA_DIR` muda para os três,
+  variáveis antigas apontam para o mesmo lugar), 1 arquivo por item
+  `.link`/`.andamento`/`.falhou` com JSON (link, programa, perfil,
+  flags, tentativas, erro, criado_em), marca `ativo` compartilhada
+  (30 s, um consumidor só) e `nomes.json` compartilhado. Consumidor
+  na ordem global, link adicionado durante a rodada entra na mesma
+  rodada, falho com motivo + `repetir`, Ctrl+C devolve o atual,
+  dono ausente vira `.falhou` com instrução de instalação e a rodada
+  segue. Delegação em sessão externa do Atalho com contrato
+  documentado (`ULTRA_DL_FILA_SESSAO=1`,
+  `ULTRA_DL_FILA_POSICAO=i/N`, `--atalho-json`): banner com prefixo
+  `Fila i/N ·`, resumo do link suprimido, JSON agregado no resumo
+  final único. No udl: `fila
+  adicionar|listar|nome|repetir|limpar|baixar|remover` (`rodar` =
+  apelido de `baixar`), `dl --atalho @fila` e `dl LINK @fila`.
+  Migração automática (só sem consumidor ativo, idempotente, com
+  importação posterior) funde `fila.json` do udl e as pastas `fila/`
+  dos irmãos (perfis inclusive) na ordem de chegada, dedup na
+  posição/estado mais antigos, `.andamento` órfão volta pendente,
+  falhos/flags/tentativas/perfis preservados e fontes como backup
+  marcado. API antiga `orquestrador.fila` preservada sobre a
+  compartilhada. 30 testes novos; sem tag/release/PyPI.
+
 - **Cobertura de testes (Codecov, sem baixar meta, sem publicar):**
   48 testes novos nos módulos puros que a suíte só exercitava de
   passagem -- seletor interativo (layouts de tabela por categoria,

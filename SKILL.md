@@ -111,11 +111,13 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   `speed` (rapidfuzz, fuzzy do scan; sem ele `difflib`), mais `all`.
 - O núcleo não conhece Qobuz nem Tidal e não lê `config.ini`/credenciais
   -- única exceção estreita: `ultra_core.orquestrador` (entry point
-  opcional `udl`/`ultra-dl`, 2026-12-20) conhece hosts e nomes de
-  comando dos dois só para rotear pela URL e chamar o programa
-  instalado como subprocesso, com repasse fiel; sem API, sem
-  credencial, sem lógica de download, config própria de roteamento
-  (`Documents/.ultra-dl` no a-Shell) e fora do `import ultra_core`.
+  opcional `udl`/`ultra-dl`, 2026-12-20) e `ultra_core.fila` (fila
+  única compartilhada, 2026-12-23) conhecem hosts e nomes de
+  comando dos dois só para rotear pela URL, guardar a fila comum e
+  chamar o programa instalado como subprocesso, com repasse fiel;
+  sem API, sem credencial, sem lógica de download, config própria
+  de roteamento (`Documents/.ultra-dl` no a-Shell) e fora do
+  `import ultra_core`.
   ISRC/ID pelado nunca roteiam por chute: `--em` ou padrão no config.
   Programa ausente avisa com o dispositivo detectado
   (iOS/a-Shell, Android/Termux, Windows, macOS, Linux) e o comando
@@ -438,6 +440,50 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   exceção, sem deduzir Atmos). `biblioteca/nomes.sufixo_qualidade`
   delega para cá (+ `taxa_hz=`/`bitrate_kbps=` opcionais).
 
+- `ultra_core/fila.py`: dono canônico da **fila única compartilhada**
+  do udl, do qobuz-dl-ultra e do tidal-dl-ultra (desenho aprovado por
+  Eduardo em 2026-12-23: uma fila só, consumidor esvazia tudo
+  delegando o outro programa, perfil gravado no item, anel por link
+  `Fila i/N`). Módulo leve (stdlib + `plataforma` + roteamento, sem
+  login/rede/pesado): `python3 -m ultra_core.fila
+  adicionar|listar|nome|repetir|limpar|baixar|remover` aceita link
+  Qobuz ou Tidal roteando pelo host; `FilaCompartilhada`/`Fila` é a
+  porta que os irmãos adotam (`adicionar_varios`, `reivindicar`,
+  `concluir`/`devolver`/`falhar`, `repetir`, `limpar`, `remover`,
+  `nomes`/`guardar_nomes`, andamento, marca `ativo` de 30 s) e
+  `consumir` (async, p/ os irmãos) / `consumir_sincrono` esvaziam na
+  ordem global, com link adicionado durante a rodada entrando na
+  mesma rodada, falho com motivo, Ctrl+C devolvendo o atual e um
+  consumidor só. Armazenamento em `<config ultra-dl>/fila`
+  (`ULTRA_DL_FILA_DIR` muda p/ os três; `QOBUZ_DL_FILA_DIR`/
+  `TIDAL_DL_FILA_DIR` antigas apontam p/ o mesmo lugar), 1 arquivo
+  por item `.link`/`.andamento`/`.falhou` com JSON (`link`,
+  `programa`, `perfil`, `flags`, `tentativas`, `erro`, `criado_em`;
+  legado link+motivo legível), `ativo` e `nomes.json`
+  compartilhados (chave `programa:tipo:id`). Migração automática na
+  primeira execução (só sem consumidor ativo, idempotente, com
+  importação posterior): funde `fila.json` do udl + pastas `fila/`
+  dos irmãos (perfis inclusive, caminhos descobertos sem importar os
+  irmãos) na ordem de chegada, dedup vale a posição/estado mais
+  antigos, `.andamento` órfão volta pendente, falhos/flags/
+  tentativas/perfis preservados, fontes ficam como backup com marca
+  (`MIGRADA.txt`/`migracao.json`). **Contrato de delegação** (quem
+  consome -> dono do link; os irmãos implementam os dois lados):
+  ambiente `ULTRA_DL_FILA_SESSAO=1` + `ULTRA_DL_FILA_POSICAO=i/N`,
+  comando `<programa> dl LINK [flags do item] [--perfil NOME]
+  [--atalho --atalho-json]`; o dono prefixa o banner com
+  `Fila i/N ·`, suprime o resumo do link, mantém o anel por link e
+  devolve a linha JSON do `--atalho-json` p/ quem consumiu agregar
+  no resumo final único (programa em cada item, bloco
+  `[ LINKS QUE FALHARAM ]`); dono ausente/quebrado vira `.falhou`
+  com a instrução de instalação/reparo e a rodada segue. No udl:
+  `udl fila adicionar|listar|nome|repetir|limpar|baixar|remover`
+  (`rodar` = apelido de `baixar`), `udl dl --atalho @fila` e
+  `udl dl LINK @fila`; `ultra_core/orquestrador/consumo.py` é o
+  consumidor/delegação do udl e `orquestrador/fila.py` preserva a
+  API antiga sobre a compartilhada (caminho `.json` explícito segue
+  no formato antigo).
+
 Ficou de fora da Fase 2a (fatia seguinte, de propósito): a montagem dos
 dicionários a partir das APIs (`_get_tags_to_add`/`retro_tags` do qobuz,
 `build_tags` do tidal -- acoplados a API/settings de cada programa), o
@@ -546,3 +592,4 @@ de release são as do changelog automático, sem descrição manual.
 | 2026-12-23 | **Desempenho dos outros modos, fatia 1 (sem bump, sem publicar):** caches limitados em `limpar_nome`/`titulo_sem_versao` e nas normalizações puras Apple; `IndiceColisao` reutilizável (pasta lida uma vez, `resolver_e_registrar` em lote; `resolver_colisao` delega e aceita gerador); `anexar_letras` por índice do walk sem `exists` por faixa; tracklists Apple normalizando cada título uma vez com teto `quick_ratio`; diário de erros da capa com cache por assinatura do arquivo; sentinelas via `scandir` sem `resolve()` por pasta, recusas de symlink intactas; testes de complexidade por contagem de operações; sem tag/release/PyPI | `ultra_core/biblioteca/nomes.py`, `ultra_core/plataforma.py`, `ultra_core/auxiliares/tracklist.py`, `ultra_core/apple/`, `ultra_core/biblioteca/sentinela.py`, `tests/test_perf_outros_modos.py`, `CHANGELOG.md`, `docs/CROSS-PLATFORM.md` |
 | 2026-12-23 | **Desempenho dos outros modos, fatia 2 (sem bump, sem publicar):** `SessaoArquivo`/`ler_arquivo`/`gravar_tags_e_letra` aditivos (um parse devolve tags+qualidade real+duração+capa, tags+letra+capa num save só, letra vazia não apaga; APIs antigas intactas p/ núcleo publicado); scan com inventário único + janela de 4 no executor de disco e aplicação ordenada, sentinela com contagem de áudios da descoberta; dedup/catálogo/cache em lote com uma conexão/transação e cache regenerável sem fsync; letras com dedup em voo/positivo por track_id/ISRC e MusicBrainz persistente opt-in (positivo 30d, negativo válido 7d, erro nunca); sem tag/release/PyPI | `ultra_core/tags/escrita.py`, `ultra_core/qualidade.py`, `ultra_core/biblioteca/`, `ultra_core/cache.py`, `ultra_core/letras/engine.py`, `ultra_core/musicbrainz.py`, `tests/test_perf_outros_modos.py`, `CHANGELOG.md` |
 | 2026-12-23 | **Desempenho dos outros modos, fatia 3 (sem bump, sem publicar):** relatório com diário append `.report.json.journal` (linha com checksum por lote + fsync, compactação em init/finalize/teto, leitura mesclada via `ler_relatorio` novo, cauda parcial de queda ignorada/truncada, reaplicação idempotente; snapshot só atualiza na compactação, finalização sempre compacta); fila `udl` com `concluir` indexado O(N+M) e `registrar_falhas` em lote (rodar acumula falhas, uma leitura/gravação por lote, inclusive no cancelamento); sem tag/release/PyPI | `ultra_core/auxiliares/relatorio.py`, `ultra_core/auxiliares/report_viewer.py`, `ultra_core/orquestrador/fila.py`, `ultra_core/orquestrador/cli.py`, `tests/test_perf_outros_modos.py`, `tests/test_perf_assincrono.py`, `CHANGELOG.md` |
+| 2026-12-23 | **Fila única compartilhada no núcleo (sem bump, sem publicar):** desenho aprovado por Eduardo (uma fila só udl/Qobuz/Tidal, consumidor esvazia tudo delegando o outro programa, perfil gravado no item, anel por link `Fila i/N`) -- novo `ultra_core/fila.py` leve (dono canônico: armazenamento `<config ultra-dl>/fila` com `ULTRA_DL_FILA_DIR`, 1 arquivo/item `.link`/`.andamento`/`.falhou` JSON link/programa/perfil/flags/tentativas/erro/criado_em, `ativo` 30 s compartilhado, `nomes.json` com chave `programa:tipo:id`, `python3 -m ultra_core.fila adicionar|listar|nome|repetir|limpar|baixar|remover` roteando pelo host, consumidor sync/async na ordem global com adição durante a rodada, falho+motivo+repetir, Ctrl+C devolve o atual, dono ausente `.falhou` com instrução e segue; migração das três filas antigas sem importar os irmãos, ordem de chegada, dedup posição/estado mais antigos, órfão volta pendente, backup marcado, idempotente com importação posterior, só sem consumidor ativo); `orquestrador/consumo.py` delega em sessão externa do Atalho (contrato `ULTRA_DL_FILA_SESSAO=1`/`ULTRA_DL_FILA_POSICAO=i/N`/`--atalho-json`, prefixo `Fila i/N ·`, resumo do link suprimido, JSON agregado, resumo final único) e a CLI ganha `udl fila ...|baixar` (`rodar` apelido), `dl --atalho @fila` e `dl LINK @fila`; API antiga `orquestrador.fila` preservada (caminho `.json` explícito no formato antigo); `programas.executar/executar_capturado` ganham ambiente extra e batimento sem thread; 30 testes novos; sem tag/release/PyPI | `ultra_core/fila.py`, `ultra_core/orquestrador/consumo.py`, `ultra_core/orquestrador/cli.py`, `ultra_core/orquestrador/fila.py`, `ultra_core/orquestrador/programas.py`, `ultra_core/orquestrador/config.py`, `ultra_core/orquestrador/home.py`, `tests/test_fila_compartilhada.py`, `docs/ORQUESTRADOR.md`, `docs/wiki/Fila compartilhada.md`, `README.md`, `CHANGELOG.md`, `SKILL.md` |

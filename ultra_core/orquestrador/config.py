@@ -106,8 +106,21 @@ def caminho_config() -> str:
 
 
 def caminho_fila() -> str:
+    """``fila.json`` antigo do udl (fonte de migração, backup).
+
+    A fila de verdade é a única compartilhada
+    (:func:`caminho_fila_compartilhada`); o arquivo antigo só é lido
+    pela migração de ``ultra_core.fila`` e fica como backup marcado.
+    """
     migrar_config_legada()
     return os.path.join(pasta_config(), "fila.json")
+
+
+def caminho_fila_compartilhada() -> str:
+    """Pasta da fila única compartilhada (udl + Qobuz + Tidal)."""
+    from ultra_core.fila import diretorio_padrao
+
+    return diretorio_padrao()
 
 
 @dataclass
