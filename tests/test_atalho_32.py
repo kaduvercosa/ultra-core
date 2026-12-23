@@ -469,3 +469,22 @@ def test_nome_aprendido_id_isrc_sem_prefixo(tmp_path):
     fila.guardar_nome("tidal:id:brxxx2600001", "Artista — Faixa")
     assert fila.nome_cache("BRXXX2600001", "tidal") == "Artista — Faixa"
     assert fila.nome_do_item(item) == "Artista — Faixa"
+
+
+def test_parcial_antigo_nao_vaza_para_nova_tentativa_sem_json(
+    ambiente_parcial, capsys, monkeypatch
+):
+    fila = FilaCompartilhada()
+    fila.adicionar(T1)
+    assert executar("baixar", ["--atalho"], fila) == 1
+    assert "Parcial · 12/13" in capsys.readouterr().out
+    assert fila.repetir() == 1
+    # Nova tentativa sem JSON (dono indisponível): a falha atual
+    # manda, não o parcial antigo gravado no item.
+    monkeypatch.setenv("ULTRA_DL_TIDAL_CMD", "/nao/existe/tdl")
+    assert executar("baixar", ["--atalho"], fila) == 1
+    saida = capsys.readouterr()
+    assert "Parcial" not in saida.out
+    assert "12/13" not in saida.out
+    assert "[ LINKS QUE FALHARAM ]" in saida.out
+    assert "KATSEYE — WILD" in saida.out  # nome aprendido preservado

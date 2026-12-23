@@ -1752,6 +1752,9 @@ def consumir_sincrono(
             if ao_link is not None:
                 ao_link(item, resultado.links, total)
             f.marcar_ativo()
+            # Detalhe parcial da rodada anterior não vaza para esta:
+            # sem JSON novo, o resumo mostra a falha atual.
+            item.dados.pop("detalhe_atalho", None)
             try:
                 codigo = baixar(item, resultado.links, total)
             except KeyboardInterrupt:
@@ -1850,6 +1853,7 @@ async def consumir(
             total = resultado.links + len(restantes) + f.contar_pendentes()
             if ao_link is not None:
                 ao_link(item, resultado.links, total)
+            item.dados.pop("detalhe_atalho", None)
             antes = problemas() if problemas is not None else 0
             motivo = ""
             codigo = 0
