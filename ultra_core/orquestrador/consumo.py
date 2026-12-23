@@ -234,7 +234,7 @@ def baixar_fila(
 
     agregado: dict[str, object] = {"ok": True}
     motivos: dict[int, str] = {}
-    concluidas: set[str] = set()
+    concluidas: set[tuple[str, str, tuple[str, ...]]] = set()
 
     def baixar(item: Item, indice: int, total: int) -> int:
         posicao = f"{indice}/{total}"
@@ -251,7 +251,15 @@ def baixar_fila(
             print(f"[!] {motivos[id(item)]}: {item.link}", file=sys.stderr)
             return 2
         dono = resolver_dono(config, item)
-        if dono and chave_com_dono(item.link, dono) in concluidas:
+        # Destino efetivo completo: catálogo+referência, perfil
+        # efetivo da delegação e opções efetivas. Mesmo link com
+        # outro perfil ou outras flags é outro pedido, não duplicata.
+        destino = (
+            chave_com_dono(item.link, dono) if dono else "",
+            item.perfil or config.perfil,
+            (*item.flags, *extras),
+        )
+        if dono and destino in concluidas:
             # Mesmo destino efetivo já baixado nesta rodada (ex.: ID
             # legado sem --em resolvido p/ o catálogo do --em dele):
             # conclui sem delegar de novo.
@@ -320,7 +328,7 @@ def baixar_fila(
                 restante -= passo
                 f.marcar_ativo()
         if codigo == 0 and dono:
-            concluidas.add(chave_com_dono(item.link, dono))
+            concluidas.add(destino)
         if codigo and id(item) not in motivos:
             motivos[id(item)] = f"{programas.info(dono)['nome']} saiu com código {codigo}"
         return codigo

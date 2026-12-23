@@ -839,3 +839,27 @@ def test_rodada_dedup_id_sem_dono_com_em(ambiente, capsys, tmp_path):
     feitas = chamadas(ambiente)
     assert len(feitas) == 1 and feitas[0][1:3] == ["dl", "417186058"]
     assert fila_compat.ler() == []
+
+
+def test_rodada_dedup_respeita_perfil_e_flags(ambiente, capsys, tmp_path):
+    config_dir = tmp_path / "config"
+    config_dir.mkdir(exist_ok=True)
+    (config_dir / "config.ini").write_text("[perfil:casa]\n\n[perfil:viagem]\n", encoding="utf-8")
+    assert main(["--perfil", "casa", "fila", "adicionar", Q1]) == 0
+    capsys.readouterr()
+    # Mesmo link direto com outro perfil: pedido da fila não some.
+    assert main(["--perfil", "viagem", "dl", Q1, "@fila"]) == 0
+    capsys.readouterr()
+    assert len(chamadas(ambiente)) == 2
+    # Mesmo perfil e mesmas opções: duplicata equivalente pula.
+    assert main(["--perfil", "casa", "fila", "adicionar", Q1]) == 0
+    capsys.readouterr()
+    assert main(["--perfil", "casa", "dl", Q1, "@fila"]) == 0
+    capsys.readouterr()
+    assert len(chamadas(ambiente)) == 3
+    # Flags diferentes também são outro pedido.
+    assert main(["fila", "adicionar", Q1, "--qualidade", "mp3"]) == 0
+    capsys.readouterr()
+    assert main(["dl", Q1, "@fila"]) == 0
+    capsys.readouterr()
+    assert len(chamadas(ambiente)) == 5
