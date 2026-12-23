@@ -2,6 +2,24 @@
 
 ## Em desenvolvimento
 
+- **Testes do Atalho em texto puro (sem mudar produção, sem bump,
+  sem publicar):** pedido do Eduardo -- tudo que volta como
+  resultado para o Atalho iOS tem que vir em texto, e testar antes
+  de mudar. Novo `tests/test_atalho_texto.py` (44 testes, 35
+  passando + 9 `xfail(strict=True)` de vazamento conhecido)
+  caracterizando o contrato em todas as superfícies: porta leve
+  `python3 -m ultra_core.fila
+  adicionar|listar|nome|repetir|limpar|baixar|remover`, `udl fila
+  ...`, `udl dl --atalho @fila`, `udl dl LINK @fila`, sessão externa
+  (`ULTRA_DL_FILA_SESSAO`/`POSICAO`), `--atalho-json` interno entre
+  programas (só o pai captura; `--atalho` sozinho nem pede JSON ao
+  dono e o resumo final é texto), banner/andamento, erros (link
+  inválido, programa ausente, fila vazia/ocupada, falhou), stdout x
+  stderr e códigos de saída -- sem JSON cru, ANSI/cor, traceback ou
+  token/query no resultado. Os 9 xfail nomeiam onde a query/link cru
+  ou o stderr do dono ainda vazam, como evidência para a correção
+  que o Eduardo decidir depois; nenhum código de produção mudou.
+
 - **Fila única compartilhada udl/Qobuz/Tidal (sem bump, sem
   publicar):** desenho aprovado por Eduardo -- uma fila só para os
   três programas, consumidor esvazia tudo delegando o link do outro
