@@ -638,9 +638,14 @@ def _partir_nota_apos_link(trecho: str) -> list[str]:
     return [trecho]
 
 
-def _linha_de_segmento(segmento: str, indice: int) -> LinhaComentario:
+def _linha_de_segmento(
+    segmento: str, indice: int, *, primeiro: bool = False
+) -> LinhaComentario:
+    # Nome de serviço solto só é fonte no PRIMEIRO trecho (o legado
+    # "Qobuz | Trk ID: 1"); depois de outro campo é nota do usuário
+    # ("Fonte: Qobuz | Tidal" não vira duas origens -- devin-ai).
     servico_solto = _SERVICOS_CONHECIDOS.get(_normalizar_rotulo(segmento))
-    if servico_solto and ":" not in segmento:
+    if primeiro and servico_solto and ":" not in segmento:
         # Primeiro trecho legado sem rótulo ("Qobuz | Trk ID: 1"): é a
         # fonte (01.1), com o texto preservado até ser reescrita.
         slot = _SLOT_POR_CHAVE["fonte"]
@@ -701,7 +706,7 @@ def analisar_comentario(comentario: Any) -> list[LinhaComentario]:
     linhas: list[LinhaComentario] = []
     for valor in _valores_entrada(comentario):
         for segmento in _segmentos_de_valor(valor):
-            linhas.append(_linha_de_segmento(segmento, len(linhas)))
+            linhas.append(_linha_de_segmento(segmento, len(linhas), primeiro=not linhas))
     return linhas
 
 
@@ -1069,12 +1074,17 @@ def precisa_reordenar_comentario(comentario: Any) -> bool:
 
 
 def _texto_atual_normalizado(comentario: Any) -> str:
-    """Texto gravado, trecho a trecho como o parser o lê.
+    """Texto gravado para comparar com a forma canônica forçada.
 
-    Só os separadores reconhecidos pelo parser normalizam: pipe dentro
-    de valor comum ("Capa embutida: Apple  |  3000x3000") é valor e
-    fica como está -- senão a decisão sinalizava mudança para sempre,
-    mesmo com o texto já idêntico ao forçado (devin-ai).
+    No ramo que mantém o formato legado ``" | "`` (valor único, sem
+    nota), normaliza pelos trechos que o parser reconhece -- pipe
+    dentro de valor comum ("Capa embutida: Apple  |  3000x3000") é
+    valor e fica como está, senão a decisão sinalizava mudança para
+    sempre. Fora desse ramo, preserva as linhas físicas gravadas: nota
+    separada por pipe na mesma linha ("Letra: X | minha nota") difere
+    da forma canônica (nota na linha seguinte) e dispara a primeira
+    gravação do ``tags``; depois de regravado, não dispara mais
+    (devin-ai).
     """
     linhas = analisar_comentario(comentario)
     valores = _valores_entrada(comentario)
@@ -1086,7 +1096,14 @@ def _texto_atual_normalizado(comentario: Any) -> str:
         and " | " in valores[0]
     ):
         return " | ".join(linha.texto for linha in linhas)
-    return "\n".join(linha.texto for linha in linhas)
+    fisicas: list[str] = []
+    for valor in valores:
+        fisicas.extend(
+            linha.strip()
+            for linha in valor.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+            if linha.strip()
+        )
+    return "\n".join(fisicas)
 
 
 def forcar_ordem_canonica_comentario(comentario: Any) -> str:

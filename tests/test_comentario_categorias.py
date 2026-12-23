@@ -616,3 +616,32 @@ def test_devin_pipe_dentro_de_valor_nao_regrava_para_sempre():
         "Letra: Genius (sincronizada) | Fonte: Qobuz"
     )
 
+
+def test_devin_servico_solto_depois_de_campo_e_nota():
+    # "Fonte: Qobuz | Tidal": Tidal é nota, não uma segunda origem que
+    # a mesclagem apagaria.
+    novo = letra_comentario.merge_mp3("Fonte: Qobuz | Tidal", "Letra: Genius (sincronizada)")
+    assert novo == "Fonte: Qobuz\nLetra: Genius (sincronizada)\nTidal"
+    # Sem origem explícita, o nome solto depois da letra também é nota.
+    novo = letra_comentario.merge_mp3(
+        "Letra: LRCLIB (sincronizada) | Tidal", "Letra: Musixmatch (sincronizada)"
+    )
+    assert novo == "Letra: Musixmatch (sincronizada)\nTidal"
+    assert valor_do_slot_comentario(novo, "fonte") is None
+    # No início do legado, continua sendo a fonte sem rótulo.
+    assert valor_do_slot_comentario("Qobuz | Trk ID: 555", "fonte") == "Qobuz"
+
+
+def test_devin_nota_por_pipe_dispara_primeira_gravacao_do_tags():
+    legado = "Letra: LRCLIB (sincronizada) | minha nota"
+    assert precisa_canonicalizar_comentario(legado)
+    canonico = forcar_ordem_canonica_comentario(legado)
+    assert canonico == "Letra: LRCLIB (sincronizada)\nminha nota"
+    assert not precisa_canonicalizar_comentario(canonico)
+    # Multi-valor com legado pipe num dos valores: idem.
+    multi = ["Fonte: Qobuz | Trk ID: 555", "Letra: Qobuz (sincronizada)"]
+    assert precisa_canonicalizar_comentario(multi)
+    assert not precisa_canonicalizar_comentario(
+        forcar_ordem_canonica_comentario(multi)
+    )
+

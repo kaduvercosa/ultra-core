@@ -705,7 +705,9 @@ def _classificar_partes_comentario(
             servico = analisada[0].servico_detectado if analisada else ""
             classificadas.append((indice, parte, slot.chave, servico))
             continue
-        if not parte.rotulo:
+        if not parte.rotulo and indice == 0:
+            # Nome de serviço solto só é fonte como primeira parte;
+            # depois de outro campo é nota (devin-ai).
             analisada = analisar_comentario(texto)
             if analisada and analisada[0].tecnica:
                 linha = analisada[0]
