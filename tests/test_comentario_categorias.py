@@ -606,3 +606,13 @@ def test_devin_legado_multivalor_mantem_tag_de_link(tmp_path):
         "https://open.qobuz.com/track/555"
     ]
 
+
+def test_devin_pipe_dentro_de_valor_nao_regrava_para_sempre():
+    capa = "Capa embutida: Apple  |  3000x3000"
+    assert forcar_ordem_canonica_comentario(capa) == capa
+    assert not precisa_canonicalizar_comentario(capa)
+    # Fora de ordem no legado continua sinalizando.
+    assert precisa_canonicalizar_comentario(
+        "Letra: Genius (sincronizada) | Fonte: Qobuz"
+    )
+

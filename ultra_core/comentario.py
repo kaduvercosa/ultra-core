@@ -1069,19 +1069,24 @@ def precisa_reordenar_comentario(comentario: Any) -> bool:
 
 
 def _texto_atual_normalizado(comentario: Any) -> str:
+    """Texto gravado, trecho a trecho como o parser o lê.
+
+    Só os separadores reconhecidos pelo parser normalizam: pipe dentro
+    de valor comum ("Capa embutida: Apple  |  3000x3000") é valor e
+    fica como está -- senão a decisão sinalizava mudança para sempre,
+    mesmo com o texto já idêntico ao forçado (devin-ai).
+    """
+    linhas = analisar_comentario(comentario)
     valores = _valores_entrada(comentario)
-    if len(valores) == 1 and "\n" not in valores[0] and " | " in valores[0]:
-        return " | ".join(
-            trecho.strip() for trecho in valores[0].split(" | ") if trecho.strip()
-        )
-    linhas: list[str] = []
-    for valor in valores:
-        linhas.extend(
-            linha.strip()
-            for linha in valor.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-            if linha.strip()
-        )
-    return "\n".join(linhas)
+    tem_nota = any(not linha.tecnica for linha in linhas)
+    if (
+        not tem_nota
+        and len(valores) == 1
+        and "\n" not in valores[0]
+        and " | " in valores[0]
+    ):
+        return " | ".join(linha.texto for linha in linhas)
+    return "\n".join(linha.texto for linha in linhas)
 
 
 def forcar_ordem_canonica_comentario(comentario: Any) -> str:
