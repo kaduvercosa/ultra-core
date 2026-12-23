@@ -704,3 +704,53 @@ def test_entrada_python_m_ultra_core_e_fila_leve(ambiente, tmp_path):
     )
     assert feito.returncode == 0
     assert "baixa de novo só o que faltou/falhou" in feito.stdout
+
+
+def test_retry_flag_help_na_config_nao_conclui_sem_baixar(ambiente, capsys):
+    """flags_tidal --help: dono sairia 0 sem baixar; item fica falho."""
+    fila = FilaCompartilhada()
+    falho(fila, T_COMPLETA)
+    config = ler_config()
+    config.valores["flags_tidal"] = "--help"
+    assert retry_fila(config, fila=fila) == 2
+    saida = capsys.readouterr()
+    assert "--help" in saida.out + saida.err
+    falhos = fila.falhos()
+    assert len(falhos) == 1  # não sumiu sem baixar
+    assert "flags_tidal" in falhos[0].erro
+    assert falhos[0].tentativas == 2
+    assert chamadas(ambiente) == []  # dono nem foi chamado
+
+
+def test_retry_orfao_de_retry_morto_e_retomado(ambiente, capsys):
+    """Sistema matou o retry: órfão .andamento volta a falho e retoma."""
+    fila = FilaCompartilhada()
+    falho(fila, T_COMPLETA)
+    reivindicado = fila.reivindicar_falho(fila.falhos()[0])
+    assert reivindicado is not None
+    assert fila.falhos() == [] and len(fila.em_andamento()) == 1
+    # Próximo retry (sem marca ativa): recupera e baixa o órfão.
+    assert retry_fila(ler_config(), fila=fila) == 0
+    saida = capsys.readouterr()
+    assert "✓ Retry · 13/13 faixas" in saida.out
+    assert fila.falhos() == [] and fila.em_andamento() == []
+
+
+def test_retry_orfao_de_baixar_volta_pendente_e_sem_falha(ambiente, capsys):
+    """Órfão de download normal não vira falho: retry diz sem falha."""
+    fila = FilaCompartilhada()
+    fila.adicionar(T_COMPLETA)
+    assert fila.reivindicar() is not None
+    assert retry_fila(ler_config(), fila=fila) == 0
+    assert capsys.readouterr().out.strip() == "Nenhuma falha para repetir."
+    assert len(fila.pendentes()) == 1 and fila.falhos() == []
+
+
+def test_retry_simular_lista_orfao_de_retry_sem_mover(ambiente, capsys):
+    fila = FilaCompartilhada()
+    falho(fila, T_COMPLETA)
+    fila.guardar_nome("tidal:album:111", "KATSEYE — WILD")
+    assert fila.reivindicar_falho(fila.falhos()[0]) is not None
+    assert retry_fila(ler_config(), fila=fila, simular=True) == 0
+    assert "Retry · KATSEYE — WILD" in capsys.readouterr().out
+    assert len(fila.em_andamento()) == 1  # simular não move nada

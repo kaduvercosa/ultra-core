@@ -1036,7 +1036,14 @@ class FilaCompartilhada:
                 _com_retry_windows(functools.partial(os.rename, origem, destino))
             except OSError:
                 continue  # outro consumidor foi mais rápido / item sumiu
-            return self._ler_item(os.path.basename(destino))
+            item = self._ler_item(os.path.basename(destino))
+            if item is not None:
+                # Origem da reivindicação persistida: se o sistema
+                # matar o processo, o órfão volta ao estado certo.
+                item.dados["origem_andamento"] = "baixar"
+                with contextlib.suppress(OSError):
+                    self._gravar_item(item)
+            return item
         return None
 
     def reivindicar_falho(self, item: Item) -> Item | None:
@@ -1054,7 +1061,14 @@ class FilaCompartilhada:
             _com_retry_windows(functools.partial(os.rename, item.caminho, destino))
         except OSError:
             return None
-        return self._ler_item(os.path.basename(destino))
+        reivindicado = self._ler_item(os.path.basename(destino))
+        if reivindicado is not None:
+            # Se o sistema encerrar o retry no meio, o órfão volta a
+            # .falhou (não a pendente) e o próximo retry o retoma.
+            reivindicado.dados["origem_andamento"] = MODO_RETRY
+            with contextlib.suppress(OSError):
+                self._gravar_item(reivindicado)
+        return reivindicado
 
     def _mover(self, item: Item, estado: str) -> None:
         raiz, _ = os.path.splitext(item.caminho)
@@ -1070,8 +1084,10 @@ class FilaCompartilhada:
 
     def devolver(self, item: Item) -> None:
         """Volta à fila (comando interrompido no meio do link)."""
+        item.dados.pop("origem_andamento", None)
         # Já movido/apagado por outra porta: a fila já está certa.
         with contextlib.suppress(OSError):
+            self._gravar_item(item)
             self._mover(item, "pendente")
 
     def devolver_falho(self, item: Item, motivo: str = "") -> None:
@@ -1100,6 +1116,7 @@ class FilaCompartilhada:
         ``quantidade=0`` devolve a falho sem somar tentativa
         (Ctrl+C no retry: a passada nem terminou).
         """
+        item.dados.pop("origem_andamento", None)
         if nome.strip():
             item.dados["nome"] = " ".join(nome.split())[:200]
         item.tentativas += max(0, quantidade)
@@ -1151,10 +1168,21 @@ class FilaCompartilhada:
             return None
 
     def recuperar_andamento(self) -> int:
-        """``.andamento`` órfão de comando morto volta a pendente."""
+        """``.andamento`` órfão de comando morto volta à origem.
+
+        Download normal volta a pendente; retry encerrado pelo
+        sistema volta a ``.falhou`` (posição e motivo preservados),
+        para o próximo ``retry`` retomar o que faltava.
+        """
         total = 0
         for item in self.em_andamento():
-            self.devolver(item)
+            if item.dados.get("origem_andamento") == MODO_RETRY:
+                item.dados.pop("origem_andamento", None)
+                with contextlib.suppress(OSError):
+                    self._gravar_item(item)
+                    self._mover(item, "falhou")
+            else:
+                self.devolver(item)
             total += 1
         return total
 
@@ -1165,6 +1193,7 @@ class FilaCompartilhada:
         for item in self._listar("falhou"):
             try:
                 item.erro = ""
+                item.dados.pop("origem_andamento", None)
                 self._gravar_item(item)  # antes de publicar pendente
                 self._mover(item, "pendente")
                 total += 1

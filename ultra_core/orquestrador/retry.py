@@ -274,7 +274,27 @@ def retry_fila(
             "Outro download da fila já está rodando "
             f"(se ele foi encerrado, aguarde {ATIVO_VALIDADE_S:.0f} s)."
         )
-    falhos = f.falhos()
+    if simular:
+        # Órfão de retry morto pelo sistema conta como falho na
+        # lista, sem mover nada (simular é só leitura).
+        falhos = sorted(
+            [
+                *f.falhos(),
+                *(item for item in f.em_andamento() if item.dados.get("origem_andamento") == MODO_RETRY),
+            ],
+            key=lambda item: item.nome,
+        )
+    else:
+        # Sob posse: órfão de retry encerrado pelo sistema volta a
+        # .falhou antes de contar/selecionar (senão o retry diria
+        # "nenhuma falha" com o álbum ainda incompleto).
+        f.adquirir_ativo()
+        try:
+            f._garantir_migracao()
+            f.recuperar_andamento()
+        finally:
+            f.limpar_ativo()
+        falhos = f.falhos()
     if not falhos:
         print(SEM_FALHA)
         if atalho and atalho_json:
@@ -328,8 +348,24 @@ def retry_fila(
             print(titulo_retry(posicao, total_falhos, nome))
             if falta:
                 print(titulo_falta(falta))
-        if any(flag in ("--help", "-h", "--version", "-V") for flag in (*item.flags, *extras)):
-            motivos[id(item)] = "flag --help/--version não baixa: remova o item ou a flag"
+        dono_flags = resolver_dono(config, item)
+        fontes_flags = (
+            ("do item", item.flags),
+            ("do comando", extras),
+            (f"da configuração (flags_{dono_flags})", config.flags(dono_flags) if dono_flags else []),
+        )
+        flag_bloqueada = next(
+            (
+                (flag, fonte)
+                for fonte, flags_fonte in fontes_flags
+                for flag in flags_fonte
+                if flag in ("--help", "-h", "--version", "-V")
+            ),
+            None,
+        )
+        if flag_bloqueada is not None:
+            flag, fonte = flag_bloqueada
+            motivos[id(item)] = f"flag {flag} {fonte} não baixa: remova a flag e rode udl retry de novo"
             print(f"[!] {motivos[id(item)]}", file=sys.stderr)
             duracoes[id(item)] = time.monotonic() - comeco
             return 2
