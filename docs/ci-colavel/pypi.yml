@@ -1,0 +1,71 @@
+name: Publish to PyPI
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+jobs:
+  testes:
+    uses: ./.github/workflows/tests.yml
+
+  pypi-publish:
+    name: Build and publish to PyPI
+    needs: testes
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@v7
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      # Portão de release: a tag tem de ser v<__version__> do código
+      # marcado. Tag divergente (ou disparo manual a partir de branch,
+      # sem tag) falha aqui, antes de build/publicação -- nunca publica
+      # versão diferente da que a release anuncia.
+      - name: Confere tag x __version__
+        env:
+          TAG: ${{ github.event.release.tag_name || github.ref_name }}
+          TIPO_REF: ${{ github.ref_type }}
+        run: |
+          python - <<'PY'
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          texto = Path("ultra_core/__init__.py").read_text(encoding="utf-8")
+          achado = re.search(r'^__version__ = "([^"]+)"', texto, re.MULTILINE)
+          if not achado:
+              sys.exit("ultra_core/__init__.py sem __version__ legível.")
+          esperado = f"v{achado.group(1)}"
+          tag = os.environ.get("TAG", "")
+          if os.environ.get("TIPO_REF") != "tag" and not tag.startswith("v"):
+              sys.exit(
+                  f"Sem tag de release (ref={tag!r}): dispare a partir da "
+                  f"tag {esperado} ou publique a release dela."
+              )
+          if tag != esperado:
+              sys.exit(f"Tag {tag!r} != versão do código {esperado!r}; publicação abortada.")
+          print(f"Tag {tag} confere com __version__ {achado.group(1)}.")
+          PY
+
+      # Só o build: o pip do setup-python já basta (sem --upgrade
+      # pip). Sem cache pip de propósito neste job de publicação:
+      # release é rara e cache restaurado não entra no caminho que
+      # gera o artefato publicado. O isolamento de build baixa
+      # setuptools/wheel (build-system do pyproject) -- necessário.
+      - name: Build
+        run: |
+          python -m pip install build
+          python -m build
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1

@@ -76,7 +76,10 @@ speed = [
 all = [
     "ultra-core[covers,speed]",
 ]
-dev = ["pytest>=8", "pytest-cov", "ruff>=0.6", "mypy", "vulture>=2.11"]
+# Piso do Ruff = rev do .pre-commit-config.yaml (v0.17.8): subir os
+# dois juntos, o teste de contrato cobra a sincronia. pre-commit no
+# extra para o hook local funcionar com o mesmo `pip install -e ".[dev]"`.
+dev = ["pytest>=8", "pytest-cov", "ruff>=0.17.8", "pre-commit", "mypy", "vulture>=2.11"]
 
 # Entry point OPCIONAL do orquestrador: a biblioteca continua
 # biblioteca (import ultra_core não carrega a CLI); o comando único

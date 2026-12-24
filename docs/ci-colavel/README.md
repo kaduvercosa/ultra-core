@@ -6,9 +6,14 @@ aparece na aba Actions — quem roda é a cópia em
 conector de workflows `custom.github-workflows`, restrito aos
 três repositórios ultra). Modelo e workflow ativo precisam
 ficar idênticos; divergência entre os dois é defeito de
-documentação. Os demais workflows ativos sem modelo aqui:
-`tests.yml`, `qualidade.yml`, `pypi.yml` e `changelog.yml` (este fixando o reutilizável do qobuz-dl-ultra
-por SHA, com artifact `changelog-<tag>`/`changelog.md`).
+documentação. Desde 2026-12-24 **todos** os workflows ativos têm
+modelo aqui, byte a byte idêntico ao ativo (paridade com
+qobuz/tidal): `tests.yml`, `tests-crossplatform.yml`,
+`python-futuro.yml`, `ruff.yml`, `qualidade.yml`, `pypi.yml`,
+`changelog.yml` e `publicar-wiki.yml`. O teste de contrato
+`test_todos_workflows_tem_modelo_colavel_identico` derruba a
+suíte se um workflow novo nascer sem modelo ou se modelo e ativo
+divergirem -- atualizar um workflow é atualizar os dois juntos.
 
 ## `tests-crossplatform.yml`
 
@@ -97,6 +102,12 @@ branch para validar o commit (commit com o token padrão não
 dispara workflow de push). Cache pip, concurrency de PR, timeout 15,
 checkout do `conferir` sem credencial persistida.
 
+Local, o `.pre-commit-config.yaml` da raiz (rev `v0.17.8`, mesmo
+piso `ruff>=0.17.8` do extra `dev` no `pyproject.toml`) roda os
+hooks `ruff-check --fix` + `ruff-format` a cada commit; o CI segue
+com o Ruff mais novo sem pin, e o teste de contrato cobra rev e
+piso em sincronia.
+
 **Estado:** ativo desde 2026-12-24
 (`.github/workflows/ruff.yml`), idêntico a este modelo; o teste
 `test_workflow_ruff_unificado_modelo_e_ativo` exige modelo e ativo
@@ -125,3 +136,70 @@ modelo e ativo idênticos e nenhum `actions/checkout@v4` nos
 workflows/modelos. Para atualizar, cole o conteúdo inteiro de
 `publicar-wiki.yml` desta pasta sobre o ativo (ou grave pelo
 conector de workflows).
+
+## `tests.yml`
+
+Matriz Linux Python 3.10–3.15 em push/PR na `master`, botão
+manual e `workflow_call` (o `pypi.yml` chama este workflow antes
+de publicar). Instalação só com o necessário para testar
+(`pytest`/`pytest-cov`, sem ruff/mypy/vulture do extra `dev`),
+cobertura sempre medida pelo `addopts` do `pyproject.toml`
+(piso 74%), JUnit como artefato só na falha e Codecov
+(resultados + cobertura) só na perna Ubuntu + Python 3.12.
+Concurrency só cancela run substituído de PR; push na `master`,
+manual e `workflow_call` nunca cancelam.
+
+**Estado:** ativo (`.github/workflows/tests.yml`), idêntico a
+este modelo desde 2026-12-24; o teste
+`test_todos_workflows_tem_modelo_colavel_identico` exige modelo
+e ativo byte a byte iguais. Para atualizar, cole o conteúdo
+inteiro de `tests.yml` desta pasta sobre o ativo (ou grave pelo
+conector de workflows).
+
+## `qualidade.yml`
+
+mypy + Vulture bloqueantes (sem `continue-on-error`) em
+push/PR na `master`, semanal (segunda 09:00 UTC) e botão
+manual, com cache pip e instalação só das ferramentas e dos
+imports que o mypy resolve (`httpx`/`mutagen`/`tqdm`). O Ruff
+saiu daqui em 2026-12-24 e mora só no `ruff.yml`.
+
+**Estado:** ativo (`.github/workflows/qualidade.yml`), idêntico
+a este modelo desde 2026-12-24; o teste
+`test_todos_workflows_tem_modelo_colavel_identico` exige modelo
+e ativo byte a byte iguais. Para atualizar, cole o conteúdo
+inteiro de `qualidade.yml` desta pasta sobre o ativo (ou grave
+pelo conector de workflows).
+
+## `pypi.yml`
+
+Publicação no PyPI ao sair uma release (trusted publishing,
+environment `pypi`) e no botão manual a partir da tag: primeiro
+roda a suíte inteira chamando o `tests.yml`, depois confere que
+a tag é `v<__version__>` do código marcado -- tag divergente ou
+disparo sem tag falha antes do build, nunca publica versão
+diferente da anunciada. Build sem cache pip de propósito.
+
+**Estado:** ativo (`.github/workflows/pypi.yml`), idêntico a
+este modelo desde 2026-12-24; o teste
+`test_todos_workflows_tem_modelo_colavel_identico` exige modelo
+e ativo byte a byte iguais. Para atualizar, cole o conteúdo
+inteiro de `pypi.yml` desta pasta sobre o ativo (ou grave pelo
+conector de workflows). Não disparar para testar: a prova é a
+próxima release que Eduardo liberar.
+
+## `changelog.yml`
+
+Changelog automático da release: em tag (e no botão manual com
+a tag informada) chama o workflow reutilizável do
+qobuz-dl-ultra **fixado por SHA**, nunca `@master` -- mudança
+lá só entra com bump deliberado do pin aqui. O resultado sai
+como artifact `changelog-<tag>` com um único `changelog.md`
+integral, para virar o corpo da release sem descrição manual.
+
+**Estado:** ativo (`.github/workflows/changelog.yml`), idêntico
+a este modelo desde 2026-12-24; o teste
+`test_todos_workflows_tem_modelo_colavel_identico` exige modelo
+e ativo byte a byte iguais. Para atualizar, cole o conteúdo
+inteiro de `changelog.yml` desta pasta sobre o ativo (ou grave
+pelo conector de workflows).

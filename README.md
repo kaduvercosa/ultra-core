@@ -557,7 +557,14 @@ em `docs/ci-colavel/ruff.yml`): em push/PR ele confere
 `corrigir: true` ordena imports (`ruff check --select I --fix`),
 aplica o autofix geral e formata (`ruff format .`), commitando na
 branch e redisparando a validação nela. Local, o equivalente do corrigir é rodar esses três
-comandos na ordem. mypy e Vulture seguem no `qualidade.yml`.
+comandos na ordem -- ou deixar o hook fazer: o
+`.pre-commit-config.yaml` (rev `v0.17.8`, a mesma versão do piso
+`ruff>=0.17.8` do extra `dev`; subir os dois juntos) roda
+`ruff-check --fix` + `ruff-format` a cada commit depois de
+`pre-commit install` (o `pre-commit` vem no extra `dev`). O CI
+segue instalando o Ruff mais novo sem pin, então o hook local
+antecipa o portão, não o substitui. mypy e Vulture seguem no
+`qualidade.yml`.
 Todos os workflows usam `actions/checkout@v7` (o
 `publicar-wiki.yml` foi o último a sair do `@v4`, em
 2026-12-24, com modelo idêntico em
