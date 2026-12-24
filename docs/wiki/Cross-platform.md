@@ -53,7 +53,11 @@ push/PR e macOS arm64 testa 3.10 e 3.13 só no semanal (segunda
 06:00 UTC) e no botão manual (`tests-crossplatform.yml`; os jobs
 macOS em PR ficavam na fila do GitHub e cancelavam sem rodar).
 iOS/a-Shell e Termux não têm matriz no CI: validação é no aparelho
-real.
+real. A delegação ao programa dono pede UTF-8 ao filho
+(`PYTHONIOENCODING=utf-8`) em vez de depender do locale cp1252 do
+Windows, e o CI não força UTF-8 (mascararia o comportamento real).
+Python futuro (3.15t sem GIL + 3.16-dev) é modelo colável semanal/
+manual em `docs/ci-colavel/python-futuro.yml`, ainda não ativo.
 
 **Utilidades puras (na 0.9.3):** `httpx[http2,socks]`
 declarado (HTTP/2 e proxy `socks5://` sem instalar nada a mais) e

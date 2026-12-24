@@ -371,6 +371,18 @@ def _depende_da_pasta(comando: list[str]) -> bool:
     return False
 
 
+def _com_utf8(ambiente: Mapping[str, str] | None) -> dict[str, str]:
+    """Ambiente completo do filho com saída UTF-8 pedida explicitamente.
+
+    A captura decodifica UTF-8 (contrato interno): sem pedir ao filho
+    Python, no Windows o pipe sai no encoding do locale (cp1252) e
+    acento/emoji/``—`` da linha de versão ou do erro chega corrompido
+    ou vira ``�``. Vale mesmo se o pai tiver ``PYTHONIOENCODING``
+    apontando para outro encoding -- é o contrato da delegação.
+    """
+    return {**(os.environ if ambiente is None else ambiente), "PYTHONIOENCODING": "utf-8"}
+
+
 def _sondar(argv: list[str], pasta: str, ambiente: Mapping[str, str] | None) -> tuple[bool, str, str] | None:
     """Roda a sonda: (importou, linha do erro, linha de versão).
 
@@ -387,7 +399,7 @@ def _sondar(argv: list[str], pasta: str, ambiente: Mapping[str, str] | None) -> 
             timeout=30,
             check=False,
             cwd=pasta,
-            env=dict(ambiente) if ambiente is not None else None,
+            env=_com_utf8(ambiente),
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -671,11 +683,14 @@ def cancelado_por_sinal() -> bool:
     return _CANCELADO_POR_SINAL
 
 
-def _ambiente_extra(ambiente: Mapping[str, str] | None) -> dict[str, str] | None:
-    """Ambiente do filho: herdado, com as variáveis extras por cima."""
-    if not ambiente:
-        return None
-    return {**os.environ, **ambiente}
+def _ambiente_extra(ambiente: Mapping[str, str] | None) -> dict[str, str]:
+    """Ambiente do filho delegado: herdado, extras por cima, UTF-8.
+
+    ``PYTHONIOENCODING=utf-8`` sempre (mesmo sem variáveis extras e
+    mesmo herdando terminal): o programa dono emite UTF-8, e no
+    Windows sem isso a saída redirecionada/capturada sai em cp1252.
+    """
+    return {**os.environ, **(ambiente or {}), "PYTHONIOENCODING": "utf-8"}
 
 
 def _esperar(
@@ -787,7 +802,7 @@ def executar_capturado(
     # A saída capturada é decodificada como UTF-8 (contrato do JSON
     # interno): pede UTF-8 ao filho Python, senão no Windows o pipe
     # sai em cp1252 e o nome com "—"/acentos chega corrompido.
-    ambiente_filho = {**(_ambiente_extra(ambiente) or os.environ), "PYTHONIOENCODING": "utf-8"}
+    ambiente_filho = _ambiente_extra(ambiente)
     try:
         processo = subprocess.Popen(
             _argv_executavel(comando),
@@ -876,6 +891,7 @@ def versao(comando: list[str]) -> str:
             errors="replace",
             timeout=15,
             check=False,
+            env=_com_utf8(None),
         )
     except (OSError, subprocess.TimeoutExpired):
         return ""

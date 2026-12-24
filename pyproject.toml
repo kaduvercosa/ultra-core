@@ -118,8 +118,32 @@ target-version = "py310"
 # pyflakes (F), isort (I), bugbear (B), simplify (SIM), comprehensions
 # (C4), return (RET), pie (PIE), regras do próprio Ruff (RUF) e
 # pyupgrade (UP, alvo py310). Baseline zerado na mesma fatia.
-select = ["E", "W", "F", "I", "B", "SIM", "C4", "RET", "PIE", "RUF", "UP"]
+# PLW1514 (open/read_text/write_text sem encoding explícito) entra em
+# 2026-12-24: antes do Python 3.15 o padrão é o locale (cp1252 no
+# Windows), não UTF-8. A regra ainda é preview no Ruff, e preview só
+# liga em bloco: `preview = true` aqui (só no lint, não no format) +
+# a lista de ignore abaixo das outras regras preview das categorias
+# selecionadas mantém o comportamento anterior para todo o resto --
+# sem isso, ligar o preview traria dezenas de achados novos de uma
+# vez. Quando o Ruff promover a PLW1514 a estável, tirar o preview e
+# essa lista.
+preview = true
+select = ["E", "W", "F", "I", "B", "SIM", "C4", "RET", "PIE", "RUF", "UP", "PLW1514"]
 ignore = [
+    # Regras preview das categorias acima, fora do escopo: só a
+    # PLW1514 foi adotada. Ignorar aqui = estado anterior ao preview,
+    # não defeito conhecido escondido; adotar cada uma é fatia própria.
+    "B903",
+    "RUF027",
+    "RUF029",
+    "RUF031",
+    "RUF039",
+    "RUF052",
+    "RUF067",
+    "RUF069",
+    "RUF105",
+    "RUF201",
+    "UP052",
     # Unicode ambíguo é o texto pt-BR intencional do núcleo (·, —, ✔, ↷...),
     # não homoglyph disfarçado.
     "RUF001",

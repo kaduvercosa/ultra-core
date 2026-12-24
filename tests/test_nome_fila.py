@@ -314,7 +314,7 @@ def test_reserva_timeout_nao_deixa_filho_orfao(tmp_path, monkeypatch):
     assert fila.nome_do_link(Q_SEM_SLUG, timeout=0.8, reserva=True) == ""
     assert time.monotonic() - inicio < 2.0
     assert "tempo esgotado" in ultimo_erro()
-    pid = int(pid_arquivo.read_text())
+    pid = int(pid_arquivo.read_text(encoding="utf-8"))
     with pytest.raises(ProcessLookupError):
         _os.kill(pid, 0)
 
