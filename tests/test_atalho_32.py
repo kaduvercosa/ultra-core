@@ -42,8 +42,8 @@ from ultra_core.atalho import (
     tela_varios_albuns,
     telas_banner,
 )
-from ultra_core.fila import FilaCompartilhada, Item, Resultado, executar
-from ultra_core.orquestrador.consumo import detalhe_do_json, eh_parcial, resumo_texto
+from ultra_core.fila import FilaCompartilhada, Item, Resultado, detalhe_incompleto, executar
+from ultra_core.orquestrador.consumo import detalhe_do_json, eh_parcial, linhas_instrucao, resumo_texto
 
 T1 = "https://tidal.com/album/152663613/u"
 Q1 = "https://play.qobuz.com/album/abc123"
@@ -600,3 +600,89 @@ def test_parcial_antigo_nao_vaza_para_nova_tentativa_sem_json(ambiente_parcial, 
     assert "12/13" not in saida.out
     assert "[ LINKS QUE FALHARAM ]" in saida.out
     assert "KATSEYE — WILD" in saida.out  # nome aprendido preservado
+
+
+# --- regressões do review (devin PR #65) --------------------------------------
+
+
+def test_detalhe_incompleto_so_com_contagens_conhecidas():
+    # Saída 0 com {"novas":12,"prontas":12,"total":13}: sem ok:false,
+    # sem falhas, sem faltaram -- ainda assim é parcial registrável.
+    detalhe = detalhe_do_json({"novas": 12, "prontas": 12, "total": 13})
+    assert detalhe_incompleto(detalhe) and eh_parcial(detalhe)
+    assert detalhe["ok"] is False and detalhe["falhas"] == 1
+    # Novas+ja_estavam informadas também provam as prontas.
+    assert detalhe_incompleto(detalhe_do_json({"novas": 12, "ja_estavam": 0, "total": 13}))
+    # Só novas (ja_estavam desconhecido) não prova falta.
+    so_novas = detalhe_do_json({"novas": 12, "total": 13})
+    assert not detalhe_incompleto(so_novas) and not eh_parcial(so_novas)
+    # Prontas 0 explícito com total conhecido: incompleto, não parcial.
+    zero = detalhe_do_json({"prontas": 0, "total": 13})
+    assert detalhe_incompleto(zero) and not eh_parcial(zero)
+    # Completo e desconhecido não são incompletos.
+    assert not detalhe_incompleto(detalhe_do_json({"prontas": 13, "total": 13, "ok": True}))
+    assert not detalhe_incompleto(detalhe_do_json({"total": 13}))
+    assert not detalhe_incompleto(detalhe_do_json(None))
+
+
+def test_nome_link_playlist_artista_um_item_sem_raiz_nao_sobrescreve():
+    dados = {
+        "tipo": "Playlist",
+        "prontas": 10,
+        "total": 10,
+        "itens": [{"nome": "Artista — Álbum", "tipo": "Álbum", "prontas": 10, "total": 10}],
+    }
+    # Um item só, sem nome na raiz: o álbum não é o nome da playlist.
+    assert detalhe_do_json(dados, tipo_link="playlist")["nome_link"] == ""
+    assert detalhe_do_json(dados)["nome_link"] == ""  # tipo da raiz confirma
+    artista = dict(dados, tipo="Artista")
+    assert detalhe_do_json(artista, tipo_link="artist")["nome_link"] == ""
+    # Álbum/faixa de item único representa o link.
+    album = detalhe_do_json(dados, tipo_link="album")
+    assert album["nome_link"] == ""  # tipo da raiz Playlist ainda manda
+    sem_tipo = {"itens": [{"nome": "Artista — Álbum", "prontas": 10, "total": 10}]}
+    assert detalhe_do_json(sem_tipo, tipo_link="album")["nome_link"] == "Artista — Álbum"
+    assert detalhe_do_json(sem_tipo, tipo_link="playlist")["nome_link"] == ""
+    # Nome próprio da playlist na raiz é o nome do link.
+    com_raiz = detalhe_do_json(dict(dados, nome="Dona — Mix"), tipo_link="playlist")
+    assert com_raiz["nome_link"] == "Dona — Mix" and com_raiz["nome_link_origem"] == "raiz"
+
+
+def test_resumo_playlist_preserva_nome_conhecido_e_login_antes_do_retry(tmp_path):
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    fila.guardar_nome("tidal:playlist:uuid-1", "Dona — Mix")
+    item = Item(
+        nome="x.falhou",
+        caminho=str(tmp_path / "fila" / "x.falhou"),
+        link="https://tidal.com/playlist/uuid-1",
+        programa="tidal",
+        estado="falhou",
+        erro="login expirado no Tidal: rode `udl login --em tidal` e depois `udl retry`",
+    )
+    detalhe = detalhe_do_json(
+        {
+            "ok": False,
+            "login_expirado": True,
+            "motivo": "login expirado",
+            "prontas": 0,
+            "total": 10,
+            "itens": [{"nome": "Artista — Álbum", "tipo": "Álbum", "prontas": 0, "total": 10}],
+        },
+        tipo_link="playlist",
+    )
+    texto = resumo_texto(Resultado(links=1, falharam=[item], codigo=1), fila, {id(item): detalhe})
+    assert "[ TIDAL · PLAYLIST ] Dona — Mix" in texto  # conhecido, não o álbum
+    assert "    Artista — Álbum" in texto  # álbum vira linha seguinte
+    # Comando de login guardado no erro não some atrás do motivo curto
+    # do JSON, não duplica e vem antes da recomendação de retry.
+    assert texto.count("udl login --em tidal") == 1
+    assert texto.index("udl login") < texto.index("Para baixar só o que faltou")
+
+
+def test_linhas_instrucao_das_duas_fontes_sem_duplicar_login_antes():
+    linhas = linhas_instrucao(
+        "login expirado\nrode `udl retry` depois",
+        "login expirado no Tidal: rode `udl login --em tidal` e depois `udl retry`\nrode `udl retry` depois",
+    )
+    assert linhas[0].startswith("login expirado no Tidal")
+    assert linhas.count("rode `udl retry` depois") == 1

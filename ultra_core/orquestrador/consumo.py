@@ -79,6 +79,8 @@ from ultra_core.fila import (
     chave_do_link,
     consumir_sincrono,
     detalhe_do_resultado,
+    detalhe_incompleto,
+    eh_tipo_colecao,
     etiqueta_do_tipo,
     nome_do_slug,
     rotulo_com_nome,
@@ -93,6 +95,7 @@ __all__ = [
     "agregar_json",
     "baixar_fila",
     "comando_do_item",
+    "config_do_item",
     "detalhe_do_json",
     "eh_parcial",
     "json_da_saida",
@@ -100,6 +103,25 @@ __all__ = [
     "resolver_dono",
     "resumo_texto",
 ]
+
+
+def config_do_item(config: Config, item: Item) -> Config:
+    """Config efetiva do item: a do perfil gravado nele.
+
+    Direto com ``--perfil casa`` grava ``casa`` no ``.falhou``; o
+    ``udl retry`` sem ``--perfil`` (config padrão da rodada) tem que
+    delegar/validar/diagnosticar/simular com o executável e as
+    flags extras DE ``casa`` -- não só repassar ``--perfil casa`` ao
+    dono usando executável/flags do padrão. Perfil gravado que não
+    existe mais degrada p/ a config da rodada (o dono avisa do
+    perfil ao receber ``--perfil``).
+    """
+    if not item.perfil or item.perfil == config.perfil:
+        return config
+    try:
+        return ler_config(item.perfil, caminho=config.caminho or None)
+    except Exception:
+        return config
 
 
 def resolver_dono(config: Config, item: Item) -> str:
@@ -112,12 +134,7 @@ def resolver_dono(config: Config, item: Item) -> str:
     """
     if item.programa:
         return item.programa
-    efetivo = config
-    if item.perfil and item.perfil != config.perfil:
-        try:
-            efetivo = ler_config(item.perfil)
-        except Exception:
-            efetivo = config
+    efetivo = config_do_item(config, item)
     try:
         return rotear(
             item.link,
@@ -136,11 +153,17 @@ def comando_do_item(
     atalho_json: bool = False,
     flags_extras: Iterable[str] = (),
 ) -> tuple[list[str], list[str]] | None:
-    """``(argv completo, base)`` da delegação, ou ``None`` se ausente."""
+    """``(argv completo, base)`` da delegação, ou ``None`` se ausente.
+
+    Executável e flags extras são os da config efetiva do item
+    (perfil gravado nele), não os da rodada: retry sem ``--perfil``
+    de item ``casa`` delega como o direto ``--perfil casa`` delegou.
+    """
     programa = resolver_dono(config, item)
     if not programa:
         return None
-    base = programas.resolver(programa, config)
+    efetiva = config_do_item(config, item)
+    base = programas.resolver(programa, efetiva)
     if base is None:
         return None
     # Argumento normalizado pelo roteamento com o dono resolvido:
@@ -157,7 +180,7 @@ def comando_do_item(
         args.append("--atalho")
     if atalho_json:
         args.append("--atalho-json")
-    return [*base, *args, *config.flags(programa)], base
+    return [*base, *args, *efetiva.flags(programa)], base
 
 
 def _json_da_saida(saida: str) -> dict[str, object] | None:
@@ -217,22 +240,54 @@ def motivo_do_stderr(erro_texto: str) -> str:
     return ""
 
 
-def linhas_instrucao(motivo: object) -> list[str]:
-    """Linhas acionáveis do motivo (reparo/login/retry), inteiras.
+def linhas_instrucao(*motivos: object) -> list[str]:
+    """Linhas acionáveis dos motivos (reparo/login/retry), inteiras.
 
     O motivo curto do resumo corta em 48 caracteres; o comando de
     reparo de um programa quebrado é longo e não pode sumir nem
-    perder as aspas do caminho do Python. Só as linhas com marca
-    acionável voltam, sanitizadas sem truncar o comando.
+    perder as aspas do caminho do Python. Extrai de TODAS as fontes
+    dadas (motivo do JSON do dono E erro gravado no item: o
+    ``login expirado`` curto do JSON não pode descartar o
+    ``udl login --em tidal`` guardado no ``.falhou``), sem duplicar
+    linha repetida entre fontes, com login antes de retry solto.
+    Só as linhas com marca acionável voltam, sanitizadas sem
+    truncar o comando.
     """
     linhas: list[str] = []
-    for linha in str(motivo or "").splitlines():
-        limpa = _texto_final_seguro(linha.strip())
-        if limpa and any(
-            marca in limpa for marca in ("pip install", "udl login", "udl retry", "udl config set")
-        ):
-            linhas.append(limpa[:400])
-    return linhas[:4]
+    for motivo in motivos:
+        for linha in str(motivo or "").splitlines():
+            limpa = _texto_final_seguro(linha.strip())
+            if (
+                limpa
+                and limpa not in linhas
+                and any(
+                    marca in limpa for marca in ("pip install", "udl login", "udl retry", "udl config set")
+                )
+            ):
+                linhas.append(limpa[:400])
+
+    def prioridade(linha: str) -> int:
+        if "udl login" in linha:
+            return 0  # entrar de novo vem antes de tentar de novo
+        if "udl retry" in linha and "pip install" not in linha and "udl config set" not in linha:
+            return 2
+        return 1
+
+    return sorted(linhas, key=prioridade)[:4]
+
+
+def instrucoes_do_resumo(detalhe: dict[str, object], item: Item, programa: str = "") -> list[str]:
+    """Instruções do bloco do resumo: motivo do JSON + erro gravado.
+
+    Login expirado sem comando em nenhuma fonte ganha a instrução
+    com o programa dono -- recomendar só ``udl retry`` sem mandar
+    entrar de novo não resolve nada.
+    """
+    linhas = linhas_instrucao(detalhe.get("motivo"), item.erro)
+    dono = programa or item.programa
+    if detalhe.get("login_expirado") and dono and not any("udl login" in linha for linha in linhas):
+        linhas.insert(0, f"login expirado: rode `udl login --em {dono}` e depois `udl retry`")
+    return linhas
 
 
 def avisar_antes_resumo(texto: str, *, atalho: bool) -> None:
@@ -272,7 +327,7 @@ def _texto_json(valor: object) -> str:
     return " ".join(valor.split()) if isinstance(valor, str) else ""
 
 
-def detalhe_do_json(dados: dict[str, object] | None) -> dict[str, object]:
+def detalhe_do_json(dados: dict[str, object] | None, *, tipo_link: str = "") -> dict[str, object]:
     """Resumo de um link a partir do JSON do dono (mesmo código 1).
 
     Delega p/ ``ultra_core.fila.detalhe_do_resultado``: UMA
@@ -281,16 +336,23 @@ def detalhe_do_json(dados: dict[str, object] | None) -> dict[str, object]:
     (``nomes``, ``Artista — Título`` sem duplicar artista), contagens
     da raiz e dos itens combinam sem dobrar, faltaram sai com
     ``nome``/``rotulo``/motivo sanitizados e contagem não informada
-    fica 0 (desconhecida), nunca inventada.
+    fica 0 (desconhecida), nunca inventada. ``tipo_link`` é o tipo
+    do link baixado: playlist/artista sem nome na raiz não elege o
+    álbum de dentro como ``nome_link``.
     """
-    return detalhe_do_resultado(dados)
+    return detalhe_do_resultado(dados, tipo_link=tipo_link)
 
 
 def eh_parcial(detalhe: dict[str, object]) -> bool:
-    """Parcial: algo pronto e algo faltando (não é falha total)."""
+    """Parcial: algo pronto e algo faltando (não é falha total).
+
+    A falta é a regra única de ``detalhe_incompleto``: contagens
+    conhecidas ``prontas < total`` contam mesmo sem ``falhas``/
+    ``faltaram``; prontas derivada só de novas não prova parcial.
+    """
     prontas = _inteiro_json(detalhe.get("prontas"))
     total = _inteiro_json(detalhe.get("total"))
-    return prontas > 0 and total > prontas
+    return prontas > 0 and total > prontas and detalhe_incompleto(detalhe)
 
 
 def _nome_resolvido(item: Item, fila: FilaCompartilhada, detalhe: dict[str, object] | None) -> str:
@@ -308,7 +370,12 @@ def _nome_resolvido(item: Item, fila: FilaCompartilhada, detalhe: dict[str, obje
     nomes = dados.get("nomes")
     varios = isinstance(nomes, list) and len([n for n in nomes if _texto_json(n)]) > 1
     conhecido = fila.nome_cache(item.link, item.programa) or item.nome_aprendido or nome_do_slug(item.link)
-    if varios and conhecido:
+    chave = chave_do_link(item.link)
+    colecao = (chave is not None and eh_tipo_colecao(chave[1])) or eh_tipo_colecao(dados.get("tipo"))
+    if conhecido and (varios or colecao):
+        # Playlist/artista sem nome próprio no JSON (mesmo com um
+        # item só): o nome conhecido manda no bloco e o álbum de
+        # dentro entra como linha seguinte, sem sobrescrever.
         return conhecido
     return _texto_json(dados.get("nome")) or conhecido
 
@@ -475,6 +542,9 @@ def resumo_texto(
             linhas.append(f"    … e mais {len(lista_faltaram) - 5}")
         if not lista_faltaram:
             linhas.append(f"    motivo: {motivo_curto(detalhe.get('motivo'))}")
+        # Instrução acionável (login/reparo) do motivo E do erro
+        # gravado, login antes do retry do fim do resumo.
+        linhas.extend(f"    {linha}" for linha in instrucoes_do_resumo(detalhe, item, programa))
     inteiros = [item for item in resultado.falharam if item not in parciais]
     if inteiros:
         linhas.append("[ LINKS QUE FALHARAM ]")
@@ -492,7 +562,12 @@ def resumo_texto(
             # nem aparecer duas vezes: motivo de uma linha que já é a
             # instrução inteira (programa ausente) vai só na linha
             # indentada, sem o corte entre parênteses repetindo.
-            instrucoes = linhas_instrucao(detalhe.get("motivo") or item.erro)
+            # Motivo do JSON E erro gravado: o "login expirado"
+            # curto do JSON não descarta o comando guardado no item.
+            chave_item = chave_do_link(item.link)
+            instrucoes = instrucoes_do_resumo(
+                detalhe, item, item.programa or (chave_item[0] if chave_item else "")
+            )
             if instrucoes and motivo_bruto in instrucoes:
                 linhas.append(f"⚠ {rotulo}{sufixo}")
             else:
@@ -591,6 +666,12 @@ def _baixar_fila_impl(
     f = fila or FilaCompartilhada()
     extras = list(flags_extras)
     lista_iniciais = list(iniciais)
+    for item_inicial in lista_iniciais:
+        # Link direto sem perfil gravado é pedido do perfil da
+        # rodada: identidade/registro/config efetiva enxergam o
+        # mesmo perfil (item da fila mantém o perfil dele).
+        if not item_inicial.perfil:
+            item_inicial.perfil = config.perfil
 
     if simular:
         # Simular é só leitura: não baixa, não consome, não registra
@@ -627,7 +708,7 @@ def _baixar_fila_impl(
                     # Ausente na simulação do Atalho: bloco de falha
                     # com a instrução, sem stderr solto.
                     print(f"{rotulo} {indice}/{len(itens)} · ⚠ {rotulo_item} (simulação)")
-                    print(f"    {programas.motivo_ausente(dono, config)}")
+                    print(f"    {programas.motivo_ausente(dono, config_do_item(config, item))}")
                 else:
                     nome = str(programas.info(dono)["nome"])
                     print(f"{rotulo} {indice}/{len(itens)} · {nome} não instalado (seria marcado como falho)")
@@ -683,13 +764,15 @@ def _baixar_fila_impl(
         # mesmo pedido (perfil já viaja no item).
         if extras and item.flags[-len(extras) :] != extras:
             item.flags = [*item.flags, *extras]
-        if any(flag in ("--help", "-h", "--version", "-V") for flag in item.flags):
+        dono = resolver_dono(config, item)
+        flags_config = config_do_item(config, item).flags(dono) if dono else []
+        if any(flag in ("--help", "-h", "--version", "-V") for flag in [*item.flags, *flags_config]):
             # Ajuda/versão saem com código 0 sem baixar nada: delegar
             # concluiria o item e o link sumia da fila sem download.
+            # Vale p/ flag do item e da config efetiva (perfil dele).
             motivos[id(item)] = "flag --help/--version não baixa: remova o item ou a flag"
             avisar_antes_resumo(f"[!] {motivos[id(item)]}: {item.link}", atalho=atalho)
             return 2
-        dono = resolver_dono(config, item)
         # Destino efetivo completo: catálogo+referência, perfil
         # efetivo da delegação e opções efetivas. Mesmo link com
         # outro perfil ou outras flags é outro pedido, não duplicata.
@@ -726,8 +809,11 @@ def _baixar_fila_impl(
                 return 1
             # Dono ausente: falhou com a instrução de instalação e a
             # rodada segue para os demais links.
-            motivos[id(item)] = programas.motivo_ausente(dono, config)
-            avisar_antes_resumo(f"[!] {programas.diagnostico_ausente(dono, config)}", atalho=atalho)
+            motivos[id(item)] = programas.motivo_ausente(dono, config_do_item(config, item))
+            avisar_antes_resumo(
+                f"[!] {programas.diagnostico_ausente(dono, config_do_item(config, item))}",
+                atalho=atalho,
+            )
             return 1
         comando, base = montado
         ambiente = {ENV_SESSAO: "1", ENV_POSICAO: posicao}
@@ -755,7 +841,8 @@ def _baixar_fila_impl(
                     dados_dono = _json_da_saida(saida)
                     agregar_json(agregado, dados_dono)
                     motivo_stderr = motivo_do_stderr(erro_texto)
-                    detalhe = detalhe_do_json(dados_dono)
+                    chave_link = chave_do_link(item.link)
+                    detalhe = detalhe_do_json(dados_dono, tipo_link=chave_link[1] if chave_link else "")
                     if dados_dono:
                         detalhes[id(item)] = detalhe
                         # Viaja no item: link direto que falha ganha
@@ -779,15 +866,12 @@ def _baixar_fila_impl(
                         # Parcial gravado no item: o retry/simular
                         # seguinte sabe o que falta sem baixar nada.
                         f.guardar_detalhe(item, detalhe)
-                    if codigo == 0 and (
-                        detalhe.get("ok") is False
-                        or _inteiro_json(detalhe.get("falhas"))
-                        or detalhe.get("faltaram")
-                    ):
-                        # Dono saiu 0 mas o JSON diz que faltou: vale
-                        # o conteúdo, não o código -- vira parcial/
-                        # falha registrada p/ retry, nunca sucesso
-                        # fingido no resumo.
+                    if codigo == 0 and detalhe_incompleto(detalhe):
+                        # Dono saiu 0 mas o JSON diz que faltou (ok
+                        # false, falhas, faltaram OU contagens
+                        # conhecidas prontas<total): vale o conteúdo,
+                        # não o código -- vira parcial/falha registrada
+                        # p/ retry, nunca sucesso fingido no resumo.
                         codigo = 1
                 else:
                     codigo = programas.executar(
@@ -844,7 +928,17 @@ def _baixar_fila_impl(
             concluidas.add(destino)
         if codigo and id(item) not in motivos:
             detalhe = detalhes.get(id(item), {})
-            if eh_parcial(detalhe):
+            if detalhe.get("login_expirado"):
+                # Login antes do parcial: o comando guardado no
+                # .falhou é o próximo passo, retry sozinho não entra.
+                nome_programa = str(programas.info(dono)["nome"])
+                motivos[id(item)] = (
+                    f"login expirado no {nome_programa}: rode `udl login --em {dono}` e depois `udl retry`"
+                )
+            elif eh_parcial(detalhe) or (
+                detalhe_incompleto(detalhe)
+                and _inteiro_json(detalhe.get("total")) > _inteiro_json(detalhe.get("prontas"))
+            ):
                 faltaram = detalhe.get("faltaram")
                 nomes_faltaram = [
                     str(falta["nome"])
@@ -863,11 +957,6 @@ def _baixar_fila_impl(
                     f"parcial: {prontas}/{total_faixas} faixas prontas"
                     + (f"; faltou {', '.join(nomes_faltaram[:5])}" if nomes_faltaram else "")
                     + f" ({motivo})"
-                )
-            elif detalhe.get("login_expirado"):
-                nome_programa = str(programas.info(dono)["nome"])
-                motivos[id(item)] = (
-                    f"login expirado no {nome_programa}: rode `udl login --em {dono}` e depois `udl retry`"
                 )
             elif detalhe.get("motivo"):
                 motivos[id(item)] = motivo_curto(detalhe.get("motivo"), codigo=codigo)

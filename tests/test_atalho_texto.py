@@ -140,7 +140,15 @@ def ambiente(tmp_path, monkeypatch):
             # desenho do dono real, com Artista — Título e contagens.
             f"artista = 'Artista {'Qobuz' if nome == 'qdl' else 'Tidal'}'\n"
             "if '--atalho-json' in sys.argv:\n"
-            "    if '--playlist-nomes' in sys.argv or '--varios-sem-raiz' in sys.argv:\n"
+            "    if '--so-contagens' in sys.argv:\n"
+            "        dados = {'novas': 12, 'prontas': 12, 'total': 13, 'itens': ["
+            "{'artista': artista, 'titulo': 'Disco', 'tipo': 'Álbum', 'novas': 12, "
+            f"'prontas': 12, 'total': 13}}], 'marcador': '{MARCADOR_FILHO}'}}\n"
+            "    elif '--login-expirado' in sys.argv:\n"
+            "        dados = {'ok': False, 'login_expirado': True, 'motivo': 'login expirado', "
+            "'itens': [{'artista': artista, 'titulo': 'Disco', 'tipo': 'Álbum', "
+            f"'motivo': 'login expirado'}}], 'marcador': '{MARCADOR_FILHO}'}}\n"
+            "    elif '--playlist-nomes' in sys.argv or '--varios-sem-raiz' in sys.argv:\n"
             "        dados = {'ok': True, 'novas': 20, 'prontas': 20, 'total': 20, 'duracao_s': 90, "
             "'itens': [{'artista': 'Artista Um', 'titulo': 'Disco Um', 'novas': 10, 'prontas': 10, "
             "'total': 10}, {'artista': 'Artista Dois', 'titulo': 'Disco Dois', 'novas': 10, "
@@ -167,7 +175,8 @@ def ambiente(tmp_path, monkeypatch):
             "'novas': 2, 'falhas': 1 if '--falhar' in sys.argv else 0, "
             f"'marcador': '{MARCADOR_FILHO}'}}\n"
             "    print(json.dumps(dados))\n"
-            "sys.exit(1 if '--falha-total' in sys.argv else 3 if '--falhar' in sys.argv else 0)\n",
+            "sys.exit(1 if '--falha-total' in sys.argv or '--login-expirado' in sys.argv "
+            "else 3 if '--falhar' in sys.argv else 0)\n",
         )
     monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(config_dir))
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "config-irmaos"))
@@ -992,17 +1001,19 @@ def test_udl_dl_direto_atalho_duplicado_e_mesmo_link_na_fila(ambiente, capsys):
     assert "já baixado nesta rodada" in saida.out
     assert len(chamadas(ambiente)) == 1
     assert fila.todos() == []
-    # Mesmo link já pendente + falha direta: sem duplicata, continua
-    # pendente e o próximo passo é baixar a fila (não o retry).
-    fila.adicionar(T1)
+    # Mesmo PEDIDO (link+perfil+flags) já pendente + falha direta:
+    # sem duplicata, continua pendente e o próximo passo é baixar a
+    # fila (não o retry). Pedido distinto ganha .falhou próprio
+    # (test_direto_incompleto_so_contagens_registra_falho_proprio).
+    fila.adicionar(T1, flags=["--nomeado", "--falhar"])
     assert main(["dl", "--atalho", T1, "--nomeado", "--falhar"]) == 3
     saida = capsys.readouterr()
     assert saida.out.splitlines()[0] == "⚠ Parcial · 12/13 faixas"
     assert "continua pendente" in saida.out and "@fila" in saida.out
     assert [(i.link, i.estado) for i in fila.todos()] == [(T1, "pendente")]
-    # Mesmo link já falho + falha direta: atualiza o mesmo .falhou.
+    # Mesmo pedido já falho + falha direta: atualiza o mesmo .falhou.
     fila.limpar()
-    fila.adicionar(T1)
+    fila.adicionar(T1, flags=["--nomeado", "--falhar"])
     item = fila.reivindicar()
     assert item is not None
     fila.falhar(item, "rede caiu", codigo=1)
@@ -1297,3 +1308,34 @@ def test_reparo_longo_sobrevive_ao_motivo_gravado_e_ao_resumo(tmp_path) -> None:
     resultado = Resultado(links=1, falharam=[item])
     assert comando in resumo_texto(resultado, fila)
     assert comando in resumo_retry_texto(resultado, fila)
+
+
+def test_direto_incompleto_so_contagens_registra_falho_proprio(ambiente, capsys):
+    # Devin PR #65 (1+2): saída 0 só com contagens 12/13 declara
+    # parcial e registra .falhou; pendente do mesmo link com outro
+    # perfil (incompatível) não impede nem absorve o registro.
+    fila = FilaCompartilhada()
+    fila.adicionar(T1, perfil="casa")
+    assert main(["dl", "--atalho", T1, "--so-contagens"]) == 1
+    saida = capsys.readouterr()
+    assert_texto_puro(saida.out)
+    assert saida.out.splitlines()[0] == "⚠ Parcial · 12/13 faixas"
+    assert "Artista Tidal — Disco" in saida.out
+    assert "rode `udl retry`" in saida.out
+    assert [(i.perfil, i.estado) for i in fila.todos()] == [
+        ("casa", "pendente"),
+        ("", "falhou"),
+    ]
+    assert "parcial: 12/13" in fila.falhos()[0].erro
+
+
+def test_direto_login_expirado_instrucao_antes_do_retry(ambiente, capsys):
+    # Devin PR #65 (5): resumo traz o comando de login guardado,
+    # antes da recomendação de retry, sem duplicar.
+    assert main(["dl", "--atalho", T1, "--login-expirado"]) == 1
+    saida = capsys.readouterr()
+    assert_texto_puro(saida.out)
+    assert saida.out.count("udl login --em tidal") == 1
+    assert saida.out.index("udl login") < saida.out.index("Para baixar só o que faltou")
+    falhos = FilaCompartilhada().falhos()
+    assert len(falhos) == 1 and "udl login --em tidal" in falhos[0].erro

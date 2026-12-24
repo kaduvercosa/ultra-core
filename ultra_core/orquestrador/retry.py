@@ -55,6 +55,8 @@ from ultra_core.fila import (
     Resultado,
     chave_do_link,
     consumir_falhos_sincrono,
+    detalhe_incompleto,
+    eh_tipo_colecao,
     etiqueta_do_tipo,
     motivo_do_detalhe,
     rotulo_com_nome,
@@ -67,9 +69,10 @@ from ultra_core.orquestrador.consumo import (
     agregar_json,
     avisar_antes_resumo,
     comando_do_item,
+    config_do_item,
     detalhe_do_json,
+    instrucoes_do_resumo,
     json_da_saida,
-    linhas_instrucao,
     motivo_do_stderr,
     resolver_dono,
 )
@@ -94,7 +97,11 @@ def _nome_conhecido(fila: FilaCompartilhada, item: Item, detalhe: dict[str, obje
     nomes = detalhe.get("nomes")
     varios = isinstance(nomes, list) and len([n for n in nomes if str(n).strip()]) > 1
     conhecido = fila.nome_do_item(item)
-    if varios and conhecido:
+    chave = chave_do_link(item.link)
+    colecao = (chave is not None and eh_tipo_colecao(chave[1])) or eh_tipo_colecao(detalhe.get("tipo"))
+    if conhecido and (varios or colecao):
+        # Playlist/artista sem nome próprio (mesmo um item só): o
+        # conhecido manda, o álbum de dentro vira linha seguinte.
         return conhecido
     return str(detalhe.get("nome") or "") or conhecido
 
@@ -138,6 +145,12 @@ def _linha_item(
     total = _inteiro(detalhe, "total")
     faltaram_bruto = detalhe.get("faltaram")
     faltaram: list[object] = faltaram_bruto if isinstance(faltaram_bruto, list) else []
+    chave_item = chave_do_link(item.link)
+    instrucoes = (
+        []
+        if completo
+        else instrucoes_do_resumo(detalhe, item, item.programa or (chave_item[0] if chave_item else ""))
+    )
     partes: list[str] = []
     if completo:
         if novas:
@@ -147,18 +160,27 @@ def _linha_item(
         if not partes and total:
             partes.append(f"{total}/{total} faixas")
     else:
-        if total and prontas:
+        if total and (prontas or detalhe_incompleto(detalhe)):
             partes.append(f"{prontas}/{total} faixas")
-        if faltaram:
+        # Incompleto só com contagens também diz quantas faltam,
+        # mesmo sem a lista de faixas que faltaram.
+        falta_contagem = len(faltaram) or (
+            total - prontas if detalhe_incompleto(detalhe) and total > prontas else 0
+        )
+        if falta_contagem:
             partes.append(
-                f"falta {len(faltaram)} faixa" if len(faltaram) == 1 else f"faltam {len(faltaram)} faixas"
+                f"falta {falta_contagem} faixa" if falta_contagem == 1 else f"faltam {falta_contagem} faixas"
             )
         if novas:
             partes.append(f"{novas} nova" if novas == 1 else f"{novas} novas")
         if ja_estavam:
             partes.append(f"{ja_estavam} já estava" if ja_estavam == 1 else f"{ja_estavam} já estavam")
         if not faltaram and item.erro:
-            partes.append(item.erro.splitlines()[0])
+            # Erro que já é a instrução inteira vai só na linha
+            # indentada dela, sem duplicar no cabeçalho do bloco.
+            primeira = item.erro.splitlines()[0]
+            if primeira not in instrucoes:
+                partes.append(primeira)
     tempo = _duracao(duracao)
     if tempo:
         partes.append(tempo)
@@ -194,8 +216,9 @@ def _linha_item(
     if len(faltaram) > 10:
         linhas.append(f"  e mais {len(faltaram) - 10} faixa(s) que faltaram")
     if not completo:
-        # Comando de reparo inteiro, sem sumir no motivo curto.
-        linhas.extend(f"    {linha}" for linha in linhas_instrucao(item.erro))
+        # Comando de reparo/login inteiro, do motivo do JSON E do
+        # erro gravado sem duplicar, login antes do retry final.
+        linhas.extend(f"    {linha}" for linha in instrucoes)
     return linhas
 
 
@@ -413,10 +436,13 @@ def _retry_fila_impl(
             if falta:
                 print(titulo_falta(falta))
         dono_flags = resolver_dono(config, item)
+        # Validação pela config efetiva do item (perfil gravado):
+        # flags extras de `casa` valem mesmo no retry sem --perfil.
+        efetiva = config_do_item(config, item)
         fontes_flags = (
             ("do item", item.flags),
             ("do comando", extras),
-            (f"da configuração (flags_{dono_flags})", config.flags(dono_flags) if dono_flags else []),
+            (f"da configuração (flags_{dono_flags})", efetiva.flags(dono_flags) if dono_flags else []),
         )
         flag_bloqueada = next(
             (
@@ -448,8 +474,8 @@ def _retry_fila_impl(
             else:
                 # Dono ausente: continua falho com a instrução e o
                 # retry segue para os demais falhos.
-                motivos[id(item)] = programas.motivo_ausente(dono, config)
-                avisar_antes_resumo(f"[!] {programas.diagnostico_ausente(dono, config)}", atalho=atalho)
+                motivos[id(item)] = programas.motivo_ausente(dono, efetiva)
+                avisar_antes_resumo(f"[!] {programas.diagnostico_ausente(dono, efetiva)}", atalho=atalho)
                 duracoes[id(item)] = time.monotonic() - comeco
                 return 1
             avisar_antes_resumo(f"[!] {motivos[id(item)]}", atalho=atalho)
@@ -485,15 +511,16 @@ def _retry_fila_impl(
         avisar_antes_resumo(erro_texto, atalho=atalho)
         dados_dono = json_da_saida(saida)
         agregar_json(agregado, dados_dono)
-        detalhe = detalhe_do_json(dados_dono)
+        chave_link = chave_do_link(item.link)
+        detalhe = detalhe_do_json(dados_dono, tipo_link=chave_link[1] if chave_link else "")
         detalhes[id(item)] = detalhe
         if detalhe.get("nome") or detalhe.get("faltaram") or detalhe.get("total"):
             f.guardar_detalhe(item, detalhe)
-        if codigo == 0 and (
-            detalhe.get("ok") is False or _inteiro(detalhe, "falhas") or detalhe.get("faltaram")
-        ):
-            # Saiu 0 mas o JSON diz que faltou: continua falho p/
-            # retry, nunca completo fingido (mesma regra do baixar).
+        if codigo == 0 and detalhe_incompleto(detalhe):
+            # Saiu 0 mas o JSON diz que faltou (inclusive contagens
+            # conhecidas prontas<total, sem falhas/faltaram):
+            # continua falho p/ retry, nunca completo fingido nem
+            # removido da fila (mesma regra única do baixar/direto).
             codigo = 1
         if codigo and not _cancelado(codigo):
             nome_programa = str(programas.info(dono)["nome"])
@@ -501,7 +528,7 @@ def _retry_fila_impl(
                 motivos[id(item)] = (
                     f"login expirado no {nome_programa}: rode `udl login --em {dono}` e depois `udl retry`"
                 )
-            elif detalhe.get("faltaram") or detalhe.get("motivo"):
+            elif detalhe.get("faltaram") or detalhe.get("motivo") or detalhe_incompleto(detalhe):
                 motivos[id(item)] = motivo_do_detalhe(detalhe, nome_programa)
             elif motivo_do_stderr(erro_texto):
                 motivos[id(item)] = motivo_do_stderr(erro_texto)

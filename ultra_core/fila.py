@@ -126,7 +126,9 @@ __all__ = [
     "consumir_falhos_sincrono",
     "consumir_sincrono",
     "detalhe_do_resultado",
+    "detalhe_incompleto",
     "diretorio_padrao",
+    "eh_tipo_colecao",
     "encerrar_andamento",
     "encurtar_nome",
     "executar",
@@ -280,6 +282,21 @@ def _chave_dedup(link: str, programa: str = "") -> str:
     return f"{programa}:{str(link).strip().lower()}"
 
 
+def _identidade_pedido(
+    link: str, programa: str, perfil: str, flags: Iterable[str]
+) -> tuple[str, str, tuple[str, ...]]:
+    """Identidade efetiva de um pedido: catálogo+referência, perfil, flags.
+
+    Mesmo link com outro perfil ou outras flags é OUTRO pedido (outra
+    pasta/qualidade/opções): não deduplica, não mescla campos e não
+    se associa a pendente/falho incompatível -- senão o retry baixa
+    com as opções erradas. Grafia diferente do mesmo link (com/sem
+    esquema, slug) continua o mesmo pedido via ``chave_com_dono``.
+    """
+    referencia = chave_com_dono(link, programa) if programa else _chave_dedup(link)
+    return referencia, perfil or "", tuple(flags)
+
+
 def chave_com_dono(link: str, programa: str) -> str:
     """Chave de dedup com o dono já resolvido (rodada de download).
 
@@ -338,10 +355,17 @@ def rotulo_com_nome(link: str, nome: str = "", *, programa: str = "", tipo: str 
 
 
 def nome_do_slug(link: str) -> str:
-    """Plano B sem rede: o trecho do link do Qobuz vira nome legível."""
+    """Plano B sem rede: o trecho do link do Qobuz vira nome legível.
+
+    Só Qobuz tem slug no caminho: ``tidal.com/playlist/111/u`` não
+    pode virar nome "111" (é o ID, não nome conhecido da playlist).
+    """
+    chave = chave_do_link(link)
+    if chave is not None and chave[0] != QOBUZ:
+        return ""
     achado = _SLUG_QOBUZ.search(str(link))
-    if achado is None or len(achado.group(1)) < 3:
-        return ""  # trecho de 1-2 letras não é nome (é só o caminho)
+    if achado is None or len(achado.group(1)) < 3 or achado.group(1).isdigit():
+        return ""  # trecho curto/numérico não é nome (é só o caminho/ID)
     return " ".join(parte.capitalize() for parte in achado.group(1).split("-") if parte)
 
 
@@ -1046,7 +1070,47 @@ def _faltaram_do_detalhe(dados: Mapping[str, Any]) -> list[dict[str, str]]:
     return faltaram
 
 
-def detalhe_do_resultado(dados: Mapping[str, Any] | None) -> dict[str, Any]:
+_TIPOS_COLECAO = {"playlist", "artist", "artista", "label", "gravadora"}
+
+
+def eh_tipo_colecao(tipo: object) -> bool:
+    """Playlist/artista/gravadora: o item dentro não é o nome do link."""
+    return str(tipo or "").strip().lower() in _TIPOS_COLECAO
+
+
+def _contagem_presente(fontes: Iterable[Mapping[str, Any]], chaves: Iterable[str]) -> bool:
+    """Contagem informada de verdade (0 explícito conta; ausente não)."""
+    return any(
+        isinstance(fonte.get(chave), int) and not isinstance(fonte.get(chave), bool) and fonte[chave] >= 0
+        for fonte in fontes
+        for chave in chaves
+    )
+
+
+def detalhe_incompleto(detalhe: Mapping[str, Any] | None) -> bool:
+    """Faltou algo registrável p/ ``.falhou``/retry (regra única).
+
+    ``ok: false``, ``falhas`` ou ``faltaram`` sempre contam; e
+    contagens CONHECIDAS com ``prontas < total`` também -- mesmo com
+    código de saída 0 e sem nenhum dos outros sinais (ex.:
+    ``{"novas": 12, "prontas": 12, "total": 13}`` é parcial, nunca
+    sucesso). Quem normaliza marca ``incompleto`` sabendo o que foi
+    informado; detalhe legado/manual sem a marca vale pelas chaves
+    ``prontas``/``total`` presentes. Baixar da fila, download direto
+    e retry decidem por aqui, sem cada um ter a sua regra.
+    """
+    if not isinstance(detalhe, Mapping) or not detalhe:
+        return False
+    if detalhe.get("ok") is False or _inteiro(detalhe.get("falhas")) or detalhe.get("faltaram"):
+        return True
+    if "incompleto" in detalhe:
+        return bool(detalhe["incompleto"])
+    if "prontas" in detalhe and "total" in detalhe:
+        return _inteiro(detalhe.get("total")) > _inteiro(detalhe.get("prontas"))
+    return False
+
+
+def detalhe_do_resultado(dados: Mapping[str, Any] | None, *, tipo_link: str = "") -> dict[str, Any]:
     """Normaliza o JSON do dono num detalhe único do link.
 
     Aceita o agregado com ``itens`` (um lançamento por entrada) ou o
@@ -1057,16 +1121,23 @@ def detalhe_do_resultado(dados: Mapping[str, Any] | None) -> dict[str, Any]:
     - ``nome``: nome principal p/ o resumo (raiz ou 1º item);
     - ``nomes``: TODOS os nomes ``Artista — Título`` dos itens, na
       ordem, sem duplicata (playlist/artista não perde os demais);
-    - ``nome_link``: nome que identifica o LINK (raiz, ou item
-      único) -- é o que pode ir p/ ``nomes.json``/item; com vários
-      itens e sem nome na raiz fica vazio, p/ o 1º álbum não virar
-      o nome da playlist no cache;
+    - ``nome_link``: nome que identifica o LINK -- é o que pode ir
+      p/ ``nomes.json``/item. Só entra nome da raiz ou, sem nome na
+      raiz, o item único quando tipo/identidade confirmam que ele
+      representa o link (álbum/faixa); playlist/artista/gravadora
+      (``tipo_link`` de quem chama, ou tipo da raiz) sem nome
+      próprio fica vazio, p/ o álbum de dentro -- mesmo sendo um
+      item só -- não sobrescrever o nome conhecido da coleção;
     - ``tipo``, ``novas``, ``ja_estavam``, ``falhas``, ``prontas``,
       ``total``, ``duracao_s``: contagens do agregado e dos itens
       combinadas sem dobrar (vale a maior leitura conhecida de cada
       uma; ausente fica 0 = desconhecida, nunca inventada);
     - ``faltaram``: ``[{nome, rotulo, motivo}]`` da raiz e dos
       itens, sem duplicata;
+    - ``incompleto``: faltou algo registrável (ver
+      :func:`detalhe_incompleto`) -- contagens conhecidas com
+      ``prontas < total`` contam mesmo sem ``ok: false``/``falhas``/
+      ``faltaram``, e ``ok``/``falhas`` acompanham a verdade;
     - ``motivo`` sanitizado (instrução acionável preservada),
       ``login_expirado`` e ``ok`` (``True``/``False``/``None`` =
       dono não informou; ``False`` em qualquer item vale).
@@ -1086,6 +1157,8 @@ def detalhe_do_resultado(dados: Mapping[str, Any] | None) -> dict[str, Any]:
         "login_expirado": False,
         "duracao_s": 0.0,
         "ok": None,
+        "incompleto": False,
+        "nome_link_origem": "",
     }
     if not isinstance(dados, dict) or not dados:
         return detalhe
@@ -1099,11 +1172,18 @@ def detalhe_do_resultado(dados: Mapping[str, Any] | None) -> dict[str, Any]:
             nomes.append(nome)
     detalhe["nomes"] = nomes
     detalhe["nome"] = nome_raiz or (nomes_itens[0] if nomes_itens else "")
+    tipo_raiz = _primeiro_texto(dados, _CHAVES_TIPO)
+    # Coleção sem nome na raiz: o item de dentro (mesmo único) é um
+    # álbum/faixa da playlist/artista, não o nome dela -- nome_link
+    # vazio preserva o nome conhecido no cache/item/resumo.
+    colecao = eh_tipo_colecao(tipo_link) or eh_tipo_colecao(tipo_raiz)
     if nome_raiz:
         detalhe["nome_link"] = nome_raiz
-    elif len(nomes_itens) == 1 and len(com_itens) <= 1:
+        detalhe["nome_link_origem"] = "raiz"
+    elif len(nomes_itens) == 1 and len(com_itens) <= 1 and not colecao:
         detalhe["nome_link"] = nomes_itens[0]
-    detalhe["tipo"] = _primeiro_texto(dados, _CHAVES_TIPO) or next(
+        detalhe["nome_link_origem"] = "item"
+    detalhe["tipo"] = tipo_raiz or next(
         (tipo for item in com_itens if (tipo := _primeiro_texto(item, _CHAVES_TIPO))), ""
     )
     for fonte in [dados, *com_itens]:
@@ -1160,6 +1240,21 @@ def detalhe_do_resultado(dados: Mapping[str, Any] | None) -> dict[str, Any]:
         detalhe["total"] = detalhe["prontas"]
     if not detalhe["total"] and (detalhe["prontas"] or detalhe["falhas"]):
         detalhe["total"] = detalhe["prontas"] + detalhe["falhas"]
+    # Incompleto só com contagens: prontas conhecidas (informadas, ou
+    # novas+ja_estavam as duas informadas) abaixo de um total
+    # informado é falta registrável mesmo sem ok:false/falhas/
+    # faltaram e mesmo com saída 0 -- sem isto o parcial sumia e o
+    # retry removia o item. Prontas derivada só de novas (ja_estavam
+    # desconhecido) não prova falta: o resto pode já estar no disco.
+    fontes = [dados, *com_itens]
+    prontas_conhecidas = _contagem_presente(fontes, _CHAVES_PRONTAS) or (
+        _contagem_presente(fontes, _CHAVES_NOVAS) and _contagem_presente(fontes, _CHAVES_JA_ESTAVAM)
+    )
+    total_conhecido = _contagem_presente(fontes, _CHAVES_TOTAL)
+    if prontas_conhecidas and total_conhecido and detalhe["prontas"] < detalhe["total"]:
+        detalhe["falhas"] = max(detalhe["falhas"], detalhe["total"] - detalhe["prontas"])
+        detalhe["ok"] = False
+    detalhe["incompleto"] = bool(detalhe["ok"] is False or detalhe["falhas"] or detalhe["faltaram"])
     motivo_minusculo = str(detalhe["motivo"]).lower()
     if any(
         marca in motivo_minusculo
@@ -1181,6 +1276,8 @@ def motivo_do_detalhe(detalhe: Mapping[str, Any], programa_nome: str = "") -> st
     total = _inteiro(detalhe.get("total"))
     motivo = _texto(detalhe.get("motivo"))
     if detalhe.get("login_expirado"):
+        if "udl login" in motivo:
+            return motivo  # instrução já veio inteira: não duplicar
         base = motivo or "login expirado"
         return f"{base}: entre de novo no programa dono e rode udl retry"
     if faltaram:
@@ -1199,6 +1296,16 @@ def motivo_do_detalhe(detalhe: Mapping[str, Any], programa_nome: str = "") -> st
             falta += f": {motivo_faixa}"
         partes.append(falta)
         return "; ".join(partes)
+    if detalhe_incompleto(detalhe) and total > prontas:
+        # Incompleto só com contagens (sem lista do que faltou): o
+        # motivo diz a conta real, nunca "não informou o motivo".
+        falta_qtd = total - prontas
+        texto = (
+            f"parcial: {prontas}/{total} faixas prontas; "
+            f"{'falta' if falta_qtd == 1 else 'faltam'} {falta_qtd} "
+            f"{'faixa' if falta_qtd == 1 else 'faixas'}"
+        )
+        return f"{texto}: {motivo}" if motivo else texto
     if motivo:
         return motivo
     dono = programa_nome.strip()
@@ -1426,9 +1533,12 @@ class FilaCompartilhada:
     ) -> Adicao:
         """Adiciona um link (Qobuz ou Tidal, roteado pelo host).
 
-        Link já pendente não duplica (devolve a posição dele); link
-        sendo baixado avisa ``andamento``; link falho volta a pendente
-        na posição original (adicionar de novo é repetir). Sem host
+        O mesmo PEDIDO (catálogo+referência, perfil e flags -- ver
+        ``_identidade_pedido``) já pendente não duplica (devolve a
+        posição dele); sendo baixado avisa ``andamento``; falho volta
+        a pendente na posição original (adicionar de novo é repetir).
+        Mesmo link com outro perfil/flags é pedido distinto e entra
+        como item próprio, sem mesclar com o existente. Sem host
         inequívoco, ``programa`` explícito decide (ISRC/ID do udl).
         """
         return self.adicionar_varios(
@@ -1448,11 +1558,12 @@ class FilaCompartilhada:
         self._garantir_migracao()
         rodando = self.esta_ativo()
         todos = self.todos_sem_migrar()
-        posicao_de: dict[str, int] = {}
-        estado_de: dict[str, Item] = {}
+        posicao_de: dict[tuple[str, str, tuple[str, ...]], int] = {}
+        estado_de: dict[tuple[str, str, tuple[str, ...]], Item] = {}
         for posicao, item in enumerate(todos, start=1):
-            posicao_de.setdefault(item.chave, posicao)
-            estado_de.setdefault(item.chave, item)
+            identidade = _identidade_pedido(item.link, item.programa, item.perfil, item.flags)
+            posicao_de.setdefault(identidade, posicao)
+            estado_de.setdefault(identidade, item)
         total = len(todos)
         flags_lista = list(flags)
         resultado: list[Adicao] = []
@@ -1462,7 +1573,7 @@ class FilaCompartilhada:
             if dono not in PROGRAMAS or not link:
                 resultado.append(Adicao(link, dono, "invalido", 0, rodando))
                 continue
-            chave = _chave_dedup(link, dono)
+            chave = _identidade_pedido(link, dono, perfil, flags_lista)
             existente = estado_de.get(chave)
             if existente is not None and existente.estado == "pendente":
                 resultado.append(Adicao(link, dono, "repetido", posicao_de[chave], rodando))
@@ -1470,12 +1581,10 @@ class FilaCompartilhada:
             if existente is not None and existente.estado == "andamento":
                 resultado.append(Adicao(link, dono, "andamento", 0, rodando))
                 continue
-            if existente is not None:  # falhou: volta a pendente, posição original
+            if existente is not None:  # falhou (mesmo pedido): volta a pendente
                 existente.erro = ""
-                if perfil:
-                    existente.perfil = perfil
-                if flags_lista:
-                    existente.flags = flags_lista
+                # Perfil/flags já são os do pedido (identidade igual):
+                # nada de mesclar campo não vazio de pedido diferente.
                 # Grava antes de publicar pendente: reivindicar no
                 # meio não pode ler flags velhas nem recriar o arquivo.
                 self._gravar_item(existente)
@@ -1630,15 +1739,21 @@ class FilaCompartilhada:
         É o registro do download direto (e do link direto que veio
         junto do @fila): ``udl retry`` baixa depois só o que
         faltou/falhou, com perfil/flags/nome/detalhe do pedido. Um
-        link, um item -- nunca duplica o que já está na fila:
+        PEDIDO, um item -- a identidade é catálogo+referência, perfil
+        e flags (``_identidade_pedido``), nunca só o link:
 
-        - já ``.falhou``: atualiza o mesmo item (motivo, tentativas
-          somadas, perfil/flags/nome/detalhe novos; vazio nunca
-          apaga o que já estava gravado);
-        - já pendente/andamento: o item continua como está (o
-          direto não consome nem move pendente de ninguém, nem o do
-          mesmo link) e só aprende nome/detalhe p/ o resumo/listar;
+        - já ``.falhou`` do mesmo pedido: atualiza o mesmo item
+          (motivo, tentativas somadas, nome/detalhe novos; vazio
+          nunca apaga o que já estava gravado);
+        - já pendente/andamento do mesmo pedido: o item continua
+          como está (o direto não consome nem move pendente de
+          ninguém) e só aprende nome/detalhe p/ o resumo/listar;
           quem resolve é o baixar da fila, sem item duplicado;
+        - mesmo link com outro perfil/flags (pendente, andamento ou
+          falho incompatível): pedido distinto -- cria o ``.falhou``
+          próprio com as opções dele, sem mesclar campo nenhum do
+          outro nem ficar refém do pendente incompatível (o retry
+          dele não pode baixar com as opções erradas);
         - fora da fila: cria o ``.falhou`` na posição de chegada.
 
         Motivo sai pelo mesmo corte seguro do ``falhar``: instrução
@@ -1656,15 +1771,17 @@ class FilaCompartilhada:
         }
         try:
             self._garantir_migracao()
-            chave = chave_com_dono(limpo, dono)
+            identidade = _identidade_pedido(limpo, dono, perfil, flags_lista)
             existentes = [
                 item
                 for item in self.todos_sem_migrar()
-                if chave_com_dono(item.link, item.programa or dono) == chave
+                if _identidade_pedido(item.link, item.programa or dono, item.perfil, item.flags) == identidade
             ]
             if existentes:
-                # Falho existente é o registro a atualizar; pendente/
-                # andamento só é devolvido como está (ver docstring).
+                # Só o mesmo pedido associa: falho compatível é o
+                # registro a atualizar; pendente/andamento compatível
+                # só é devolvido como está (ver docstring). Perfil/
+                # flags já são os do pedido -- nada a mesclar.
                 existente = next((item for item in existentes if item.estado == "falhou"), existentes[0])
                 for chave_dado, valor in extras.items():
                     if valor not in ("", None, [], {}):
@@ -1673,10 +1790,6 @@ class FilaCompartilhada:
                     existente.tentativas += max(1, tentativas)
                     if motivo:
                         existente.erro = _motivo_curto(motivo, 300)
-                    if perfil:
-                        existente.perfil = perfil
-                    if flags_lista:
-                        existente.flags = flags_lista
                     existente.dados["ultima_tentativa"] = int(self._relogio())
                 self._gravar_item(existente)
                 return existente
@@ -2167,8 +2280,26 @@ class FilaCompartilhada:
         # Nome que identifica o LINK: com vários itens e sem nome na
         # raiz, o 1º álbum não vira nome da playlist no item/cache
         # (``nome_link`` vazio de propósito; detalhe antigo sem a
-        # chave continua usando ``nome``).
+        # chave continua usando ``nome``). Defesa extra aqui, onde o
+        # link é conhecido: coleção (playlist/artista/gravadora) cujo
+        # ``nome_link`` é só o nome do único item de dentro (detalhe
+        # montado sem o tipo do link) não aprende esse nome -- o
+        # conhecido fica. Nome próprio da coleção (raiz, diferente
+        # do item ou com vários nomes) aprende normalmente.
         nome = _texto(detalhe.get("nome_link")) if "nome_link" in detalhe else _texto(detalhe.get("nome"))
+        chave_link = chave_do_link(item.link)
+        if (
+            nome
+            and chave_link is not None
+            and eh_tipo_colecao(chave_link[1])
+            and detalhe.get("nome_link_origem") != "raiz"
+        ):
+            nomes_detalhe = detalhe.get("nomes")
+            lista_nomes = (
+                [_texto(n) for n in nomes_detalhe if _texto(n)] if isinstance(nomes_detalhe, list) else []
+            )
+            if lista_nomes == [nome]:
+                nome = ""
         if nome and _texto(item.dados.get("nome")) != nome:
             item.dados["nome"] = nome
             mudou = True
@@ -2190,6 +2321,7 @@ class FilaCompartilhada:
                 "motivo",
                 "tipo",
                 "duracao_s",
+                "incompleto",
             )
             if detalhe.get(chave)
         }

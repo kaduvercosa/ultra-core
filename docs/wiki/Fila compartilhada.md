@@ -129,14 +129,24 @@ resultado é **um resumo total único** em texto puro com
 novas`), com prontas/total, novas, já estavam, falhas, duração e
 todos os nomes de playlist/artista -- nunca um resumo por programa.
 O direto **não consome pendentes** da fila: sucesso não enfileira,
-falha/parcial registra `.falhou` (sem duplicar item existente) para
+falha/parcial registra `.falhou` (sem duplicar o mesmo pedido:
+link+perfil+flags; mesmo link com outro perfil/flags é pedido
+distinto e ganha item próprio) para
 `udl retry` baixar só o que faltou, com perfil/flags do pedido
 preservados; `--simular` lista sem baixar nem consumir; programa
 ausente/quebrado vira bloco de falha com a instrução de
 instalação/reparo dentro do resumo (nunca stderr solto no Atalho) e
-os demais links seguem. Banner `Download i/N ·` só com mais de 1
+os demais links seguem. O `udl retry` sem `--perfil` usa a config do perfil gravado no
+item (executável e flags extras dele) p/ delegar, validar,
+diagnosticar e simular. Playlist/artista sem nome próprio no
+JSON preserva o nome conhecido (o álbum de dentro, mesmo único,
+não vira nome da coleção no cache/resumo) e login expirado traz
+`udl login --em <programa>` antes da recomendação de retry, sem
+duplicar instrução entre motivo do dono e erro gravado. Banner `Download i/N ·` só com mais de 1
 link (`ULTRA_DL_FILA_MODO=direto` p/ o dono); código 0 com JSON
-dizendo que faltou conta como parcial/falha, não sucesso. No
+dizendo que faltou -- inclusive só contagens conhecidas
+`prontas < total`, sem `ok: false`/`falhas`/`faltaram` -- conta
+como parcial/falha registrável p/ retry, não sucesso. No
 terminal, sem `--atalho`, nada muda: repasse rico agrupado por
 programa. Com `@fila`, links diretos primeiro e depois a fila
 inteira, resumo único da fila.

@@ -39,7 +39,7 @@ from ultra_core.fila import (
 )
 from ultra_core.orquestrador import programas
 from ultra_core.orquestrador.cli import main
-from ultra_core.orquestrador.config import ler_config
+from ultra_core.orquestrador.config import gravar, ler_config
 from ultra_core.orquestrador.home import COMANDOS, home_texto
 from ultra_core.orquestrador.retry import SEM_FALHA, resumo_retry_texto, retry_fila
 
@@ -49,6 +49,7 @@ T_LOGIN = "https://tidal.com/album/333/u"  # login expirado
 T_SEM_JSON = "https://tidal.com/album/444/u"  # falha sem JSON, motivo no stderr
 Q_OK = "https://www.qobuz.com/br-pt/album/x/555"
 T_ZERO_FALHA = "https://tidal.com/album/666/u"  # sai 0, JSON diz que faltou
+T_CONTAGENS = "https://tidal.com/album/888/u"  # sai 0, só contagens 12/13
 Q_PENDENTE = "https://www.qobuz.com/br-pt/album/x/999"
 MARCADOR = "marcador-interno-do-filho"
 
@@ -128,6 +129,10 @@ if '666' in args:
                         'prontas': 12, 'total': 13,
                         'faltaram': [{'numero': 7, 'titulo': 'Hootie Frutti',
                                       'motivo': 'timeout'}]}]})
+if '888' in args:
+    sair(0, {'novas': 12, 'prontas': 12, 'total': 13,
+             'itens': [{'nome': 'Artista — Contagens', 'novas': 12,
+                        'prontas': 12, 'total': 13}]})
 if '555' in args:
     sair(0, {'ok': True, 'novas': 2, 'ja_estavam': 0, 'prontas': 2, 'total': 2,
              'itens': [{'nome': 'Artista Qobuz — Disco', 'novas': 2, 'prontas': 2, 'total': 2}]})
@@ -856,3 +861,74 @@ def test_retry_atalho_fatal_sem_resumo_texto_final(ambiente, capsys, monkeypatch
     assert saida.out.startswith("⚠ Retry · 0 de 1 link(s) completos")
     assert "Traceback" not in saida.out
     assert saida.err == ""
+
+
+def test_retry_incompleto_so_com_contagens_continua_falho(ambiente, capsys):
+    # Devin PR #65: saída 0 com {"novas":12,"prontas":12,"total":13}
+    # não completa nem remove -- continua .falhou p/ o próximo retry.
+    fila = FilaCompartilhada()
+    falho(fila, T_CONTAGENS)
+    assert main(["retry", "--atalho"]) == 1
+    saida = capsys.readouterr()
+    assert_texto_puro(saida.out)
+    assert "12/13" in saida.out and "falta 1 faixa" in saida.out
+    assert "Artista — Contagens" in saida.out
+    falhos = fila.falhos()
+    assert len(falhos) == 1 and "parcial: 12/13" in falhos[0].erro
+
+
+def test_retry_sem_perfil_usa_config_do_perfil_gravado(ambiente, capsys):
+    # Direto --perfil casa falhou; udl retry sem --perfil delega com
+    # executável/flags de casa (não os do padrão), na simulação e no
+    # baixar, repassando --perfil casa ao dono.
+    bin_tdl = ambiente.parent / "bin" / ("tdl.bat" if sys.platform == "win32" else "tdl")
+    gravar("executavel_tidal", "/nao/existe-padrao/tdl")
+    gravar("flags_tidal", "--do-padrao")
+    gravar("executavel_tidal", str(bin_tdl), perfil="casa")
+    gravar("flags_tidal", "--da-casa", perfil="casa")
+    fila = FilaCompartilhada()
+    falho(fila, T_COMPLETA, perfil="casa")
+    assert main(["retry", "--simular"]) == 0
+    simulacao = capsys.readouterr().out
+    assert "--da-casa" in simulacao and "--do-padrao" not in simulacao
+    assert "não instalado" not in simulacao
+    assert main(["retry", "--atalho"]) == 0
+    capsys.readouterr()
+    feita = chamadas(ambiente)
+    assert len(feita) == 1
+    assert "--da-casa" in feita[0]["argv"] and "--do-padrao" not in feita[0]["argv"]
+    assert feita[0]["argv"][feita[0]["argv"].index("--perfil") + 1] == "casa"
+    assert fila.falhos() == []
+
+
+def test_retry_validacao_e_diagnostico_pela_config_do_perfil(ambiente, capsys):
+    fila = FilaCompartilhada()
+    falho(fila, T_COMPLETA, perfil="casa")
+    # Flag bloqueada só na config de casa: valida por ela mesmo sem
+    # --perfil na rodada, sem chamar o dono.
+    gravar("flags_tidal", "--help", perfil="casa")
+    assert retry_fila(ler_config(), fila=fila, atalho=True) == 2
+    saida = capsys.readouterr()
+    assert "--help" in saida.out and "flags_tidal" in fila.falhos()[0].erro
+    assert chamadas(ambiente) == []
+    # Diagnóstico de ausente nomeia o executável de casa, não o padrão.
+    gravar("flags_tidal", "", perfil="casa")
+    gravar("executavel_tidal", "/nao/existe-padrao/tdl")
+    gravar("executavel_tidal", "/nao/existe-casa/tdl", perfil="casa")
+    assert main(["retry", "--atalho"]) == 1
+    saida = capsys.readouterr()
+    assert "existe-casa" in saida.out and "existe-padrao" not in saida.out
+    assert "existe-casa" in fila.falhos()[0].erro
+
+
+def test_resumo_retry_login_do_erro_gravado_sem_duplicar(tmp_path):
+    from ultra_core.fila import Resultado
+
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    falho(fila, T_LOGIN)
+    item = fila.falhos()[0]
+    item.erro = "login expirado no Tidal: rode `udl login --em tidal` e depois `udl retry`"
+    detalhe = {"nome": "Artista — Login", "motivo": "login expirado", "login_expirado": True}
+    texto = resumo_retry_texto(Resultado(links=1, falharam=[item], codigo=1), fila, {id(item): detalhe})
+    assert texto.count("udl login --em tidal") == 1
+    assert texto.index("udl login") < texto.index("rode `udl retry` de novo")

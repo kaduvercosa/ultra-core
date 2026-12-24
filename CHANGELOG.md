@@ -12,13 +12,24 @@
   nomes de playlist/artista), qualquer tipo de conteúdo. O direto
   não consome pendentes da fila (`somente_iniciais` sync/async em
   `ultra_core.fila`): sucesso não enfileira, falha/parcial registra
-  `.falhou` sem duplicar item existente para `udl retry` baixar só
-  o que faltou (perfil/flags do pedido preservados), simulação não
+  `.falhou` sem duplicar o mesmo pedido (identidade efetiva
+  catálogo+referência, perfil e flags; mesmo link com outro
+  perfil/flags é pedido distinto, sem mesclar nem associar a
+  pendente incompatível) para `udl retry` baixar só
+  o que faltou (perfil/flags do pedido preservados; retry sem
+  `--perfil` delega/valida/diagnostica/simula pela config do
+  perfil gravado no item), simulação não
   baixa nem consome e programa ausente/quebrado vira bloco de falha
   com a instrução dentro do resumo, nunca stderr solto no Atalho.
   Banner `Download i/N ·` só com mais de 1 link
   (`ULTRA_DL_FILA_MODO=direto`); código 0 com JSON dizendo que
-  faltou conta como parcial/falha. Terminal sem `--atalho` mantém
+  faltou (inclusive só contagens conhecidas `prontas < total`)
+  conta como parcial/falha registrável (regra única
+  `detalhe_incompleto` no baixar, direto e retry).
+  Playlist/artista sem nome próprio preserva o nome conhecido (item
+  único de dentro não vira `nome_link`) e login expirado mostra
+  `udl login --em <programa>` antes do retry, extraído do motivo do
+  dono e do erro gravado sem duplicar. Terminal sem `--atalho` mantém
   o repasse rico agrupado por programa. Sem tag/release/PyPI;
   instalado segue 0.9.4.
 
