@@ -66,6 +66,9 @@ import json
 import logging
 import os
 import re
+import shlex
+import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -343,6 +346,12 @@ _MODULOS_DONO = {
     TIDAL: ("tidal_dl.auxiliares.fila", "tidal_dl.fila"),
 }
 _NOME_PROGRAMA = {QOBUZ: "Qobuz", TIDAL: "Tidal"}
+# Reserva p/ instalação em ambiente separado (pipx): o módulo do dono
+# não importa neste interpretador, mas o executável dele responde
+# ``fila nome LINK`` em texto puro (mesmo contrato da porta leve).
+_COMANDOS_DONO = {QOBUZ: ("qdl", "qobuz-dl"), TIDAL: ("tdl", "tidal-dl")}
+_ENV_CMD_DONO = {QOBUZ: "ULTRA_DL_QOBUZ_CMD", TIDAL: "ULTRA_DL_TIDAL_CMD"}
+ENV_NOME_DELEGADO = "ULTRA_DL_FILA_NOME_DELEGADO"
 
 
 def _texto_puro(valor: object, limite: int = 200) -> str:
@@ -424,16 +433,85 @@ def _com_prazo(funcao: Callable[[], tuple[str | None, str]], prazo: float, motiv
     return nome
 
 
+def _nome_pelo_executavel(
+    programa: str, link: str, prazo: float, diretorio: str = ""
+) -> tuple[str | None, str]:
+    """Reserva pipx: ``<dono> fila nome LINK`` capturado, prazo curto.
+
+    Só quando o módulo não importa neste interpretador. A saída é o
+    texto puro do contrato (``[ QOBUZ · ÁLBUM ] Artista — Título`` ou
+    tipo+id com ``Sem o nome: motivo``); qualquer desvio degrada com
+    motivo curto, sem vazar stderr cru. ``ULTRA_DL_FILA_NOME_DELEGADO``
+    impede delegação em círculo.
+    """
+    if os.environ.get(ENV_NOME_DELEGADO):
+        return None, f"módulo do {_NOME_PROGRAMA[programa]} indisponível"
+    configurado = os.environ.get(_ENV_CMD_DONO[programa], "").strip()
+    if configurado:
+        try:
+            base = shlex.split(configurado, posix=os.name != "nt")
+        except ValueError:
+            base = []
+    else:
+        base = []
+        for comando in _COMANDOS_DONO[programa]:
+            achado = shutil.which(comando)
+            if achado:
+                base = [achado]
+                break
+    if not base:
+        return None, f"módulo do {_NOME_PROGRAMA[programa]} indisponível"
+    ambiente = dict(os.environ)
+    ambiente[ENV_NOME_DELEGADO] = "1"
+    ambiente["PYTHONIOENCODING"] = "utf-8"
+    if diretorio:
+        ambiente[ENV_FILA_DIR] = diretorio
+    try:
+        resultado = subprocess.run(
+            [*base, "fila", "nome", link],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=prazo,
+            check=False,
+            env=ambiente,
+        )
+    except subprocess.TimeoutExpired:
+        return None, "tempo esgotado ao consultar o nome"
+    except OSError:
+        return None, f"módulo do {_NOME_PROGRAMA[programa]} indisponível"
+    linhas = [_texto_puro(linha) for linha in (resultado.stdout or "").splitlines()]
+    linhas = [linha for linha in linhas if linha]
+    motivo = ""
+    for linha in linhas:
+        if linha.startswith("Sem o nome:"):
+            motivo = linha.removeprefix("Sem o nome:").strip()
+    if resultado.returncode != 0 or not linhas:
+        return None, motivo or f"módulo do {_NOME_PROGRAMA[programa]} indisponível"
+    rotulo = linhas[0]
+    nome = rotulo.partition("] ")[2] if rotulo.startswith("[") else rotulo
+    chave = chave_do_link(link)
+    if not nome or (chave is not None and nome == chave[2]):
+        return None, motivo or "tempo esgotado ao consultar o nome"
+    return nome, ""
+
+
 def _buscar_nome_do_dono(
     link: str,
     timeout: float,
     buscar: Callable[[str, float], str | None] | None = None,
+    *,
+    diretorio: str = "",
+    reserva: bool = False,
 ) -> str | None:
     """Nome legível perguntado ao dono do link (nunca inventado aqui).
 
     Delega ao módulo leve do dono (``buscar_nome`` do qobuz/tidal, o
     mesmo contrato da porta ``python3 -m qobuz_dl.fila nome LINK``):
-    login/credencial/rede são dele. Sem o programa instalado, ``None``
+    login/credencial/rede são dele. Módulo fora deste interpretador
+    (pipx em ambiente separado) cai na reserva ``<dono> fila nome``
+    capturada com o mesmo prazo. Sem o programa, ``None``
     com motivo curto em ``ultimo_erro()`` e o rótulo fica tipo+id.
     Deadline curto de ponta a ponta, resposta sempre texto puro de uma
     linha; nome só de dígitos vale (playlist ``2026``), exceto o id.
@@ -464,6 +542,8 @@ def _buscar_nome_do_dono(
                         achado = funcao(link, prazo)
                         break
                 else:
+                    if reserva:
+                        return _nome_pelo_executavel(programa, link, prazo, diretorio)
                     return None, f"módulo do {_NOME_PROGRAMA[programa]} indisponível"
                 if not achado:
                     # O dono registra o motivo dele (rede/API/timeout).
@@ -1624,6 +1704,7 @@ class FilaCompartilhada:
         timeout: float = BUSCA_TIMEOUT_S,
         buscar: Callable[[str, float], str | None] | None = None,
         usar_slug: bool = True,
+        reserva: bool = False,
     ) -> str:
         """Nome do item: ``nomes.json`` > gravado > dono (se rede) > slug.
 
@@ -1657,6 +1738,7 @@ class FilaCompartilhada:
         timeout: float = BUSCA_TIMEOUT_S,
         buscar: Callable[[str, float], str | None] | None = None,
         usar_slug: bool = True,
+        reserva: bool = False,
     ) -> str:
         """Nome legível: cache compartilhado -> dono do link -> slug.
 
@@ -1674,7 +1756,7 @@ class FilaCompartilhada:
         if guardado:
             return guardado
         if rede and _rede_ligada():
-            achado = _buscar_nome_do_dono(link, timeout, buscar)
+            achado = _buscar_nome_do_dono(link, timeout, buscar, diretorio=self.dir, reserva=reserva)
             if achado:
                 self.guardar_nome(f"{chave[0]}:{chave[1]}:{chave[2]}", achado)
                 return achado
@@ -1689,6 +1771,7 @@ class FilaCompartilhada:
         rede: bool = True,
         orcamento_s: float | None = LISTAR_ORCAMENTO_S,
         buscar: Callable[[str, float], str | None] | None = None,
+        reserva: bool = False,
     ) -> list[str]:
         """Nomes legíveis de vários links, alinhados com ``links``.
 
@@ -1726,7 +1809,10 @@ class FilaCompartilhada:
                 if fim is not None:
                     restante = min(restante, fim - time.monotonic())
                 if restante > 0:
-                    nome = _buscar_nome_do_dono(link, restante, buscar) or ""
+                    nome = (
+                        _buscar_nome_do_dono(link, restante, buscar, diretorio=self.dir, reserva=reserva)
+                        or ""
+                    )
                     if nome:
                         novos[indice] = nome
                 else:
@@ -1745,6 +1831,7 @@ class FilaCompartilhada:
         *,
         orcamento_s: float | None = LISTAR_ORCAMENTO_S,
         buscar: Callable[[str, float], str | None] | None = None,
+        reserva: bool = False,
     ) -> list[str]:
         """Nomes dos itens p/ listar: aprendido real > cache/dono > slug.
 
@@ -1775,6 +1862,7 @@ class FilaCompartilhada:
                 [lista[posicao].link for posicao in consultar],
                 orcamento_s=orcamento_s,
                 buscar=buscar,
+                reserva=reserva,
             )
             for posicao, nome in zip(consultar, nomes, strict=True):
                 resultado[posicao] = nome
@@ -2799,6 +2887,7 @@ def _comando_adicionar(fila: FilaCompartilhada, links: list[str], perfil: str = 
     nomes = fila.nomes_dos_links(
         [a.link if a.resultado != "invalido" else "" for a in adicoes],
         orcamento_s=LISTAR_ORCAMENTO_S,
+        reserva=True,
     )
     textos = [_texto_adicao(a, nome) for a, nome in zip(adicoes, nomes, strict=True)]
     print("\n\n".join(textos) + _aviso_sem_nome())
@@ -2830,7 +2919,7 @@ def _comando_listar(fila: FilaCompartilhada) -> int:
         if nome_vivo and titulo_vivo:
             linhas.append(f"       {titulo_vivo}")
     posicao_de = {id(item): posicao for posicao, item in enumerate(todos, start=1)}
-    nome_de = dict(zip(map(id, todos), fila.nomes_dos_itens(todos), strict=True))
+    nome_de = dict(zip(map(id, todos), fila.nomes_dos_itens(todos, reserva=True), strict=True))
     for titulo, itens in (("Baixando", andamento), ("Esperando", pendentes), ("Falharam", falhos)):
         if not itens:
             continue
@@ -2857,7 +2946,7 @@ def _comando_nome(fila: FilaCompartilhada, links: list[str]) -> int:
     ``Sem o nome: <motivo curto>``, sem travar nem inventar.
     """
     _ultimo_erro.clear()
-    nomes = fila.nomes_dos_links(links, orcamento_s=LISTAR_ORCAMENTO_S)
+    nomes = fila.nomes_dos_links(links, orcamento_s=LISTAR_ORCAMENTO_S, reserva=True)
     linhas = []
     for link, nome in zip(links, nomes, strict=True):
         if chave_do_link(link) is None:
@@ -2918,7 +3007,7 @@ def executar(
             return _uso(str(erro))
         _ultimo_erro.clear()
         rotulo = rotulo_com_nome(
-            removido.link, f.nome_do_item(removido, rede=True), programa=removido.programa
+            removido.link, f.nome_do_item(removido, rede=True, reserva=True), programa=removido.programa
         )
         print(f"Removido da fila: {rotulo}" + _aviso_sem_nome())
         return 0

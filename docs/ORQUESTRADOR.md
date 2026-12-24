@@ -111,7 +111,8 @@ python3 -m ultra_core.fila adicionar "LINK"   # Atalho rápido
 Nome ao adicionar/listar/nomear, por qualquer porta: sem cache e
 sem trecho legível no link (`play.qobuz.com/album/<id>`), o núcleo
 pergunta `Artista — Título` ao módulo leve do programa dono
-(prazo de 4 s por consulta, orçamento de 8 s por comando) e grava
+(pipx em ambiente separado: reserva `<dono> fila nome` capturada;
+prazo de 4 s por consulta, orçamento de 8 s por comando) e grava
 o nome real no `nomes.json` compartilhado; slug é só exibição.
 Sem o dono/rede, degrada p/ tipo+id com `Sem o nome: <motivo
 curto>` em texto puro, sem travar a fila nem inventar nome

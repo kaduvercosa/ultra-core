@@ -697,7 +697,7 @@ def _fila(config: Config, args: list[str]) -> int:
         print(f"{len(refs)} item(ns) na fila compartilhada (total {total})")
         # Nome ao adicionar também por esta porta: sem cache/slug,
         # pergunta ao dono (prazo curto) e grava em nomes.json.
-        nomes = fila.nomes_dos_links(refs)
+        nomes = fila.nomes_dos_links(refs, reserva=True)
         for ref, nome in zip(refs, nomes, strict=True):
             print(rotulo_com_nome(ref, nome))
         if ultimo_erro():
@@ -708,7 +708,7 @@ def _fila(config: Config, args: list[str]) -> int:
             raise ErroUso("uso: udl fila listar (sem argumentos)")
         itens = fila.todos()
         linhas = []
-        nomes_itens = fila.nomes_dos_itens(itens)
+        nomes_itens = fila.nomes_dos_itens(itens, reserva=True)
         for i, (item, nome) in enumerate(zip(itens, nomes_itens, strict=True), 1):
             sufixo = ""
             if item.estado == "andamento":
@@ -742,7 +742,7 @@ def _fila(config: Config, args: list[str]) -> int:
     if acao == "nome":
         if not resto:
             raise ErroUso("uso: udl fila nome <url> [url...]")
-        nomes = fila.nomes_dos_links(resto)
+        nomes = fila.nomes_dos_links(resto, reserva=True)
         for link, nome in zip(resto, nomes, strict=True):
             print(rotulo_com_nome(link, nome))
         if ultimo_erro():
@@ -809,7 +809,7 @@ def _fila(config: Config, args: list[str]) -> int:
         except ValueError as erro:
             raise ErroUso(str(erro)) from None
         rotulo = rotulo_com_nome(
-            removido.link, fila.nome_do_item(removido, rede=True), programa=removido.programa
+            removido.link, fila.nome_do_item(removido, rede=True, reserva=True), programa=removido.programa
         )
         print(f"Removido da fila: {rotulo}")
         return 0

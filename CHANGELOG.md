@@ -8,7 +8,9 @@
   link não tem trecho legível (`play.qobuz.com/album/<id>`, Tidal sem
   slug): o núcleo pergunta o nome ao módulo leve do programa dono
   (`buscar_nome` do qobuz/tidal, o contrato da porta
-  `python3 -m qobuz_dl.fila nome LINK`), com prazo curto de ponta a
+  `python3 -m qobuz_dl.fila nome LINK`; módulo fora do interpretador
+  -- pipx em ambiente separado -- cai na reserva `<dono> fila nome`
+  capturada, sem delegação em círculo), com prazo curto de ponta a
   ponta (4 s por consulta, orçamento de 8 s por comando, link
   repetido consulta uma vez) e grava o nome real `Artista — Título`
   no `nomes.json` compartilhado (slug é só exibição, nunca vai ao

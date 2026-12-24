@@ -201,3 +201,57 @@ def test_udl_fila_adicionar_listar_nome_com_nome(tmp_path, monkeypatch, capsys):
     assert "Artista — Título" in capsys.readouterr().out
     assert main(["fila", "nome", Q_SEM_SLUG]) == 0
     assert "Artista — Título" in capsys.readouterr().out
+
+
+def _executavel_falso(tmp_path, corpo):
+    script = tmp_path / "dono_falso.py"
+    script.write_text(corpo, encoding="utf-8")
+    return f'"{sys.executable}" "{script}"'
+
+
+def test_reserva_executavel_quando_modulo_fora_do_interpretador(tmp_path, monkeypatch, capsys):
+    # pipx em ambiente separado (devin PR #54): módulo não importa aqui,
+    # mas o executável do dono responde `fila nome` em texto puro.
+    monkeypatch.setitem(fila_core._MODULOS_DONO, "tidal", ("modulo_que_nao_existe_xyz.fila",))
+    monkeypatch.setenv(
+        "ULTRA_DL_TIDAL_CMD",
+        _executavel_falso(
+            tmp_path,
+            "import os, sys\n"
+            "assert sys.argv[1:3] == ['fila', 'nome'], sys.argv\n"
+            "assert os.environ.get('ULTRA_DL_FILA_NOME_DELEGADO') == '1'\n"
+            "print('[ TIDAL · ÁLBUM ] Outro — Álbum')\n",
+        ),
+    )
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    assert executar("adicionar", [T_SEM_NOME], fila) == 0
+    assert "[ TIDAL · ÁLBUM ] Outro — Álbum" in capsys.readouterr().out
+    assert fila.nomes() == {"tidal:album:111": "Outro — Álbum"}
+
+
+def test_reserva_executavel_degrada_com_motivo_do_dono(tmp_path, monkeypatch, capsys):
+    monkeypatch.setitem(fila_core._MODULOS_DONO, "qobuz", ("modulo_que_nao_existe_xyz.fila",))
+    monkeypatch.setenv(
+        "ULTRA_DL_QOBUZ_CMD",
+        _executavel_falso(
+            tmp_path,
+            "print('[ QOBUZ · ÁLBUM ] abc123')\nprint()\nprint('Sem o nome: HTTP 400 ?token=SEGREDO')\n",
+        ),
+    )
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    assert executar("nome", [Q_SEM_SLUG], fila) == 0
+    saida = capsys.readouterr().out
+    assert "Sem o nome: HTTP 400" in saida and "SEGREDO" not in saida
+    assert fila.nomes() == {}
+
+
+def test_reserva_executavel_sem_delegacao_em_circulo(tmp_path, monkeypatch):
+    monkeypatch.setitem(fila_core._MODULOS_DONO, "qobuz", ("modulo_que_nao_existe_xyz.fila",))
+    monkeypatch.setenv("ULTRA_DL_FILA_NOME_DELEGADO", "1")
+    monkeypatch.setenv(
+        "ULTRA_DL_QOBUZ_CMD",
+        _executavel_falso(tmp_path, "print('[ QOBUZ · ÁLBUM ] Não — Deve')\n"),
+    )
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    assert fila.nome_do_link(Q_SEM_SLUG) == ""
+    assert "indisponível" in ultimo_erro()

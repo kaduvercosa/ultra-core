@@ -65,6 +65,7 @@ def ambiente(tmp_path, monkeypatch):
             nome,
             "import json, os, sys\n"
             "sys.exit(0) if '--version' in sys.argv else None\n"
+            "sys.exit(0) if sys.argv[1:3] == ['fila', 'nome'] else None\n"
             "with open(os.environ['UDL_REGISTRO'], 'a') as f:\n"
             f"    f.write(json.dumps(['{nome}', *sys.argv[1:], "
             "os.environ.get('ULTRA_DL_FILA_SESSAO', ''), "
