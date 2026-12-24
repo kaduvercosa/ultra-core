@@ -77,6 +77,7 @@ _COMANDOS = (
     "perfil",
     "perfis",
     "fila",
+    "adicionar",
     "retry",
     "completion",
     "hooks",
@@ -954,6 +955,8 @@ _PROPRIOS = {
     "perfis",
     "fila",
     "queue",
+    "adicionar",
+    "add",
     "retry",
     "completion",
     "hooks",
@@ -977,11 +980,16 @@ def _pediu_ajuda(comando: str, resto: list[str]) -> bool:
         if depois[:1] == ["--perfil"]:
             depois = depois[2:]
         return depois[:1] in (["--help"], ["-h"])
-    if comando in ("fila", "queue") and antes[:1] in (["adicionar"], ["add"]):
+    if comando in ("adicionar", "add") or (
+        comando in ("fila", "queue") and antes[:1] in (["adicionar"], ["add"])
+    ):
         # Opções do orquestrador antes da primeira referência não
         # escondem o pedido: `adicionar --em tidal --help` é ajuda;
         # depois da referência, --help é flag guardada do irmão.
-        depois = antes[1:]
+        # Na porta solta (`udl adicionar ...`, uso real do Eduardo via
+        # `python3 -m ultra_core adicionar "LINK"`), resto já é o
+        # depois do comando; em `fila adicionar`, pula a ação.
+        depois = antes if comando in ("adicionar", "add") else antes[1:]
         while depois:
             if depois[0] == "--em":
                 depois = depois[2:]
@@ -1051,6 +1059,11 @@ def main(argv: list[str] | None = None) -> int:
             return _config(config, ["perfis", *resto])
         if comando in ("fila", "queue"):
             return _fila(config, resto)
+        if comando in ("adicionar", "add"):
+            # Porta solta = `fila adicionar` (mesma fila única, mesmo
+            # nome/confirmação, --perfil global e flags guardadas):
+            # é o uso real `python3 -m ultra_core adicionar "LINK"`.
+            return _fila(config, ["adicionar", *resto])
         if comando == "retry":
             return _retry(config, resto)
         if comando == "completion":

@@ -2,6 +2,25 @@
 
 ## Em desenvolvimento
 
+- **Porta solta `adicionar` no orquestrador (sem bump, sem
+  publicar):** uso real do Eduardo -- `python3 -m ultra_core
+  adicionar "LINK"` caía em comando desconhecido. Agora
+  `adicionar`/`add` soltos são alias exato de `fila adicionar` em
+  todas as portas do orquestrador (`udl`, `ultra-dl`,
+  `python3 -m ultra_core`, e `queue` continua alias de `fila`):
+  mesma fila única, mesma confirmação em texto puro pt-BR com
+  `Artista — Título` (sem cache/slug pergunta ao dono, prazo curto
+  já existente, degrada com `Sem o nome: <motivo>`, sem
+  JSON/ANSI/query/token), `--perfil` global, `--em` e flags
+  guardadas no item preservados; `--help` antes do link abre a
+  home e depois do link é flag guardada, como em `fila adicionar`.
+  A porta leve ganha o mesmo apelido (`python3 -m ultra_core.fila
+  add`). Home/completion anunciam `adicionar`. Consulta de nome
+  desligada (`ULTRA_DL_FILA_REDE=0`) agora degrada com motivo
+  explícito em vez de silêncio; erro de roteamento de link
+  inválido não devolve mais a URL crua com query/token (2 xfail
+  de vazamento viraram teste passando). Sem tag/release/PyPI.
+
 - **Auditoria Python fatias 1–3 (sem bump, sem publicar):** encoding
   explícito em toda a delegação -- sonda de importação, `versao`,
   `executar` (herdando terminal) e `executar_capturado` pedem

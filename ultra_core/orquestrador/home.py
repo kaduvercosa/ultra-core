@@ -114,6 +114,13 @@ COMANDOS: tuple[ComandoInfo, ...] = (
         "fila adicionar|listar|nome|repetir|retry|limpar|baixar|remover",
     ),
     ComandoInfo(
+        "adicionar",
+        "atalho p/ fila adicionar: confirma com o nome",
+        "add",
+        "adicionar <url> [url...] [flags]",
+        'adicionar "LINK"',
+    ),
+    ComandoInfo(
         "retry",
         "baixa de novo só o que faltou/falhou na fila",
         "",

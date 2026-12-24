@@ -542,11 +542,6 @@ def test_udl_fila_erros_stderr_texto_codigo_2(ambiente, capsys):
         assert saida.err.startswith("[!] "), argumentos
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="vazamento: rotear() põe a URL crua na mensagem de erro; "
-    "udl fila adicionar inválido devolve ?code=SEGREDO123 no stderr",
-)
 def test_udl_fila_adicionar_invalido_nao_vaza_query(ambiente, capsys):
     assert main(["fila", "adicionar", INVALIDO_QUERY]) == 2
     assert_texto_puro(capsys.readouterr().err)
@@ -715,11 +710,6 @@ def test_udl_dl_link_invalido_com_fila_stderr_codigo_2_fila_intacta(ambiente, ca
     assert len(FilaCompartilhada().todos()) == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="vazamento: udl dl LINK inválido com query devolve a URL crua "
-    "com ?code=SEGREDO123 no stderr (mensagem de rotear())",
-)
 def test_udl_dl_link_invalido_nao_vaza_query(ambiente, capsys):
     assert main(["dl", "--atalho", INVALIDO_QUERY, "@fila"]) == 2
     assert_texto_puro(capsys.readouterr().err)

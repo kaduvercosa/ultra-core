@@ -348,3 +348,127 @@ def test_reserva_nome_tardio_e_descartado(tmp_path, monkeypatch):
     assert fila.nome_do_link(Q_SEM_SLUG, timeout=1.0, reserva=True) == ""
     assert time.monotonic() - inicio < 2.0
     assert fila.nomes() == {}
+
+
+# --- Porta solta `python3 -m ultra_core adicionar "LINK"` (uso real) ---
+# Eduardo usa exatamente essa forma: ela é alias de `fila adicionar`
+# em todas as portas do orquestrador (udl/ultra-dl/módulo), mesma
+# fila única, mesmo nome/confirmação, --perfil e flags guardadas.
+
+
+def _ambiente_udl(tmp_path, monkeypatch, rotulo):
+    monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(tmp_path / rotulo / "config"))
+    monkeypatch.setenv("ULTRA_DL_FILA_DIR", str(tmp_path / rotulo / "fila"))
+    monkeypatch.setenv("NO_COLOR", "1")
+    return tmp_path / rotulo / "fila"
+
+
+@pytest.mark.parametrize(
+    "porta",
+    [
+        ["adicionar"],
+        ["add"],
+        ["fila", "adicionar"],
+        ["fila", "add"],
+        ["queue", "adicionar"],
+        ["queue", "add"],
+    ],
+)
+def test_adicionar_solto_todas_as_portas_mesma_fila_e_nome(tmp_path, monkeypatch, capsys, porta):
+    pasta = _ambiente_udl(tmp_path, monkeypatch, "-".join(porta))
+    _dono_falso(monkeypatch, "qobuz", lambda link, prazo: "Artista — Título")
+    assert main([*porta, Q_SEM_SLUG]) == 0
+    saida = capsys.readouterr().out
+    assert "[ QOBUZ · ÁLBUM ] Artista — Título" in saida
+    assert "Sem o nome" not in saida and "\x1b" not in saida and "{" not in saida
+    itens = FilaCompartilhada(str(pasta)).todos()
+    assert len(itens) == 1 and itens[0].programa == "qobuz"
+
+
+def test_adicionar_solto_perfil_flags_e_em_preservados(tmp_path, monkeypatch, capsys):
+    pasta = _ambiente_udl(tmp_path, monkeypatch, "perfil")
+    _dono_falso(monkeypatch, "tidal", lambda link, prazo: "Outro — Álbum")
+    assert main(["config", "set", "--perfil", "casa", "accent_color", "azul"]) == 0
+    capsys.readouterr()
+    assert main(["--perfil", "casa", "adicionar", T_SEM_NOME, "--multi-tags"]) == 0
+    assert "[ TIDAL · ÁLBUM ] Outro — Álbum" in capsys.readouterr().out
+    item = FilaCompartilhada(str(pasta)).todos()[0]
+    assert item.perfil == "casa" and item.flags == ["--multi-tags"]
+    # --em continua valendo na porta solta (ID pelado).
+    assert main(["adicionar", "--em", "tidal", "222"]) == 0
+    capsys.readouterr()
+    assert len(FilaCompartilhada(str(pasta)).todos()) == 2
+
+
+def test_adicionar_solto_help_nao_adiciona_e_flag_guardada(tmp_path, monkeypatch, capsys):
+    pasta = _ambiente_udl(tmp_path, monkeypatch, "help")
+    for argv in (["adicionar", "--help"], ["add", "-h"], ["adicionar", "--em", "tidal", "--help"]):
+        assert main(argv) == 0
+        assert "adicionar" in capsys.readouterr().out
+    assert FilaCompartilhada(str(pasta)).todos() == []
+    # Depois do link, --help é flag guardada do dono (como em fila).
+    _dono_falso(monkeypatch, "qobuz", lambda link, prazo: "Artista — Título")
+    assert main(["adicionar", Q_SEM_SLUG, "--help"]) == 0
+    capsys.readouterr()
+    assert FilaCompartilhada(str(pasta)).todos()[0].flags == ["--help"]
+    # Sem link: erro de uso, nada entra.
+    assert main(["adicionar"]) == 2
+    assert len(FilaCompartilhada(str(pasta)).todos()) == 1
+
+
+def test_adicionar_solto_sem_nome_degrada_com_motivo(tmp_path, monkeypatch, capsys):
+    _ambiente_udl(tmp_path, monkeypatch, "sem-nome")
+    monkeypatch.setenv("ULTRA_DL_FILA_REDE", "0")
+    assert main(["adicionar", T_SEM_NOME + "?token=<redacted>"]) == 0
+    saida = capsys.readouterr().out
+    assert "[ TIDAL · ÁLBUM ] 111" in saida
+    assert "Sem o nome: consulta de nome desligada" in saida
+    assert "SEGREDO" not in saida and "?" not in saida and "\x1b" not in saida
+
+
+def test_fila_leve_add_eh_alias_de_adicionar(tmp_path, monkeypatch, capsys):
+    from ultra_core.fila import main as fila_main
+
+    _dono_falso(monkeypatch, "qobuz", lambda link, prazo: "Artista — Título")
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    assert executar("add", [Q_SEM_SLUG], fila) == 0
+    assert "[ QOBUZ · ÁLBUM ] Artista — Título" in capsys.readouterr().out
+    assert fila_main(["--dir", str(tmp_path / "fila2"), "add", Q_SEM_SLUG]) == 0
+    assert "[ QOBUZ · ÁLBUM ] Artista — Título" in capsys.readouterr().out
+
+
+def test_porta_exata_modulo_adicionar_subprocesso(tmp_path):
+    # A forma exata do Eduardo, em processo novo: nome na confirmação,
+    # texto puro, sem query/token, item na fila única.
+    import os
+    import subprocess
+
+    ambiente = {
+        **os.environ,
+        "ULTRA_DL_CONFIG_DIR": str(tmp_path / "config"),
+        "ULTRA_DL_FILA_DIR": str(tmp_path / "fila"),
+        "ULTRA_DL_FILA_SEM_MIGRACAO": "1",
+        "NO_COLOR": "1",
+        "HOME": str(tmp_path / "casa"),
+    }
+    resultado = subprocess.run(
+        [sys.executable, "-m", "ultra_core", "adicionar", Q_COM_SLUG + "?token=<redacted>"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=ambiente,
+        timeout=30,
+        check=False,
+    )
+    assert resultado.returncode == 0, resultado.stderr
+    assert "Esu Baixo" in resultado.stdout
+    assert "SEGREDO" not in resultado.stdout and "\x1b" not in resultado.stdout
+    assert len(FilaCompartilhada(str(tmp_path / "fila")).todos()) == 1
+
+
+def test_completion_e_home_anunciam_adicionar(tmp_path, monkeypatch, capsys):
+    _ambiente_udl(tmp_path, monkeypatch, "completion")
+    assert main(["completion", "bash"]) == 0
+    assert "adicionar" in capsys.readouterr().out
+    assert main(["--help"]) == 0
+    assert "adicionar" in capsys.readouterr().out

@@ -64,6 +64,12 @@ def _parece_url(texto: str) -> bool:
     return "." in primeiro and _programa_do_host(primeiro.split(":")[0]) is not None
 
 
+def _curto(texto: str) -> str:
+    """Referência p/ mensagem de erro: sem query/fragmento (token)."""
+    limpo = texto.split("?", 1)[0].split("#", 1)[0]
+    return limpo if len(limpo) <= 120 else limpo[:119] + "…"
+
+
 def eh_isrc(texto: str) -> bool:
     return bool(_ISRC.match(texto.strip()))
 
@@ -92,7 +98,7 @@ def rotear(
         nome, resto = prefixo.group(1).lower(), prefixo.group(2).strip()
         if nome == "isrc":
             if not eh_isrc(resto):
-                raise ErroRoteamento(f"ISRC inválido: {resto!r}")
+                raise ErroRoteamento(f"ISRC inválido: {_curto(resto)!r}")
             programa = forcado or isrc_padrao.strip().lower()
             if programa not in PROGRAMAS:
                 raise ErroRoteamento(
@@ -109,7 +115,7 @@ def rotear(
         do_host = _programa_do_host(partes.hostname or "")
         if do_host is None:
             raise ErroRoteamento(
-                f"URL não é do Qobuz nem do Tidal: {bruto!r} (o orquestrador só roteia esses dois)"
+                f"URL não é do Qobuz nem do Tidal: {_curto(bruto)!r} (o orquestrador só roteia esses dois)"
             )
         if forcado and forcado != do_host:
             raise ErroRoteamento(
@@ -131,14 +137,15 @@ def rotear(
         programa = forcado or id_padrao.strip().lower()
         if programa not in PROGRAMAS:
             raise ErroRoteamento(
-                f"ID pelado {bruto!r} pode ser dos dois programas: "
+                f"ID pelado {_curto(bruto)!r} pode ser dos dois programas: "
                 "use qobuz:<id>, tidal:<id> ou --em qobuz|tidal "
                 "(ou grave id_padrao no config)"
             )
         return Referencia(programa, bruto, "id", bruto)
 
     raise ErroRoteamento(
-        f"não reconheci a referência {bruto!r}: use uma URL do Qobuz/Tidal, qobuz:<id>, tidal:<id> ou um ISRC"
+        f"não reconheci a referência {_curto(bruto)!r}: "
+        "use uma URL do Qobuz/Tidal, qobuz:<id>, tidal:<id> ou um ISRC"
     )
 
 
