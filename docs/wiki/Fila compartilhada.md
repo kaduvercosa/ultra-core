@@ -122,4 +122,6 @@ Um Atalho único serve aos dois serviços por qualquer porta: o
 rápido adiciona com `python3 -m ultra_core adicionar "LINK"`
 (ou `python3 -m ultra_core.fila adicionar "LINK"`) e
 o Long Command baixa com `udl dl --atalho @fila` (ou o `dl --atalho
-@fila` de qualquer um dos programas).
+@fila` de qualquer um dos programas) e devolve só o resumo total
+da fila em texto puro, sem barra/aviso/log intermediário em
+stdout/stderr, qualquer que seja o tipo de conteúdo.

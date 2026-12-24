@@ -120,7 +120,7 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
 - **README/docs nunca vencidos**: mesmo após lançar versão,
   atualizar README inteiro e informações relacionadas (docs,
   wiki fonte/publicada, CHANGELOG, SKILL, modelos ci-colavel),
-  distinguindo versão publicada no PyPI de `main` não lançada
+  distinguindo versão publicada no PyPI de `master` não lançada
   (regra de Eduardo, 2026-12-24).
 
 - Só dependências Python puras: `httpx[http2,socks]`, `aiolimiter`,
@@ -520,7 +520,9 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   o JSON é canal interno capturado sempre e lido mesmo com código
   1 -- parcial X/Y com nome/faixa/motivo curto, item `.falhou` p/
   `udl retry` baixar só o que faltou, nome JSON > `nomes.json` >
-  nome gravado no item > ID+motivo, resultado só texto puro);
+  nome gravado no item > ID+motivo, resultado do Atalho só o
+  resumo total da fila, sem barra/aviso/log intermediário em
+  stdout/stderr; erro fatal sem resumo vira texto final legível);
   dono ausente/quebrado vira `.falhou`
   com a instrução de instalação/reparo e a rodada segue. No udl:
   `udl fila adicionar|listar|nome|repetir|retry|limpar|baixar|remover`
@@ -688,3 +690,4 @@ de release são as do changelog automático, sem descrição manual.
 | 2026-12-24 | **Thread nova sem herdar contexto no free-threaded (sem bump, sem publicar):** canário 3.15t -- thread nova herda cópia do `contextvars` do criador (`thread_inherit_context`); orçamento HTTP/captura Apple/índice da faixa vazariam p/ fundo só nesse build. `executores.isolada`/`thread_isolada` com contexto vazio explícito (3.10+), `submit` direto nos executores dedicados isolado (sem herança do criador do pool nem `set` sem reset entre tarefas), consulta de nome da fila em thread isolada inclusive sem thread; `rodar`/`to_thread`/task propagam de propósito. Guarda de APIs ganha `get_event_loop_policy`/`commonprefix` via AST (citação em comentário/string não reprova); `threading.local` do Musixmatch com teste de isolamento entre threads. Sem mudança de uso/config; sem tag/release/PyPI | `ultra_core/executores.py`, `ultra_core/fila.py`, `ultra_core/http_resiliente.py`, `tests/test_thread_contexto.py`, `tests/test_encoding_e_apis.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-24 | **Artifact do changelog automático (sem bump, sem publicar):** pin do reutilizável do qobuz em `12f0d995`; artifact `changelog-<tag>` só com `changelog.md` integral aparece na execução daqui. Sem tag/release/PyPI; prova real na próxima tag | `.github/workflows/changelog.yml`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-24 | **Aviso de demora no núcleo + docs sempre atualizadas (sem bump, sem publicar):** novo `ultra_core/demora.py` (vigia sem thread nova, relógio injetável, 5 s viva/espera conhecida >= 4 s imediata/30 s permanente <= 1/min/fechamento/resumo, agregado paralelo, postfix sem dados, estreita, não-TTY, JSON só evento, quiet 60 s, NO_COLOR/ASCII, login/validade, Atalho <= 32, motivo fechado pt-BR sem token/URL query, rótulo accent); instrumentados HTTP resiliente retry/429/503/cooldown, capa Apple, MusicBrainz, trava de arquivo, lock do relatório, SQLite, sonda/update do udl, backoff/batimento da fila; API `configurar_demora`/`vigiar`/`vigiar_async` para os irmãos; 18 testes novos de relógio falso; README inteiro auditado (0.9.4 publicada no PyPI em 2026-12-22 x main não lançada, instalação, aviso de demora, python-futuro ativo, artifact do changelog), docs/ci-colavel sincronizado com os workflows ativos, fontes docs/wiki corrigidas; sem tag/release/PyPI | `ultra_core/demora.py`, `ultra_core/http_resiliente.py`, `tests/test_demora.py`, `README.md`, `CHANGELOG.md`, `docs/`, `SKILL.md` |
+| 2026-12-24 | **Atalho só resumo total no núcleo (sem bump, sem publicar):** consumidor `udl`/porta leve e retry não repassam barra/aviso/erro/log intermediários do dono ao stdout/stderr finais do Atalho, qualquer tipo de conteúdo; banner ao vivo intacto, terminal normal mantém avisos, barra nunca vira motivo, motivo sem ANSI/traceback/query/token, dedup/simulação sem link cru/comando, instrução de instalação inteira no resumo, fatal sem resumo vira texto final legível; 2 xfail do contrato viraram regressão; sem tag/release/PyPI | `ultra_core/orquestrador/consumo.py`, `ultra_core/orquestrador/retry.py`, `ultra_core/fila.py`, `tests/test_atalho_texto.py`, `tests/test_retry.py`, `README.md`, `CHANGELOG.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Fila compartilhada.md`, `SKILL.md` |

@@ -134,7 +134,9 @@ do link e devolve a linha JSON para quem consumiu agregar no
 resumo final único, com o programa em cada item
 (`[ QOBUZ · ÁLBUM ]`, `[ TIDAL · PLAYLIST ]`,
 `[ LINKS QUE FALHARAM ]`). No modo Atalho o JSON é canal interno
-capturado sempre (o resultado devolvido é só texto puro) e é lido
+capturado sempre (o resultado devolvido é só o resumo total da
+fila em texto puro, sem barra/aviso/log intermediário em
+stdout/stderr, qualquer que seja o tipo de conteúdo) e é lido
 mesmo com código de saída 1: parcial aparece como
 `⚠ Parcial · 12/13 faixas` com nome, faixa que faltou e motivo
 curto -- nunca `saiu com código 1` nem só o ID (nome: JSON do dono
@@ -172,7 +174,9 @@ nenhuma: `Nenhuma falha para repetir.` e código 0. Login expirado
 ou programa dono ausente: o item fica falho com a instrução e os
 outros seguem; outro consumidor ativo: avisa e sai sem mexer;
 Ctrl+C devolve o item atual a falho, sem perder os demais. Resumo
-final só texto puro (`✓ Retry · 13/13 faixas` e um bloco por item,
+final é só o resumo total do retry em texto puro no Atalho
+(sem barra/aviso/log intermediário em stdout/stderr;
+`✓ Retry · 13/13 faixas` e um bloco por item,
 ex.: `[ TIDAL · ÁLBUM ] ✓ KATSEYE — WILD · 1 nova · 12 já
 estavam`), no terminal e no Atalho; o resumo de parcial/falha do
 baixar indica o retry. `repetir` continua existindo (só devolve

@@ -2,6 +2,19 @@
 
 ## Em desenvolvimento
 
+- **Atalho: resultado é só o resumo total da fila (sem bump, sem
+  publicar):** no consumidor `udl`/porta leve e no retry, barra de
+  progresso, aviso, erro e log intermediários do programa dono não
+  são mais repassados ao stdout/stderr finais do Atalho, qualquer
+  que seja o tipo de conteúdo (faixa, álbum, playlist ou vídeo);
+  o progresso ao vivo continua no banner e o terminal normal mantém
+  os avisos. Barra tqdm nunca vira motivo, motivo gravado/exibido
+  sai sem ANSI/traceback/URL com query/token, dedup e simulação no
+  Atalho não imprimem link cru/comando, instrução de instalação
+  entra inteira no resumo e erro fatal antes do resumo vira texto
+  final legível, nunca vazio. Os 2 xfail restantes do contrato
+  viraram regressão. Sem tag/release/PyPI; instalado segue 0.9.4.
+
 - **Aviso de demora no núcleo (sem bump, sem publicar):** novo
   `ultra_core.demora` -- nenhuma espera possível fica muda.
   Linha viva TTY aos 5 s (operação/serviço/item/decorrido/
@@ -28,7 +41,7 @@
   escreve em stderr respeitando `NO_COLOR` e
   `ULTRA_CORE_DEMORA=off|quiet|json`. Docs sempre atualizadas:
   README inteiro auditado distinguindo a 0.9.4 publicada no
-  PyPI (2026-12-22) da `main` não lançada, `docs/ci-colavel`
+  PyPI (2026-12-22) da `master` não lançada, `docs/ci-colavel`
   sincronizado com os workflows ativos (python-futuro ativo
   desde 2026-12-24, changelog com artifact) e fontes
   `docs/wiki` corrigidas. Sem tag/release/PyPI.

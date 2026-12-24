@@ -26,9 +26,10 @@ novo; o ``retry`` faz os dois passos num comando só, sobre a fila
   ``Retry · falta 1 faixa``) via ``ULTRA_DL_FILA_MODO=retry`` +
   posição entre os falhos para o dono prefixar, e andamento gravado
   no mesmo desenho para o ``listar``;
-- resultado do Atalho (``--atalho``) só texto puro; o JSON do dono é
-  canal interno capturado (``--atalho-json`` só quando o programa
-  pai pede, como no baixar).
+- resultado do Atalho (``--atalho``) é só o resumo total do retry
+  em texto puro, sem barra/aviso/log intermediário em stdout/stderr;
+  o JSON do dono é canal interno capturado (``--atalho-json`` só
+  quando o programa pai pede, como no baixar).
 
 Os irmãos implementam o mesmo contrato nas portas deles
 (``qobuz-dl retry``/``tidal-dl retry`` sobre a mesma fila, baixando
@@ -39,7 +40,6 @@ consumidor de falhos e os títulos de :mod:`ultra_core.fila`.
 from __future__ import annotations
 
 import json
-import sys
 import time
 from collections.abc import Iterable
 
@@ -65,6 +65,7 @@ from ultra_core.orquestrador import programas
 from ultra_core.orquestrador.config import Config
 from ultra_core.orquestrador.consumo import (
     agregar_json,
+    avisar_antes_resumo,
     comando_do_item,
     detalhe_do_json,
     json_da_saida,
@@ -258,6 +259,37 @@ def retry_fila(
     simular: bool = False,
     flags_extras: Iterable[str] = (),
 ) -> int:
+    """Retry da fila; no Atalho, fatal sem resumo não é vazio."""
+    try:
+        return _retry_fila_impl(
+            config,
+            fila=fila,
+            somente=somente,
+            atalho=atalho,
+            atalho_json=atalho_json,
+            simular=simular,
+            flags_extras=flags_extras,
+        )
+    except (FilaOcupada, ValueError):
+        raise
+    except Exception as erro:  # fatal antes do resumo: texto, sem traceback
+        if not atalho:
+            raise
+        motivo = motivo_do_stderr(str(erro)) or "falha sem detalhe do programa"
+        print(f"⚠ Retry: não consegui concluir a rodada ({motivo})")
+        return 1
+
+
+def _retry_fila_impl(
+    config: Config,
+    *,
+    fila: FilaCompartilhada | None = None,
+    somente: int | None = None,
+    atalho: bool = False,
+    atalho_json: bool = False,
+    simular: bool = False,
+    flags_extras: Iterable[str] = (),
+) -> int:
     """Baixa de novo só os falhos da fila, delegando ao dono de cada um.
 
     Devolve o código da rodada (0 sem falha/tudo completo, o primeiro
@@ -323,6 +355,8 @@ def retry_fila(
                 else:
                     nome_programa = str(programas.info(dono)["nome"])
                     print(f"{titulo}{detalhe_falta} · {nome_programa} não instalado (continuaria falho)")
+            elif atalho:
+                print(f"{titulo}{detalhe_falta} · simulação")
             else:
                 print(f"{titulo}{detalhe_falta} · {juntar_comando(montado[0])}")
         return 0
@@ -367,7 +401,7 @@ def retry_fila(
         if flag_bloqueada is not None:
             flag, fonte = flag_bloqueada
             motivos[id(item)] = f"flag {flag} {fonte} não baixa: remova a flag e rode udl retry de novo"
-            print(f"[!] {motivos[id(item)]}", file=sys.stderr)
+            avisar_antes_resumo(f"[!] {motivos[id(item)]}", atalho=atalho)
             duracoes[id(item)] = time.monotonic() - comeco
             return 2
         dono = resolver_dono(config, item)
@@ -382,10 +416,10 @@ def retry_fila(
                 # Dono ausente: continua falho com a instrução e o
                 # retry segue para os demais falhos.
                 motivos[id(item)] = programas.motivo_ausente(dono, config)
-                print(f"[!] {programas.diagnostico_ausente(dono, config)}", file=sys.stderr)
+                avisar_antes_resumo(f"[!] {programas.diagnostico_ausente(dono, config)}", atalho=atalho)
                 duracoes[id(item)] = time.monotonic() - comeco
                 return 1
-            print(f"[!] {motivos[id(item)]}", file=sys.stderr)
+            avisar_antes_resumo(f"[!] {motivos[id(item)]}", atalho=atalho)
             duracoes[id(item)] = time.monotonic() - comeco
             return 1
         comando, base = montado
@@ -397,8 +431,9 @@ def retry_fila(
         try:
             # Captura sempre: o resumo do retry precisa do JSON do
             # dono (novas/já estavam/falta/motivo), inclusive no
-            # terminal e inclusive com código 1 de parcial. Avisos e
-            # erros do dono continuam saindo no stderr.
+            # terminal e inclusive com código 1 de parcial. No
+            # terminal avisos/erros do dono saem no stderr; no Atalho
+            # o resultado final é só o resumo do retry.
             codigo, saida, erro_texto = programas.executar_capturado(
                 comando,
                 timeout=None,
@@ -409,12 +444,12 @@ def retry_fila(
             )
         except ProgramaAusente as erro:
             motivos[id(item)] = str(erro)
-            print(f"[!] {erro}", file=sys.stderr)
+            avisar_antes_resumo(f"[!] {erro}", atalho=atalho)
             duracoes[id(item)] = time.monotonic() - comeco
             return 1
         duracoes[id(item)] = time.monotonic() - comeco
-        if erro_texto.strip():
-            print(erro_texto.rstrip("\n"), file=sys.stderr)
+        # Atalho: stderr do dono só alimenta o motivo sanitizado.
+        avisar_antes_resumo(erro_texto, atalho=atalho)
         dados_dono = json_da_saida(saida)
         agregar_json(agregado, dados_dono)
         detalhe = detalhe_do_json(dados_dono)

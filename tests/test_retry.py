@@ -485,6 +485,7 @@ def test_retry_falha_sem_json_motivo_do_stderr(ambiente, capsys):
     assert main(["retry", "--atalho"]) == 1
     saida = capsys.readouterr()
     assert "rede caiu no meio do download" in saida.out
+    assert saida.err == ""
     assert "código 1" not in saida.out
     assert fila.falhos()[0].erro == "rede caiu no meio do download"
 
@@ -496,7 +497,8 @@ def test_retry_programa_ausente_fica_falho_e_outros_seguem(ambiente, capsys, mon
     falho(fila, Q_OK)
     assert main(["retry", "--atalho"]) == 1
     saida = capsys.readouterr()
-    assert "não está instalado" in saida.out + saida.err
+    assert "pip install" in saida.out
+    assert saida.err == ""
     assert "[ QOBUZ · ÁLBUM ] ✓" in saida.out
     assert [item.link for item in fila.falhos()] == [T_COMPLETA]
     assert "não encontrado" in fila.falhos()[0].erro  # instrução gravada, sem truncar
@@ -800,3 +802,35 @@ def test_retry_simular_com_consumidor_ativo_nao_conta_em_curso(ambiente, capsys)
     saida = capsys.readouterr().out
     assert "222" in saida  # 1º falho restante é o parcial, não o em curso
     assert "111" not in saida
+
+
+def test_retry_atalho_barra_aviso_e_log_so_resumo(ambiente, capsys, monkeypatch):
+    fila = FilaCompartilhada()
+    falho(fila, T_COMPLETA)
+    original = programas.executar_capturado
+
+    def barulhento(*args, **kwargs):
+        codigo, saida, _erro = original(*args, **kwargs)
+        return codigo, saida, "aviso intermediário\n100%|████| 30.0M/30.0M [00:01<00:00, 30MB/s]"
+
+    monkeypatch.setattr(programas, "executar_capturado", barulhento)
+    assert main(["retry", "--atalho"]) == 0
+    saida = capsys.readouterr()
+    assert saida.out.splitlines()[0] == "✓ Retry · 13/13 faixas"
+    assert "aviso intermediário" not in saida.out and "%|" not in saida.out
+    assert saida.err == ""
+
+
+def test_retry_atalho_fatal_sem_resumo_texto_final(ambiente, capsys, monkeypatch):
+    fila = FilaCompartilhada()
+    falho(fila, T_COMPLETA)
+
+    def explode(*_args, **_kwargs):
+        raise RuntimeError("quebrou no meio")
+
+    monkeypatch.setattr(programas, "executar_capturado", explode)
+    assert retry_fila(ler_config(), fila=fila, atalho=True) == 1
+    saida = capsys.readouterr()
+    assert saida.out.startswith("⚠ Retry · 0 de 1 link(s) completos")
+    assert "Traceback" not in saida.out
+    assert saida.err == ""
