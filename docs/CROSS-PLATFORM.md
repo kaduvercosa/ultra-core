@@ -166,7 +166,7 @@ capturada, fila), com regressão simulando pai cp1252 em
 texto sem encoding (`PLW1514`, baseline zerado). Python futuro
 (3.15t free-threaded + 3.16-dev allow-failure, só semanal/manual,
 instalação mínima `--only-binary=:all:` sem extras pesados e
-`-W error::DeprecationWarning:ultra_core`) é modelo colável em
+`filterwarnings=error::DeprecationWarning:^ultra_core(\.|$)`) é modelo colável em
 `docs/ci-colavel/python-futuro.yml`, destino
 `.github/workflows/python-futuro.yml`, ainda não ativo.
 A primeira execução Windows (2026-12-21) falhou e cortou o log sem

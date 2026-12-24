@@ -57,7 +57,7 @@ instalação mínima `--only-binary=:all:` sem extras pesados
 (`covers`/`speed`/`all` fora; dependência sem wheel para o 3.15t
 falha na instalação, alto e cedo) e Python 3.16-dev
 allow-failure (`continue-on-error`), os dois com
-`-W error::DeprecationWarning:ultra_core` (warning do próprio
+`filterwarnings=error::DeprecationWarning:^ultra_core(\.|$)` (warning do próprio
 pacote vira erro; de dependência, não). Nenhum workflow daqui --
 nem este, nem o `tests-crossplatform.yml` -- força
 `PYTHONUTF8`/`PYTHONIOENCODING`: isso mascararia o cp1252 real do

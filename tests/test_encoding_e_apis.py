@@ -19,6 +19,9 @@ import os
 import pathlib
 import re
 import sys
+import warnings
+
+import pytest
 
 from ultra_core.orquestrador import programas
 
@@ -95,7 +98,10 @@ def test_workflow_python_futuro_colavel_sem_mascara():
     assert "freethreaded: true" in texto
     assert '"3.16-dev"' in texto
     assert "continue-on-error: true" in texto
-    assert "-W error::DeprecationWarning:ultra_core" in texto
+    # Filtro do pytest por regex (raiz + submódulos); o -W do
+    # interpretador casa só o módulo exato e deixaria submódulo fora.
+    assert "filterwarnings=error::DeprecationWarning:^ultra_core(\\.|$)" in texto
+    assert "-W error" not in texto
     assert "--only-binary=:all:" in texto
     assert "pip install --only-binary=:all: . " in texto
     assert ".[covers" not in texto and ".[all]" not in texto
@@ -111,3 +117,25 @@ def test_workflow_python_futuro_colavel_sem_mascara():
     if colado.exists():
         ativo = colado.read_bytes().replace(b"\r\n", b"\n")
         assert ativo == texto.encode("utf-8")
+
+
+def test_filtro_deprecation_cobre_submodulo_e_nao_dependencia():
+    """A regex do workflow futuro reprova o pacote, não a dependência."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("always")
+        warnings.filterwarnings("error", category=DeprecationWarning, module=r"^ultra_core(\.|$)")
+        for nome in ("ultra_core", "ultra_core.orquestrador.programas"):
+            with pytest.raises(DeprecationWarning):
+                exec(
+                    "import warnings; warnings.warn('x', DeprecationWarning)",
+                    {"__name__": nome},
+                )
+        # Dependência (nome fora do pacote) não vira erro.
+        with warnings.catch_warnings(record=True) as registradas:
+            warnings.simplefilter("always")
+            warnings.filterwarnings("error", category=DeprecationWarning, module=r"^ultra_core(\.|$)")
+            exec(
+                "import warnings; warnings.warn('x', DeprecationWarning)",
+                {"__name__": "httpx._client"},
+            )
+        assert len(registradas) == 1

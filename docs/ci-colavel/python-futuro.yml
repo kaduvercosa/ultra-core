@@ -67,13 +67,17 @@ jobs:
       - name: Instala o pacote (mínimo, só wheels) e o pytest
         run: 'python -m pip install --only-binary=:all: . "pytest>=8"'
 
-      # -W error::DeprecationWarning:ultra_core: DeprecationWarning
-      # emitida pelo próprio pacote vira erro (API deprecada nova não
-      # entra calada); warning de dependência não derruba o job.
+      # DeprecationWarning emitida pelo próprio pacote (raiz e
+      # submódulos) vira erro -- API deprecada nova não entra calada;
+      # warning de dependência não derruba o job. Filtro do pytest
+      # por regex, não -W do interpretador: o campo de módulo do -W
+      # casa só o nome exato e deixaria os submódulos de fora
+      # (devin-ai PR #55).
       - name: Testes (DeprecationWarning do pacote é erro)
         run: >-
-          python -W error::DeprecationWarning:ultra_core -m pytest -q
-          -ra --tb=short -o addopts="-ra --strict-markers --tb=short"
+          python -m pytest -q -ra --tb=short
+          -o addopts="-ra --strict-markers --tb=short"
+          -o 'filterwarnings=error::DeprecationWarning:^ultra_core(\.|$)'
           -p no:cacheprovider
 
   # 3.16 em desenvolvimento: pode quebrar por mudança do CPython ou
@@ -102,6 +106,7 @@ jobs:
 
       - name: Testes (DeprecationWarning do pacote é erro)
         run: >-
-          python -W error::DeprecationWarning:ultra_core -m pytest -q
-          -ra --tb=short -o addopts="-ra --strict-markers --tb=short"
+          python -m pytest -q -ra --tb=short
+          -o addopts="-ra --strict-markers --tb=short"
+          -o 'filterwarnings=error::DeprecationWarning:^ultra_core(\.|$)'
           -p no:cacheprovider

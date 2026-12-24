@@ -19,7 +19,7 @@
   `.github/workflows/python-futuro.yml`, **não ativo** até Eduardo
   colar): só semanal/manual, 3.15t free-threaded com instalação
   mínima `--only-binary=:all:` sem extras pesados, 3.16-dev
-  allow-failure e `-W error::DeprecationWarning:ultra_core`. Busca
+  allow-failure e `filterwarnings=error::DeprecationWarning:^ultra_core(\.|$)`. Busca
   de APIs removidas/deprecadas (`set_event_loop_policy`,
   `Windows*EventLoopPolicy`, `iscoroutinefunction`, `is_reserved`,
   `__loader__`, `utcnow`, `get_event_loop()`) sem achado no pacote,
