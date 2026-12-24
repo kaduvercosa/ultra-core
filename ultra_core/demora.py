@@ -492,6 +492,10 @@ class VigiaDemora:
                 self._historico.append(registro)
                 self._duracoes.append(decorrido)
             restantes = bool(self._ativos)
+            if not restantes:
+                # Limite de repetição é do grupo em andamento: grupo
+                # novo (pausa sequencial seguinte) avisa de novo.
+                self._ultimo_permanente_em = None
         limiar_emissao = self.config.limiar_quiet if self.config.quiet else self.config.limiar_permanente
         with self._trava:
             grupo_restante = any(r.agregado for r in self._ativos.values())

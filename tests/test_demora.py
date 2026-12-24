@@ -369,3 +369,16 @@ def test_executor_arma_vigia_do_laco_principal():
         assert any("acessando biblioteca" in linha for linha in saida), saida
     finally:
         reiniciar()
+
+
+def test_pausas_sequenciais_cada_uma_avisa():
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, tty=False)
+    for _ in range(2):
+        espera = vigia.iniciar("aguardando nova tentativa", motivo="pausa")
+        relogio.avancar(35)
+        vigia.tick()
+        espera.concluir()
+        relogio.avancar(5)
+    permanentes = [linha for linha in saida if linha.startswith("[!]")]
+    assert len(permanentes) == 4  # aviso + fechamento, nas duas pausas
