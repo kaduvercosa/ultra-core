@@ -12,7 +12,8 @@
 #   branch de onde foi disparado. Os `--fix` levam `--exit-zero`:
 #   infração sem autofix não pode impedir formatação/commit do que
 #   já foi corrigido (o conferir bloqueante acusa o que sobrou). Se
-#   houve commit, o job redispara ruff/tests/qualidade na branch --
+#   houve commit, o job redispara ruff/tests/qualidade/cross-platform
+#   na branch --
 #   commit com o token padrão não dispara workflow de push, e sem
 #   isso a correção entraria na master sem validação.
 #
@@ -120,7 +121,7 @@ jobs:
       # Commit feito com o GITHUB_TOKEN não dispara workflow de push
       # (proteção anti-loop do GitHub); workflow_dispatch é a exceção
       # permitida. Sem este redisparo, a correção entraria na branch
-      # -- inclusive na master -- sem Ruff/testes/mypy/Vulture.
+      # -- inclusive na master -- sem Ruff/testes/mypy/Vulture/Windows.
       - name: Redispara a validação na branch
         if: ${{ steps.commit.outputs.commit_hash != '' }}
         env:
@@ -129,3 +130,4 @@ jobs:
           gh workflow run ruff.yml --ref "$GITHUB_REF_NAME"
           gh workflow run tests.yml --ref "$GITHUB_REF_NAME"
           gh workflow run qualidade.yml --ref "$GITHUB_REF_NAME"
+          gh workflow run tests-crossplatform.yml --ref "$GITHUB_REF_NAME"

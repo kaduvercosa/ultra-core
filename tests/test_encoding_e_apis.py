@@ -176,6 +176,7 @@ def test_workflow_ruff_unificado_modelo_e_ativo():
     assert "gh workflow run ruff.yml" in modelo
     assert "gh workflow run tests.yml" in modelo
     assert "gh workflow run qualidade.yml" in modelo
+    assert "gh workflow run tests-crossplatform.yml" in modelo
     # Qualidade sem Ruff: mypy/Vulture continuam bloqueantes lá.
     qualidade = (RAIZ / ".github" / "workflows" / "qualidade.yml").read_text(encoding="utf-8")
     assert "run: ruff" not in qualidade

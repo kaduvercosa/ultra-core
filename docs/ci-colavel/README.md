@@ -92,7 +92,8 @@ repositório inteiro. Job `corrigir` só no disparo manual com
 `--exit-zero` para infração sem autofix não impedir o resto),
 `ruff format .` e commit automático
 `style: correções automáticas do Ruff` na branch de onde foi
-disparado, redisparando `ruff.yml`/`tests.yml`/`qualidade.yml` na
+disparado, redisparando `ruff.yml`/`tests.yml`/`qualidade.yml`/
+`tests-crossplatform.yml` na
 branch para validar o commit (commit com o token padrão não
 dispara workflow de push). Cache pip, concurrency de PR, timeout 15,
 checkout do `conferir` sem credencial persistida.
