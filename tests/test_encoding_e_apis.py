@@ -166,10 +166,16 @@ def test_workflow_ruff_unificado_modelo_e_ativo():
     assert "contents: read" in modelo
     # Corrigir: só manual com input, imports + autofix + formatação.
     assert "corrigir:" in modelo and "inputs.corrigir" in modelo
-    assert "run: ruff check --select I --fix" in modelo
-    assert "run: ruff check . --fix" in modelo
+    assert "run: ruff check --select I --fix --exit-zero" in modelo
+    assert "run: ruff check . --fix --exit-zero" in modelo
     assert "run: ruff format ." in modelo
     assert "contents: write" in modelo
+    # Commit com GITHUB_TOKEN não dispara push: o corrigir redispara
+    # a validação (ruff/tests/qualidade) na branch após commitar.
+    assert "actions: write" in modelo
+    assert "gh workflow run ruff.yml" in modelo
+    assert "gh workflow run tests.yml" in modelo
+    assert "gh workflow run qualidade.yml" in modelo
     # Qualidade sem Ruff: mypy/Vulture continuam bloqueantes lá.
     qualidade = (RAIZ / ".github" / "workflows" / "qualidade.yml").read_text(encoding="utf-8")
     assert "run: ruff" not in qualidade

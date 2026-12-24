@@ -87,10 +87,14 @@ Job `conferir` (nome do check `Ruff lint + format`, só leitura) em
 push/PR na `master`, semanal (segunda 09:00 UTC) e no disparo
 manual sem `corrigir`: `ruff check .` + `ruff format --check .` no
 repositório inteiro. Job `corrigir` só no disparo manual com
-`corrigir: true`: `ruff check --select I --fix` (ordena imports),
-`ruff check . --fix` (autofix geral), `ruff format .` e commit
-automático `style: correções automáticas do Ruff` na branch de
-onde foi disparado. Cache pip, concurrency de PR, timeout 15,
+`corrigir: true`: `ruff check --select I --fix --exit-zero`
+(ordena imports), `ruff check . --fix --exit-zero` (autofix geral;
+`--exit-zero` para infração sem autofix não impedir o resto),
+`ruff format .` e commit automático
+`style: correções automáticas do Ruff` na branch de onde foi
+disparado, redisparando `ruff.yml`/`tests.yml`/`qualidade.yml` na
+branch para validar o commit (commit com o token padrão não
+dispara workflow de push). Cache pip, concurrency de PR, timeout 15,
 checkout do `conferir` sem credencial persistida.
 
 **Estado:** ativo desde 2026-12-24
