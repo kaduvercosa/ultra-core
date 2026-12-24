@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+- **Pós-release 0.10.0: repin do changelog automático:** a
+  **0.10.0 está publicada no PyPI** (2026-12-24; release `v0.10.0`
+  criada com o corpo vazio, como manda a regra), mas o workflow
+  Changelog automático da tag falhou no checkout do gerador com o
+  pin anterior (`12f0d995`). O reutilizável do qobuz-dl-ultra sobe
+  para o commit `e83b2578` (master do qobuz em 2026-12-24), que
+  corrigiu o checkout para `job.workflow_sha` e pôs o provedor
+  muse primeiro -- workflow ativo e modelo em `docs/ci-colavel/`
+  idênticos, como sempre. Com o repin na `master`, o changelog da
+  `v0.10.0` é regerado pelo botão manual (tag informada) e o
+  `changelog.md` do artifact vira o corpo da release, integral e
+  sem descrição manual. Sem nova tag, sem nova release e sem
+  republicar no PyPI nesta fatia; a API compartilhada de FFmpeg
+  abaixo segue não lançada, para o próximo patch. README, SKILL,
+  `docs/` e fontes `docs/wiki/` conferidos no estado publicado
+  (0.10.0 publicada, não preparada; `master` não lançada só no
+  que é do próximo patch).
+
 - **API compartilhada de FFmpeg (`ultra_core.ffmpeg`) + ReplayGain
   com orçamento total (master não lançada; PyPI segue 0.10.0):**
   descoberta única para os três programas -- `ffmpeg_location`
@@ -185,7 +203,7 @@
   escreve em stderr respeitando `NO_COLOR` e
   `ULTRA_CORE_DEMORA=off|quiet|json`. Docs sempre atualizadas:
   README inteiro auditado distinguindo a versão publicada no
-  PyPI da `master` (nesta versão, a 0.10.0 preparada), `docs/ci-colavel`
+  PyPI da `master` (nesta versão, a 0.10.0 publicada), `docs/ci-colavel`
   sincronizado com os workflows ativos (python-futuro ativo
   desde 2026-12-24, changelog com artifact) e fontes
   `docs/wiki` corrigidas.
@@ -197,7 +215,9 @@
   integral na execução daqui, antes do passo da release; na próxima
   versão, release com corpo vazio, esperar o workflow terminar e
   colar o `changelog.md` do artifact inteiro, sem descrição manual.
-  A prova real do artifact é a tag desta versão.
+  A prova real do artifact era a tag desta versão: o checkout do
+  gerador falhou com esse pin, e o repin que corrige está no
+  [Unreleased] acima.
 
 - **Thread nova sem herdar contexto no free-threaded:** achado
   do canário Python -- no build 3.15t a thread
