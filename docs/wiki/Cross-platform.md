@@ -10,12 +10,14 @@
 > rodar o workflow **Publicar wiki**, que publica a partir da
 > branch temporária e a apaga após o sucesso.
 
-> Estado: a **0.9.4 está publicada no PyPI** (2026-12-22), com
-> o cross-platform da 0.9.3, a correção da raiz do caminho
-> multibyte e o contrato de backup sem segredos. A `master` está
-> à frente e ainda não foi lançada (fila única/retry, Atalho
-> 32, canário de Python futuro, artifact do changelog e aviso
-> de demora); quem instala do PyPI recebe a 0.9.4.
+> Estado: a **0.10.0 está preparada na `master`** (2026-12-24)
+> para o lançamento autorizado, com o cross-platform da 0.9.3,
+> a correção da raiz do caminho multibyte e o contrato de
+> backup sem segredos da 0.9.4 e o acumulado desde então (fila
+> única/retry, Atalho 32, canário de Python futuro, artifact do
+> changelog e aviso de demora); o **PyPI ainda serve a 0.9.4**
+> (2026-12-22) até a tag/release publicar, e quem instala do
+> PyPI recebe a 0.9.4 até lá.
 
 O núcleo trata todo sistema do mesmo jeito, divergindo só onde a
 plataforma impõe:

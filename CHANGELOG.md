@@ -1,9 +1,9 @@
 # Changelog
 
-## Em desenvolvimento
+## 0.10.0 - 2026-12-24
 
-- **Modelos coláveis de todos os workflows (sem bump, sem
-  publicar):** `docs/ci-colavel/` ganha os modelos que faltavam
+- **Modelos coláveis de todos os workflows:** `docs/ci-colavel/`
+  ganha os modelos que faltavam
   -- `tests.yml`, `qualidade.yml`, `pypi.yml` e `changelog.yml`
   -- byte a byte idênticos aos ativos em `.github/workflows/`
   (paridade com qobuz/tidal, que já tinham todos). Agora os 8
@@ -12,10 +12,10 @@
   suíte se um workflow nascer sem modelo ou se modelo e ativo
   divergirem. Nenhum workflow ativo mudou: nenhum portão
   enfraquecido. README de `docs/ci-colavel/` e SKILL
-  atualizados. Sem tag/release/PyPI; instalado segue 0.9.4.
+  atualizados.
 
-- **pre-commit do Ruff + piso sincronizado (sem bump, sem
-  publicar):** novo `.pre-commit-config.yaml` na raiz (paridade
+- **pre-commit do Ruff + piso sincronizado:** novo
+  `.pre-commit-config.yaml` na raiz (paridade
   com os programas ultra; faltava neste repositório) com os hooks
   `ruff-check --fix` + `ruff-format` na rev `v0.17.8`, e o piso
   do extra `dev` sobe de `ruff>=0.6` para `ruff>=0.17.8` -- a
@@ -25,10 +25,10 @@
   contrato leve cobra rev, hooks e piso em sincronia. O CI segue
   instalando o Ruff mais novo sem pin (o hook antecipa o portão,
   não o substitui). README, `docs/ci-colavel/`, wiki-fonte e
-  SKILL atualizados. Sem tag/release/PyPI; instalado segue 0.9.4.
+  SKILL atualizados.
 
-- **Download direto do Atalho com resumo total único (sem bump, sem
-  publicar):** `udl dl --atalho LINK` (sem `@fila`; `--atalho`
+- **Download direto do Atalho com resumo total único:**
+  `udl dl --atalho LINK` (sem `@fila`; `--atalho`
   antes/entre/depois dos links, misto Qobuz+Tidal inclusive, também
   na porta solta `udl --atalho LINK`) deixa de repassar um resumo
   por programa e devolve **um resumo total único** em texto puro com
@@ -69,11 +69,10 @@
   dono e do erro gravado sem duplicar; com perfil efetivo,
   `udl --perfil <nome> login --em <programa>` (executável e sessão
   do perfil) no resumo e no `.falhou`. Terminal sem `--atalho` mantém
-  o repasse rico agrupado por programa. Sem tag/release/PyPI;
-  instalado segue 0.9.4.
+  o repasse rico agrupado por programa.
 
-- **Isolamento do vigia de demora nos testes (sem bump, sem
-  publicar):** novo `tests/conftest.py` com fixture autouse que
+- **Isolamento do vigia de demora nos testes:** novo
+  `tests/conftest.py` com fixture autouse que
   reinicia o vigia global de `ultra_core.demora` antes e depois de
   cada teste e tira `ULTRA_CORE_DEMORA` do ambiente durante o teste
   (restaurando no fim). Sem isso, um teste que configurava
@@ -84,10 +83,10 @@
   `pytest-randomly`, mesma classe provada no tidal. O
   `postfix_sem_dados` puro nunca dependeu do global; teste novo
   determinístico exercita o isolamento sem depender da ordem.
-  Produção intacta; sem tag/release/PyPI, instalado segue 0.9.4.
+  Produção intacta.
 
 - **Checkout v7 também no Publicar wiki + labels do
-  Dependabot (sem bump, sem publicar):** o
+  Dependabot:** o
   `publicar-wiki.yml` era o último workflow em
   `actions/checkout@v4`; subiu para `@v7` (paridade com os
   demais workflows e com qobuz/tidal, major revisado sem
@@ -97,9 +96,9 @@
   modelo×ativo sem `@v4` residual. Labels
   `dependencies`/`github-actions`/`python` do Dependabot
   criadas nos três repositórios com cores/descrições
-  consistentes. Sem tag/release/PyPI; instalado segue 0.9.4.
+  consistentes.
 
-- **Ruff unificado num workflow só (sem bump, sem publicar):**
+- **Ruff unificado num workflow só:**
   novo `.github/workflows/ruff.yml` (modelo idêntico em
   `docs/ci-colavel/ruff.yml`) -- job `conferir` em push/PR na
   `master`, semanal e manual sem `corrigir`, com `ruff check .` +
@@ -109,9 +108,8 @@
   `ruff check --select I --fix`, `ruff check . --fix` e
   `ruff format .` com commit automático. O Ruff saiu do
   `qualidade.yml`, que ficou só com mypy + Vulture bloqueantes.
-  Sem tag/release/PyPI; instalado segue 0.9.4.
 
-- **Branch padrão `master` (sem bump, sem publicar):** a branch
+- **Branch padrão `master`:** a branch
   padrão foi renomeada de `main` para `master` (badge do Codecov já
   apontava para `master`); referências atuais de README, SKILL,
   `codecov.yml`, modelos de CI e fontes da wiki atualizadas,
@@ -119,8 +117,8 @@
   após conferir que não tinha nenhum commit único. Registros
   históricos de quando a padrão era `main` ficam como estavam.
 
-- **Atalho: resultado é só o resumo total da fila (sem bump, sem
-  publicar):** no consumidor `udl`/porta leve e no retry, barra de
+- **Atalho: resultado é só o resumo total da fila:** no
+  consumidor `udl`/porta leve e no retry, barra de
   progresso, aviso, erro e log intermediários do programa dono não
   são mais repassados ao stdout/stderr finais do Atalho, qualquer
   que seja o tipo de conteúdo (faixa, álbum, playlist ou vídeo);
@@ -130,9 +128,9 @@
   Atalho não imprimem link cru/comando, instrução de instalação
   entra inteira no resumo e erro fatal antes do resumo vira texto
   final legível, nunca vazio. Os 2 xfail restantes do contrato
-  viraram regressão. Sem tag/release/PyPI; instalado segue 0.9.4.
+  viraram regressão.
 
-- **Aviso de demora no núcleo (sem bump, sem publicar):** novo
+- **Aviso de demora no núcleo:** novo
   `ultra_core.demora` -- nenhuma espera possível fica muda.
   Linha viva TTY aos 5 s (operação/serviço/item/decorrido/
   tentativa/motivo/próxima tentativa, rótulo em `accent_color`),
@@ -157,23 +155,23 @@
   `tela_espera_atalho(...)`, `resumo_esperas()`. Sem configurar,
   escreve em stderr respeitando `NO_COLOR` e
   `ULTRA_CORE_DEMORA=off|quiet|json`. Docs sempre atualizadas:
-  README inteiro auditado distinguindo a 0.9.4 publicada no
-  PyPI (2026-12-22) da `master` não lançada, `docs/ci-colavel`
+  README inteiro auditado distinguindo a versão publicada no
+  PyPI da `master` (nesta versão, a 0.10.0 preparada), `docs/ci-colavel`
   sincronizado com os workflows ativos (python-futuro ativo
   desde 2026-12-24, changelog com artifact) e fontes
-  `docs/wiki` corrigidas. Sem tag/release/PyPI.
+  `docs/wiki` corrigidas.
 
-- **Artifact do changelog automático (sem bump, sem publicar):** o
+- **Artifact do changelog automático:** o
   `changelog.yml` fixou o reutilizável do qobuz-dl-ultra no commit
   `12f0d995` (pin SHA, nunca `@master`), que publica o resultado como
   artifact `changelog-<tag>` com um único arquivo `changelog.md`
   integral na execução daqui, antes do passo da release; na próxima
   versão, release com corpo vazio, esperar o workflow terminar e
   colar o `changelog.md` do artifact inteiro, sem descrição manual.
-  Sem tag/release/PyPI nesta fatia; prova real só na próxima tag.
+  A prova real do artifact é a tag desta versão.
 
-- **Thread nova sem herdar contexto no free-threaded (sem bump, sem
-  publicar):** achado do canário Python -- no build 3.15t a thread
+- **Thread nova sem herdar contexto no free-threaded:** achado
+  do canário Python -- no build 3.15t a thread
   nova herda uma cópia do `contextvars` de quem a criou
   (`thread_inherit_context` ligado por padrão); no build com GIL
   nasce vazia. Orçamento HTTP (`http_budget`), captura da capa Apple
@@ -189,11 +187,10 @@
   `os.path.commonprefix` e passa a olhar a AST (citar em
   comentário/string não reprova); `threading.local` do Musixmatch
   ganha teste de isolamento entre threads (não vaza, nem com a
-  herança simulada). Sem mudança de uso/config, sem
-  tag/release/PyPI.
+  herança simulada). Sem mudança de uso/config.
 
-- **Porta solta `adicionar` no orquestrador (sem bump, sem
-  publicar):** uso real do Eduardo -- `python3 -m ultra_core
+- **Porta solta `adicionar` no orquestrador:** uso real do
+  Eduardo -- `python3 -m ultra_core
   adicionar "LINK"` caía em comando desconhecido. Agora
   `adicionar`/`add` soltos são alias exato de `fila adicionar` em
   todas as portas do orquestrador (`udl`, `ultra-dl`,
@@ -209,9 +206,9 @@
   desligada (`ULTRA_DL_FILA_REDE=0`) agora degrada com motivo
   explícito em vez de silêncio; erro de roteamento de link
   inválido não devolve mais a URL crua com query/token (2 xfail
-  de vazamento viraram teste passando). Sem tag/release/PyPI.
+  de vazamento viraram teste passando).
 
-- **Auditoria Python fatias 1–3 (sem bump, sem publicar):** encoding
+- **Auditoria Python fatias 1–3:** encoding
   explícito em toda a delegação -- sonda de importação, `versao`,
   `executar` (herdando terminal) e `executar_capturado` pedem
   `PYTHONIOENCODING=utf-8` ao programa dono e decodificam UTF-8 com
@@ -232,9 +229,9 @@
   de APIs removidas/deprecadas (`set_event_loop_policy`,
   `Windows*EventLoopPolicy`, `iscoroutinefunction`, `is_reserved`,
   `__loader__`, `utcnow`, `get_event_loop()`) sem achado no pacote,
-  com teste-guarda. Sem tag/release/PyPI.
+  com teste-guarda.
 
-- **Nome na fila por qualquer porta (sem bump, sem publicar):**
+- **Nome na fila por qualquer porta:**
   adicionar/listar/nome/remover por `python3 -m ultra_core.fila` e
   `udl fila` não mostram mais só o ID quando o cache está vazio e o
   link não tem trecho legível (`play.qobuz.com/album/<id>`, Tidal sem
@@ -253,10 +250,10 @@
   travar a fila, inventar nome ou vazar query/token/JSON/ANSI --
   `link_curto` também corta query/fragmento (3 xfail de vazamento
   viraram teste passando). `ULTRA_DL_FILA_REDE=0` (ou a variável
-  antiga de um irmão) desliga a consulta. Sem tag/release/PyPI.
+  antiga de um irmão) desliga a consulta.
 
-- **Atalho em 32 caracteres (desenho aprovado, sem bump, sem
-  publicar):** resultado do Atalho continua só texto puro; o banner
+- **Atalho em 32 caracteres (desenho aprovado):** resultado do
+  Atalho continua só texto puro; o banner
   iOS ganha telas de no máximo 32 caracteres em novo módulo puro
   `ultra_core/atalho.py` (`TITULO_MAX=32`, rotação de 2,5 s com o
   progresso como tela-casa -- metade do tempo --, falha/espera/
@@ -279,10 +276,10 @@
   ≤ 32 e sem prefixo que não informa. Testes novos de propriedade
   (toda tela ≤ 32 com nomes longos/Unicode), sequencial x paralelo,
   parcial, ordem do nome e texto puro; 2 xfail de vazamento do
-  `listar`/`remover` viraram teste passando. Sem tag/release/PyPI;
-  qobuz/tidal adotam as telas nas fatias deles.
+  `listar`/`remover` viraram teste passando. Qobuz/tidal adotam
+  as telas nas fatias deles.
 
-- **Modo retry da fila (sem bump, sem publicar):** desenho aprovado
+- **Modo retry da fila:** desenho aprovado
   por Eduardo -- `udl retry` (terminal), `udl retry --atalho` (Long
   Command, texto puro), `udl retry 2` (só o 2º falho) e `udl retry
   --simular` (lista sem baixar), também `udl fila retry` e
@@ -306,11 +303,10 @@
   (que continua existindo). Home ganha `retry: baixa de novo só o
   que faltou/falhou na fila`. Consumidor de falhos sync/async e
   títulos/detalhe em `ultra_core.fila` para os irmãos adotarem nas
-  portas deles (`qobuz-dl retry`/`tidal-dl retry`). 40 testes novos;
-  sem tag/release/PyPI.
+  portas deles (`qobuz-dl retry`/`tidal-dl retry`). 40 testes novos.
 
-- **Testes do Atalho em texto puro (sem mudar produção, sem bump,
-  sem publicar):** pedido do Eduardo -- tudo que volta como
+- **Testes do Atalho em texto puro (sem mudar produção):**
+  pedido do Eduardo -- tudo que volta como
   resultado para o Atalho iOS tem que vir em texto, e testar antes
   de mudar. Novo `tests/test_atalho_texto.py` (44 testes, 35
   passando + 9 `xfail(strict=True)` de vazamento conhecido)
@@ -327,8 +323,8 @@
   ou o stderr do dono ainda vazam, como evidência para a correção
   que o Eduardo decidir depois; nenhum código de produção mudou.
 
-- **Fila única compartilhada udl/Qobuz/Tidal (sem bump, sem
-  publicar):** desenho aprovado por Eduardo -- uma fila só para os
+- **Fila única compartilhada udl/Qobuz/Tidal:** desenho
+  aprovado por Eduardo -- uma fila só para os
   três programas, consumidor esvazia tudo delegando o link do outro
   programa ao dono, perfil gravado no item (fila única para todos os
   perfis) e anel por link com `Fila i/N`. Novo módulo leve
@@ -357,9 +353,9 @@
   posição/estado mais antigos, `.andamento` órfão volta pendente,
   falhos/flags/tentativas/perfis preservados e fontes como backup
   marcado. API antiga `orquestrador.fila` preservada sobre a
-  compartilhada. 44 testes novos; sem tag/release/PyPI.
+  compartilhada. 44 testes novos.
 
-- **Cobertura de testes (Codecov, sem baixar meta, sem publicar):**
+- **Cobertura de testes (Codecov, sem baixar meta):**
   48 testes novos nos módulos puros que a suíte só exercitava de
   passagem -- seletor interativo (layouts de tabela por categoria,
   linha compacta apertada, painel de detalhes, histórico de busca),
@@ -374,7 +370,7 @@
   passa também dentro de ambiente virtual.
 
 - **Desempenho dos outros modos, fatia 2 -- um parse, inventário
-  único, lotes e dedup de rede (sem bump, sem publicar):** nova
+  único, lotes e dedup de rede:** nova
   `SessaoArquivo`/`ler_arquivo`/`gravar_tags_e_letra` em
   `ultra_core.tags` (API aditiva): abre FLAC/MP3/M4A uma vez,
   devolve tags + qualidade real (`qualidade_de_objeto`) + duração +
@@ -400,11 +396,10 @@
   desligada e humana vence) e MusicBrainz ganha cache persistente
   opt-in (`cache=CacheCompartilhado(...)`: positivo 30 dias,
   negativo de resposta válida 7 dias, erro nunca) com caches de
-  sessão limitados. Só Python puro, 3.10--3.15, a-Shell ok; sem
-  tag/release/PyPI.
+  sessão limitados. Só Python puro, 3.10--3.15, a-Shell ok.
 
-- **Desempenho dos outros modos, fatia 1 -- vitórias rápidas (sem
-  bump, sem publicar):** `limpar_nome`/`titulo_sem_versao` e as
+- **Desempenho dos outros modos, fatia 1 -- vitórias rápidas:**
+  `limpar_nome`/`titulo_sem_versao` e as
   normalizações puras da capa Apple (essência, título completo/
   comparável, edição, marcadores, números, resíduo, artistas,
   score) com `lru_cache` limitado; novo `IndiceColisao` reutilizável
@@ -422,9 +417,9 @@
   mantendo as recusas de symlink (fora da raiz, sentinela symlink)
   e os contadores. Testes de complexidade por contagem de
   operações em `tests/test_perf_outros_modos.py`. Só stdlib,
-  Python 3.10--3.15, a-Shell ok; sem tag/release/PyPI.
+  Python 3.10--3.15, a-Shell ok.
 
-- **COMMENT com categorias e endereço fixo (sem bump, sem publicar):**
+- **COMMENT com categorias e endereço fixo:**
   novo registro único em `ultra_core/comentario.py` (reexportado em
   `ultra_core.tags`): categorias 01 ORIGEM, 02 QUALIDADE, 03 FAIXA,
   04 LINKS DO SERVIÇO, 05 LINKS EXTERNOS, 06 CAPA, 07 LETRA e
@@ -464,8 +459,7 @@
   (legado inclusive); `gravar_tags` ordena o COMMENT entregue; motor
   de letras passa a gravar M4A (`©lyr` + `©cmt` no mesmo contrato).
   Só stdlib, Python 3.10--3.15, sem dependência nova (a-Shell ok).
-  Qobuz/tidal consomem o registro nas fatias deles; sem
-  tag/release/PyPI nesta fatia.
+  Qobuz/tidal consomem o registro nas fatias deles.
 
 ## 0.9.4 - 2026-12-22
 

@@ -6,14 +6,19 @@
 
 ## 1. O que é
 
-Pacote `ultra-core` (versão `0.9.4` no código e **publicada no
-PyPI em 2026-12-22**; antes, 0.9.3 também em 2026-12-22, 0.9.2 em
-2026-12-21 e 0.9.1/0.9.0 em 2026-12-20; a 0.9.4 traz a correção
-da raiz do caminho multibyte e do backup sem segredos do PR #43.
-A `master` está à frente da 0.9.4 e ainda não foi lançada: fila
-única/retry/Atalho 32/nome em qualquer porta, canário de Python
-futuro ativo, artifact do changelog automático e aviso de
-demora -- README/docs/wiki distinguem sempre PyPI x `master`),
+Pacote `ultra-core` (versão `0.10.0` no código, **preparada na
+`master` em 2026-12-24** para o lançamento autorizado por
+Eduardo; o **PyPI ainda serve a 0.9.4**, publicada em
+2026-12-22, até a tag/release desta versão publicar; antes,
+0.9.3 também em 2026-12-22, 0.9.2 em 2026-12-21 e 0.9.1/0.9.0 em
+2026-12-20; a 0.9.4 traz a correção da raiz do caminho
+multibyte e do backup sem segredos do PR #43. A 0.10.0 reúne o
+acumulado desde a 0.9.4: fila única/retry/Atalho 32/nome em
+qualquer porta, COMMENT com categorias, desempenho, cobertura,
+canário de Python futuro ativo, artifact do changelog
+automático, Ruff unificado + pre-commit, modelos coláveis de
+todos os workflows e aviso de demora -- README/docs/wiki
+distinguem sempre PyPI x `master`),
 núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra. Nasceu na
 Fase 1 do plano do núcleo compartilhado (2026-12-13), com a pilha de
 letras extraída do qobuz-dl-ultra; a Fase 2a (2026-12-13) acrescentou o
@@ -73,7 +78,7 @@ SIGTERM repassado e notificação opt-in; CI Windows/macOS arm64
 Python 3.10+3.13 ativo em `.github/workflows/tests-crossplatform.yml`
 desde 2026-12-21 (modelo em `docs/ci-colavel/`, alinhado byte a
 byte ao ativo após a colagem de 2026-12-22). Quem instala do PyPI
-(0.9.4) já recebe o cross-platform e a correção da raiz do
+(ainda 0.9.4 até o lançamento da 0.10.0) já recebe o cross-platform e a correção da raiz do
 caminho multibyte/backup sem segredos (PR #43).
 A caça a bugs do PR #36 (mergeado em 2026-12-22) corrigiu quatro
 achados: dica de reparo
@@ -734,3 +739,4 @@ de release são as do changelog automático, sem descrição manual.
 | 2026-12-24 | **Download direto do Atalho com resumo total único (sem bump, sem publicar):** `udl dl --atalho LINK` sem `@fila` (`--atalho` antes/entre/depois, misto Qobuz+Tidal, porta solta idem) deixa de repassar resumo por programa: mesmo consumidor com `somente_iniciais=True` sync/async em `ultra_core.fila`, um resumo total único em texto puro com `Artista — Título` em sucesso/parcial/falha/já existia (prontas/total, novas, já estavam, falhas, duração, todos os nomes), pendentes intocados, sucesso sem enfileirar, falha/parcial `.falhou` sem duplicar o mesmo pedido (identidade catálogo+referência/perfil/flags; pedido distinto não mescla nem associa a pendente incompatível) p/ `udl retry` (perfil/flags preservados; retry sem `--perfil` usa config do perfil gravado p/ delegar/validar/diagnosticar/simular), simulação sem baixar/consumir, ausente/quebrado como bloco de falha com instrução no resumo, banner `Download i/N ·` (`ULTRA_DL_FILA_MODO=direto`), código 0 com falta no JSON -- inclusive só contagens conhecidas prontas<total, regra única `detalhe_incompleto` baixar/direto/retry -- vira parcial/falha registrável, playlist/artista sem nome próprio preserva nome conhecido (item único não vira `nome_link`), login expirado com `udl login --em` antes do retry sem duplicar motivo/erro (perfil efetivo: `udl --perfil <nome> login --em`, executável/sessão do perfil, resumo e `.falhou`), item sem perfil em rodada `--perfil` delega com o perfil da rodada (dedup pelo destino efetivo, nenhum pedido some sem executar), contagem completa de prontas prova falta e falta comprovada dentro de um álbum da playlist também (mesmo com outro item sem contagem; soma parcial de playlist concluída não vira falha; prontas sem contagem completa são limite inferior, pelo menos X, sem fração falsa nem falha total); erro gravado separa diagnóstico sem comando embutido da instrução em linha própria com aspas do perfil com espaços, sem duplicar no retry, `detalhe_do_resultado` normalização única e `registrar_falho` sem duplicata do mesmo pedido; terminal sem `--atalho` preserva repasse agrupado; README/docs/wiki fonte/CHANGELOG atualizados distinguindo master × PyPI 0.9.4; sem push/PR/merge/tag/release/PyPI nesta fatia | `ultra_core/fila.py`, `ultra_core/atalho.py`, `ultra_core/orquestrador/consumo.py`, `ultra_core/orquestrador/retry.py`, `ultra_core/orquestrador/cli.py`, `tests/test_atalho_texto.py`, `tests/test_atalho_32.py`, `tests/test_fila_compartilhada.py`, `tests/test_retry.py`, `README.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Fila compartilhada.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-24 | **pre-commit do Ruff + piso sincronizado (sem bump, sem publicar):** auditoria de paridade achou este repositório sem `.pre-commit-config.yaml` e com piso velho `ruff>=0.6` no extra `dev` (CI já rodava o Ruff mais novo sem pin, provado v0.17.8); criado o config na raiz com hooks `ruff-check --fix` + `ruff-format` na rev `v0.17.8`, piso sobe para `ruff>=0.17.8` (mesma versão da rev, subir os dois juntos) e `pre-commit` entra no extra `dev`; teste de contrato leve em `tests/test_encoding_e_apis.py` cobra repo/rev/hooks/piso; README, `docs/ci-colavel/README.md`, wiki-fonte (`docs/wiki/Cross-platform.md`) e CHANGELOG atualizados; sem tag/release/PyPI, instalado segue 0.9.4 | `.pre-commit-config.yaml`, `pyproject.toml`, `tests/test_encoding_e_apis.py`, `README.md`, `docs/ci-colavel/README.md`, `docs/wiki/Cross-platform.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-24 | **Modelos coláveis de todos os workflows (sem bump, sem publicar):** inventário de paridade achou `docs/ci-colavel/` sem modelo de `tests.yml`, `qualidade.yml`, `pypi.yml` e `changelog.yml` (qobuz/tidal já tinham todos); modelos criados byte a byte idênticos aos ativos (blob SHA conferido), sem tocar em nenhum workflow ativo nem enfraquecer portão; agora os 8 workflows têm modelo, README de `docs/ci-colavel/` documenta cada um e o teste de contrato `test_todos_workflows_tem_modelo_colavel_identico` exige modelo presente e idêntico para todo workflow; CHANGELOG atualizado; sem tag/release/PyPI, instalado segue 0.9.4 | `docs/ci-colavel/tests.yml`, `docs/ci-colavel/qualidade.yml`, `docs/ci-colavel/pypi.yml`, `docs/ci-colavel/changelog.yml`, `docs/ci-colavel/README.md`, `tests/test_encoding_e_apis.py`, `CHANGELOG.md`, `SKILL.md` |
+| 2026-12-24 | **Fechamento da 0.10.0 (preparada para release):** bump `0.9.4` -> `0.10.0` em `ultra_core/__init__.py` (o `pyproject.toml` lê a versão de lá, dinâmica), título do README, primeira seção datada do CHANGELOG e §1 deste SKILL.md (teste de sincronia de versão); seção "Em desenvolvimento" do CHANGELOG fechada como `0.10.0 - 2026-12-24` com todo o acumulado desde a 0.9.4, removidas as frases "sem bump, sem publicar"/"sem tag/release/PyPI"/"instalado segue 0.9.4" só dentro da seção nova (histórico intacto); caixa de estado do README, §1, `docs/ORQUESTRADOR.md` e fontes `docs/wiki/` dizendo a verdade do estado -- 0.10.0 preparada na `master`, PyPI ainda serve a 0.9.4 até a tag/release publicar; bump puro, sem mudança de comportamento, nada do a-Shell a ajustar; validação local completa: suíte 1147 testes, cobertura 84,66% (piso 74%), Ruff check + format, mypy (71 arquivos) e Vulture verdes, build sdist/wheel 0.10.0 e clean install em venv temporária com smoke de import/`udl --version`/`udl --help`; sem tag, sem release e sem PyPI nesta fatia -- lançamento posterior, núcleo primeiro, release com corpo vazio e notas do changelog automático | `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Cross-platform.md`, `docs/wiki/Fila compartilhada.md` |

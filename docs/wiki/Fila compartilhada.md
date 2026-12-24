@@ -3,10 +3,11 @@
 > Página preparada para a wiki do ultra-core (fonte em
 > `docs/wiki/Fila compartilhada.md` na `master`). Publicação é manual:
 > rodar o workflow **Publicar wiki** a partir da branch de staging.
-> Estado: implementada no núcleo em 2026-12-23 e na `master`,
-> ainda **não lançada** (a versão publicada no PyPI segue a
-> 0.9.4, de 2026-12-22, anterior à fila única); os programas
-> irmãos adotam a mesma fila nas fatias deles.
+> Estado: implementada no núcleo em 2026-12-23 e incluída na
+> **0.10.0 preparada na `master`** (2026-12-24); o PyPI ainda
+> serve a 0.9.4, de 2026-12-22, anterior à fila única, até a
+> tag/release publicar; os programas irmãos adotam a mesma fila
+> nas fatias deles.
 
 Uma fila só para os três programas. Não existe fila "do Qobuz" nem
 "do Tidal": existe a fila, e cada item sabe qual programa é dono do
@@ -121,7 +122,7 @@ por uma versão antiga.
 
 ## Download direto no Atalho (sem `@fila`)
 
-`udl dl --atalho LINK` (na `master`, não lançado -- PyPI segue 0.9.4): sem `@fila`, o `--atalho` pode vir
+`udl dl --atalho LINK` (na 0.10.0 preparada na `master`; PyPI ainda 0.9.4 até o lançamento): sem `@fila`, o `--atalho` pode vir
 antes, entre ou depois dos links, misto Qobuz+Tidal inclusive, e o
 resultado é **um resumo total único** em texto puro com
 `Artista — Título` em sucesso, parcial, falha e já existia
