@@ -1,5 +1,34 @@
 # Changelog
 
+## [Unreleased]
+
+- **API compartilhada de FFmpeg (`ultra_core.ffmpeg`) + ReplayGain
+  com orçamento total (master não lançada; PyPI segue 0.10.0):**
+  descoberta única para os três programas -- `ffmpeg_location`
+  explícito estilo yt-dlp (pasta ou arquivo, `~`/`$VAR`/`%VAR%`
+  expandidos; nova chave comum `ffmpeg_location` do `config.ini`,
+  vazia por padrão) > `ULTRA_CORE_FFMPEG_LOCATION` > `$APPDIR/bin`
+  > PATH seguro (busca manual sem cwd implícito do Windows, sem
+  entradas vazias/`.` do PATH; `PATHEXT` seguro
+  `.exe`/`.bat`/`.cmd`/`.com`, batch via `cmd /d /s /c`, argv em
+  lista sem shell), explícito inválido com motivo claro sem cair
+  para o PATH, ffprobe ao lado/`$APPDIR/bin`/PATH (ausente é
+  aviso), aviso do `~/Documents/bin/ffmpeg.wasm` do a-Shell
+  (prioridade no shell, invisível para o Python: com nativo nomeia
+  os dois caminhos, só wasm explica a invisibilidade) e sonda
+  `-version`/`-encoders`/`-filters` com cache por
+  caminho+mtime+tamanho (versão/recursos parseados, falha vira
+  motivo/aviso). `resolver_executavel` com PATH vazio no ambiente
+  dado não vaza mais para o PATH real do processo. ReplayGain usa
+  a API (`ffmpeg_location=`, `on_aviso=`): `timeout` vira orçamento
+  total das tentativas (antes a tolerante dobrava para ~600 s),
+  backoff curto antes da tolerante, erro determinístico
+  (filtro/encoder/opção ausente, silêncio) não repete, log por
+  frame desligado na origem (`framelog=quiet` com fallback para
+  build antiga) e log retido com teto de linhas/caracteres
+  (`resumir_log_ffmpeg`). Sem tag/release/PyPI nesta fatia:
+  próximo patch quando Eduardo liberar.
+
 ## 0.10.0 - 2026-12-24
 
 - **Modelos coláveis de todos os workflows:** `docs/ci-colavel/`

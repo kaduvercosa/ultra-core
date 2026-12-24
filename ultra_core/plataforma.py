@@ -355,8 +355,11 @@ def resolver_executavel(
             candidato = os.path.join(base, bruto + ext)
             if os.path.isfile(candidato) and (win or os.access(candidato, os.X_OK)):
                 return candidato
-    if not win:
-        return shutil.which(bruto, path=ambiente.get("PATH") or None)
+    if not win and ambiente.get("PATH"):
+        # PATH vazio no ambiente dado é "sem PATH", nunca o PATH real
+        # do processo (o `or None` vazava para os.environ) nem o cwd
+        # (which com path="" procura na pasta atual).
+        return shutil.which(bruto, path=ambiente["PATH"])
     return None
 
 

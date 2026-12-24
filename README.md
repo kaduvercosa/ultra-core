@@ -19,20 +19,21 @@ com o comando `udl`/`ultra-dl`.
 
 ## O que tem aqui (0.10.0)
 
-> **Estado:** a **0.10.0 está preparada na `master`**
-> (2026-12-24) para o lançamento autorizado por Eduardo; o
-> **PyPI ainda serve a 0.9.4** (publicada em 2026-12-22) até a
-> tag/release desta versão publicar. A 0.10.0 reúne o acumulado
-> desde a 0.9.4: fila única compartilhada com retry que baixa o
-> que faltou, download direto do Atalho com resumo total único
-> sem consumir a fila, banner do Atalho iOS em 32 caracteres com
-> nome em qualquer porta, COMMENT com categorias e endereço
-> fixo, desempenho dos outros modos, cobertura reforçada,
-> canário de Python futuro ativo, artifact do changelog
-> automático, Ruff unificado + pre-commit, modelos coláveis de
-> todos os workflows e o **aviso de demora** abaixo. Quem
-> instala do PyPI recebe a 0.9.4 até o lançamento; este README
-> descreve a 0.10.0 preparada na `master`.
+> **Estado:** a **0.10.0 está publicada no PyPI** (2026-12-24) e
+> é o que quem instala recebe. A `master` já tem trabalho **ainda
+> não lançado** para o próximo patch -- a **API compartilhada de
+> FFmpeg** (`ultra_core.ffmpeg`, descrita junto do ReplayGain
+> abaixo) -- que só chega a quem instala quando Eduardo liberar
+> a próxima versão. A 0.10.0 reúne o acumulado desde a 0.9.4:
+> fila única compartilhada com retry que baixa o que faltou,
+> download direto do Atalho com resumo total único sem consumir
+> a fila, banner do Atalho iOS em 32 caracteres com nome em
+> qualquer porta, COMMENT com categorias e endereço fixo,
+> desempenho dos outros modos, cobertura reforçada, canário de
+> Python futuro ativo, artifact do changelog automático, Ruff
+> unificado + pre-commit, modelos coláveis de todos os workflows
+> e o **aviso de demora** abaixo. Este README descreve a 0.10.0
+> publicada e, onde indicado, o não lançado da `master`.
 
 A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a **base de configuração unificada** (`ultra_core.configuracao`): o mesmo terminal nos dois programas -- caixas coloridas com `accent_color` (`R;G;B` ou nome de cor, ex.: `red`/`vermelho`; inválido degrada para o padrão com aviso, sem bloquear comando), árvore de downloads paralelos com bloco atômico, home/help/doctor em painéis -- e uma tabela única de chaves de `config.ini` com migração das chaves antigas dos dois. O específico de cada serviço (nome do programa, comandos, qualidade, métricas, env de caixa) entra como parâmetro; o núcleo não lê env de programa nem ganha dependência nova (sem colorama/prompt_toolkit: ANSI à mão, tema do seletor como dict).
 
@@ -130,6 +131,44 @@ medicao = analisar_replaygain("faixa.flac")
 if medicao is not None:
     ganho_db = medicao.ganho_db
     pico_linear = medicao.pico
+```
+
+Na `master` ainda não lançada (próximo patch; a 0.10.0 do PyPI
+ainda procura o FFmpeg só no `PATH`), a descoberta do executável é
+a **API compartilhada** `ultra_core.ffmpeg`, a mesma para os três
+programas: `ffmpeg_location` explícito estilo yt-dlp (pasta ou
+arquivo, `~`/`$VAR`/`%VAR%` expandidos; chave comum
+`ffmpeg_location` do `config.ini`, vazia por padrão) >
+`ULTRA_CORE_FFMPEG_LOCATION` > `$APPDIR/bin` (AppImage) > `PATH`
+seguro -- busca manual, sem o cwd implícito do Windows e sem
+entradas vazias/`.` do PATH, com `PATHEXT` seguro
+(`.exe`/`.bat`/`.cmd`/`.com`) e batch via `cmd /d /s /c`, argv em
+lista sem shell. Explícito inválido é motivo claro, sem cair para
+o PATH em silêncio. O `ffprobe` é procurado ao lado do ffmpeg,
+depois em `$APPDIR/bin`/PATH (ausente é aviso, é opcional). No
+a-Shell, `~/Documents/bin/ffmpeg.wasm` tem prioridade no shell do
+aparelho mas é invisível para o Python: havendo nativo, o aviso
+nomeia os dois caminhos; só wasm, o motivo diz isso em vez de um
+genérico "não encontrado". `sondar_ffmpeg` lê `-version`,
+`-encoders` e `-filters` uma vez por executável (cache por
+caminho+mtime+tamanho) e devolve versão/recursos parseados
+(`tem_filtro("ebur128")`, `tem_encoder("flac")`); falha vira
+motivo/aviso, nunca exceção. O ReplayGain usa essa API
+(`ffmpeg_location=`, `on_aviso=`), com `timeout` como orçamento
+**total** das tentativas (antes a tolerante dobrava para ~600 s),
+backoff curto antes da tolerante, sem repetir erro determinístico
+(recurso ausente na build, silêncio) e log com teto: o log por
+frame do ebur128 é desligado na origem (`framelog=quiet`, com
+fallback para build antiga sem a opção) e o log retido guarda só
+as últimas linhas (`resumir_log_ffmpeg`).
+
+```python
+from ultra_core.ffmpeg import descobrir_ffmpeg, sondar_ffmpeg
+
+descoberta = descobrir_ffmpeg(valores["ffmpeg_location"] or None)
+sonda = sondar_ffmpeg(descoberta)
+if sonda.tem_filtro("ebur128"):
+    medicao = analisar_replaygain("faixa.flac", ffmpeg_location=descoberta.ffmpeg)
 ```
 
 A **capa Apple HQ + links Apple Music** (`ultra_core.apple`, desde a
@@ -384,7 +423,7 @@ python3 -m ultra_core doctor          # mesma CLI, sem entry point no PATH
 ```
 
 **Download direto no Atalho** (`udl dl --atalho LINK`, na 0.10.0
-preparada na `master`; PyPI ainda 0.9.4 até o lançamento): sem `@fila`, o `--atalho` pode vir
+publicada no PyPI): sem `@fila`, o `--atalho` pode vir
 antes, entre ou depois dos links, misto Qobuz+Tidal inclusive, e o
 resultado é **um resumo total único** em texto puro com
 `Artista — Título` em sucesso, parcial, falha e já existia
@@ -456,7 +495,7 @@ da release publica o resultado como artifact `changelog-<tag>`
 com um único `changelog.md` integral, para virar o corpo da
 release sem descrição manual.
 
-## Aviso de demora (`ultra_core.demora`, na 0.10.0 preparada na `master`)
+## Aviso de demora (`ultra_core.demora`, na 0.10.0 publicada no PyPI)
 
 Nenhuma espera possível fica muda. O vigia do núcleo (sem thread
 nova: tarefa no laço principal no caminho assíncrono, fatias de
