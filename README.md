@@ -493,7 +493,11 @@ allow-failure) está **ativo** em
 em `docs/ci-colavel/python-futuro.yml`. O changelog automático
 da release publica o resultado como artifact `changelog-<tag>`
 com um único `changelog.md` integral, para virar o corpo da
-release sem descrição manual.
+release sem descrição manual; o reutilizável do qobuz é fixado
+por SHA (`e83b2578`, checkout do gerador por `job.workflow_sha` e
+provedor muse primeiro -- o pin anterior falhou no checkout na
+tag `v0.10.0`, cuja release nasceu com o corpo vazio e recebe as
+notas regeradas pelo botão manual).
 
 ## Aviso de demora (`ultra_core.demora`, na 0.10.0 publicada no PyPI)
 
