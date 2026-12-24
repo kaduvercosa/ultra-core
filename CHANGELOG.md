@@ -2,6 +2,18 @@
 
 ## Em desenvolvimento
 
+- **Ruff unificado num workflow só (sem bump, sem publicar):**
+  novo `.github/workflows/ruff.yml` (modelo idêntico em
+  `docs/ci-colavel/ruff.yml`) -- job `conferir` em push/PR na
+  `master`, semanal e manual sem `corrigir`, com `ruff check .` +
+  `ruff format --check .` no repositório inteiro (o gate de
+  formatação é novo; baseline já estava formatado); job `corrigir`
+  só manual com `corrigir: true`, rodando
+  `ruff check --select I --fix`, `ruff check . --fix` e
+  `ruff format .` com commit automático. O Ruff saiu do
+  `qualidade.yml`, que ficou só com mypy + Vulture bloqueantes.
+  Sem tag/release/PyPI; instalado segue 0.9.4.
+
 - **Branch padrão `master` (sem bump, sem publicar):** a branch
   padrão foi renomeada de `main` para `master` (badge do Codecov já
   apontava para `master`); referências atuais de README, SKILL,

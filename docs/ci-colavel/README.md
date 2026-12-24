@@ -24,7 +24,7 @@ usa `-ra --tb=short` (nome e erro de cada falha no log) e o artefato
 JUnit sobe só na falha (`failure()`; run verde não sobe artefato). A
 instalação baixa só o necessário para testar (`pytest`/`pytest-cov`,
 sem ruff/mypy/vulture do extra `dev`, que são o portão do
-`qualidade.yml` e não rodam aqui).
+`ruff.yml`/`qualidade.yml` e não rodam aqui).
 
 **Estado:** colado e ativo desde 2026-12-21
 (`.github/workflows/tests-crossplatform.yml`, criado no commit
@@ -77,3 +77,32 @@ inteiro de `python-futuro.yml` desta pasta sobre o ativo (ou
 grave pelo conector de workflows) e confira na aba **Actions**
 → **Python futuro (semanal/manual)** → **Run workflow**: os
 2 jobs (3.15t e 3.16-dev) devem aparecer.
+
+## `ruff.yml`
+
+Lint e formatação com Ruff num arquivo só (unificação de
+2026-12-24; antes o Ruff morava no `qualidade.yml`, sem conferir
+formatação, e o `qualidade.yml` ficou só com mypy + Vulture).
+Job `conferir` (nome do check `Ruff lint + format`, só leitura) em
+push/PR na `master`, semanal (segunda 09:00 UTC) e no disparo
+manual sem `corrigir`: `ruff check .` + `ruff format --check .` no
+repositório inteiro. Job `corrigir` só no disparo manual com
+`corrigir: true`: `ruff check --select I --fix --exit-zero`
+(ordena imports), `ruff check . --fix --exit-zero` (autofix geral;
+`--exit-zero` para infração sem autofix não impedir o resto),
+`ruff format .` e commit automático
+`style: correções automáticas do Ruff` na branch de onde foi
+disparado, redisparando `ruff.yml`/`tests.yml`/`qualidade.yml`/
+`tests-crossplatform.yml` na
+branch para validar o commit (commit com o token padrão não
+dispara workflow de push). Cache pip, concurrency de PR, timeout 15,
+checkout do `conferir` sem credencial persistida.
+
+**Estado:** ativo desde 2026-12-24
+(`.github/workflows/ruff.yml`), idêntico a este modelo; o teste
+`test_workflow_ruff_unificado_modelo_e_ativo` exige modelo e ativo
+idênticos, triggers só na `master` e `qualidade.yml` sem Ruff.
+Para atualizar, cole o conteúdo inteiro de `ruff.yml` desta pasta
+sobre o ativo (ou grave pelo conector de workflows) e confira na
+aba **Actions** → **Ruff** → **Run workflow** sem `corrigir`: o job
+`conferir` deve ficar verde e o `corrigir` pulado.

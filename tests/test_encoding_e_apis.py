@@ -147,6 +147,44 @@ def test_workflow_python_futuro_colavel_sem_mascara():
         assert ativo == texto.encode("utf-8")
 
 
+def test_workflow_ruff_unificado_modelo_e_ativo():
+    """Um só ruff.yml: conferir (lint + formato) e corrigir manual.
+
+    Unificação de 2026-12-24: o Ruff saiu do qualidade.yml (que fica
+    com mypy/Vulture) e ganhou o gate de formatação que faltava, sem
+    enfraquecer o lint. Modelo e ativo idênticos, triggers só na
+    master (branch padrão renomeada; a main antiga não volta).
+    """
+    modelo = (RAIZ / "docs" / "ci-colavel" / "ruff.yml").read_text(encoding="utf-8")
+    ativo = (RAIZ / ".github" / "workflows" / "ruff.yml").read_text(encoding="utf-8")
+    assert ativo == modelo
+    # Conferir: push/PR/semanal/manual sem corrigir, só leitura.
+    assert "branches: [master]" in modelo
+    assert "[main" not in modelo and "branches: [main" not in modelo
+    assert "run: ruff check ." in modelo
+    assert "run: ruff format --check ." in modelo
+    assert "contents: read" in modelo
+    # Corrigir: só manual com input, imports + autofix + formatação.
+    assert "corrigir:" in modelo and "inputs.corrigir" in modelo
+    assert "run: ruff check --select I --fix --exit-zero" in modelo
+    assert "run: ruff check . --fix --exit-zero" in modelo
+    assert "run: ruff format ." in modelo
+    assert "contents: write" in modelo
+    # Commit com GITHUB_TOKEN não dispara push: o corrigir redispara
+    # a validação (ruff/tests/qualidade) na branch após commitar.
+    assert "actions: write" in modelo
+    assert "gh workflow run ruff.yml" in modelo
+    assert "gh workflow run tests.yml" in modelo
+    assert "gh workflow run qualidade.yml" in modelo
+    assert "gh workflow run tests-crossplatform.yml" in modelo
+    # Qualidade sem Ruff: mypy/Vulture continuam bloqueantes lá.
+    qualidade = (RAIZ / ".github" / "workflows" / "qualidade.yml").read_text(encoding="utf-8")
+    assert "run: ruff" not in qualidade
+    assert "pip install ruff" not in qualidade
+    assert "run: mypy ultra_core" in qualidade
+    assert "run: vulture ultra_core" in qualidade
+
+
 def test_filtro_deprecation_cobre_submodulo_e_nao_dependencia():
     """A regex do workflow futuro reprova o pacote, não a dependência."""
     with warnings.catch_warnings():
