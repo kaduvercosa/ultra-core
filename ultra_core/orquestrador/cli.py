@@ -1,9 +1,14 @@
 """CLI do ``udl``/``ultra-dl``: roteia pela URL e repassa fielmente.
 
 Parsing manual de propósito: flag que o orquestrador não conhece é
-do programa irmão e vai repassada sem interpretação. Só três flags
-são do orquestrador (``--em``, ``--simular`` e o ``--perfil`` global
-antes do comando); depois de ``--`` tudo é do programa.
+do programa irmão e vai repassada sem interpretação. Flags do
+orquestrador: ``--em``, ``--simular`` e o ``--perfil`` global antes
+do comando. No ``dl``, ``@fila``/``--atalho``/``--atalho-json`` são
+do consumidor em qualquer posição (antes, entre ou depois dos
+links): com @fila consome a fila; sem @fila, ``--atalho LINK`` é o
+download direto do Atalho -- um resumo total único em texto puro,
+sem consumir pendentes. Sem ``--atalho`` e sem @fila, o terminal
+mantém o repasse rico agrupado por programa.
 """
 
 from __future__ import annotations
@@ -176,32 +181,32 @@ def _baixar(config: Config, args: list[str]) -> int:
     if em == "ambos":
         raise ErroUso("--em ambos não vale para baixar: cada URL vai para o seu programa")
     expandido = _expandir_listas(resto)
-    if TOKEN_FILA in expandido and any(arg in ("--help", "-h") for arg in expandido):
-        # Pedido de ajuda nunca consome a fila (delegar --help sairia
-        # com código 0 e o item seria concluído sem baixar).
+    # @fila/--atalho/--atalho-json são do consumidor em qualquer
+    # posição: --atalho antes, entre ou depois dos links (inclusive
+    # misto Qobuz+Tidal) é o mesmo download direto do Atalho, com um
+    # resumo total único -- nunca refs vazias nem um resumo por
+    # programa. Sem @fila e sem --atalho, nada muda no terminal.
+    tem_fila = TOKEN_FILA in expandido
+    atalho = "--atalho" in expandido
+    atalho_json = "--atalho-json" in expandido
+    if (tem_fila or atalho or atalho_json) and any(arg in ("--help", "-h") for arg in expandido):
+        # Pedido de ajuda nunca consome a fila nem registra falha do
+        # direto (delegar --help sairia com código 0 sem baixar).
         return _mostrar_home(config)
-    if TOKEN_FILA in expandido:
-        # --atalho/--atalho-json podem vir antes do @fila
-        # (udl dl --atalho @fila): são do consumidor, não referência.
-        atalho_pre = "--atalho" in expandido
-        atalho_json_pre = "--atalho-json" in expandido
-        expandido = [a for a in expandido if a not in ("--atalho", "--atalho-json")]
-    else:
-        atalho_pre = atalho_json_pre = False
+    if tem_fila or atalho or atalho_json:
+        expandido = [a for a in expandido if a not in ("--atalho", "--atalho-json", TOKEN_FILA)]
     refs_brutas, flags = _separar_refs_flags(expandido)
-    if not refs_brutas:
+    if not refs_brutas and not tem_fila:
         raise ErroUso("informe ao menos uma URL do Qobuz ou do Tidal (ex.: udl dl <url>)")
-    if TOKEN_FILA in refs_brutas:
-        # Consumidor da fila compartilhada: links diretos primeiro,
-        # depois a fila inteira na ordem global, delegando cada link
-        # ao programa dono. --atalho/--atalho-json são do consumidor
-        # aqui (repassados a cada delegação); sem @fila, seguem do
-        # programa irmão, como sempre.
-        atalho, atalho_json = atalho_pre, atalho_json_pre
+    if tem_fila or atalho or atalho_json:
+        # Consumidor: com @fila, links diretos primeiro e depois a
+        # fila inteira na ordem global; sem @fila (direto do Atalho),
+        # só os links dados, na ordem digitada, pendentes intocados,
+        # sucesso sem enfileirar e falha registrada .falhou p/ retry.
+        # Roteia tudo antes de baixar: link inválido no lote não
+        # baixa os válidos nem mexe na fila.
         iniciais = []
         for ref in refs_brutas:
-            if ref == TOKEN_FILA:
-                continue
             referencia = rotear(ref, em=em, isrc_padrao=config["isrc_padrao"], id_padrao=config["id_padrao"])
             iniciais.append(
                 Item(
@@ -216,6 +221,7 @@ def _baixar(config: Config, args: list[str]) -> int:
             return baixar_fila(
                 config,
                 iniciais=iniciais,
+                somente_iniciais=not tem_fila,
                 atalho=atalho,
                 atalho_json=atalho_json,
                 simular=simular,
@@ -223,6 +229,10 @@ def _baixar(config: Config, args: list[str]) -> int:
             )
         except FilaOcupada as erro:
             print(str(erro))
+            if not tem_fila:
+                # Direto não entra na fila sozinho: sem esta frase, o
+                # Atalho pareceria ter aceito o link.
+                print("O link direto não foi baixado nem entrou na fila; rode de novo quando terminar.")
             return 0
     referencias = [
         rotear(
@@ -1099,6 +1109,10 @@ def main(argv: list[str] | None = None) -> int:
             return _update(config, resto)
         if comando in _COMPARTILHADOS:
             return _compartilhado(config, comando, resto)
+        if args[0] in ("--atalho", "--atalho-json"):
+            # Porta solta do Atalho: `udl --atalho LINK`/`@fila` é o
+            # mesmo `udl dl --atalho ...`, sem exigir o dl.
+            return _baixar(config, args)
         if _parece_referencia(args[0]):
             return _baixar(config, args)
         raise ErroUso(

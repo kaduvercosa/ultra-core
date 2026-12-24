@@ -46,6 +46,7 @@ qobuz-dl dl --atalho @fila   # baixa os Qobuz e delega os Tidal
 tidal-dl dl --atalho @fila   # baixa os Tidal e delega os Qobuz
 udl fila baixar              # = qobuz-dl fila baixar = tidal-dl fila baixar
 udl dl "LINK" @fila          # link direto primeiro, depois a fila
+udl dl --atalho "LINK"       # direto: resumo total único, fila intocada
 ```
 
 ## Como o consumidor trata link do outro programa
@@ -117,6 +118,28 @@ perfis. Link repetido entra uma vez só, na posição mais antiga;
 backup com marca de migradas. A migração só roda sem consumidor
 ativo, é idempotente e importa itens novos gravados na fila velha
 por uma versão antiga.
+
+## Download direto no Atalho (sem `@fila`)
+
+`udl dl --atalho LINK` (na `master`, não lançado -- PyPI segue 0.9.4): sem `@fila`, o `--atalho` pode vir
+antes, entre ou depois dos links, misto Qobuz+Tidal inclusive, e o
+resultado é **um resumo total único** em texto puro com
+`Artista — Título` em sucesso, parcial, falha e já existia
+(ex.: `✓ [ TIDAL · ÁLBUM ] Artista — Disco · 13/13 prontas · 13
+novas`), com prontas/total, novas, já estavam, falhas, duração e
+todos os nomes de playlist/artista -- nunca um resumo por programa.
+O direto **não consome pendentes** da fila: sucesso não enfileira,
+falha/parcial registra `.falhou` (sem duplicar item existente) para
+`udl retry` baixar só o que faltou, com perfil/flags do pedido
+preservados; `--simular` lista sem baixar nem consumir; programa
+ausente/quebrado vira bloco de falha com a instrução de
+instalação/reparo dentro do resumo (nunca stderr solto no Atalho) e
+os demais links seguem. Banner `Download i/N ·` só com mais de 1
+link (`ULTRA_DL_FILA_MODO=direto` p/ o dono); código 0 com JSON
+dizendo que faltou conta como parcial/falha, não sucesso. No
+terminal, sem `--atalho`, nada muda: repasse rico agrupado por
+programa. Com `@fila`, links diretos primeiro e depois a fila
+inteira, resumo único da fila.
 
 Um Atalho único serve aos dois serviços por qualquer porta: o
 rápido adiciona com `python3 -m ultra_core adicionar "LINK"`

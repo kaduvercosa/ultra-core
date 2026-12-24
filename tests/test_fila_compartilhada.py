@@ -19,6 +19,7 @@ from ultra_core import fila as fila_core
 from ultra_core.fila import (
     FilaCompartilhada,
     FilaOcupada,
+    Item,
     chave_do_link,
     consumir,
     consumir_sincrono,
@@ -314,6 +315,71 @@ def test_consumidor_assincrono_problemas_e_cancelamento(tmp_path):
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(consumir(cancela, fila, batimento=60))
     assert fila.todos()[0].estado == "pendente"
+
+
+def test_consumidor_somente_iniciais_direto_sem_consumir_pendentes(tmp_path):
+    # Download direto do Atalho: só os iniciais, na ordem dada;
+    # pendente (inclusive o que entrar durante) nunca é reivindicado
+    # nem contado no total i/N. Sucesso não enfileira, falha registra.
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    fila.adicionar(T2)  # pendente alheio
+    vistos = []
+
+    def baixar(item, indice, total):
+        vistos.append((item.link, indice, total))
+        if indice == 1:
+            fila.adicionar(Q2)  # entra durante: fica p/ a fila, não p/ o direto
+        return 1 if item.link == T1 else 0
+
+    iniciais = [
+        Item(nome="", caminho="", link=Q1, programa="qobuz"),
+        Item(nome="", caminho="", link=T1, programa="tidal", flags=["--nomeado"]),
+    ]
+    resultado = consumir_sincrono(
+        baixar, fila, iniciais=iniciais, somente_iniciais=True, motivo_falha=lambda i, c: "rede caiu"
+    )
+    assert vistos == [(Q1, 1, 2), (T1, 2, 2)]
+    assert [i.link for i in resultado.concluidos] == [Q1]
+    assert [i.link for i in resultado.falharam] == [T1]
+    assert [i.link for i in fila.pendentes()] == [T2, Q2]  # intocados
+    falhos = fila.falhos()
+    assert len(falhos) == 1 and falhos[0].flags == ["--nomeado"] and falhos[0].erro == "rede caiu"
+    assert not fila.esta_ativo()
+
+
+def test_consumidor_assincrono_somente_iniciais_paridade(tmp_path):
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    fila.adicionar(T2)
+    vistos = []
+
+    async def baixar(item, indice, total):
+        vistos.append((item.link, indice, total))
+        return 0
+
+    iniciais = [Item(nome="", caminho="", link=Q1, programa="qobuz")]
+    resultado = asyncio.run(consumir(baixar, fila, iniciais=iniciais, somente_iniciais=True, batimento=60))
+    assert resultado.ok and vistos == [(Q1, 1, 1)]
+    assert [i.link for i in fila.pendentes()] == [T2]
+    assert fila.falhos() == []
+
+
+def test_registrar_falho_sem_duplicar_e_instrucao_inteira(tmp_path):
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    instrucao = "tidal-dl-ultra não instalado: rode `pip install -U tidal-dl-ultra` e depois `udl retry`"
+    registrado = fila.registrar_falho(T1, instrucao, programa="tidal", nome="Artista — Disco")
+    assert registrado is not None and registrado.estado == "falhou"
+    assert "pip install -U tidal-dl-ultra" in registrado.erro
+    # De novo: atualiza o mesmo item, tentativas somam, sem duplicata.
+    de_novo = fila.registrar_falho(T1, "rede caiu", programa="tidal")
+    assert de_novo is not None and de_novo.nome == registrado.nome
+    assert len(fila.falhos()) == 1 and fila.falhos()[0].tentativas == 2
+    assert fila.falhos()[0].nome_aprendido == "Artista — Disco"  # vazio não apaga
+    # Já pendente: continua pendente, nenhum .falhou duplicado nasce.
+    fila.adicionar(Q1)
+    pendente = fila.registrar_falho(Q1, "rede caiu", programa="qobuz", nome="Artista Qobuz — Disco")
+    assert pendente is not None and pendente.estado == "pendente"
+    assert [i.link for i in fila.pendentes()] == [Q1]
+    assert len(fila.falhos()) == 1
 
 
 # --- migração -------------------------------------------------------------------

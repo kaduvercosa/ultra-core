@@ -106,6 +106,7 @@ __all__ = [
     "ENV_SESSAO",
     "LIMPAR_OPCOES",
     "LISTAR_ORCAMENTO_S",
+    "MODO_DIRETO",
     "MODO_RETRY",
     "SUFIXO_ANDAMENTO",
     "SUFIXO_FALHOU",
@@ -139,6 +140,7 @@ __all__ = [
     "publicar_andamento",
     "rotulo_com_nome",
     "rotulo_do_link",
+    "titulo_direto",
     "titulo_falta",
     "titulo_retry",
     "ultimo_erro",
@@ -159,11 +161,20 @@ ENV_SEM_MIGRACAO = "ULTRA_DL_FILA_SEM_MIGRACAO"
 # retry, ENV_MODO="retry" e a posição é entre os falhos: o dono
 # prefixa o banner com "Retry i/N ·" (só com mais de 1 falho; tela
 # ≤ 32, ver titulo_retry) e pula as faixas prontas pela
-# verificação já-existe dele, baixando só o que faltou/falhou.
+# verificação já-existe dele, baixando só o que faltou/falhou. No
+# download direto do Atalho (``dl --atalho LINK``, sem @fila),
+# ENV_MODO="direto" e a posição é entre os links diretos da rodada:
+# o dono prefixa o banner com "Download i/N ·" (só com mais de 1
+# link; tela ≤ 32, ver titulo_direto), suprime o resumo do link e
+# devolve o JSON do mesmo jeito -- quem chamou agrega UM resumo
+# total único, sem consumir pendentes da fila. Dono antigo que não
+# conhece o modo direto degrada para o prefixo "Fila i/N ·", mas o
+# resumo continua único porque quem chamou captura a saída.
 ENV_SESSAO = "ULTRA_DL_FILA_SESSAO"
 ENV_POSICAO = "ULTRA_DL_FILA_POSICAO"
 ENV_MODO = "ULTRA_DL_FILA_MODO"
 MODO_RETRY = "retry"
+MODO_DIRETO = "direto"
 
 SUFIXO_PENDENTE = ".link"
 SUFIXO_ANDAMENTO = ".andamento"
@@ -707,6 +718,21 @@ def titulo_retry(indice: int, total: int, nome: str = "") -> str:
     return prefixo + encurtar_nome(limpo, TITULO_MAX - len(prefixo))
 
 
+def titulo_direto(indice: int, total: int, nome: str = "") -> str:
+    """Tela do banner do download direto: ``Download 1/2 · nome`` (≤ 32).
+
+    Mesma regra do retry/fila: a posição só entra com mais de 1 link
+    (``Download 1/1 ·`` não informa) e sem nome conhecido fica só a
+    posição/rótulo, nunca o ID sozinho ocupando a tela.
+    """
+    base = f"Download {indice}/{total}" if total > 1 else "Download"
+    limpo = " ".join(str(nome).split())
+    if not limpo:
+        return base[:TITULO_MAX]
+    prefixo = f"{base} · "
+    return prefixo + encurtar_nome(limpo, TITULO_MAX - len(prefixo))
+
+
 def titulo_falta(quantidade: int) -> str:
     """Tela do que falta: ``Retry · falta 1 faixa`` (≤ 32)."""
     if quantidade <= 1:
@@ -904,8 +930,10 @@ _CHAVES_NOVAS = ("novas", "baixadas", "novos")
 _CHAVES_JA_ESTAVAM = ("ja_estavam", "ja_existiam", "puladas", "existentes", "ja_tinha")
 _CHAVES_PRONTAS = ("prontas", "concluidas", "concluídas", "ok_faixas")
 _CHAVES_TOTAL = ("total_faixas", "faixas_total", "total", "faixas")
-_CHAVES_FALTARAM = ("faltaram", "faixas_que_faltaram", "falhas_detalhe", "erros_detalhe")
+_CHAVES_FALTARAM = ("faltaram", "faixas_que_faltaram", "faixas_faltaram", "falhas_detalhe", "erros_detalhe")
 _CHAVES_MOTIVO = ("motivo", "erro", "mensagem", "detalhe")
+_CHAVES_TIPO = ("tipo", "type")
+_CHAVES_DURACAO = ("duracao_s", "duracao_segundos", "tempo_s")
 
 
 def _primeiro_inteiro(dados: Mapping[str, Any], chaves: Iterable[str]) -> int:
@@ -916,24 +944,80 @@ def _primeiro_inteiro(dados: Mapping[str, Any], chaves: Iterable[str]) -> int:
     return 0
 
 
+def _primeiro_numero(dados: Mapping[str, Any], chaves: Iterable[str]) -> float:
+    for chave in chaves:
+        valor = dados.get(chave)
+        if isinstance(valor, (int, float)) and not isinstance(valor, bool) and valor > 0:
+            return float(valor)
+    return 0.0
+
+
+def _texto_seguro(valor: object, limite: int = 200) -> str:
+    """Uma linha do JSON do dono, pronta p/ o resumo do Atalho.
+
+    Sem ANSI/controle, sem URL com query e sem segredo ``chave=valor``:
+    o JSON é canal interno, mas nome/motivo dele vão para o resultado
+    em texto puro e nunca podem vazar token nem quebrar o resumo.
+    """
+    limpo = _texto_puro(valor, max(limite, 500))
+    limpo = _URL.sub(lambda achado: link_curto(achado.group(0), 80), limpo)
+    limpo = _SEGREDO.sub(r"\1=…", limpo)
+    return limpo[:limite].rstrip() if limite > 0 else ""
+
+
+def _motivo_seguro(valor: object) -> str:
+    """Motivo do dono sanitizado, preservando linhas de instrução.
+
+    Comando de reparo/instalação mora numa linha própria e precisa
+    sobreviver inteiro até o resumo; o resto sai sem ANSI/controle,
+    sem URL com query e sem segredo.
+    """
+    bruto = _ANSI.sub("", str(valor or ""))[:4000]
+    linhas: list[str] = []
+    for linha in bruto.splitlines() or [bruto]:
+        limpa = " ".join(_CONTROLE.sub(" ", linha).split())
+        limpa = _URL.sub(lambda achado: link_curto(achado.group(0), 80), limpa)
+        limpa = _SEGREDO.sub(r"\1=…", limpa)
+        if limpa:
+            linhas.append(limpa[:400])
+    return "\n".join(linhas[:6])[:1200]
+
+
 def _primeiro_texto(dados: Mapping[str, Any], chaves: Iterable[str]) -> str:
     for chave in chaves:
-        texto = _texto(dados.get(chave))
+        texto = _texto_seguro(dados.get(chave))
         if texto:
-            return " ".join(texto.split())
+            return texto
     return ""
 
 
 def _nome_do_detalhe(dados: Mapping[str, Any]) -> str:
+    """``Artista — Título`` sem duplicar o artista que já veio no nome."""
     nome = _primeiro_texto(dados, _CHAVES_NOME)
     artista = _primeiro_texto(dados, _CHAVES_ARTISTA)
-    if artista and nome and " — " not in nome and not nome.lower().startswith(artista.lower()):
+    if artista and nome:
+        minusculo = nome.lower()
+        if " — " in nome or minusculo.startswith(artista.lower()):
+            return nome
         return f"{artista} — {nome}"
     return nome or artista
 
 
+def _rotulo_falta(numero: object, titulo: str) -> str:
+    """``07 Hootie Frutti``: número de faixa com dois dígitos."""
+    bruto = str(numero).strip() if numero is not None else ""
+    if bruto.isdigit():
+        bruto = f"{int(bruto):02d}" if int(bruto) > 0 else ""
+    return " ".join(parte for parte in (bruto, titulo) if parte)
+
+
 def _faltaram_do_detalhe(dados: Mapping[str, Any]) -> list[dict[str, str]]:
-    """Faixas que faltaram: ``[{rotulo, motivo}]`` em pt-BR, sem ID cru."""
+    """Faixas que faltaram: ``[{nome, rotulo, motivo}]``, sem ID cru.
+
+    ``nome`` e ``rotulo`` carregam o mesmo texto: o resumo do baixar
+    lê ``nome`` e o do retry lê ``rotulo`` -- um formato só p/ os
+    três programas, sem cada leitor traduzir o JSON do dono.
+    """
     bruto: object = None
     for chave in _CHAVES_FALTARAM:
         if isinstance(dados.get(chave), list):
@@ -948,73 +1032,134 @@ def _faltaram_do_detalhe(dados: Mapping[str, Any]) -> list[dict[str, str]]:
         if isinstance(entrada, dict):
             numero = entrada.get("numero", entrada.get("track", entrada.get("posicao", "")))
             titulo = _primeiro_texto(entrada, ("titulo", "nome", "title", "faixa"))
-            motivo = _primeiro_texto(entrada, _CHAVES_MOTIVO)
-            rotulo = " ".join(parte for parte in (str(numero).strip(), titulo) if parte and parte != "0")
+            motivo_bruto = next(
+                (entrada[chave] for chave in _CHAVES_MOTIVO if _texto(entrada.get(chave))), ""
+            )
+            motivo = _texto_seguro(motivo_bruto, 300)
+            rotulo = _rotulo_falta(numero, titulo)
             if rotulo or motivo:
-                faltaram.append({"rotulo": rotulo, "motivo": motivo})
+                faltaram.append({"nome": rotulo, "rotulo": rotulo, "motivo": motivo})
         elif isinstance(entrada, str) and entrada.strip():
-            faltaram.append({"rotulo": " ".join(entrada.split()), "motivo": ""})
+            rotulo = _texto_seguro(entrada, 300)
+            if rotulo:
+                faltaram.append({"nome": rotulo, "rotulo": rotulo, "motivo": ""})
     return faltaram
 
 
 def detalhe_do_resultado(dados: Mapping[str, Any] | None) -> dict[str, Any]:
-    """Normaliza o JSON do dono num detalhe único do item.
+    """Normaliza o JSON do dono num detalhe único do link.
 
     Aceita o agregado com ``itens`` (um lançamento por entrada) ou o
-    item direto. Devolve sempre as mesmas chaves: ``nome``, ``novas``,
-    ``ja_estavam``, ``prontas``, ``total``, ``faltaram`` (lista de
-    ``{rotulo, motivo}``), ``motivo`` e ``login_expirado``. Contagem
-    que o dono não informou fica 0 (desconhecida), nunca inventada.
+    item direto, e é a MESMA normalização do baixar da fila, do
+    download direto do Atalho e do retry (``detalhe_do_json`` do
+    orquestrador delega para cá). Devolve sempre as mesmas chaves:
+
+    - ``nome``: nome principal p/ o resumo (raiz ou 1º item);
+    - ``nomes``: TODOS os nomes ``Artista — Título`` dos itens, na
+      ordem, sem duplicata (playlist/artista não perde os demais);
+    - ``nome_link``: nome que identifica o LINK (raiz, ou item
+      único) -- é o que pode ir p/ ``nomes.json``/item; com vários
+      itens e sem nome na raiz fica vazio, p/ o 1º álbum não virar
+      o nome da playlist no cache;
+    - ``tipo``, ``novas``, ``ja_estavam``, ``falhas``, ``prontas``,
+      ``total``, ``duracao_s``: contagens do agregado e dos itens
+      combinadas sem dobrar (vale a maior leitura conhecida de cada
+      uma; ausente fica 0 = desconhecida, nunca inventada);
+    - ``faltaram``: ``[{nome, rotulo, motivo}]`` da raiz e dos
+      itens, sem duplicata;
+    - ``motivo`` sanitizado (instrução acionável preservada),
+      ``login_expirado`` e ``ok`` (``True``/``False``/``None`` =
+      dono não informou; ``False`` em qualquer item vale).
     """
     detalhe: dict[str, Any] = {
         "nome": "",
+        "nomes": [],
+        "nome_link": "",
+        "tipo": "",
         "novas": 0,
         "ja_estavam": 0,
+        "falhas": 0,
         "prontas": 0,
         "total": 0,
         "faltaram": [],
         "motivo": "",
         "login_expirado": False,
+        "duracao_s": 0.0,
+        "ok": None,
     }
     if not isinstance(dados, dict) or not dados:
         return detalhe
     itens = dados.get("itens")
-    fontes: list[Mapping[str, Any]] = [dados]
-    if isinstance(itens, list):
-        fontes.extend(item for item in itens if isinstance(item, dict))
-    for fonte in fontes:
-        if not detalhe["nome"]:
-            detalhe["nome"] = _nome_do_detalhe(fonte)
+    com_itens = [item for item in itens if isinstance(item, dict)] if isinstance(itens, list) else []
+    nome_raiz = _nome_do_detalhe(dados)
+    nomes_itens = [nome for item in com_itens if (nome := _nome_do_detalhe(item))]
+    nomes: list[str] = []
+    for nome in ([nome_raiz] if nome_raiz else []) + nomes_itens:
+        if nome not in nomes:
+            nomes.append(nome)
+    detalhe["nomes"] = nomes
+    detalhe["nome"] = nome_raiz or (nomes_itens[0] if nomes_itens else "")
+    if nome_raiz:
+        detalhe["nome_link"] = nome_raiz
+    elif len(nomes_itens) == 1 and len(com_itens) <= 1:
+        detalhe["nome_link"] = nomes_itens[0]
+    detalhe["tipo"] = _primeiro_texto(dados, _CHAVES_TIPO) or next(
+        (tipo for item in com_itens if (tipo := _primeiro_texto(item, _CHAVES_TIPO))), ""
+    )
+    for fonte in [dados, *com_itens]:
         if not detalhe["motivo"]:
-            detalhe["motivo"] = _primeiro_texto(fonte, _CHAVES_MOTIVO)
+            bruto = next((fonte[chave] for chave in _CHAVES_MOTIVO if _texto(fonte.get(chave))), "")
+            detalhe["motivo"] = _motivo_seguro(bruto)
         if fonte.get("login_expirado") is True or fonte.get("sessao_expirada") is True:
             detalhe["login_expirado"] = True
-    # Contagens: o item direto vale; com vários itens, soma os itens
-    # (o agregado do topo já é a soma nos irmãos novos, mas versão
-    # antiga só trazia o detalhe por item).
-    com_itens = [item for item in itens if isinstance(item, dict)] if isinstance(itens, list) else []
-    if com_itens:
-        for chave, sinonimos in (
-            ("novas", _CHAVES_NOVAS),
-            ("ja_estavam", _CHAVES_JA_ESTAVAM),
-            ("prontas", _CHAVES_PRONTAS),
-            ("total", _CHAVES_TOTAL),
-        ):
-            detalhe[chave] = sum(_primeiro_inteiro(item, sinonimos) for item in com_itens) or (
-                _primeiro_inteiro(dados, sinonimos)
-            )
-        for item in com_itens:
-            detalhe["faltaram"].extend(_faltaram_do_detalhe(item))
-    else:
-        detalhe["novas"] = _primeiro_inteiro(dados, _CHAVES_NOVAS)
-        detalhe["ja_estavam"] = _primeiro_inteiro(dados, _CHAVES_JA_ESTAVAM)
-        detalhe["prontas"] = _primeiro_inteiro(dados, _CHAVES_PRONTAS)
-        detalhe["total"] = _primeiro_inteiro(dados, _CHAVES_TOTAL)
-        detalhe["faltaram"] = _faltaram_do_detalhe(dados)
+        if fonte.get("ok") is False:
+            detalhe["ok"] = False
+        elif fonte.get("ok") is True and detalhe["ok"] is None:
+            detalhe["ok"] = True
+    # Contagens: raiz (agregado) x soma dos itens -- a maior leitura
+    # conhecida vale. Somar os dois dobraria quando a raiz já é a
+    # soma; pegar só os itens perdia a raiz de dono antigo (só
+    # totais) e só a raiz perdia dono que detalha por item.
+    for chave, sinonimos in (
+        ("novas", _CHAVES_NOVAS),
+        ("ja_estavam", _CHAVES_JA_ESTAVAM),
+        ("prontas", _CHAVES_PRONTAS),
+        ("total", _CHAVES_TOTAL),
+    ):
+        detalhe[chave] = max(
+            _primeiro_inteiro(dados, sinonimos),
+            sum(_primeiro_inteiro(item, sinonimos) for item in com_itens),
+        )
+    faltaram: list[dict[str, str]] = []
+    vistos: set[tuple[str, str]] = set()
+    for fonte in [*com_itens, dados]:
+        for falta in _faltaram_do_detalhe(fonte):
+            chave_falta = (falta["rotulo"], falta["motivo"])
+            if chave_falta not in vistos:
+                vistos.add(chave_falta)
+                faltaram.append(falta)
+    detalhe["faltaram"] = faltaram
+    falhas_raiz = dados.get("falhas")
+    detalhe["falhas"] = max(
+        falhas_raiz if isinstance(falhas_raiz, int) and not isinstance(falhas_raiz, bool) else 0,
+        sum(
+            item["falhas"]
+            for item in com_itens
+            if isinstance(item.get("falhas"), int) and not isinstance(item.get("falhas"), bool)
+        ),
+        len(faltaram),
+    )
+    detalhe["duracao_s"] = _primeiro_numero(dados, _CHAVES_DURACAO) or sum(
+        _primeiro_numero(item, _CHAVES_DURACAO) for item in com_itens
+    )
     if not detalhe["prontas"] and (detalhe["novas"] or detalhe["ja_estavam"]):
         detalhe["prontas"] = detalhe["novas"] + detalhe["ja_estavam"]
-    if not detalhe["total"] and detalhe["prontas"] and detalhe["faltaram"]:
-        detalhe["total"] = detalhe["prontas"] + len(detalhe["faltaram"])
+    if detalhe["total"] and detalhe["prontas"] > detalhe["total"]:
+        # Prontas não passam do total: a leitura maior é a verdade
+        # conhecida (total da raiz pode ser de links, não de faixas).
+        detalhe["total"] = detalhe["prontas"]
+    if not detalhe["total"] and (detalhe["prontas"] or detalhe["falhas"]):
+        detalhe["total"] = detalhe["prontas"] + detalhe["falhas"]
     motivo_minusculo = str(detalhe["motivo"]).lower()
     if any(
         marca in motivo_minusculo
@@ -1480,24 +1625,70 @@ class FilaCompartilhada:
         nome: str = "",
         dados_extra: Mapping[str, Any] | None = None,
     ) -> Item | None:
-        """Link dado na linha de comando que falhou: ``repetir`` o traz."""
+        """Link dado na linha de comando que falhou vira ``.falhou``.
+
+        É o registro do download direto (e do link direto que veio
+        junto do @fila): ``udl retry`` baixa depois só o que
+        faltou/falhou, com perfil/flags/nome/detalhe do pedido. Um
+        link, um item -- nunca duplica o que já está na fila:
+
+        - já ``.falhou``: atualiza o mesmo item (motivo, tentativas
+          somadas, perfil/flags/nome/detalhe novos; vazio nunca
+          apaga o que já estava gravado);
+        - já pendente/andamento: o item continua como está (o
+          direto não consome nem move pendente de ninguém, nem o do
+          mesmo link) e só aprende nome/detalhe p/ o resumo/listar;
+          quem resolve é o baixar da fila, sem item duplicado;
+        - fora da fila: cria o ``.falhou`` na posição de chegada.
+
+        Motivo sai pelo mesmo corte seguro do ``falhar``: instrução
+        de instalação/reparo sobrevive inteira, sem query/token.
+        """
         dono = programa.strip().lower() or (programa_do_link(link) or "")
         if dono not in PROGRAMAS:
             return None
+        limpo = str(link).strip()
+        flags_lista = list(flags)
+        nome_limpo = " ".join(nome.split())[:200]
+        extras = {
+            **dict(dados_extra or {}),
+            **({"nome": nome_limpo} if nome_limpo else {}),
+        }
         try:
+            self._garantir_migracao()
+            chave = chave_com_dono(limpo, dono)
+            existentes = [
+                item
+                for item in self.todos_sem_migrar()
+                if chave_com_dono(item.link, item.programa or dono) == chave
+            ]
+            if existentes:
+                # Falho existente é o registro a atualizar; pendente/
+                # andamento só é devolvido como está (ver docstring).
+                existente = next((item for item in existentes if item.estado == "falhou"), existentes[0])
+                for chave_dado, valor in extras.items():
+                    if valor not in ("", None, [], {}):
+                        existente.dados[chave_dado] = valor
+                if existente.estado == "falhou":
+                    existente.tentativas += max(1, tentativas)
+                    if motivo:
+                        existente.erro = _motivo_curto(motivo, 300)
+                    if perfil:
+                        existente.perfil = perfil
+                    if flags_lista:
+                        existente.flags = flags_lista
+                    existente.dados["ultima_tentativa"] = int(self._relogio())
+                self._gravar_item(existente)
+                return existente
             return self._criar_item(
-                str(link).strip(),
+                limpo,
                 dono,
                 "falhou",
                 perfil=perfil,
-                flags=flags,
+                flags=flags_lista,
                 tentativas=max(1, tentativas),
-                erro=" ".join(str(motivo).split())[:300],
-                dados_extra={
-                    **dict(dados_extra or {}),
-                    **({"nome": " ".join(nome.split())[:200]} if nome.strip() else {}),
-                }
-                or None,
+                erro=_motivo_curto(motivo, 300) if motivo else "",
+                dados_extra=extras or None,
             )
         except OSError as exc:
             logger.debug("fila: não consegui guardar o link que falhou (%s)", exc)
@@ -1669,7 +1860,7 @@ class FilaCompartilhada:
             # caracteres (corte no meio, preservando começo e fim).
             from ultra_core.atalho import cortar_meio
 
-            titulo_limpo = re.sub(r"^(?:Fila|Álbum) \d+/1 · ", "", str(titulo))
+            titulo_limpo = re.sub(r"^(?:Fila|Download|Álbum) \d+/1 · ", "", str(titulo))
             dados = {
                 "titulo": cortar_meio(titulo_limpo),
                 "nome": nome,
@@ -1973,7 +2164,11 @@ class FilaCompartilhada:
         no cache compartilhado para as outras portas.
         """
         mudou = False
-        nome = _texto(detalhe.get("nome"))
+        # Nome que identifica o LINK: com vários itens e sem nome na
+        # raiz, o 1º álbum não vira nome da playlist no item/cache
+        # (``nome_link`` vazio de propósito; detalhe antigo sem a
+        # chave continua usando ``nome``).
+        nome = _texto(detalhe.get("nome_link")) if "nome_link" in detalhe else _texto(detalhe.get("nome"))
         if nome and _texto(item.dados.get("nome")) != nome:
             item.dados["nome"] = nome
             mudou = True
@@ -1985,6 +2180,7 @@ class FilaCompartilhada:
         parcial = {
             chave: detalhe[chave]
             for chave in (
+                "nomes",
                 "novas",
                 "ja_estavam",
                 "falhas",
@@ -2599,6 +2795,7 @@ def consumir_sincrono(
     fila: FilaCompartilhada | None = None,
     *,
     iniciais: Iterable[Item] = (),
+    somente_iniciais: bool = False,
     ao_link: Callable[[Item, int, int], None] | None = None,
     eh_cancelamento: Callable[[int], bool] | None = None,
     motivo_falha: Callable[[Item, int], str] | None = None,
@@ -2614,6 +2811,16 @@ def consumir_sincrono(
     ``FilaOcupada`` se outro já estiver rodando. Sem thread nova: a
     marca ``ativo`` é renovada entre links, e quem bloqueia num
     subprocesso longo renova pelo batimento do próprio executor.
+
+    ``somente_iniciais=True`` é o download direto do Atalho
+    (``dl --atalho LINK``, sem @fila): baixa SÓ os ``iniciais``, na
+    ordem dada, sem reivindicar pendente nenhum da fila (nem os que
+    entrarem durante a rodada) e sem contar pendentes no total
+    ``i/N``. Sucesso não enfileira nada; falha registra ``.falhou``
+    p/ o retry (sem duplicar link que já está na fila -- ver
+    ``registrar_falho``). A marca ``ativo`` continua valendo: um
+    consumidor por vez, direto inclusive, p/ banner/cache/registro
+    não se atropelarem entre portas.
     """
     f = fila or FilaCompartilhada()
     _preparar_consumo(f)
@@ -2625,13 +2832,15 @@ def consumir_sincrono(
             if restantes:
                 item = restantes.pop(0)
                 da_fila = False
+            elif somente_iniciais:
+                break  # direto: pendente da fila nunca é reivindicado
             else:
                 reivindicado = f.reivindicar()
                 if reivindicado is None:
                     break
                 item = reivindicado
             resultado.links += 1
-            total = resultado.links + len(restantes) + f.contar_pendentes()
+            total = resultado.links + len(restantes) + (0 if somente_iniciais else f.contar_pendentes())
             if ao_link is not None:
                 ao_link(item, resultado.links, total)
             f.marcar_ativo()
@@ -2695,6 +2904,7 @@ async def consumir(
     fila: FilaCompartilhada | None = None,
     *,
     iniciais: Iterable[Item] = (),
+    somente_iniciais: bool = False,
     ao_link: Callable[[Item, int, int], None] | None = None,
     problemas: Callable[[], int] | None = None,
     ao_falhar: Callable[[Item], None] | None = None,
@@ -2709,6 +2919,9 @@ async def consumir(
     se subir durante o link, ele conta como não baixado. A marca
     ``ativo`` é renovada por uma task de batimento (sem thread).
     Interrompido no meio, o link volta à fila.
+    ``somente_iniciais=True`` é o mesmo download direto do Atalho de
+    ``consumir_sincrono``: só os ``iniciais``, pendentes intocados,
+    sucesso sem enfileirar e falha registrada ``.falhou`` p/ retry.
     """
     f = fila or FilaCompartilhada()
     _preparar_consumo(f)
@@ -2728,13 +2941,15 @@ async def consumir(
             if restantes:
                 item = restantes.pop(0)
                 da_fila = False
+            elif somente_iniciais:
+                break  # direto: pendente da fila nunca é reivindicado
             else:
                 reivindicado = f.reivindicar()
                 if reivindicado is None:
                     break
                 item = reivindicado
             resultado.links += 1
-            total = resultado.links + len(restantes) + f.contar_pendentes()
+            total = resultado.links + len(restantes) + (0 if somente_iniciais else f.contar_pendentes())
             if ao_link is not None:
                 ao_link(item, resultado.links, total)
             item.dados.pop("detalhe_atalho", None)
@@ -3009,7 +3224,7 @@ def _comando_listar(fila: FilaCompartilhada) -> int:
     if ao_vivo:
         posicao = ao_vivo.get("posicao") or ""
         total_posicao = posicao.partition("/")[2]
-        rotulo_modo = "Retry" if ao_vivo.get("modo") == MODO_RETRY else "Fila"
+        rotulo_modo = {"retry": "Retry", "direto": "Download"}.get(ao_vivo.get("modo") or "", "Fila")
         prefixo = f"{rotulo_modo} {posicao} · " if posicao and total_posicao not in ("", "1") else ""
         nome_vivo = _texto_puro(ao_vivo["nome"])
         titulo_vivo = _texto_puro(ao_vivo["titulo"])

@@ -82,8 +82,21 @@ SEM_FALHA = "Nenhuma falha para repetir."
 
 
 def _nome_conhecido(fila: FilaCompartilhada, item: Item, detalhe: dict[str, object]) -> str:
-    """Nome do item: JSON do dono, aprendido/cache/slug; ID é o último."""
-    return str(detalhe.get("nome") or "") or fila.nome_do_item(item)
+    """Nome do item: JSON do dono, aprendido/cache/slug; ID é o último.
+
+    Com vários itens e sem nome do link na raiz, o nome conhecido do
+    link manda e os nomes dos itens entram como linhas seguintes
+    (mesma regra do resumo do baixar/direto).
+    """
+    nome_link = str(detalhe.get("nome_link") or "")
+    if nome_link:
+        return nome_link
+    nomes = detalhe.get("nomes")
+    varios = isinstance(nomes, list) and len([n for n in nomes if str(n).strip()]) > 1
+    conhecido = fila.nome_do_item(item)
+    if varios and conhecido:
+        return conhecido
+    return str(detalhe.get("nome") or "") or conhecido
 
 
 def _rotulo(fila: FilaCompartilhada, item: Item, detalhe: dict[str, object]) -> str:
@@ -155,6 +168,18 @@ def _linha_item(
     etiqueta, _, resto = rotulo.partition("] ")
     if resto:
         linhas[0] = f"{etiqueta}] {sinal} {resto}" + (f" · {' · '.join(partes)}" if partes else "")
+    # Todos os nomes dos itens, não só o primeiro (playlist/artista).
+    principal = _nome_conhecido(fila, item, detalhe)
+    nomes = detalhe.get("nomes")
+    extras = []
+    if isinstance(nomes, list):
+        for bruto in nomes:
+            nome = " ".join(str(bruto).split())
+            if nome and nome != principal and nome not in extras:
+                extras.append(nome)
+    linhas.extend(f"    {nome}" for nome in extras[:10])
+    if len(extras) > 10:
+        linhas.append(f"    … e mais {len(extras) - 10} nome(s)")
     for falta in faltaram[:10]:
         if not isinstance(falta, dict):
             continue
@@ -408,8 +433,12 @@ def _retry_fila_impl(
             avisar_antes_resumo(f"[!] {motivos[id(item)]}", atalho=atalho)
             duracoes[id(item)] = time.monotonic() - comeco
             return 2
+        # Flags da rodada viram parte do pedido gravado: se faltar
+        # de novo, o próximo retry repete o mesmo pedido.
+        if extras and item.flags[-len(extras) :] != extras:
+            item.flags = [*item.flags, *extras]
         dono = resolver_dono(config, item)
-        montado = comando_do_item(config, item, atalho=atalho, atalho_json=True, flags_extras=extras)
+        montado = comando_do_item(config, item, atalho=atalho, atalho_json=True)
         if montado is None:
             if not dono:
                 motivos[id(item)] = (
@@ -460,6 +489,12 @@ def _retry_fila_impl(
         detalhes[id(item)] = detalhe
         if detalhe.get("nome") or detalhe.get("faltaram") or detalhe.get("total"):
             f.guardar_detalhe(item, detalhe)
+        if codigo == 0 and (
+            detalhe.get("ok") is False or _inteiro(detalhe, "falhas") or detalhe.get("faltaram")
+        ):
+            # Saiu 0 mas o JSON diz que faltou: continua falho p/
+            # retry, nunca completo fingido (mesma regra do baixar).
+            codigo = 1
         if codigo and not _cancelado(codigo):
             nome_programa = str(programas.info(dono)["nome"])
             if detalhe.get("login_expirado"):

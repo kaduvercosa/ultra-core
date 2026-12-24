@@ -34,6 +34,21 @@ nada por conta própria, delega em sessão externa do Atalho:
 - Ctrl+C devolve o link atual à fila; link adicionado durante a
   rodada entra na mesma rodada; um consumidor só (marca ``ativo``).
 
+Download direto do Atalho (``udl dl --atalho LINK``, sem @fila) é a
+mesma delegação com ``somente_iniciais=True``: baixa só os links
+dados, na ordem digitada (misto Qobuz+Tidal inclusive, um por vez),
+sem consumir pendente nenhum da fila e devolvendo UM resumo total
+único em texto puro com ``Artista — Título`` em sucesso, parcial,
+falha e já existia -- nunca um resumo por programa. O filho recebe
+``ULTRA_DL_FILA_MODO=direto`` + posição entre os links diretos
+(banner ``Download i/N ·`` só com mais de 1 link). Sucesso não
+enfileira; falha/parcial registra ``.falhou`` p/ ``udl retry``
+(sem duplicar link que já está na fila); programa ausente/quebrado
+vira bloco de falha com a instrução no próprio resumo, sem stderr
+solto no Atalho; simulação lista sem baixar nem consumir. Sem
+``--atalho``, o terminal mantém o repasse rico agrupado por
+programa e não passa por aqui.
+
 Os irmãos implementam o mesmo contrato quando consomem (baixam os
 próprios nativamente e delegam os do outro assim) e quando são
 delegados (sessão externa). O contrato completo está no ``SKILL.md``
@@ -48,12 +63,14 @@ import sys
 import time
 from collections.abc import Callable, Iterable
 
-from ultra_core.atalho import motivo_curto, nome_curto, prefixo_fila
+from ultra_core.atalho import motivo_curto, nome_curto, prefixo_download, prefixo_fila
 from ultra_core.demora import tela_espera_atalho, vigia_padrao, vigiar
 from ultra_core.fila import (
     ATIVO_VALIDADE_S,
+    ENV_MODO,
     ENV_POSICAO,
     ENV_SESSAO,
+    MODO_DIRETO,
     FilaCompartilhada,
     FilaOcupada,
     Item,
@@ -61,6 +78,7 @@ from ultra_core.fila import (
     chave_com_dono,
     chave_do_link,
     consumir_sincrono,
+    detalhe_do_resultado,
     etiqueta_do_tipo,
     nome_do_slug,
     rotulo_com_nome,
@@ -257,95 +275,15 @@ def _texto_json(valor: object) -> str:
 def detalhe_do_json(dados: dict[str, object] | None) -> dict[str, object]:
     """Resumo de um link a partir do JSON do dono (mesmo código 1).
 
-    Lê os ``itens`` do dono (nome, novas, já estavam, falhas,
-    total/prontas, faixas que faltaram com motivo, login expirado)
-    tolerando o formato antigo (só nome/novas/falhas/ok) e o novo
-    do desenho de 32 caracteres/retry (``total``/``prontas``/
-    ``faltaram``/``motivo``/``ja_estavam``). Sem ``itens``, usa os
-    totais da raiz. Parcial = prontas > 0 e faltou algo. Contagem
-    não informada fica 0 (desconhecida), nunca inventada.
+    Delega p/ ``ultra_core.fila.detalhe_do_resultado``: UMA
+    normalização só p/ baixar da fila, download direto do Atalho e
+    retry, nas três portas. Todos os nomes dos ``itens`` sobrevivem
+    (``nomes``, ``Artista — Título`` sem duplicar artista), contagens
+    da raiz e dos itens combinam sem dobrar, faltaram sai com
+    ``nome``/``rotulo``/motivo sanitizados e contagem não informada
+    fica 0 (desconhecida), nunca inventada.
     """
-    detalhe: dict[str, object] = {
-        "nome": "",
-        "tipo": "",
-        "novas": 0,
-        "ja_estavam": 0,
-        "falhas": 0,
-        "prontas": 0,
-        "total": 0,
-        "faltaram": [],
-        "motivo": "",
-        "login_expirado": False,
-        "duracao_s": 0.0,
-    }
-    if not dados:
-        return detalhe
-    itens = dados.get("itens")
-    lista = [item for item in itens if isinstance(item, dict)] if isinstance(itens, list) else []
-    if not lista:
-        lista = [dados]
-    faltaram: list[dict[str, str]] = []
-    for item in lista:
-        if not detalhe["nome"]:
-            nome_item = _texto_json(item.get("nome") or item.get("titulo"))
-            artista = _texto_json(item.get("artista"))
-            if artista and nome_item and " — " not in nome_item:
-                nome_item = f"{artista} — {nome_item}"
-            detalhe["nome"] = nome_item or artista
-        if not detalhe["tipo"]:
-            detalhe["tipo"] = _texto_json(item.get("tipo"))
-        detalhe["novas"] = _inteiro_json(detalhe["novas"]) + _inteiro_json(
-            item.get("novas") or item.get("baixadas")
-        )
-        detalhe["ja_estavam"] = _inteiro_json(detalhe["ja_estavam"]) + _inteiro_json(
-            item.get("ja_estavam") or item.get("ja_existiam") or item.get("puladas")
-        )
-        if item.get("login_expirado") is True or item.get("sessao_expirada") is True:
-            detalhe["login_expirado"] = True
-        detalhe["falhas"] = _inteiro_json(detalhe["falhas"]) + _inteiro_json(item.get("falhas"))
-        prontas = _inteiro_json(item.get("prontas")) or _inteiro_json(item.get("concluidas"))
-        total_item = _inteiro_json(item.get("total")) or _inteiro_json(item.get("faixas"))
-        detalhe["prontas"] = _inteiro_json(detalhe["prontas"]) + prontas
-        detalhe["total"] = _inteiro_json(detalhe["total"]) + total_item
-        if not detalhe["motivo"]:
-            detalhe["motivo"] = _texto_json(item.get("motivo") or item.get("erro"))
-        brutos = item.get("faltaram") or item.get("falhas_detalhe") or item.get("faixas_faltaram")
-        if isinstance(brutos, list):
-            for bruto in brutos:
-                if isinstance(bruto, dict):
-                    numero_bruto = bruto.get("numero")
-                    numero = (
-                        str(numero_bruto)
-                        if isinstance(numero_bruto, int) and not isinstance(numero_bruto, bool)
-                        else _texto_json(numero_bruto)
-                    )
-                    titulo = _texto_json(bruto.get("titulo") or bruto.get("nome"))
-                    nome_faixa = f"{numero.zfill(2)} {titulo}".strip() if numero else titulo
-                    faltaram.append(
-                        {"nome": nome_faixa, "motivo": _texto_json(bruto.get("motivo") or bruto.get("erro"))}
-                    )
-                elif isinstance(bruto, str) and bruto.strip():
-                    faltaram.append({"nome": " ".join(bruto.split()), "motivo": ""})
-    detalhe["faltaram"] = faltaram
-    if not detalhe["motivo"]:
-        detalhe["motivo"] = _texto_json(dados.get("motivo") or dados.get("erro"))
-    if dados.get("login_expirado") is True or dados.get("sessao_expirada") is True:
-        detalhe["login_expirado"] = True
-    motivo_minusculo = str(detalhe["motivo"]).lower()
-    if any(
-        marca in motivo_minusculo
-        for marca in ("login expirado", "sessão expirada", "sessao expirada", "autenticação expirada")
-    ):
-        detalhe["login_expirado"] = True
-    if not detalhe["prontas"] and (detalhe["novas"] or detalhe["ja_estavam"]):
-        detalhe["prontas"] = _inteiro_json(detalhe["novas"]) + _inteiro_json(detalhe["ja_estavam"])
-    duracao = dados.get("duracao_s")
-    if isinstance(duracao, (int, float)) and not isinstance(duracao, bool):
-        detalhe["duracao_s"] = float(duracao)
-    # Sem total explícito, prontas+falhas é o que se sabe.
-    if not detalhe["total"] and (detalhe["prontas"] or detalhe["falhas"]):
-        detalhe["total"] = _inteiro_json(detalhe["prontas"]) + _inteiro_json(detalhe["falhas"])
-    return detalhe
+    return detalhe_do_resultado(dados)
 
 
 def eh_parcial(detalhe: dict[str, object]) -> bool:
@@ -356,11 +294,44 @@ def eh_parcial(detalhe: dict[str, object]) -> bool:
 
 
 def _nome_resolvido(item: Item, fila: FilaCompartilhada, detalhe: dict[str, object] | None) -> str:
-    """Nome na ordem aprovada: JSON > nomes.json > item > slug > ID."""
-    do_json = _texto_json((detalhe or {}).get("nome"))
-    return (
-        do_json or fila.nome_cache(item.link, item.programa) or item.nome_aprendido or nome_do_slug(item.link)
-    )
+    """Nome na ordem aprovada: JSON > nomes.json > item > slug > ID.
+
+    Com vários itens e sem nome do link na raiz (playlist/artista),
+    o nome do link conhecido (cache/item/slug) manda no bloco e os
+    nomes dos itens entram como linhas seguintes -- o 1º álbum não
+    finge ser o nome da playlist.
+    """
+    dados = detalhe or {}
+    nome_link = _texto_json(dados.get("nome_link"))
+    if nome_link:
+        return nome_link
+    nomes = dados.get("nomes")
+    varios = isinstance(nomes, list) and len([n for n in nomes if _texto_json(n)]) > 1
+    conhecido = fila.nome_cache(item.link, item.programa) or item.nome_aprendido or nome_do_slug(item.link)
+    if varios and conhecido:
+        return conhecido
+    return _texto_json(dados.get("nome")) or conhecido
+
+
+def _nomes_extras(detalhe: dict[str, object], principal: str) -> list[str]:
+    """Demais nomes dos itens, sem repetir o principal (cap. 10)."""
+    brutos = detalhe.get("nomes")
+    if not isinstance(brutos, list):
+        return []
+    extras: list[str] = []
+    for bruto in brutos:
+        nome = _texto_json(bruto)
+        if nome and nome != principal and nome not in extras:
+            extras.append(nome)
+    return extras
+
+
+def _linhas_nomes_extras(detalhe: dict[str, object], principal: str) -> list[str]:
+    extras = _nomes_extras(detalhe, principal)
+    linhas = [f"    {nome}" for nome in extras[:10]]
+    if len(extras) > 10:
+        linhas.append(f"    … e mais {len(extras) - 10} nome(s)")
+    return linhas
 
 
 def _detalhe_do_item(item: Item, detalhes: dict[int, dict[str, object]]) -> dict[str, object]:
@@ -390,37 +361,81 @@ def _duracao_curta(segundos: float) -> str:
     return f"{resto} s"
 
 
+def _partes_contagem(detalhe: dict[str, object]) -> list[str]:
+    """``13/13 prontas · 2 novas · 11 já estavam · 42 s`` do bloco.
+
+    Só entra o que o dono informou (ou o que se deriva sem inventar):
+    já existia aparece como ``já estavam`` com 0 novas, e duração é
+    a do JSON ou a medida por quem consumiu.
+    """
+    partes: list[str] = []
+    prontas = _inteiro_json(detalhe.get("prontas"))
+    total = _inteiro_json(detalhe.get("total"))
+    novas = _inteiro_json(detalhe.get("novas"))
+    ja_estavam = _inteiro_json(detalhe.get("ja_estavam"))
+    falhas = _inteiro_json(detalhe.get("falhas"))
+    if total:
+        partes.append(f"{prontas}/{total} prontas")
+    elif prontas:
+        partes.append(f"{prontas} {'pronta' if prontas == 1 else 'prontas'}")
+    if novas:
+        partes.append(f"{novas} {'nova' if novas == 1 else 'novas'}")
+    if ja_estavam:
+        partes.append(f"{ja_estavam} {'já estava' if ja_estavam == 1 else 'já estavam'}")
+    if falhas:
+        partes.append(f"{falhas} {'falha' if falhas == 1 else 'falhas'}")
+    tempo = _duracao_curta(_numero_json(detalhe.get("duracao_s")))
+    if tempo:
+        partes.append(tempo)
+    return partes
+
+
 def resumo_texto(
     resultado: Resultado,
     fila: FilaCompartilhada,
     detalhes: dict[int, dict[str, object]] | None = None,
+    *,
+    direto: bool = False,
 ) -> str:
     """Resumo final único de quem consumiu (texto puro, modo Atalho).
 
     Primeira linha curta com status e totais (é o que a notificação
     mostra): parcial vira ``⚠ Parcial · 12/13 faixas``, nunca
-    ``saiu com código 1``. Depois um bloco por item com programa e
-    tipo; parcial mostra X/Y, a faixa que faltou e o motivo curto,
-    e link inteiro falho fica em ``[ LINKS QUE FALHARAM ]`` com
-    nome (JSON > ``nomes.json`` > nome gravado no item > ID) e
-    motivo. Item parcial está em ``.falhou``: ``udl retry`` baixa só
-    o que faltou e as prontas são puladas.
+    ``saiu com código 1``. Depois um bloco por link com programa,
+    tipo e ``Artista — Título`` (todos os nomes dos itens, não só o
+    primeiro): concluído mostra prontas/total, novas, já estavam e
+    duração; parcial mostra X/Y, a faixa que faltou e o motivo
+    curto; link inteiro falho fica em ``[ LINKS QUE FALHARAM ]``
+    com nome (JSON > ``nomes.json`` > nome gravado no item > ID),
+    motivo e instrução acionável inteira. Item parcial/falho está
+    em ``.falhou``: ``udl retry`` baixa só o que faltou e as prontas
+    são puladas; link que já estava pendente na fila continua
+    pendente e o próximo passo dele é baixar a fila, não o retry.
+
+    ``direto=True`` é o download direto do Atalho (sem @fila): a
+    primeira linha diz ``Download``, não ``Fila``, porque pendente
+    nenhum foi consumido.
     """
     detalhes = detalhes or {}
     total = resultado.links
     ok = len(resultado.concluidos)
     falhas = len(resultado.falharam)
     parciais = [item for item in resultado.falharam if eh_parcial(_detalhe_do_item(item, detalhes))]
+    rotulo_rodada = "Download" if direto else "Fila"
     if resultado.cancelado:
-        primeira = f"⚠ Fila interrompida: {ok} de {total} link(s) baixados"
+        primeira = f"⚠ {rotulo_rodada} interrompida: {ok} de {total} link(s) baixados"
+        if direto:
+            primeira = f"⚠ Download interrompido: {ok} de {total} link(s) baixados"
     elif parciais and len(parciais) == falhas and not ok:
-        prontas = sum(_inteiro_json(_detalhe_do_item(item, detalhes)["prontas"]) for item in parciais)
-        total_faixas = sum(_inteiro_json(_detalhe_do_item(item, detalhes)["total"]) for item in parciais)
+        prontas = sum(_inteiro_json(_detalhe_do_item(item, detalhes).get("prontas")) for item in parciais)
+        total_faixas = sum(_inteiro_json(_detalhe_do_item(item, detalhes).get("total")) for item in parciais)
         primeira = f"⚠ Parcial · {prontas}/{total_faixas} faixas"
     elif falhas:
-        primeira = f"⚠ Fila: {ok} de {total} link(s) baixados, {falhas} falharam"
+        primeira = f"⚠ {rotulo_rodada}: {ok} de {total} link(s) baixados, {falhas} falharam"
     elif total:
-        primeira = f"✓ Fila: {total} link(s) baixados"
+        primeira = f"✓ {rotulo_rodada}: {total} link(s) baixados"
+    elif direto:
+        primeira = "✓ Download: nada para baixar"
     else:
         primeira = "✓ Fila vazia: nada para baixar"
     linhas = [primeira]
@@ -430,7 +445,11 @@ def resumo_texto(
         rotulo = rotulo_com_nome(
             item.link, nome, programa=item.programa, tipo=_texto_json(detalhe.get("tipo"))
         )
-        linhas.append(f"✓ {rotulo}")
+        partes = _partes_contagem(detalhe)
+        if detalhe.get("repetido_na_rodada") is True:
+            partes = ["já baixado nesta rodada", *partes]
+        linhas.append(f"✓ {rotulo}" + (f" · {' · '.join(partes)}" if partes else ""))
+        linhas.extend(_linhas_nomes_extras(detalhe, nome))
     for item in parciais:
         detalhe = _detalhe_do_item(item, detalhes)
         nome = _nome_resolvido(item, fila, detalhe)
@@ -438,24 +457,18 @@ def resumo_texto(
         tipo = _texto_json(detalhe.get("tipo")) or (chave[1] if chave else "Álbum")
         programa = item.programa or (chave[0] if chave else "")
         linhas.append("")
-        linhas.append(etiqueta_do_tipo(programa, tipo))
+        # Etiqueta do LINK (playlist continua playlist), não do item.
+        etiqueta_tipo = chave[1] if chave else tipo
+        linhas.append(etiqueta_do_tipo(programa, etiqueta_tipo))
         rotulo = rotulo_com_nome(item.link, nome, programa=programa, tipo=tipo)
-        linhas.append(f"⚠ {nome_curto(nome, 40) if nome else rotulo}")
-        novas, n_falhas = _inteiro_json(detalhe["novas"]), _inteiro_json(detalhe["falhas"])
-        partes = [f"{_inteiro_json(detalhe['prontas'])}/{_inteiro_json(detalhe['total'])} prontas"]
-        if novas:
-            partes.append(f"{novas} {'nova' if novas == 1 else 'novas'}")
-        if n_falhas:
-            partes.append(f"{n_falhas} {'falha' if n_falhas == 1 else 'falhas'}")
-        tempo = _duracao_curta(_numero_json(detalhe.get("duracao_s")))
-        if tempo:
-            partes.append(tempo)
-        linhas.append("  " + " · ".join(partes))
+        linhas.append(f"⚠ {nome if nome else rotulo}")
+        linhas.extend(_linhas_nomes_extras(detalhe, nome))
+        linhas.append("  " + " · ".join(_partes_contagem(detalhe)))
         faltaram = detalhe.get("faltaram")
         lista_faltaram = faltaram if isinstance(faltaram, list) else []
         for falta in lista_faltaram[:5]:
-            if isinstance(falta, dict) and falta.get("nome"):
-                linhas.append(f"    falhou: {falta['nome']}")
+            if isinstance(falta, dict) and (falta.get("nome") or falta.get("rotulo")):
+                linhas.append(f"    falhou: {falta.get('nome') or falta.get('rotulo')}")
                 motivo_faixa = motivo_curto(falta.get("motivo") or detalhe.get("motivo"))
                 linhas.append(f"    motivo: {motivo_faixa}")
         if len(lista_faltaram) > 5:
@@ -473,14 +486,35 @@ def resumo_texto(
             rotulo = rotulo_com_nome(
                 item.link, nome, programa=item.programa, tipo=_texto_json(detalhe.get("tipo"))
             )
-            linhas.append(f"⚠ {rotulo} ({motivo})")
-            # Instrução acionável não pode sumir no corte do motivo.
-            linhas.extend(f"    {linha}" for linha in linhas_instrucao(detalhe.get("motivo") or item.erro))
+            partes = _partes_contagem(detalhe)
+            sufixo = f" · {' · '.join(partes)}" if partes else ""
+            # Instrução acionável não pode sumir no corte do motivo
+            # nem aparecer duas vezes: motivo de uma linha que já é a
+            # instrução inteira (programa ausente) vai só na linha
+            # indentada, sem o corte entre parênteses repetindo.
+            instrucoes = linhas_instrucao(detalhe.get("motivo") or item.erro)
+            if instrucoes and motivo_bruto in instrucoes:
+                linhas.append(f"⚠ {rotulo}{sufixo}")
+            else:
+                linhas.append(f"⚠ {rotulo} ({motivo}){sufixo}")
+            linhas.extend(_linhas_nomes_extras(detalhe, nome))
+            linhas.extend(f"    {linha}" for linha in instrucoes)
     if resultado.falharam:
         # O próximo passo é o retry (baixa só o que faltou/falhou),
         # não o repetir (que só devolve para pendente, sem baixar).
+        # Link que já estava pendente/andamento na fila não virou
+        # .falhou (sem duplicata): o passo dele é baixar a fila.
+        ja_na_fila = [
+            item for item in resultado.falharam if item.estado in ("pendente", "andamento") and item.caminho
+        ]
         linhas.append("")
-        linhas.append("Para baixar só o que faltou/falhou, rode `udl retry`.")
+        if len(ja_na_fila) < len(resultado.falharam):
+            linhas.append("Para baixar só o que faltou/falhou, rode `udl retry`.")
+        if ja_na_fila:
+            linhas.append(
+                "O link que já estava na fila continua pendente: "
+                "rode `udl dl --atalho @fila` para baixar a fila."
+            )
     return "\n".join(linhas)
 
 
@@ -489,6 +523,7 @@ def baixar_fila(
     *,
     fila: FilaCompartilhada | None = None,
     iniciais: Iterable[Item] = (),
+    somente_iniciais: bool = False,
     atalho: bool = False,
     atalho_json: bool = False,
     tentativas_max: int = 1,
@@ -497,12 +532,17 @@ def baixar_fila(
     flags_extras: Iterable[str] = (),
     dormir: Callable[[float], None] | None = None,
 ) -> int:
-    """Consumidor da fila; no Atalho, fatal sem resumo não é vazio."""
+    """Consumidor da fila/direto; no Atalho, fatal sem resumo não é vazio.
+
+    ``somente_iniciais=True`` é o download direto do Atalho: só os
+    ``iniciais``, pendentes intocados, um resumo total único.
+    """
     try:
         return _baixar_fila_impl(
             config,
             fila=fila,
             iniciais=iniciais,
+            somente_iniciais=somente_iniciais,
             atalho=atalho,
             atalho_json=atalho_json,
             tentativas_max=tentativas_max,
@@ -517,7 +557,12 @@ def baixar_fila(
         if not atalho:
             raise
         motivo = motivo_do_stderr(str(erro)) or "falha sem detalhe do programa"
-        print(f"⚠ Fila: não consegui concluir a rodada ({motivo_curto(motivo)})")
+        rodada = (
+            "Download: não consegui concluir o download"
+            if somente_iniciais
+            else "Fila: não consegui concluir a rodada"
+        )
+        print(f"⚠ {rodada} ({motivo_curto(motivo)})")
         return 1
 
 
@@ -526,6 +571,7 @@ def _baixar_fila_impl(
     *,
     fila: FilaCompartilhada | None = None,
     iniciais: Iterable[Item] = (),
+    somente_iniciais: bool = False,
     atalho: bool = False,
     atalho_json: bool = False,
     tentativas_max: int = 1,
@@ -534,40 +580,63 @@ def _baixar_fila_impl(
     flags_extras: Iterable[str] = (),
     dormir: Callable[[float], None] | None = None,
 ) -> int:
-    """Esvazia a fila compartilhada delegando cada link ao dono.
+    """Esvazia a fila (ou só os diretos) delegando cada link ao dono.
 
     Devolve o código de saída da rodada (0, o primeiro erro, ou
     130/143 se cancelada). Levanta ``FilaOcupada`` se outro consumidor
     já estiver rodando -- quem chama avisa e sai, sem baixar nada.
+    Com ``somente_iniciais``, pendente nenhum é consumido nem contado:
+    é o ``udl dl --atalho LINK`` direto, com resumo total único.
     """
     f = fila or FilaCompartilhada()
     extras = list(flags_extras)
     lista_iniciais = list(iniciais)
 
     if simular:
-        orfaos = [] if f.esta_ativo() else f.em_andamento()
-        itens = lista_iniciais + orfaos + f.pendentes()
+        # Simular é só leitura: não baixa, não consome, não registra
+        # falha nem mexe na fila. No direto, só os links dados entram
+        # na lista -- pendente da fila nem aparece.
+        if somente_iniciais:
+            itens = lista_iniciais
+        else:
+            orfaos = [] if f.esta_ativo() else f.em_andamento()
+            itens = lista_iniciais + orfaos + f.pendentes()
+        rotulo = "Download" if somente_iniciais else "Fila"
         if not itens:
-            print(resumo_texto(Resultado(), f) if atalho else "Fila vazia: nada para rodar.")
+            if atalho:
+                print(resumo_texto(Resultado(), f, direto=somente_iniciais))
+            else:
+                print("Download: nada para rodar." if somente_iniciais else "Fila vazia: nada para rodar.")
             return 0
+        if atalho:
+            print(f"✓ Simulação: {len(itens)} link(s) (nada foi baixado)")
         for indice, item in enumerate(itens, start=1):
             montado = comando_do_item(
                 config, item, atalho=atalho, atalho_json=atalho_json, flags_extras=extras
             )
+            # Nome conhecido sem rede (cache/item/slug): simulação
+            # também mostra Artista — Título, nunca só o ID se há nome.
+            nome_conhecido = f.nome_do_item(item)
+            rotulo_item = rotulo_com_nome(item.link, nome_conhecido, programa=item.programa)
             if montado is None:
                 dono = resolver_dono(config, item)
                 if not dono:
-                    alvo = rotulo_com_nome(item.link) if atalho else item.link
-                    print(f"Fila {indice}/{len(itens)} · {alvo} sem catálogo (seria marcado como falho)")
+                    alvo = rotulo_item if atalho else item.link
+                    print(f"{rotulo} {indice}/{len(itens)} · {alvo} sem catálogo (seria marcado como falho)")
+                elif atalho:
+                    # Ausente na simulação do Atalho: bloco de falha
+                    # com a instrução, sem stderr solto.
+                    print(f"{rotulo} {indice}/{len(itens)} · ⚠ {rotulo_item} (simulação)")
+                    print(f"    {programas.motivo_ausente(dono, config)}")
                 else:
                     nome = str(programas.info(dono)["nome"])
-                    print(f"Fila {indice}/{len(itens)} · {nome} não instalado (seria marcado como falho)")
+                    print(f"{rotulo} {indice}/{len(itens)} · {nome} não instalado (seria marcado como falho)")
             elif atalho:
                 # Simulação no Atalho também é resultado em texto:
                 # nome/tipo, nunca comando nem link com query.
-                print(f"Fila {indice}/{len(itens)} · {rotulo_com_nome(item.link)} (simulação)")
+                print(f"{rotulo} {indice}/{len(itens)} · {rotulo_item} (simulação)")
             else:
-                print(f"Fila {indice}/{len(itens)} · {juntar_comando(montado[0])}")
+                print(f"{rotulo} {indice}/{len(itens)} · {juntar_comando(montado[0])}")
         return 0
 
     if f.esta_ativo() and not f._sou_dono_ativo():
@@ -576,16 +645,17 @@ def _baixar_fila_impl(
             f"(se ele foi encerrado, aguarde {ATIVO_VALIDADE_S:.0f} s)."
         )
     # .andamento órfão (comando morto no último link) não é fila
-    # vazia: o consumidor recupera e baixa.
-    if not lista_iniciais and not f.pendentes() and not f.em_andamento():
+    # vazia: o consumidor recupera e baixa. No direto, pendente/
+    # andamento da fila não entra na conta: sem link direto, nada.
+    if not lista_iniciais and (somente_iniciais or (not f.pendentes() and not f.em_andamento())):
         # Sem nada para baixar, nem marca ativo nem resumo de rodada:
-        # no Atalho, uma linha só dizendo que a fila está vazia.
+        # no Atalho, uma linha só dizendo que está vazio.
         if atalho:
-            print(resumo_texto(Resultado(), f))
+            print(resumo_texto(Resultado(), f, direto=somente_iniciais))
             if atalho_json:
                 print(json.dumps({"ok": True, "links": 0, "falhas": 0}, ensure_ascii=False))
         else:
-            print("Fila vazia: nada para baixar.")
+            print("Download: nada para baixar." if somente_iniciais else "Fila vazia: nada para baixar.")
         return 0
 
     agregado: dict[str, object] = {"ok": True}
@@ -596,7 +666,8 @@ def _baixar_fila_impl(
     def baixar(item: Item, indice: int, total: int) -> int:
         posicao = f"{indice}/{total}"
         nome_conhecido = f.nome_do_item(item)
-        prefixo = prefixo_fila(indice, total)
+        # Direto não diz "Fila" no banner/andamento: é Download i/N.
+        prefixo = prefixo_download(indice, total) if somente_iniciais else prefixo_fila(indice, total)
         corpo = (
             nome_curto(nome_conhecido, 32 - len(prefixo)) if nome_conhecido else rotulo_com_nome(item.link)
         )
@@ -605,8 +676,14 @@ def _baixar_fila_impl(
             nome_conhecido,
             programa=resolver_dono(config, item) or item.programa,
             posicao=posicao,
+            modo=MODO_DIRETO if somente_iniciais else "",
         )
-        if any(flag in ("--help", "-h", "--version", "-V") for flag in (*item.flags, *extras)):
+        # Flags digitadas na rodada viram parte do pedido: o comando
+        # leva uma vez só e o .falhou guarda p/ o retry repetir o
+        # mesmo pedido (perfil já viaja no item).
+        if extras and item.flags[-len(extras) :] != extras:
+            item.flags = [*item.flags, *extras]
+        if any(flag in ("--help", "-h", "--version", "-V") for flag in item.flags):
             # Ajuda/versão saem com código 0 sem baixar nada: delegar
             # concluiria o item e o link sumia da fila sem download.
             motivos[id(item)] = "flag --help/--version não baixa: remova o item ou a flag"
@@ -619,21 +696,26 @@ def _baixar_fila_impl(
         destino = (
             chave_com_dono(item.link, dono) if dono else "",
             item.perfil or config.perfil,
-            (*item.flags, *extras),
+            tuple(item.flags),
         )
         if dono and destino in concluidas:
             # Mesmo destino efetivo já baixado nesta rodada (ex.: ID
             # legado sem --em resolvido p/ o catálogo do --em dele):
-            # conclui sem delegar de novo.
+            # conclui sem delegar de novo, e o resumo diz isso em vez
+            # de fingir um segundo download.
+            detalhes[id(item)] = {
+                "nome": nome_conhecido,
+                "nomes": [nome_conhecido] if nome_conhecido else [],
+                "repetido_na_rodada": True,
+            }
             if not atalho:
-                print(f"Fila {posicao} · já baixado nesta rodada: {item.link}")
+                rotulo = "Download" if somente_iniciais else "Fila"
+                print(f"{rotulo} {posicao} · já baixado nesta rodada: {item.link}")
             return 0
         # No Atalho o JSON do dono é canal interno capturado: pedido
         # sempre (mesmo sem --atalho-json do pai) para o resumo ter
         # nome/parcial/motivo; o resultado devolvido é só texto puro.
-        montado = comando_do_item(
-            config, item, atalho=atalho, atalho_json=atalho_json or atalho, flags_extras=extras
-        )
+        montado = comando_do_item(config, item, atalho=atalho, atalho_json=atalho_json or atalho)
         if montado is None:
             if not resolver_dono(config, item):
                 motivos[id(item)] = (
@@ -649,6 +731,8 @@ def _baixar_fila_impl(
             return 1
         comando, base = montado
         ambiente = {ENV_SESSAO: "1", ENV_POSICAO: posicao}
+        if somente_iniciais:
+            ambiente[ENV_MODO] = MODO_DIRETO
         codigo = 1
         motivo_stderr = ""
         for tentativa in range(1, max(1, tentativas_max) + 1):
@@ -677,7 +761,11 @@ def _baixar_fila_impl(
                         # Viaja no item: link direto que falha ganha
                         # objeto novo ao registrar e o resumo lê daqui.
                         item.dados["detalhe_atalho"] = detalhe
-                    nome_aprendido = _texto_json(detalhe.get("nome"))
+                    # Só o nome do LINK aprende item/cache: com vários
+                    # itens, o 1º álbum não vira nome da playlist.
+                    nome_aprendido = _texto_json(detalhe.get("nome_link")) or (
+                        _texto_json(detalhe.get("nome")) if "nome_link" not in detalhe else ""
+                    )
                     if nome_aprendido:
                         # Nome aprendido grava no item (sobrevive ao
                         # .falhou) e no nomes.json compartilhado.
@@ -691,6 +779,16 @@ def _baixar_fila_impl(
                         # Parcial gravado no item: o retry/simular
                         # seguinte sabe o que falta sem baixar nada.
                         f.guardar_detalhe(item, detalhe)
+                    if codigo == 0 and (
+                        detalhe.get("ok") is False
+                        or _inteiro_json(detalhe.get("falhas"))
+                        or detalhe.get("faltaram")
+                    ):
+                        # Dono saiu 0 mas o JSON diz que faltou: vale
+                        # o conteúdo, não o código -- vira parcial/
+                        # falha registrada p/ retry, nunca sucesso
+                        # fingido no resumo.
+                        codigo = 1
                 else:
                     codigo = programas.executar(
                         comando,
@@ -734,6 +832,7 @@ def _baixar_fila_impl(
                             nome_conhecido,
                             programa=dono,
                             posicao=posicao,
+                            modo=MODO_DIRETO if somente_iniciais else "",
                         )
                     passo = min(5.0, restante)
                     (dormir or time.sleep)(passo)
@@ -758,8 +857,8 @@ def _baixar_fila_impl(
                         motivo_faixa = str(falta["motivo"])
                         break
                 motivo = motivo_curto(detalhe.get("motivo") or motivo_faixa)
-                prontas = _inteiro_json(detalhe["prontas"])
-                total_faixas = _inteiro_json(detalhe["total"])
+                prontas = _inteiro_json(detalhe.get("prontas"))
+                total_faixas = _inteiro_json(detalhe.get("total"))
                 motivos[id(item)] = (
                     f"parcial: {prontas}/{total_faixas} faixas prontas"
                     + (f"; faltou {', '.join(nomes_faltaram[:5])}" if nomes_faltaram else "")
@@ -778,16 +877,31 @@ def _baixar_fila_impl(
                 motivos[id(item)] = motivo_curto(codigo=codigo)
         return codigo
 
+    def baixar_com_duracao(item: Item, indice: int, total: int) -> int:
+        # Duração do bloco: a do JSON do dono quando ele informa;
+        # senão a medida aqui (delegação inteira, tentativas incl.).
+        comeco = time.monotonic()
+        codigo = baixar(item, indice, total)
+        detalhe = detalhes.get(id(item))
+        if detalhe is None:
+            detalhe = {"nome": f.nome_do_item(item)}
+            detalhes[id(item)] = detalhe
+            item.dados.setdefault("detalhe_atalho", detalhe)
+        if not _numero_json(detalhe.get("duracao_s")):
+            detalhe["duracao_s"] = time.monotonic() - comeco
+        return codigo
+
     resultado = consumir_sincrono(
-        baixar,
+        baixar_com_duracao,
         f,
         iniciais=lista_iniciais,
+        somente_iniciais=somente_iniciais,
         eh_cancelamento=_cancelado,
         motivo_falha=lambda item, _codigo: motivos.get(id(item), item.erro),
     )
     resultado.agregado = agregado
     if atalho:
-        print(resumo_texto(resultado, f, detalhes))
+        print(resumo_texto(resultado, f, detalhes, direto=somente_iniciais))
         if atalho_json:
             final = dict(agregado)
             final["ok"] = bool(agregado.get("ok", True)) and resultado.ok
@@ -796,6 +910,17 @@ def _baixar_fila_impl(
             final["falhas"] = len(resultado.falharam)
             final["falharam"] = [item.link for item in resultado.falharam]
             print(json.dumps(final, ensure_ascii=False))
+    elif somente_iniciais:
+        # Direto sem --atalho (ex.: só --atalho-json interno): linha
+        # única do download, sem contar pendente que não foi tocado.
+        print(f"Download: {len(resultado.concluidos)} link(s) baixados, {len(resultado.falharam)} falharam.")
+        if resultado.falharam:
+            print("Para baixar só o que faltou/falhou, rode `udl retry`.")
+        notificar(
+            "ultra-dl: download concluído",
+            f"{len(resultado.concluidos)} item(ns) baixados, {len(resultado.falharam)} falharam.",
+            habilitado=config.notificar,
+        )
     else:
         restantes = len(f.pendentes()) + len(f.falhos())
         print(

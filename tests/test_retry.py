@@ -48,6 +48,7 @@ T_PARCIAL = "https://tidal.com/album/222/u"  # parcial de novo: faltam 2
 T_LOGIN = "https://tidal.com/album/333/u"  # login expirado
 T_SEM_JSON = "https://tidal.com/album/444/u"  # falha sem JSON, motivo no stderr
 Q_OK = "https://www.qobuz.com/br-pt/album/x/555"
+T_ZERO_FALHA = "https://tidal.com/album/666/u"  # sai 0, JSON diz que faltou
 Q_PENDENTE = "https://www.qobuz.com/br-pt/album/x/999"
 MARCADOR = "marcador-interno-do-filho"
 
@@ -121,6 +122,12 @@ if '333' in args:
              'itens': [{'nome': 'Artista — Login', 'motivo': 'login expirado'}]})
 if '444' in args:
     sair(1, None, erro='[!] rede caiu no meio do download')
+if '666' in args:
+    sair(0, {'ok': False, 'novas': 12, 'falhas': 1, 'prontas': 12, 'total': 13,
+             'itens': [{'nome': 'Artista — Zero', 'novas': 12, 'falhas': 1,
+                        'prontas': 12, 'total': 13,
+                        'faltaram': [{'numero': 7, 'titulo': 'Hootie Frutti',
+                                      'motivo': 'timeout'}]}]})
 if '555' in args:
     sair(0, {'ok': True, 'novas': 2, 'ja_estavam': 0, 'prontas': 2, 'total': 2,
              'itens': [{'nome': 'Artista Qobuz — Disco', 'novas': 2, 'prontas': 2, 'total': 2}]})
@@ -223,10 +230,12 @@ def test_detalhe_parcial_com_itens():
     )
     assert detalhe["nome"] == "KATSEYE — WILD"
     assert detalhe["prontas"] == 12 and detalhe["total"] == 13
-    assert detalhe["faltaram"] == [{"rotulo": "7 Hootie Frutti", "motivo": "rede"}]
+    assert detalhe["faltaram"] == [
+        {"nome": "07 Hootie Frutti", "rotulo": "07 Hootie Frutti", "motivo": "rede"}
+    ]
     motivo = motivo_do_detalhe(detalhe, "tidal-dl-ultra")
     assert "parcial: 12/13 faixas prontas" in motivo
-    assert "falta 1 faixa (7 Hootie Frutti): rede" in motivo
+    assert "falta 1 faixa (07 Hootie Frutti): rede" in motivo
     assert "código" not in motivo
 
 
@@ -243,7 +252,7 @@ def test_detalhe_sinonimos_e_vazio_nao_inventa():
         "tidal-dl-ultra não baixou e não informou o motivo"
     )
     detalhe = detalhe_do_resultado({"faltaram": ["07 Hootie Frutti", "  "]})
-    assert detalhe["faltaram"] == [{"rotulo": "07 Hootie Frutti", "motivo": ""}]
+    assert detalhe["faltaram"] == [{"nome": "07 Hootie Frutti", "rotulo": "07 Hootie Frutti", "motivo": ""}]
 
 
 def test_guardar_detalhe_vazio_nunca_apaga(tmp_path):
@@ -410,6 +419,19 @@ def test_retry_parcial_de_novo_atualiza_falta_e_motivo(ambiente, capsys):
     assert "parcial: 10/12 faixas prontas" in falhos[0].erro
     assert "Hootie Frutti" in falhos[0].erro
     assert fila.nome_do_item(falhos[0]) == "Artista — Parcial"
+
+
+def test_retry_zero_com_falha_no_json_continua_falho(ambiente, capsys):
+    # Dono saiu 0 mas o JSON diz que faltou: vale o conteúdo, o item
+    # continua .falhou p/ retry em vez de sair da fila como completo.
+    fila = FilaCompartilhada()
+    falho(fila, T_ZERO_FALHA)
+    assert main(["retry", "--atalho"]) == 1
+    saida = capsys.readouterr()
+    assert_texto_puro(saida.out)
+    assert "Artista — Zero" in saida.out
+    assert "12/13" in saida.out
+    assert len(fila.falhos()) == 1
 
 
 def test_retry_so_o_segundo_falho(ambiente, capsys):

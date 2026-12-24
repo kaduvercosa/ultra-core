@@ -29,6 +29,7 @@ from ultra_core.atalho import (
     etapa_curta,
     motivo_curto,
     nome_curto,
+    prefixo_download,
     prefixo_fila,
     tela_do_ciclo,
     tela_em_voo,
@@ -274,12 +275,104 @@ def test_detalhe_do_json_parcial_e_legado():
     )
     assert eh_parcial(detalhe)
     assert detalhe["nome"] == "KATSEYE — WILD"
-    assert detalhe["faltaram"] == [{"nome": "07 Hootie Frutti", "motivo": "timeout"}]
+    assert detalhe["faltaram"] == [
+        {"nome": "07 Hootie Frutti", "rotulo": "07 Hootie Frutti", "motivo": "timeout"}
+    ]
     legado = detalhe_do_json({"ok": False, "novas": 2, "falhas": 1})
     assert eh_parcial(legado) and legado["prontas"] == 2 and legado["total"] == 3
     assert not eh_parcial(detalhe_do_json({"ok": True, "novas": 13, "falhas": 0}))
     assert not eh_parcial(detalhe_do_json(None))
     assert not eh_parcial(detalhe_do_json({"ok": False, "novas": 0, "falhas": 1}))
+
+
+def test_detalhe_todos_os_nomes_contagens_sem_dobrar_e_sanitizado():
+    detalhe = detalhe_do_json(
+        {
+            "ok": False,
+            "novas": 20,
+            "prontas": 20,
+            "total": 21,
+            "duracao_s": 90,
+            "itens": [
+                {
+                    "artista": "Artista Um",
+                    "titulo": "Disco Um",
+                    "novas": 10,
+                    "prontas": 10,
+                    "total": 10,
+                    "faltaram": [{"numero": 7, "titulo": "Hootie", "motivo": "timeout"}],
+                },
+                {
+                    "artista": "Artista Dois",
+                    "nome": "Artista Dois — Disco Dois",
+                    "novas": 10,
+                    "ja_estavam": 0,
+                    "prontas": 10,
+                    "total": 11,
+                    "falhas": 1,
+                    "faltaram": [{"numero": "07", "titulo": "Hootie", "motivo": "timeout"}],
+                },
+            ],
+            "faltaram": [{"numero": 7, "titulo": "Hootie", "motivo": "timeout"}],
+        }
+    )
+    # Todos os nomes sobrevivem; artista já no nome não duplica.
+    assert detalhe["nomes"] == ["Artista Um — Disco Um", "Artista Dois — Disco Dois"]
+    assert detalhe["nome"] == "Artista Um — Disco Um"
+    assert detalhe["nome_link"] == ""  # vários itens: 1º álbum não é a playlist
+    # Raiz já é a soma: não dobra; faltaram duplicado entra uma vez.
+    assert detalhe["novas"] == 20 and detalhe["prontas"] == 20 and detalhe["total"] == 21
+    assert detalhe["falhas"] == 1 and len(detalhe["faltaram"]) == 1
+    assert detalhe["ok"] is False and detalhe["duracao_s"] == 90
+    # Raiz sem contagens + itens com contagens (e vice-versa) combina.
+    so_itens = detalhe_do_json({"itens": [{"nome": "A — B", "novas": 3, "total": 3}]})
+    assert so_itens["novas"] == 3 and so_itens["nome_link"] == "A — B"
+    so_raiz = detalhe_do_json({"nome": "A — B", "novas": 3, "itens": [{"nome": "A — B"}]})
+    assert so_raiz["novas"] == 3 and so_raiz["nomes"] == ["A — B"]
+    # ANSI/token/query do JSON nunca vão p/ o resumo.
+    sujo = detalhe_do_json(
+        {
+            "nome": "\x1b[31mArtista — Disco\x1b[0m",
+            "motivo": "falhou https://exemplo.com/x?token=SEGREDO123 token=SEGREDO123",
+            "itens": [{"nome": "Artista — Disco", "faltaram": ["\x1b[31m07 Hootie\x1b[0m"]}],
+        }
+    )
+    assert "\x1b" not in str(sujo) and "SEGREDO123" not in str(sujo)
+
+
+def test_resumo_concluido_detalhado_e_direto(tmp_path):
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    item = Item(nome="", caminho="", link=T1, programa="tidal")
+    detalhe = detalhe_do_json(
+        {
+            "ok": True,
+            "duracao_s": 65,
+            "itens": [
+                {
+                    "artista": "KATSEYE",
+                    "titulo": "WILD",
+                    "tipo": "Álbum",
+                    "novas": 1,
+                    "ja_estavam": 12,
+                    "prontas": 13,
+                    "total": 13,
+                }
+            ],
+        }
+    )
+    texto = resumo_texto(Resultado(links=1, concluidos=[item]), fila, {id(item): detalhe}, direto=True)
+    assert texto.splitlines()[0] == "✓ Download: 1 link(s) baixados"
+    assert "✓ [ TIDAL · ÁLBUM ] KATSEYE — WILD · 13/13 prontas · 1 nova · 12 já estavam · 1 min 05 s" in texto
+    # Prefixo do banner direto: posição só com mais de 1 link, ≤ 32.
+    assert prefixo_download(1, 1) == ""
+    assert prefixo_download(1, 2) == "Download 1/2 · "
+    assert (
+        len(
+            prefixo_download(12, 99)
+            + nome_curto("Artista — Título bem longo", 32 - len(prefixo_download(12, 99)))
+        )
+        <= 32
+    )
 
 
 def test_resumo_parcial_nome_motivo_texto_puro(tmp_path):
