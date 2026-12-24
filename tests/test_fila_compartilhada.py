@@ -19,6 +19,7 @@ from ultra_core import fila as fila_core
 from ultra_core.fila import (
     FilaCompartilhada,
     FilaOcupada,
+    Item,
     chave_do_link,
     consumir,
     consumir_sincrono,
@@ -314,6 +315,71 @@ def test_consumidor_assincrono_problemas_e_cancelamento(tmp_path):
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(consumir(cancela, fila, batimento=60))
     assert fila.todos()[0].estado == "pendente"
+
+
+def test_consumidor_somente_iniciais_direto_sem_consumir_pendentes(tmp_path):
+    # Download direto do Atalho: só os iniciais, na ordem dada;
+    # pendente (inclusive o que entrar durante) nunca é reivindicado
+    # nem contado no total i/N. Sucesso não enfileira, falha registra.
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    fila.adicionar(T2)  # pendente alheio
+    vistos = []
+
+    def baixar(item, indice, total):
+        vistos.append((item.link, indice, total))
+        if indice == 1:
+            fila.adicionar(Q2)  # entra durante: fica p/ a fila, não p/ o direto
+        return 1 if item.link == T1 else 0
+
+    iniciais = [
+        Item(nome="", caminho="", link=Q1, programa="qobuz"),
+        Item(nome="", caminho="", link=T1, programa="tidal", flags=["--nomeado"]),
+    ]
+    resultado = consumir_sincrono(
+        baixar, fila, iniciais=iniciais, somente_iniciais=True, motivo_falha=lambda i, c: "rede caiu"
+    )
+    assert vistos == [(Q1, 1, 2), (T1, 2, 2)]
+    assert [i.link for i in resultado.concluidos] == [Q1]
+    assert [i.link for i in resultado.falharam] == [T1]
+    assert [i.link for i in fila.pendentes()] == [T2, Q2]  # intocados
+    falhos = fila.falhos()
+    assert len(falhos) == 1 and falhos[0].flags == ["--nomeado"] and falhos[0].erro == "rede caiu"
+    assert not fila.esta_ativo()
+
+
+def test_consumidor_assincrono_somente_iniciais_paridade(tmp_path):
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    fila.adicionar(T2)
+    vistos = []
+
+    async def baixar(item, indice, total):
+        vistos.append((item.link, indice, total))
+        return 0
+
+    iniciais = [Item(nome="", caminho="", link=Q1, programa="qobuz")]
+    resultado = asyncio.run(consumir(baixar, fila, iniciais=iniciais, somente_iniciais=True, batimento=60))
+    assert resultado.ok and vistos == [(Q1, 1, 1)]
+    assert [i.link for i in fila.pendentes()] == [T2]
+    assert fila.falhos() == []
+
+
+def test_registrar_falho_sem_duplicar_e_instrucao_inteira(tmp_path):
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    instrucao = "tidal-dl-ultra não instalado: rode `pip install -U tidal-dl-ultra` e depois `udl retry`"
+    registrado = fila.registrar_falho(T1, instrucao, programa="tidal", nome="Artista — Disco")
+    assert registrado is not None and registrado.estado == "falhou"
+    assert "pip install -U tidal-dl-ultra" in registrado.erro
+    # De novo: atualiza o mesmo item, tentativas somam, sem duplicata.
+    de_novo = fila.registrar_falho(T1, "rede caiu", programa="tidal")
+    assert de_novo is not None and de_novo.nome == registrado.nome
+    assert len(fila.falhos()) == 1 and fila.falhos()[0].tentativas == 2
+    assert fila.falhos()[0].nome_aprendido == "Artista — Disco"  # vazio não apaga
+    # Já pendente: continua pendente, nenhum .falhou duplicado nasce.
+    fila.adicionar(Q1)
+    pendente = fila.registrar_falho(Q1, "rede caiu", programa="qobuz", nome="Artista Qobuz — Disco")
+    assert pendente is not None and pendente.estado == "pendente"
+    assert [i.link for i in fila.pendentes()] == [Q1]
+    assert len(fila.falhos()) == 1
 
 
 # --- migração -------------------------------------------------------------------
@@ -864,3 +930,98 @@ def test_rodada_dedup_respeita_perfil_e_flags(ambiente, capsys, tmp_path):
     assert main(["dl", Q1, "@fila"]) == 0
     capsys.readouterr()
     assert len(chamadas(ambiente)) == 5
+
+
+def test_rodada_perfil_sem_perfil_e_com_perfil_executa_no_perfil(ambiente, capsys, tmp_path):
+    # Devin PR #65 rodada 2 (1): mesmo link enfileirado sem perfil e
+    # com perfil casa; baixar com --perfil casa rodava o primeiro
+    # SEM repassar o perfil ao dono e a dedup da rodada removia o
+    # pedido casa como concluído sem executar no perfil dele.
+    config_dir = tmp_path / "config"
+    config_dir.mkdir(exist_ok=True)
+    (config_dir / "config.ini").write_text("[perfil:casa]\n", encoding="utf-8")
+    assert main(["fila", "adicionar", Q1]) == 0
+    assert main(["--perfil", "casa", "fila", "adicionar", Q1]) == 0
+    capsys.readouterr()
+    assert main(["--perfil", "casa", "fila", "baixar"]) == 0
+    capsys.readouterr()
+    feitas = chamadas(ambiente)
+    # Um destino efetivo só (casa), executado uma vez NO perfil casa:
+    # o segundo é duplicata do que realmente baixou, nada some sem
+    # executar no perfil pedido.
+    assert len(feitas) == 1
+    assert feitas[0][feitas[0].index("--perfil") + 1] == "casa"
+    assert FilaCompartilhada().todos() == []
+    # Ordem inversa (casa primeiro, sem perfil depois): idem.
+    assert main(["--perfil", "casa", "fila", "adicionar", Q1]) == 0
+    assert main(["fila", "adicionar", Q1]) == 0
+    capsys.readouterr()
+    assert main(["--perfil", "casa", "fila", "baixar"]) == 0
+    capsys.readouterr()
+    feitas = chamadas(ambiente)
+    assert len(feitas) == 2
+    assert feitas[1][feitas[1].index("--perfil") + 1] == "casa"
+    assert FilaCompartilhada().todos() == []
+
+
+def test_pedido_mesmo_link_outro_perfil_ou_flags_nao_mescla(tmp_path):
+    # Devin PR #65: identidade efetiva é catálogo+referência, perfil
+    # e flags -- mesmo link com opções diferentes é outro pedido.
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    pendente = fila.adicionar(T1, perfil="casa", flags=["--qualidade", "alta"])
+    assert pendente.resultado == "novo"
+    # Direto sem perfil/flags falha: NÃO associa ao pendente casa
+    # (incompatível impediria o retry / baixaria com opção errada);
+    # cria o .falhou próprio, pendente intocado.
+    registrado = fila.registrar_falho(T1, "rede caiu", programa="tidal")
+    assert registrado is not None and registrado.estado == "falhou"
+    assert registrado.perfil == "" and registrado.flags == []
+    assert [(i.perfil, i.estado) for i in fila.todos()] == [("casa", "pendente"), ("", "falhou")]
+    # Direto com outras flags também é pedido distinto do falho acima.
+    outro = fila.registrar_falho(T1, "rede caiu", programa="tidal", flags=["--multi-tags"])
+    assert outro is not None and outro.estado == "falhou" and outro.flags == ["--multi-tags"]
+    assert len(fila.falhos()) == 2
+    # Mesmo pedido de novo atualiza o mesmo falho, sem mesclar perfil.
+    de_novo = fila.registrar_falho(T1, "rede caiu de novo", programa="tidal")
+    assert de_novo is not None and de_novo.nome == registrado.nome and de_novo.perfil == ""
+    assert len(fila.falhos()) == 2
+    # Adicionar também dedup pela identidade: outro perfil entra,
+    # mesmo pedido repete, falho compatível volta a pendente.
+    assert fila.adicionar(T1, perfil="trabalho").resultado == "novo"
+    assert fila.adicionar(T1, perfil="casa", flags=["--qualidade", "alta"]).resultado == "repetido"
+    assert fila.adicionar(T1).resultado == "novo"  # falho sem perfil volta
+    estados = {(i.perfil, tuple(i.flags)): i.estado for i in fila.todos()}
+    assert estados[("", ())] == "pendente"
+    assert estados[("", ("--multi-tags",))] == "falhou"  # distinto continua falho
+
+
+def test_guardar_detalhe_playlist_um_item_preserva_nome_conhecido(tmp_path):
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    playlist = "https://tidal.com/playlist/uuid-9"
+    fila.guardar_nome("tidal:playlist:uuid-9", "Dona — Mix")
+    fila.adicionar(playlist)
+    item = fila.pendentes()[0]
+    # Detalhe montado sem o tipo do link: nome_link é o álbum único.
+    fila.guardar_detalhe(
+        item,
+        {
+            "nome": "Artista — Álbum",
+            "nomes": ["Artista — Álbum"],
+            "nome_link": "Artista — Álbum",
+            "prontas": 10,
+            "total": 10,
+        },
+    )
+    assert fila.nome_cache(playlist, "tidal") == "Dona — Mix"
+    assert fila.pendentes()[0].nome_aprendido == ""
+    # Nome próprio da playlist (raiz) aprende normalmente.
+    fila.guardar_detalhe(
+        item,
+        {
+            "nome": "Dona — Mix Novo",
+            "nomes": ["Dona — Mix Novo", "Artista — Álbum"],
+            "nome_link": "Dona — Mix Novo",
+            "nome_link_origem": "raiz",
+        },
+    )
+    assert fila.nome_cache(playlist, "tidal") == "Dona — Mix Novo"

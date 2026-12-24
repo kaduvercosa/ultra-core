@@ -471,7 +471,9 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   puro p/ os três): `TITULO_MAX=32`, `ROTACAO_S=2.5` com progresso
   como tela-casa (metade do tempo; falha 8 s/espera/travamento
   preemptam), `prefixo_fila` só com mais de 1 link (sem
-  `Fila 1/1`/`Álbum 1/1`), `nome_curto` artista--título com
+  `Fila 1/1`/`Álbum 1/1`), `prefixo_download` idem p/ o direto
+  (`Download i/N ·` só com mais de 1 link), `nome_curto`
+  artista--título com
   orçamento dividido e corte no meio, `etapa_curta` de mapa curto
   (desconhecida = fase genérica, nunca linha crua), sequencial
   `tela_faixa_atual` com % dela, paralelo `tela_progresso` agregado
@@ -495,7 +497,15 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   `consumir_sincrono` esvaziam na
   ordem global, com link adicionado durante a rodada entrando na
   mesma rodada, falho com motivo, Ctrl+C devolvendo o atual e um
-  consumidor só. Armazenamento em `<config ultra-dl>/fila`
+  consumidor só; `somente_iniciais=True` (download direto do
+  Atalho) baixa só os iniciais na ordem dada sem reivindicar nem
+  contar pendentes -- sucesso não enfileira, falha registra
+  `.falhou` via `registrar_falho` (sem duplicar pendente/falho
+  existente; instrução inteira preservada). `detalhe_do_resultado`
+  é a normalização única do JSON do dono (todos os nomes,
+  `nome_link` sem eleger álbum de dentro (mesmo único) como nome de playlist/artista sem nome próprio, `detalhe_incompleto` centralizando incompleto só com contagens conhecidas,
+  contagens raiz×itens sem dobrar, faltaram dedup `07 Nome`,
+  sanitizado sem ANSI/query/token) p/ baixar/direto/retry. Armazenamento em `<config ultra-dl>/fila`
   (`ULTRA_DL_FILA_DIR` muda p/ os três; `QOBUZ_DL_FILA_DIR`/
   `TIDAL_DL_FILA_DIR` antigas apontam p/ o mesmo lugar), 1 arquivo
   por item `.link`/`.andamento`/`.falhou` com JSON (`link`,
@@ -524,7 +534,17 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   resumo total da fila, sem barra/aviso/log intermediário em
   stdout/stderr; erro fatal sem resumo vira texto final legível);
   dono ausente/quebrado vira `.falhou`
-  com a instrução de instalação/reparo e a rodada segue. No udl:
+  com a instrução de instalação/reparo e a rodada segue. **Direto
+  do Atalho** (`dl --atalho LINK` sem `@fila`, `--atalho`
+  antes/entre/depois, misto inclusive): mesmo consumidor com
+  `somente_iniciais`, ambiente `ULTRA_DL_FILA_MODO=direto`, banner
+  `Download i/N ·`, resumo total único com `Artista — Título`
+  (sucesso/parcial/falha/já existia, prontas/total/novas/já
+  estavam/falhas/duração/todos os nomes), pendentes intocados,
+  simulação sem baixar/consumir, ausente como bloco de falha com
+  instrução no resumo e código 0 contradito pelo JSON virando
+  parcial/falha; terminal sem `--atalho` mantém repasse rico
+  agrupado. No udl:
   `udl fila adicionar|listar|nome|repetir|retry|limpar|baixar|remover`
   (`rodar` = apelido de `baixar`; `queue` = apelido de `fila`),
   atalho solto `udl adicionar|add <url>` = `fila adicionar` em
@@ -699,3 +719,4 @@ de release são as do changelog automático, sem descrição manual.
 | 2026-12-24 | **Ruff unificado num workflow só (sem bump, sem publicar):** Eduardo pediu um arquivo só do Ruff (`ruff format .` + `ruff check --select I --fix`); desenho sem enfraquecer portão -- novo `.github/workflows/ruff.yml` (modelo idêntico `docs/ci-colavel/ruff.yml`, teste de contrato): job `conferir` só leitura em push/PR na `master`/semanal/manual sem `corrigir` com `ruff check .` + `ruff format --check .` (gate de formato novo, baseline 121 arquivos já formatados), job `corrigir` só manual `corrigir: true` com `ruff check --select I --fix` + `ruff check . --fix` + `ruff format .` e commit automático; Ruff saiu do `qualidade.yml` (mypy/Vulture seguem bloqueantes); README/docs/CHANGELOG atualizados; sem tag/release/PyPI | `.github/workflows/ruff.yml`, `.github/workflows/qualidade.yml`, `docs/ci-colavel/`, `tests/test_encoding_e_apis.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-24 | **Checkout v7 no Publicar wiki + labels Dependabot (sem bump, sem publicar):** `publicar-wiki.yml` era o último em `actions/checkout@v4`; subiu p/ `@v7` via conector de workflows (major revisado: sem `pull_request_target`/`workflow_run`, token explícito, sparse checkout intacto), modelo novo idêntico `docs/ci-colavel/publicar-wiki.yml`, teste de contrato modelo×ativo e nenhum `@v4` em workflows/modelos; labels `dependencies`/`github-actions`/`python` criadas nos três repos (cores/descrições consistentes; qobuz já tinha `dependencies`); README/docs/CHANGELOG atualizados, wiki publicada não republicada nesta fatia; sem tag/release/PyPI | `.github/workflows/publicar-wiki.yml`, `docs/ci-colavel/`, `tests/test_encoding_e_apis.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-24 | **Isolamento do vigia de demora nos testes (sem bump, sem publicar):** mesma classe provada no tidal -- o vigia padrão de `ultra_core.demora` é global e `configurar_demora`/`main()` do orquestrador (`--atalho`/`--quiet`/`--json`/`ULTRA_CORE_DEMORA`) vazavam quiet/Atalho/JSON/ativo/limiar/escrita p/ o teste seguinte, fazendo linha de espera e postfix da espera do padrão sumirem sob `pytest-randomly`; novo `tests/conftest.py` (não havia) com fixture autouse `demora_isolada()` reiniciando o vigia antes/depois de cada teste e tirando `ULTRA_CORE_DEMORA` do ambiente durante o teste (restaura no fim, mesmo com falha); `postfix_sem_dados` puro nunca dependeu do global (divergência registrada, sem mudar produção); teste determinístico novo exercita o contextmanager sem depender da ordem; README conferido sem mudança (comportamento do usuário intacto); sem tag/release/PyPI | `tests/conftest.py`, `tests/test_demora.py`, `CHANGELOG.md`, `SKILL.md` |
+| 2026-12-24 | **Download direto do Atalho com resumo total único (sem bump, sem publicar):** `udl dl --atalho LINK` sem `@fila` (`--atalho` antes/entre/depois, misto Qobuz+Tidal, porta solta idem) deixa de repassar resumo por programa: mesmo consumidor com `somente_iniciais=True` sync/async em `ultra_core.fila`, um resumo total único em texto puro com `Artista — Título` em sucesso/parcial/falha/já existia (prontas/total, novas, já estavam, falhas, duração, todos os nomes), pendentes intocados, sucesso sem enfileirar, falha/parcial `.falhou` sem duplicar o mesmo pedido (identidade catálogo+referência/perfil/flags; pedido distinto não mescla nem associa a pendente incompatível) p/ `udl retry` (perfil/flags preservados; retry sem `--perfil` usa config do perfil gravado p/ delegar/validar/diagnosticar/simular), simulação sem baixar/consumir, ausente/quebrado como bloco de falha com instrução no resumo, banner `Download i/N ·` (`ULTRA_DL_FILA_MODO=direto`), código 0 com falta no JSON -- inclusive só contagens conhecidas prontas<total, regra única `detalhe_incompleto` baixar/direto/retry -- vira parcial/falha registrável, playlist/artista sem nome próprio preserva nome conhecido (item único não vira `nome_link`), login expirado com `udl login --em` antes do retry sem duplicar motivo/erro (perfil efetivo: `udl --perfil <nome> login --em`, executável/sessão do perfil, resumo e `.falhou`), item sem perfil em rodada `--perfil` delega com o perfil da rodada (dedup pelo destino efetivo, nenhum pedido some sem executar), contagem completa de prontas prova falta e falta comprovada dentro de um álbum da playlist também (mesmo com outro item sem contagem; soma parcial de playlist concluída não vira falha; prontas sem contagem completa são limite inferior, pelo menos X, sem fração falsa nem falha total); erro gravado separa diagnóstico sem comando embutido da instrução em linha própria com aspas do perfil com espaços, sem duplicar no retry, `detalhe_do_resultado` normalização única e `registrar_falho` sem duplicata do mesmo pedido; terminal sem `--atalho` preserva repasse agrupado; README/docs/wiki fonte/CHANGELOG atualizados distinguindo master × PyPI 0.9.4; sem push/PR/merge/tag/release/PyPI nesta fatia | `ultra_core/fila.py`, `ultra_core/atalho.py`, `ultra_core/orquestrador/consumo.py`, `ultra_core/orquestrador/retry.py`, `ultra_core/orquestrador/cli.py`, `tests/test_atalho_texto.py`, `tests/test_atalho_32.py`, `tests/test_fila_compartilhada.py`, `tests/test_retry.py`, `README.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Fila compartilhada.md`, `CHANGELOG.md`, `SKILL.md` |

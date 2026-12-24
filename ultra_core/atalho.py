@@ -51,6 +51,7 @@ __all__ = [
     "motivo_curto",
     "nome_curto",
     "nomes_estaveis",
+    "prefixo_download",
     "prefixo_fila",
     "tela_do_ciclo",
     "tela_em_voo",
@@ -157,6 +158,17 @@ def prefixo_fila(indice: int, total: int) -> str:
     """``Fila 2/5 · `` só quando informa; ``Fila 1/1 · `` sai."""
     if total > 1 and indice >= 1:
         return f"Fila {indice}/{total} · "
+    return ""
+
+
+def prefixo_download(indice: int, total: int) -> str:
+    """``Download 1/2 · `` do direto do Atalho, sem dizer que é fila.
+
+    Mesma regra do ``prefixo_fila``: posição só com mais de 1 link
+    direto na rodada; link único fica sem prefixo e o nome manda.
+    """
+    if total > 1 and indice >= 1:
+        return f"Download {indice}/{total} · "
     return ""
 
 

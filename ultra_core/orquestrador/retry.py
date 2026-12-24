@@ -54,10 +54,14 @@ from ultra_core.fila import (
     Item,
     Resultado,
     chave_do_link,
+    chave_instrucao,
     consumir_falhos_sincrono,
+    detalhe_incompleto,
+    eh_tipo_colecao,
     etiqueta_do_tipo,
     motivo_do_detalhe,
     rotulo_com_nome,
+    separar_instrucao,
     titulo_falta,
     titulo_retry,
 )
@@ -67,9 +71,11 @@ from ultra_core.orquestrador.consumo import (
     agregar_json,
     avisar_antes_resumo,
     comando_do_item,
+    comando_login,
+    config_do_item,
     detalhe_do_json,
+    instrucoes_do_resumo,
     json_da_saida,
-    linhas_instrucao,
     motivo_do_stderr,
     resolver_dono,
 )
@@ -82,8 +88,25 @@ SEM_FALHA = "Nenhuma falha para repetir."
 
 
 def _nome_conhecido(fila: FilaCompartilhada, item: Item, detalhe: dict[str, object]) -> str:
-    """Nome do item: JSON do dono, aprendido/cache/slug; ID é o último."""
-    return str(detalhe.get("nome") or "") or fila.nome_do_item(item)
+    """Nome do item: JSON do dono, aprendido/cache/slug; ID é o último.
+
+    Com vários itens e sem nome do link na raiz, o nome conhecido do
+    link manda e os nomes dos itens entram como linhas seguintes
+    (mesma regra do resumo do baixar/direto).
+    """
+    nome_link = str(detalhe.get("nome_link") or "")
+    if nome_link:
+        return nome_link
+    nomes = detalhe.get("nomes")
+    varios = isinstance(nomes, list) and len([n for n in nomes if str(n).strip()]) > 1
+    conhecido = fila.nome_do_item(item)
+    chave = chave_do_link(item.link)
+    colecao = (chave is not None and eh_tipo_colecao(chave[1])) or eh_tipo_colecao(detalhe.get("tipo"))
+    if conhecido and (varios or colecao):
+        # Playlist/artista sem nome próprio (mesmo um item só): o
+        # conhecido manda, o álbum de dentro vira linha seguinte.
+        return conhecido
+    return str(detalhe.get("nome") or "") or conhecido
 
 
 def _rotulo(fila: FilaCompartilhada, item: Item, detalhe: dict[str, object]) -> str:
@@ -125,6 +148,12 @@ def _linha_item(
     total = _inteiro(detalhe, "total")
     faltaram_bruto = detalhe.get("faltaram")
     faltaram: list[object] = faltaram_bruto if isinstance(faltaram_bruto, list) else []
+    chave_item = chave_do_link(item.link)
+    instrucoes = (
+        []
+        if completo
+        else instrucoes_do_resumo(detalhe, item, item.programa or (chave_item[0] if chave_item else ""))
+    )
     partes: list[str] = []
     if completo:
         if novas:
@@ -134,18 +163,50 @@ def _linha_item(
         if not partes and total:
             partes.append(f"{total}/{total} faixas")
     else:
-        if total and prontas:
-            partes.append(f"{prontas}/{total} faixas")
-        if faltaram:
+        if total and (prontas or detalhe_incompleto(detalhe)):
+            # Limite inferior de prontas não é fração do total.
+            if detalhe.get("contagem_completa") is False and prontas:
+                partes.append(
+                    f"pelo menos {prontas} pronta" if prontas == 1 else f"pelo menos {prontas} prontas"
+                )
+            else:
+                partes.append(f"{prontas}/{total} faixas")
+        # Incompleto só com contagens também diz quantas faltam,
+        # mesmo sem a lista de faixas que faltaram. Contagem
+        # parcial: a falta certa é a provada/informada (``falhas``),
+        # não total menos soma parcial (playlist de 20 com álbum
+        # 9/10 e outro sem contagem falta pelo menos 1, não 11).
+        if detalhe.get("contagem_completa") is False:
+            falta_contagem = len(faltaram) or _inteiro(detalhe, "falhas")
+        else:
+            falta_contagem = len(faltaram) or (
+                total - prontas if detalhe_incompleto(detalhe) and total > prontas else 0
+            )
+        if falta_contagem:
+            pelo_menos = "pelo menos " if detalhe.get("contagem_completa") is False else ""
             partes.append(
-                f"falta {len(faltaram)} faixa" if len(faltaram) == 1 else f"faltam {len(faltaram)} faixas"
+                f"falta {pelo_menos}{falta_contagem} faixa"
+                if falta_contagem == 1
+                else f"faltam {pelo_menos}{falta_contagem} faixas"
             )
         if novas:
             partes.append(f"{novas} nova" if novas == 1 else f"{novas} novas")
         if ja_estavam:
             partes.append(f"{ja_estavam} já estava" if ja_estavam == 1 else f"{ja_estavam} já estavam")
         if not faltaram and item.erro:
-            partes.append(item.erro.splitlines()[0])
+            # Cabeçalho leva só o diagnóstico da 1ª linha do erro:
+            # comando embutido nela já vai na linha indentada da
+            # instrução, sem duplicar -- inclusive cópia legada sem
+            # as aspas do perfil com espaços, que é a mesma
+            # instrução da linha com aspas (vale a colável).
+            diagnostico, instrucao_primeira = separar_instrucao(item.erro.splitlines()[0])
+            if instrucao_primeira and chave_instrucao(instrucao_primeira) in {
+                chave_instrucao(separar_instrucao(linha)[1] or linha) for linha in instrucoes
+            }:
+                if diagnostico:
+                    partes.append(diagnostico)
+            elif diagnostico or instrucao_primeira:
+                partes.append(item.erro.splitlines()[0])
     tempo = _duracao(duracao)
     if tempo:
         partes.append(tempo)
@@ -155,6 +216,18 @@ def _linha_item(
     etiqueta, _, resto = rotulo.partition("] ")
     if resto:
         linhas[0] = f"{etiqueta}] {sinal} {resto}" + (f" · {' · '.join(partes)}" if partes else "")
+    # Todos os nomes dos itens, não só o primeiro (playlist/artista).
+    principal = _nome_conhecido(fila, item, detalhe)
+    nomes = detalhe.get("nomes")
+    extras = []
+    if isinstance(nomes, list):
+        for bruto in nomes:
+            nome = " ".join(str(bruto).split())
+            if nome and nome != principal and nome not in extras:
+                extras.append(nome)
+    linhas.extend(f"    {nome}" for nome in extras[:10])
+    if len(extras) > 10:
+        linhas.append(f"    … e mais {len(extras) - 10} nome(s)")
     for falta in faltaram[:10]:
         if not isinstance(falta, dict):
             continue
@@ -169,8 +242,9 @@ def _linha_item(
     if len(faltaram) > 10:
         linhas.append(f"  e mais {len(faltaram) - 10} faixa(s) que faltaram")
     if not completo:
-        # Comando de reparo inteiro, sem sumir no motivo curto.
-        linhas.extend(f"    {linha}" for linha in linhas_instrucao(item.erro))
+        # Comando de reparo/login inteiro, do motivo do JSON E do
+        # erro gravado sem duplicar, login antes do retry final.
+        linhas.extend(f"    {linha}" for linha in instrucoes)
     return linhas
 
 
@@ -203,7 +277,12 @@ def resumo_retry_texto(
         primeira = f"✓ Retry · {len(concluidos)} link(s) completos"
     elif concluidos or prontas:
         primeira = "⚠ Retry parcial"
-        if total_faixas:
+        if total_faixas and any(
+            detalhes.get(id(item), {}).get("contagem_completa") is False for item in concluidos + falharam
+        ):
+            # Prontas é soma parcial de algum item: sem fração falsa.
+            primeira += f": {len(concluidos)} de {resultado.links} link(s) completos"
+        elif total_faixas:
             primeira += f" · {prontas}/{total_faixas} faixas"
         else:
             primeira += f": {len(concluidos)} de {resultado.links} link(s) completos"
@@ -240,17 +319,32 @@ def resumo_retry_texto(
 
 
 def _falta_conhecida(item: Item) -> int:
-    """Quantas faixas faltavam no parcial gravado (0 = desconhecido)."""
+    """Quantas faixas faltavam no parcial gravado (0 = desconhecido).
+
+    Vale a maior falta certa conhecida: lista ``faltaram``, falhas
+    provadas/informadas gravadas (álbum 9/10 dentro da playlist
+    grava ``falhas`` 1 mesmo com contagem parcial) e, só com
+    contagem completa, total menos prontas -- soma parcial de
+    prontas não prova quantas faltam.
+    """
     parcial = item.dados.get("parcial")
-    if isinstance(parcial, dict):
-        faltaram = parcial.get("faltaram")
-        if isinstance(faltaram, list) and faltaram:
-            return len(faltaram)
-        total = parcial.get("total")
-        prontas = parcial.get("prontas")
-        if isinstance(total, int) and isinstance(prontas, int) and total > prontas:
-            return total - prontas
-    return 0
+    if not isinstance(parcial, dict):
+        return 0
+    faltaram = parcial.get("faltaram")
+    conhecidas = [len(faltaram) if isinstance(faltaram, list) else 0]
+    falhas = parcial.get("falhas")
+    if isinstance(falhas, int) and not isinstance(falhas, bool):
+        conhecidas.append(falhas)
+    total = parcial.get("total")
+    prontas = parcial.get("prontas")
+    if (
+        parcial.get("contagem_completa") is not False
+        and isinstance(total, int)
+        and isinstance(prontas, int)
+        and total > prontas
+    ):
+        conhecidas.append(total - prontas)
+    return max(conhecidas)
 
 
 def retry_fila(
@@ -371,6 +465,10 @@ def _retry_fila_impl(
     duracoes: dict[int, float] = {}
 
     def baixar(item: Item, posicao: int, total_falhos: int) -> int:
+        # Perfil efetivo vira parte do pedido: falho sem perfil num
+        # retry --perfil casa delega/grava como casa (igual ao baixar).
+        if not item.perfil:
+            item.perfil = config.perfil
         comeco = time.monotonic()
         nome = f.nome_do_item(item)
         falta = _falta_conhecida(item)
@@ -388,10 +486,13 @@ def _retry_fila_impl(
             if falta:
                 print(titulo_falta(falta))
         dono_flags = resolver_dono(config, item)
+        # Validação pela config efetiva do item (perfil gravado):
+        # flags extras de `casa` valem mesmo no retry sem --perfil.
+        efetiva = config_do_item(config, item)
         fontes_flags = (
             ("do item", item.flags),
             ("do comando", extras),
-            (f"da configuração (flags_{dono_flags})", config.flags(dono_flags) if dono_flags else []),
+            (f"da configuração (flags_{dono_flags})", efetiva.flags(dono_flags) if dono_flags else []),
         )
         flag_bloqueada = next(
             (
@@ -408,8 +509,12 @@ def _retry_fila_impl(
             avisar_antes_resumo(f"[!] {motivos[id(item)]}", atalho=atalho)
             duracoes[id(item)] = time.monotonic() - comeco
             return 2
+        # Flags da rodada viram parte do pedido gravado: se faltar
+        # de novo, o próximo retry repete o mesmo pedido.
+        if extras and item.flags[-len(extras) :] != extras:
+            item.flags = [*item.flags, *extras]
         dono = resolver_dono(config, item)
-        montado = comando_do_item(config, item, atalho=atalho, atalho_json=True, flags_extras=extras)
+        montado = comando_do_item(config, item, atalho=atalho, atalho_json=True)
         if montado is None:
             if not dono:
                 motivos[id(item)] = (
@@ -419,8 +524,8 @@ def _retry_fila_impl(
             else:
                 # Dono ausente: continua falho com a instrução e o
                 # retry segue para os demais falhos.
-                motivos[id(item)] = programas.motivo_ausente(dono, config)
-                avisar_antes_resumo(f"[!] {programas.diagnostico_ausente(dono, config)}", atalho=atalho)
+                motivos[id(item)] = programas.motivo_ausente(dono, efetiva)
+                avisar_antes_resumo(f"[!] {programas.diagnostico_ausente(dono, efetiva)}", atalho=atalho)
                 duracoes[id(item)] = time.monotonic() - comeco
                 return 1
             avisar_antes_resumo(f"[!] {motivos[id(item)]}", atalho=atalho)
@@ -456,17 +561,25 @@ def _retry_fila_impl(
         avisar_antes_resumo(erro_texto, atalho=atalho)
         dados_dono = json_da_saida(saida)
         agregar_json(agregado, dados_dono)
-        detalhe = detalhe_do_json(dados_dono)
+        chave_link = chave_do_link(item.link)
+        detalhe = detalhe_do_json(dados_dono, tipo_link=chave_link[1] if chave_link else "")
         detalhes[id(item)] = detalhe
         if detalhe.get("nome") or detalhe.get("faltaram") or detalhe.get("total"):
             f.guardar_detalhe(item, detalhe)
+        if codigo == 0 and detalhe_incompleto(detalhe):
+            # Saiu 0 mas o JSON diz que faltou (inclusive contagens
+            # conhecidas prontas<total, sem falhas/faltaram):
+            # continua falho p/ retry, nunca completo fingido nem
+            # removido da fila (mesma regra única do baixar/direto).
+            codigo = 1
         if codigo and not _cancelado(codigo):
             nome_programa = str(programas.info(dono)["nome"])
             if detalhe.get("login_expirado"):
                 motivos[id(item)] = (
-                    f"login expirado no {nome_programa}: rode `udl login --em {dono}` e depois `udl retry`"
+                    f"login expirado no {nome_programa}: "
+                    f"rode `{comando_login(dono, item.perfil)}` e depois `udl retry`"
                 )
-            elif detalhe.get("faltaram") or detalhe.get("motivo"):
+            elif detalhe.get("faltaram") or detalhe.get("motivo") or detalhe_incompleto(detalhe):
                 motivos[id(item)] = motivo_do_detalhe(detalhe, nome_programa)
             elif motivo_do_stderr(erro_texto):
                 motivos[id(item)] = motivo_do_stderr(erro_texto)

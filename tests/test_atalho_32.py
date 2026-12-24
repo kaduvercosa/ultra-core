@@ -29,6 +29,7 @@ from ultra_core.atalho import (
     etapa_curta,
     motivo_curto,
     nome_curto,
+    prefixo_download,
     prefixo_fila,
     tela_do_ciclo,
     tela_em_voo,
@@ -41,8 +42,8 @@ from ultra_core.atalho import (
     tela_varios_albuns,
     telas_banner,
 )
-from ultra_core.fila import FilaCompartilhada, Item, Resultado, executar
-from ultra_core.orquestrador.consumo import detalhe_do_json, eh_parcial, resumo_texto
+from ultra_core.fila import FilaCompartilhada, Item, Resultado, detalhe_incompleto, executar
+from ultra_core.orquestrador.consumo import detalhe_do_json, eh_parcial, linhas_instrucao, resumo_texto
 
 T1 = "https://tidal.com/album/152663613/u"
 Q1 = "https://play.qobuz.com/album/abc123"
@@ -274,12 +275,104 @@ def test_detalhe_do_json_parcial_e_legado():
     )
     assert eh_parcial(detalhe)
     assert detalhe["nome"] == "KATSEYE — WILD"
-    assert detalhe["faltaram"] == [{"nome": "07 Hootie Frutti", "motivo": "timeout"}]
+    assert detalhe["faltaram"] == [
+        {"nome": "07 Hootie Frutti", "rotulo": "07 Hootie Frutti", "motivo": "timeout"}
+    ]
     legado = detalhe_do_json({"ok": False, "novas": 2, "falhas": 1})
     assert eh_parcial(legado) and legado["prontas"] == 2 and legado["total"] == 3
     assert not eh_parcial(detalhe_do_json({"ok": True, "novas": 13, "falhas": 0}))
     assert not eh_parcial(detalhe_do_json(None))
     assert not eh_parcial(detalhe_do_json({"ok": False, "novas": 0, "falhas": 1}))
+
+
+def test_detalhe_todos_os_nomes_contagens_sem_dobrar_e_sanitizado():
+    detalhe = detalhe_do_json(
+        {
+            "ok": False,
+            "novas": 20,
+            "prontas": 20,
+            "total": 21,
+            "duracao_s": 90,
+            "itens": [
+                {
+                    "artista": "Artista Um",
+                    "titulo": "Disco Um",
+                    "novas": 10,
+                    "prontas": 10,
+                    "total": 10,
+                    "faltaram": [{"numero": 7, "titulo": "Hootie", "motivo": "timeout"}],
+                },
+                {
+                    "artista": "Artista Dois",
+                    "nome": "Artista Dois — Disco Dois",
+                    "novas": 10,
+                    "ja_estavam": 0,
+                    "prontas": 10,
+                    "total": 11,
+                    "falhas": 1,
+                    "faltaram": [{"numero": "07", "titulo": "Hootie", "motivo": "timeout"}],
+                },
+            ],
+            "faltaram": [{"numero": 7, "titulo": "Hootie", "motivo": "timeout"}],
+        }
+    )
+    # Todos os nomes sobrevivem; artista já no nome não duplica.
+    assert detalhe["nomes"] == ["Artista Um — Disco Um", "Artista Dois — Disco Dois"]
+    assert detalhe["nome"] == "Artista Um — Disco Um"
+    assert detalhe["nome_link"] == ""  # vários itens: 1º álbum não é a playlist
+    # Raiz já é a soma: não dobra; faltaram duplicado entra uma vez.
+    assert detalhe["novas"] == 20 and detalhe["prontas"] == 20 and detalhe["total"] == 21
+    assert detalhe["falhas"] == 1 and len(detalhe["faltaram"]) == 1
+    assert detalhe["ok"] is False and detalhe["duracao_s"] == 90
+    # Raiz sem contagens + itens com contagens (e vice-versa) combina.
+    so_itens = detalhe_do_json({"itens": [{"nome": "A — B", "novas": 3, "total": 3}]})
+    assert so_itens["novas"] == 3 and so_itens["nome_link"] == "A — B"
+    so_raiz = detalhe_do_json({"nome": "A — B", "novas": 3, "itens": [{"nome": "A — B"}]})
+    assert so_raiz["novas"] == 3 and so_raiz["nomes"] == ["A — B"]
+    # ANSI/token/query do JSON nunca vão p/ o resumo.
+    sujo = detalhe_do_json(
+        {
+            "nome": "\x1b[31mArtista — Disco\x1b[0m",
+            "motivo": "falhou https://exemplo.com/x?token=SEGREDO123 token=SEGREDO123",
+            "itens": [{"nome": "Artista — Disco", "faltaram": ["\x1b[31m07 Hootie\x1b[0m"]}],
+        }
+    )
+    assert "\x1b" not in str(sujo) and "SEGREDO123" not in str(sujo)
+
+
+def test_resumo_concluido_detalhado_e_direto(tmp_path):
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    item = Item(nome="", caminho="", link=T1, programa="tidal")
+    detalhe = detalhe_do_json(
+        {
+            "ok": True,
+            "duracao_s": 65,
+            "itens": [
+                {
+                    "artista": "KATSEYE",
+                    "titulo": "WILD",
+                    "tipo": "Álbum",
+                    "novas": 1,
+                    "ja_estavam": 12,
+                    "prontas": 13,
+                    "total": 13,
+                }
+            ],
+        }
+    )
+    texto = resumo_texto(Resultado(links=1, concluidos=[item]), fila, {id(item): detalhe}, direto=True)
+    assert texto.splitlines()[0] == "✓ Download: 1 link(s) baixados"
+    assert "✓ [ TIDAL · ÁLBUM ] KATSEYE — WILD · 13/13 prontas · 1 nova · 12 já estavam · 1 min 05 s" in texto
+    # Prefixo do banner direto: posição só com mais de 1 link, ≤ 32.
+    assert prefixo_download(1, 1) == ""
+    assert prefixo_download(1, 2) == "Download 1/2 · "
+    assert (
+        len(
+            prefixo_download(12, 99)
+            + nome_curto("Artista — Título bem longo", 32 - len(prefixo_download(12, 99)))
+        )
+        <= 32
+    )
 
 
 def test_resumo_parcial_nome_motivo_texto_puro(tmp_path):
@@ -507,3 +600,302 @@ def test_parcial_antigo_nao_vaza_para_nova_tentativa_sem_json(ambiente_parcial, 
     assert "12/13" not in saida.out
     assert "[ LINKS QUE FALHARAM ]" in saida.out
     assert "KATSEYE — WILD" in saida.out  # nome aprendido preservado
+
+
+# --- regressões do review (devin PR #65) --------------------------------------
+
+
+def test_detalhe_incompleto_so_com_contagens_conhecidas():
+    # Saída 0 com {"novas":12,"prontas":12,"total":13}: sem ok:false,
+    # sem falhas, sem faltaram -- ainda assim é parcial registrável.
+    detalhe = detalhe_do_json({"novas": 12, "prontas": 12, "total": 13})
+    assert detalhe_incompleto(detalhe) and eh_parcial(detalhe)
+    assert detalhe["ok"] is False and detalhe["falhas"] == 1
+    # Novas+ja_estavam informadas também provam as prontas.
+    assert detalhe_incompleto(detalhe_do_json({"novas": 12, "ja_estavam": 0, "total": 13}))
+    # Só novas (ja_estavam desconhecido) não prova falta.
+    so_novas = detalhe_do_json({"novas": 12, "total": 13})
+    assert not detalhe_incompleto(so_novas) and not eh_parcial(so_novas)
+    # Prontas 0 explícito com total conhecido: incompleto, não parcial.
+    zero = detalhe_do_json({"prontas": 0, "total": 13})
+    assert detalhe_incompleto(zero) and not eh_parcial(zero)
+    # Completo e desconhecido não são incompletos.
+    assert not detalhe_incompleto(detalhe_do_json({"prontas": 13, "total": 13, "ok": True}))
+    assert not detalhe_incompleto(detalhe_do_json({"total": 13}))
+    assert not detalhe_incompleto(detalhe_do_json(None))
+
+
+def test_playlist_concluida_item_sem_contagem_nao_vira_falha(tmp_path):
+    # Devin PR #65 rodada 2 (2): playlist concluída, um item sem
+    # contagem valia zero na soma de prontas e a soma parcial abaixo
+    # do total marcava falha/incompleto mesmo com sucesso do dono.
+    detalhe = detalhe_do_json(
+        {
+            "ok": True,
+            "tipo": "Playlist",
+            "nome": "Dona Playlist — Mix",
+            "total": 20,
+            "itens": [
+                {"artista": "Artista Um", "titulo": "Disco Um", "prontas": 10, "total": 10},
+                {"artista": "Artista Dois", "titulo": "Disco Dois"},
+            ],
+        },
+        tipo_link="playlist",
+    )
+    assert detalhe["ok"] is True
+    assert detalhe["falhas"] == 0 and not detalhe_incompleto(detalhe) and not eh_parcial(detalhe)
+    assert detalhe["contagem_completa"] is False
+    # Novas+ja_estavam de parte dos itens também é soma parcial.
+    parcial = detalhe_do_json(
+        {
+            "ok": True,
+            "total": 20,
+            "itens": [
+                {"novas": 5, "ja_estavam": 5, "total": 10},
+                {"total": 10},
+            ],
+        }
+    )
+    assert not detalhe_incompleto(parcial) and parcial["falhas"] == 0
+    # Item com prontas + item com novas/ja_estavam: prontas somam os
+    # dois jeitos de informar e a contagem é completa.
+    misto = detalhe_do_json(
+        {
+            "ok": True,
+            "total": 20,
+            "itens": [
+                {"prontas": 10, "total": 10},
+                {"novas": 5, "ja_estavam": 5, "total": 10},
+            ],
+        }
+    )
+    assert misto["prontas"] == 20 and misto["contagem_completa"] is True
+    assert not detalhe_incompleto(misto)
+    # Todos os itens informando e soma abaixo do total: continua
+    # provando falta (contagem completa), mesmo com ok do dono.
+    falta = detalhe_do_json(
+        {
+            "ok": True,
+            "total": 20,
+            "itens": [
+                {"prontas": 10, "total": 10},
+                {"prontas": 9, "total": 10},
+            ],
+        }
+    )
+    assert detalhe_incompleto(falta) and falta["ok"] is False and falta["falhas"] == 1
+    # Raiz informando prontas também é contagem completa, mesmo com
+    # item sem contagem dentro.
+    raiz = detalhe_do_json(
+        {"ok": True, "prontas": 19, "total": 20, "itens": [{"prontas": 10}, {"nome": "Sem conta"}]}
+    )
+    assert detalhe_incompleto(raiz) and raiz["falhas"] == 1
+    # Resumo da concluída não mostra a soma parcial como fração.
+    item = Item(
+        nome="",
+        caminho="",
+        link="https://tidal.com/playlist/uuid-222",
+        programa="tidal",
+    )
+    texto = resumo_texto(
+        Resultado(links=1, concluidos=[item]),
+        FilaCompartilhada(str(tmp_path / "fila")),
+        {id(item): detalhe},
+    )
+    assert "✓ Fila: 1 link(s) baixados" in texto
+    assert "20 faixas" in texto and "10/20" not in texto
+
+
+def test_playlist_falta_provada_num_album_entra_no_retry(tmp_path):
+    # Devin PR #65 rodada 3 (1): playlist código 0, total 20, um
+    # álbum 9/10 e outro só com total 10 -- a falta certa do
+    # primeiro era ignorada porque a soma parcial (9) não prova
+    # nada contra os 20 da raiz. Falta comprovada dentro do item
+    # é incompleto registrável, sem fração falsa no resumo.
+    detalhe = detalhe_do_json(
+        {
+            "ok": True,
+            "tipo": "Playlist",
+            "nome": "Dona Playlist — Mix",
+            "total": 20,
+            "itens": [
+                {"artista": "Artista Um", "titulo": "Disco Um", "prontas": 9, "total": 10},
+                {"artista": "Artista Dois", "titulo": "Disco Dois", "total": 10},
+            ],
+        },
+        tipo_link="playlist",
+    )
+    assert detalhe_incompleto(detalhe) and eh_parcial(detalhe)
+    assert detalhe["ok"] is False and detalhe["falhas"] == 1
+    assert detalhe["prontas"] == 9 and detalhe["total"] == 20
+    assert detalhe["contagem_completa"] is False
+    # Novas+ja_estavam exatas do álbum também provam a falta dele.
+    por_novas = detalhe_do_json(
+        {
+            "ok": True,
+            "total": 20,
+            "itens": [
+                {"novas": 4, "ja_estavam": 5, "total": 10},
+                {"total": 10},
+            ],
+        }
+    )
+    assert detalhe_incompleto(por_novas) and por_novas["falhas"] == 1
+    # Só novas do álbum (ja_estavam desconhecido) NÃO prova falta:
+    # o resto pode já estar no disco -- sem falso positivo.
+    so_novas = detalhe_do_json(
+        {
+            "ok": True,
+            "total": 20,
+            "itens": [
+                {"novas": 9, "total": 10},
+                {"total": 10},
+            ],
+        }
+    )
+    assert not detalhe_incompleto(so_novas) and so_novas["falhas"] == 0
+    # Resumo do baixar: parcial com limite inferior, sem 9/20 e
+    # sem cair em falha total.
+    item = Item(
+        nome="",
+        caminho="",
+        link="https://tidal.com/playlist/uuid-333",
+        programa="tidal",
+        estado="falhou",
+    )
+    texto = resumo_texto(
+        Resultado(links=1, falharam=[item], codigo=1),
+        FilaCompartilhada(str(tmp_path / "fila")),
+        {id(item): detalhe},
+    )
+    assert texto.splitlines()[0] == "⚠ Parcial · pelo menos 9 faixas prontas"
+    assert "pelo menos 9 prontas" in texto and "9/20" not in texto
+    assert "[ LINKS QUE FALHARAM ]" not in texto
+    assert "rode `udl retry`" in texto
+
+
+def test_parcial_so_novas_sem_prontas_nao_vira_falha_total(tmp_path):
+    # Devin PR #65 rodada 3 (2): falha + item novas 12/total 13
+    # sem prontas/ja_estavam zerava as prontas, eh_parcial falso e
+    # o resumo punha em falhas totais ao lado de 12 novas. Novas
+    # informadas são limite inferior de prontas mesmo com itens;
+    # contagem_completa segue falsa (ja_estavam desconhecido).
+    detalhe = detalhe_do_json(
+        {
+            "ok": False,
+            "falhas": 1,
+            "itens": [
+                {
+                    "artista": "KATSEYE",
+                    "titulo": "WILD",
+                    "tipo": "Álbum",
+                    "novas": 12,
+                    "total": 13,
+                }
+            ],
+        }
+    )
+    assert detalhe["prontas"] == 12 and detalhe["total"] == 13
+    assert detalhe["contagem_completa"] is False
+    assert detalhe_incompleto(detalhe) and eh_parcial(detalhe)
+    # Só ja_estavam informadas também é limite inferior.
+    so_ja = detalhe_do_json({"ok": False, "falhas": 1, "itens": [{"ja_estavam": 12, "total": 13}]})
+    assert so_ja["prontas"] == 12 and eh_parcial(so_ja)
+    # Devin PR #65 rodada 4: prontas + falhas numéricas sem total
+    # nem faltaram -- total não iguala as prontas; 12 prontas e 1
+    # falha são parcial (total pelo menos 13), não falha total.
+    sem_total = detalhe_do_json({"ok": False, "itens": [{"prontas": 12, "falhas": 1}]})
+    assert sem_total["prontas"] == 12 and sem_total["total"] == 13
+    # Total estimado é mínimo, não exato: sem fração falsa 12/13.
+    assert sem_total["contagem_completa"] is False
+    assert detalhe_incompleto(sem_total) and eh_parcial(sem_total)
+    # Falha total sem prontas continua falha total, e sucesso sem
+    # falha continua sucesso (sem total inventado além das prontas).
+    total_falha = detalhe_do_json({"ok": False, "itens": [{"prontas": 0, "falhas": 1}]})
+    assert not eh_parcial(total_falha)
+    sucesso_sem_total = detalhe_do_json({"ok": True, "itens": [{"prontas": 12}]})
+    assert sucesso_sem_total["total"] == 12 and not detalhe_incompleto(sucesso_sem_total)
+    # Limite inferior sozinho, sem falha conhecida, não prova
+    # falta: sucesso só com novas continua sucesso.
+    sucesso = detalhe_do_json({"ok": True, "itens": [{"novas": 12, "total": 13}]})
+    assert sucesso["prontas"] == 12 and not detalhe_incompleto(sucesso)
+    assert not eh_parcial(sucesso)
+    item = Item(
+        nome="",
+        caminho="",
+        link="https://tidal.com/album/152663613/u",
+        programa="tidal",
+        estado="falhou",
+    )
+    texto = resumo_texto(
+        Resultado(links=1, falharam=[item], codigo=1),
+        FilaCompartilhada(str(tmp_path / "fila")),
+        {id(item): detalhe},
+    )
+    assert texto.splitlines()[0] == "⚠ Parcial · pelo menos 12 faixas prontas"
+    assert "pelo menos 12 prontas · 12 novas · 1 falha" in texto
+    assert "12/13" not in texto
+    assert "[ LINKS QUE FALHARAM ]" not in texto
+
+
+def test_nome_link_playlist_artista_um_item_sem_raiz_nao_sobrescreve():
+    dados = {
+        "tipo": "Playlist",
+        "prontas": 10,
+        "total": 10,
+        "itens": [{"nome": "Artista — Álbum", "tipo": "Álbum", "prontas": 10, "total": 10}],
+    }
+    # Um item só, sem nome na raiz: o álbum não é o nome da playlist.
+    assert detalhe_do_json(dados, tipo_link="playlist")["nome_link"] == ""
+    assert detalhe_do_json(dados)["nome_link"] == ""  # tipo da raiz confirma
+    artista = dict(dados, tipo="Artista")
+    assert detalhe_do_json(artista, tipo_link="artist")["nome_link"] == ""
+    # Álbum/faixa de item único representa o link.
+    album = detalhe_do_json(dados, tipo_link="album")
+    assert album["nome_link"] == ""  # tipo da raiz Playlist ainda manda
+    sem_tipo = {"itens": [{"nome": "Artista — Álbum", "prontas": 10, "total": 10}]}
+    assert detalhe_do_json(sem_tipo, tipo_link="album")["nome_link"] == "Artista — Álbum"
+    assert detalhe_do_json(sem_tipo, tipo_link="playlist")["nome_link"] == ""
+    # Nome próprio da playlist na raiz é o nome do link.
+    com_raiz = detalhe_do_json(dict(dados, nome="Dona — Mix"), tipo_link="playlist")
+    assert com_raiz["nome_link"] == "Dona — Mix" and com_raiz["nome_link_origem"] == "raiz"
+
+
+def test_resumo_playlist_preserva_nome_conhecido_e_login_antes_do_retry(tmp_path):
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    fila.guardar_nome("tidal:playlist:uuid-1", "Dona — Mix")
+    item = Item(
+        nome="x.falhou",
+        caminho=str(tmp_path / "fila" / "x.falhou"),
+        link="https://tidal.com/playlist/uuid-1",
+        programa="tidal",
+        estado="falhou",
+        erro="login expirado no Tidal: rode `udl login --em tidal` e depois `udl retry`",
+    )
+    detalhe = detalhe_do_json(
+        {
+            "ok": False,
+            "login_expirado": True,
+            "motivo": "login expirado",
+            "prontas": 0,
+            "total": 10,
+            "itens": [{"nome": "Artista — Álbum", "tipo": "Álbum", "prontas": 0, "total": 10}],
+        },
+        tipo_link="playlist",
+    )
+    texto = resumo_texto(Resultado(links=1, falharam=[item], codigo=1), fila, {id(item): detalhe})
+    assert "[ TIDAL · PLAYLIST ] Dona — Mix" in texto  # conhecido, não o álbum
+    assert "    Artista — Álbum" in texto  # álbum vira linha seguinte
+    # Comando de login guardado no erro não some atrás do motivo curto
+    # do JSON, não duplica e vem antes da recomendação de retry.
+    assert texto.count("udl login --em tidal") == 1
+    assert texto.index("udl login") < texto.index("Para baixar só o que faltou")
+
+
+def test_linhas_instrucao_das_duas_fontes_sem_duplicar_login_antes():
+    linhas = linhas_instrucao(
+        "login expirado\nrode `udl retry` depois",
+        "login expirado no Tidal: rode `udl login --em tidal` e depois `udl retry`\nrode `udl retry` depois",
+    )
+    assert linhas[0].startswith("login expirado no Tidal")
+    assert linhas.count("rode `udl retry` depois") == 1

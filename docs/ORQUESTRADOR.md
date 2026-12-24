@@ -106,6 +106,7 @@ udl fila limpar [tudo|pendentes|falhos]
 udl fila baixar       # esvazia a fila (rodar é apelido antigo)
 udl fila remover 2
 udl dl --atalho @fila # baixar no Atalho do iOS (Long Command)
+udl dl --atalho <url> [<url>...] # direto: resumo total único, fila intocada
 udl dl <url> @fila    # link direto primeiro, depois a fila
 python3 -m ultra_core.fila adicionar "LINK"   # Atalho rápido (add idem)
 ```
@@ -153,6 +154,47 @@ adicionado durante a rodada entra na mesma rodada. Item que falha
 vai para `.falhou` com o motivo e a rodada segue; Ctrl+C devolve o
 link atual à fila. Programa dono não instalado: o item falha com a
 instrução de instalação e os demais seguem.
+
+**Download direto no Atalho** (`udl dl --atalho LINK`, na `master`,
+não lançado -- PyPI segue 0.9.4): sem `@fila`, o `--atalho` pode vir
+antes, entre ou depois dos links, misto Qobuz+Tidal inclusive, e o
+resultado é **um resumo total único** em texto puro com
+`Artista — Título` em sucesso, parcial, falha e já existia
+(ex.: `✓ [ TIDAL · ÁLBUM ] Artista — Disco · 13/13 prontas · 13
+novas`), com prontas/total, novas, já estavam, falhas, duração e
+todos os nomes de playlist/artista -- nunca um resumo por programa.
+O direto **não consome pendentes** da fila: sucesso não enfileira,
+falha/parcial registra `.falhou` (sem duplicar o mesmo pedido:
+link+perfil+flags; mesmo link com outro perfil/flags é pedido
+distinto e ganha item próprio) para
+`udl retry` baixar só o que faltou, com perfil/flags do pedido
+preservados; `--simular` lista sem baixar nem consumir; programa
+ausente/quebrado vira bloco de falha com a instrução de
+instalação/reparo dentro do resumo (nunca stderr solto no Atalho) e
+os demais links seguem. O `udl retry` sem `--perfil` usa a config do perfil gravado no
+item (executável e flags extras dele) p/ delegar, validar,
+diagnosticar e simular. Playlist/artista sem nome próprio no
+JSON preserva o nome conhecido (o álbum de dentro, mesmo único,
+não vira nome da coleção no cache/resumo) e login expirado traz
+`udl login --em <programa>` antes da recomendação de retry, sem
+duplicar instrução entre motivo do dono e erro gravado; com perfil
+efetivo o comando é `udl --perfil <nome> login --em <programa>`
+(executável e sessão do perfil, igual ao retry que volta a ele). Banner `Download i/N ·` só com mais de 1
+link (`ULTRA_DL_FILA_MODO=direto` p/ o dono); código 0 com JSON
+dizendo que faltou -- inclusive só contagens conhecidas de
+prontas abaixo do total (contagem completa, ou falta comprovada
+dentro de um álbum da playlist mesmo com outro item sem
+contagem), sem `ok: false`/`falhas`/`faltaram` -- conta como
+parcial/falha registrável p/ retry, não sucesso; soma parcial
+(item de playlist sem contagem) não marca concluída como falha,
+e prontas sem contagem completa são limite inferior ("pelo
+menos X prontas", nunca fração falsa nem falha total). Item sem perfil
+baixado numa rodada `--perfil <nome>` delega com esse perfil
+(mesmo destino efetivo do pedido com o perfil gravado: executa
+uma vez no perfil, nenhum pedido some sem executar). No
+terminal, sem `--atalho`, nada muda: repasse rico agrupado por
+programa. Com `@fila`, links diretos primeiro e depois a fila
+inteira, resumo único da fila.
 
 **Retry** (`udl retry`, desenho aprovado em 2026-12-23) é o passo
 seguinte do parcial/falha: pega só os `.falhou` (parcial e falha
