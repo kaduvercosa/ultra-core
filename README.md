@@ -407,11 +407,18 @@ diagnosticar e simular. Playlist/artista sem nome próprio no
 JSON preserva o nome conhecido (o álbum de dentro, mesmo único,
 não vira nome da coleção no cache/resumo) e login expirado traz
 `udl login --em <programa>` antes da recomendação de retry, sem
-duplicar instrução entre motivo do dono e erro gravado. Banner `Download i/N ·` só com mais de 1
+duplicar instrução entre motivo do dono e erro gravado; com perfil
+efetivo o comando é `udl --perfil <nome> login --em <programa>`
+(executável e sessão do perfil, igual ao retry que volta a ele). Banner `Download i/N ·` só com mais de 1
 link (`ULTRA_DL_FILA_MODO=direto` p/ o dono); código 0 com JSON
-dizendo que faltou -- inclusive só contagens conhecidas
-`prontas < total`, sem `ok: false`/`falhas`/`faltaram` -- conta
-como parcial/falha registrável p/ retry, não sucesso. No
+dizendo que faltou -- inclusive só contagem completa de prontas
+(raiz ou todos os itens informando) abaixo do total, sem
+`ok: false`/`falhas`/`faltaram` -- conta como parcial/falha
+registrável p/ retry, não sucesso; soma parcial (item de playlist
+sem contagem) não marca concluída como falha. Item sem perfil
+baixado numa rodada `--perfil <nome>` delega com esse perfil
+(mesmo destino efetivo do pedido com o perfil gravado: executa
+uma vez no perfil, nenhum pedido some sem executar). No
 terminal, sem `--atalho`, nada muda: repasse rico agrupado por
 programa. Com `@fila`, links diretos primeiro e depois a fila
 inteira, resumo único da fila.

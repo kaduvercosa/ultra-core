@@ -425,6 +425,15 @@ def _buscar(config: Config, args: list[str], *, comparar: bool) -> int:
 
 def _compartilhado(config: Config, comando: str, args: list[str]) -> int:
     em, simular, resto = _extrair_orquestrador(args)
+    if (
+        comando == "login"
+        and config.perfil
+        and not any(arg == "--perfil" or arg.startswith("--perfil=") for arg in resto)
+    ):
+        # O --perfil global já escolheu executável/flags do perfil;
+        # repassa ao dono p/ a sessão ser a do perfil, não a padrão
+        # dele (é o comando que o resumo/.falhou recomenda).
+        resto = [*resto, "--perfil", config.perfil]
     if em == "ambos":
         codigo = 0
         for programa in PROGRAMAS:

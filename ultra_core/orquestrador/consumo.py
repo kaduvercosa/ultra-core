@@ -9,7 +9,9 @@ nada por conta própria, delega em sessão externa do Atalho:
 - ambiente do filho: ``ULTRA_DL_FILA_SESSAO=1`` e
   ``ULTRA_DL_FILA_POSICAO=i/N``;
 - linha de comando: ``<programa> dl LINK [flags do item] [--perfil
-  NOME] [--atalho --atalho-json]`` (perfil gravado no item; flags do
+  NOME] [--atalho --atalho-json]`` (perfil efetivo: o gravado no
+  item, ou o da rodada p/ item sem perfil -- o mesmo que executável/
+  flags, dedup da rodada e login recomendado enxergam; flags do
   config do udl continuam anexadas como em toda chamada);
 - o dono prefixa o banner com ``Fila i/N ·`` (só com mais de 1
   link), suprime o resumo do link e devolve a linha JSON do
@@ -89,12 +91,13 @@ from ultra_core.orquestrador import programas
 from ultra_core.orquestrador.config import Config, ler_config
 from ultra_core.orquestrador.exceptions import ErroUso, ProgramaAusente
 from ultra_core.orquestrador.referencia import rotear
-from ultra_core.plataforma import juntar_comando, notificar
+from ultra_core.plataforma import citar_argumento, juntar_comando, notificar
 
 __all__ = [
     "agregar_json",
     "baixar_fila",
     "comando_do_item",
+    "comando_login",
     "config_do_item",
     "detalhe_do_json",
     "eh_parcial",
@@ -103,6 +106,34 @@ __all__ = [
     "resolver_dono",
     "resumo_texto",
 ]
+
+
+def perfil_efetivo(config: Config, item: Item) -> str:
+    """Perfil que a delegação realmente usa: o do item, ou o da rodada.
+
+    Item sem perfil gravado baixado numa rodada ``--perfil casa``
+    roda com executável/flags de ``casa`` (``config_do_item``) --
+    então o ``--perfil`` repassado ao dono, a identidade da rodada
+    (dedup) e o comando de login recomendado têm que enxergar o
+    mesmo ``casa``, senão o primeiro pedido roda no perfil padrão
+    do dono e o pedido ``casa`` idêntico some como já baixado sem
+    nunca executar no perfil dele.
+    """
+    return item.perfil or config.perfil
+
+
+def comando_login(dono: str, perfil: str = "") -> str:
+    """Comando de login do perfil efetivo, p/ resumo e ``.falhou``.
+
+    Com perfil, o ``--perfil`` global antes do comando seleciona
+    executável/flags daquele perfil (e o CLI repassa o perfil ao
+    programa dono): recomendar sem perfil mandava entrar no
+    executável padrão, mas o retry voltava ao do perfil -- login
+    no lugar errado, sessão do perfil continuava expirada.
+    """
+    if perfil:
+        return f"udl --perfil {citar_argumento(perfil)} login --em {dono}"
+    return f"udl login --em {dono}"
 
 
 def config_do_item(config: Config, item: Item) -> Config:
@@ -158,6 +189,9 @@ def comando_do_item(
     Executável e flags extras são os da config efetiva do item
     (perfil gravado nele), não os da rodada: retry sem ``--perfil``
     de item ``casa`` delega como o direto ``--perfil casa`` delegou.
+    O ``--perfil`` repassado é o efetivo (item ou rodada): item sem
+    perfil numa rodada ``casa`` delega ``--perfil casa``, igual ao
+    executável/flags que já eram os de ``casa``.
     """
     programa = resolver_dono(config, item)
     if not programa:
@@ -174,8 +208,8 @@ def comando_do_item(
     except ErroUso:
         valor = item.link
     args = ["dl", valor, *item.flags, *flags_extras]
-    if item.perfil:
-        args.extend(["--perfil", item.perfil])
+    if perfil := perfil_efetivo(config, item):
+        args.extend(["--perfil", perfil])
     if atalho:
         args.append("--atalho")
     if atalho_json:
@@ -261,13 +295,14 @@ def linhas_instrucao(*motivos: object) -> list[str]:
                 limpa
                 and limpa not in linhas
                 and any(
-                    marca in limpa for marca in ("pip install", "udl login", "udl retry", "udl config set")
+                    marca in limpa
+                    for marca in ("pip install", "udl login", "login --em", "udl retry", "udl config set")
                 )
             ):
                 linhas.append(limpa[:400])
 
     def prioridade(linha: str) -> int:
-        if "udl login" in linha:
+        if "login --em" in linha:
             return 0  # entrar de novo vem antes de tentar de novo
         if "udl retry" in linha and "pip install" not in linha and "udl config set" not in linha:
             return 2
@@ -281,12 +316,21 @@ def instrucoes_do_resumo(detalhe: dict[str, object], item: Item, programa: str =
 
     Login expirado sem comando em nenhuma fonte ganha a instrução
     com o programa dono -- recomendar só ``udl retry`` sem mandar
-    entrar de novo não resolve nada.
+    entrar de novo não resolve nada. Com perfil no item, o comando
+    é o do perfil efetivo: linha de login sem o perfil (ex.: a que
+    o dono mandou no motivo) sai e entra a certa, sem duplicar --
+    login no executável padrão não renova a sessão do perfil.
     """
     linhas = linhas_instrucao(detalhe.get("motivo"), item.erro)
     dono = programa or item.programa
-    if detalhe.get("login_expirado") and dono and not any("udl login" in linha for linha in linhas):
-        linhas.insert(0, f"login expirado: rode `udl login --em {dono}` e depois `udl retry`")
+    if detalhe.get("login_expirado") and dono:
+        comando = comando_login(dono, item.perfil)
+        if item.perfil:
+            linhas = [linha for linha in linhas if "login --em" not in linha or comando in linha]
+        # Sem perfil no item, login já gravado (mesmo com perfil de
+        # uma rodada anterior) é mais específico: fica, sem duplicar.
+        if not any(comando in linha or (not item.perfil and "login --em" in linha) for linha in linhas):
+            linhas.insert(0, f"login expirado: rode `{comando}` e depois `udl retry`")
     return linhas
 
 
@@ -441,7 +485,11 @@ def _partes_contagem(detalhe: dict[str, object]) -> list[str]:
     novas = _inteiro_json(detalhe.get("novas"))
     ja_estavam = _inteiro_json(detalhe.get("ja_estavam"))
     falhas = _inteiro_json(detalhe.get("falhas"))
-    if total:
+    if total and detalhe.get("contagem_completa") is False and not detalhe_incompleto(detalhe):
+        # Soma parcial (item sem contagem) não é fração do total:
+        # mostra o total conhecido, sem fingir prontas exatas.
+        partes.append(f"{total} {'faixa' if total == 1 else 'faixas'}")
+    elif total:
         partes.append(f"{prontas}/{total} prontas")
     elif prontas:
         partes.append(f"{prontas} {'pronta' if prontas == 1 else 'prontas'}")
@@ -745,6 +793,13 @@ def _baixar_fila_impl(
     concluidas: set[tuple[str, str, tuple[str, ...]]] = set()
 
     def baixar(item: Item, indice: int, total: int) -> int:
+        # Perfil efetivo vira parte do pedido executado: item sem
+        # perfil numa rodada --perfil casa baixa como casa (comando,
+        # dedup da rodada e .falhou/retry enxergam o mesmo perfil);
+        # sem isto ele rodava no padrão do dono e o pedido casa
+        # idêntico era removido como já baixado sem executar.
+        if not item.perfil:
+            item.perfil = config.perfil
         posicao = f"{indice}/{total}"
         nome_conhecido = f.nome_do_item(item)
         # Direto não diz "Fila" no banner/andamento: é Download i/N.
@@ -778,7 +833,7 @@ def _baixar_fila_impl(
         # outro perfil ou outras flags é outro pedido, não duplicata.
         destino = (
             chave_com_dono(item.link, dono) if dono else "",
-            item.perfil or config.perfil,
+            perfil_efetivo(config, item),
             tuple(item.flags),
         )
         if dono and destino in concluidas:
@@ -933,7 +988,8 @@ def _baixar_fila_impl(
                 # .falhou é o próximo passo, retry sozinho não entra.
                 nome_programa = str(programas.info(dono)["nome"])
                 motivos[id(item)] = (
-                    f"login expirado no {nome_programa}: rode `udl login --em {dono}` e depois `udl retry`"
+                    f"login expirado no {nome_programa}: "
+                    f"rode `{comando_login(dono, perfil_efetivo(config, item))}` e depois `udl retry`"
                 )
             elif eh_parcial(detalhe) or (
                 detalhe_incompleto(detalhe)
@@ -953,8 +1009,14 @@ def _baixar_fila_impl(
                 motivo = motivo_curto(detalhe.get("motivo") or motivo_faixa)
                 prontas = _inteiro_json(detalhe.get("prontas"))
                 total_faixas = _inteiro_json(detalhe.get("total"))
+                # Soma parcial de prontas não vira fração do total.
+                conta = (
+                    f"{prontas} faixa(s) pronta(s)"
+                    if detalhe.get("contagem_completa") is False
+                    else f"{prontas}/{total_faixas} faixas prontas"
+                )
                 motivos[id(item)] = (
-                    f"parcial: {prontas}/{total_faixas} faixas prontas"
+                    f"parcial: {conta}"
                     + (f"; faltou {', '.join(nomes_faltaram[:5])}" if nomes_faltaram else "")
                     + f" ({motivo})"
                 )

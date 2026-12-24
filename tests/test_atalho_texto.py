@@ -1339,3 +1339,23 @@ def test_direto_login_expirado_instrucao_antes_do_retry(ambiente, capsys):
     assert saida.out.index("udl login") < saida.out.index("Para baixar só o que faltou")
     falhos = FilaCompartilhada().falhos()
     assert len(falhos) == 1 and "udl login --em tidal" in falhos[0].erro
+
+
+def test_direto_login_expirado_com_perfil_comando_do_perfil(ambiente, capsys):
+    # Devin PR #65 rodada 2 (3): login expira em download com
+    # executável próprio do perfil; o resumo/.falhou recomendava
+    # login sem perfil (executável padrão) e o retry voltava ao do
+    # perfil. O comando guardado é o do perfil efetivo.
+    assert main(["config", "set", "--perfil", "casa", "accent_color", "1;2;3"]) == 0
+    capsys.readouterr()
+    assert main(["--perfil", "casa", "dl", "--atalho", T1, "--login-expirado"]) == 1
+    saida = capsys.readouterr()
+    assert_texto_puro(saida.out)
+    assert saida.out.count("udl --perfil casa login --em tidal") == 1
+    assert "rode `udl login" not in saida.out
+    assert saida.out.index("login --em") < saida.out.index("Para baixar só o que faltou")
+    falhos = FilaCompartilhada().falhos()
+    assert len(falhos) == 1 and falhos[0].perfil == "casa"
+    assert "udl --perfil casa login --em tidal" in falhos[0].erro
+    feita = chamadas(ambiente)[0]
+    assert feita[feita.index("--perfil") + 1] == "casa"

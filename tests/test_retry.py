@@ -932,3 +932,19 @@ def test_resumo_retry_login_do_erro_gravado_sem_duplicar(tmp_path):
     texto = resumo_retry_texto(Resultado(links=1, falharam=[item], codigo=1), fila, {id(item): detalhe})
     assert texto.count("udl login --em tidal") == 1
     assert texto.index("udl login") < texto.index("rode `udl retry` de novo")
+
+
+def test_retry_login_expirado_item_com_perfil_comando_do_perfil(ambiente, capsys):
+    # Devin PR #65 rodada 2 (3): item falho do perfil casa, retry
+    # sem --perfil delega pelo executável de casa; o login
+    # recomendado/guardado tem que ser o de casa, não o padrão.
+    gravar("accent_color", "1;2;3", perfil="casa")
+    fila = FilaCompartilhada()
+    falho(fila, T_LOGIN, perfil="casa")
+    assert main(["retry", "--atalho"]) == 1
+    saida = capsys.readouterr().out
+    assert saida.count("udl --perfil casa login --em tidal") == 1
+    assert "rode `udl login" not in saida
+    falhos = fila.falhos()
+    assert len(falhos) == 1 and falhos[0].perfil == "casa"
+    assert "udl --perfil casa login --em tidal" in falhos[0].erro

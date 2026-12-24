@@ -69,6 +69,7 @@ from ultra_core.orquestrador.consumo import (
     agregar_json,
     avisar_antes_resumo,
     comando_do_item,
+    comando_login,
     config_do_item,
     detalhe_do_json,
     instrucoes_do_resumo,
@@ -161,7 +162,11 @@ def _linha_item(
             partes.append(f"{total}/{total} faixas")
     else:
         if total and (prontas or detalhe_incompleto(detalhe)):
-            partes.append(f"{prontas}/{total} faixas")
+            # Soma parcial de prontas não é fração do total.
+            if detalhe.get("contagem_completa") is False and prontas:
+                partes.append(f"{prontas} pronta" if prontas == 1 else f"{prontas} prontas")
+            else:
+                partes.append(f"{prontas}/{total} faixas")
         # Incompleto só com contagens também diz quantas faltam,
         # mesmo sem a lista de faixas que faltaram.
         falta_contagem = len(faltaram) or (
@@ -251,7 +256,12 @@ def resumo_retry_texto(
         primeira = f"✓ Retry · {len(concluidos)} link(s) completos"
     elif concluidos or prontas:
         primeira = "⚠ Retry parcial"
-        if total_faixas:
+        if total_faixas and any(
+            detalhes.get(id(item), {}).get("contagem_completa") is False for item in concluidos + falharam
+        ):
+            # Prontas é soma parcial de algum item: sem fração falsa.
+            primeira += f": {len(concluidos)} de {resultado.links} link(s) completos"
+        elif total_faixas:
             primeira += f" · {prontas}/{total_faixas} faixas"
         else:
             primeira += f": {len(concluidos)} de {resultado.links} link(s) completos"
@@ -296,7 +306,13 @@ def _falta_conhecida(item: Item) -> int:
             return len(faltaram)
         total = parcial.get("total")
         prontas = parcial.get("prontas")
-        if isinstance(total, int) and isinstance(prontas, int) and total > prontas:
+        # Soma parcial de prontas não prova quantas faltam.
+        if (
+            parcial.get("contagem_completa") is not False
+            and isinstance(total, int)
+            and isinstance(prontas, int)
+            and total > prontas
+        ):
             return total - prontas
     return 0
 
@@ -419,6 +435,10 @@ def _retry_fila_impl(
     duracoes: dict[int, float] = {}
 
     def baixar(item: Item, posicao: int, total_falhos: int) -> int:
+        # Perfil efetivo vira parte do pedido: falho sem perfil num
+        # retry --perfil casa delega/grava como casa (igual ao baixar).
+        if not item.perfil:
+            item.perfil = config.perfil
         comeco = time.monotonic()
         nome = f.nome_do_item(item)
         falta = _falta_conhecida(item)
@@ -526,7 +546,8 @@ def _retry_fila_impl(
             nome_programa = str(programas.info(dono)["nome"])
             if detalhe.get("login_expirado"):
                 motivos[id(item)] = (
-                    f"login expirado no {nome_programa}: rode `udl login --em {dono}` e depois `udl retry`"
+                    f"login expirado no {nome_programa}: "
+                    f"rode `{comando_login(dono, item.perfil)}` e depois `udl retry`"
                 )
             elif detalhe.get("faltaram") or detalhe.get("motivo") or detalhe_incompleto(detalhe):
                 motivos[id(item)] = motivo_do_detalhe(detalhe, nome_programa)

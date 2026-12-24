@@ -932,6 +932,38 @@ def test_rodada_dedup_respeita_perfil_e_flags(ambiente, capsys, tmp_path):
     assert len(chamadas(ambiente)) == 5
 
 
+def test_rodada_perfil_sem_perfil_e_com_perfil_executa_no_perfil(ambiente, capsys, tmp_path):
+    # Devin PR #65 rodada 2 (1): mesmo link enfileirado sem perfil e
+    # com perfil casa; baixar com --perfil casa rodava o primeiro
+    # SEM repassar o perfil ao dono e a dedup da rodada removia o
+    # pedido casa como concluído sem executar no perfil dele.
+    config_dir = tmp_path / "config"
+    config_dir.mkdir(exist_ok=True)
+    (config_dir / "config.ini").write_text("[perfil:casa]\n", encoding="utf-8")
+    assert main(["fila", "adicionar", Q1]) == 0
+    assert main(["--perfil", "casa", "fila", "adicionar", Q1]) == 0
+    capsys.readouterr()
+    assert main(["--perfil", "casa", "fila", "baixar"]) == 0
+    capsys.readouterr()
+    feitas = chamadas(ambiente)
+    # Um destino efetivo só (casa), executado uma vez NO perfil casa:
+    # o segundo é duplicata do que realmente baixou, nada some sem
+    # executar no perfil pedido.
+    assert len(feitas) == 1
+    assert feitas[0][feitas[0].index("--perfil") + 1] == "casa"
+    assert FilaCompartilhada().todos() == []
+    # Ordem inversa (casa primeiro, sem perfil depois): idem.
+    assert main(["--perfil", "casa", "fila", "adicionar", Q1]) == 0
+    assert main(["fila", "adicionar", Q1]) == 0
+    capsys.readouterr()
+    assert main(["--perfil", "casa", "fila", "baixar"]) == 0
+    capsys.readouterr()
+    feitas = chamadas(ambiente)
+    assert len(feitas) == 2
+    assert feitas[1][feitas[1].index("--perfil") + 1] == "casa"
+    assert FilaCompartilhada().todos() == []
+
+
 def test_pedido_mesmo_link_outro_perfil_ou_flags_nao_mescla(tmp_path):
     # Devin PR #65: identidade efetiva é catálogo+referência, perfil
     # e flags -- mesmo link com opções diferentes é outro pedido.

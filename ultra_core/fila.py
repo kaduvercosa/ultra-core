@@ -416,7 +416,8 @@ def _motivo_curto(valor: object, limite: int = 140) -> str:
         limpa = _URL.sub(lambda achado: link_curto(achado.group(0), 80), limpa)
         limpa = _SEGREDO.sub(r"\1=…", limpa)
         if limpa and any(
-            marca in limpa for marca in ("pip install", "udl login", "udl retry", "udl config set")
+            marca in limpa
+            for marca in ("pip install", "udl login", "login --em", "udl retry", "udl config set")
         ):
             instrucoes.append(limpa[:400])
     texto = _texto_puro(valor, max(500, limite))
@@ -1087,6 +1088,23 @@ def _contagem_presente(fontes: Iterable[Mapping[str, Any]], chaves: Iterable[str
     )
 
 
+def _prontas_da_fonte(fonte: Mapping[str, Any]) -> tuple[int, bool]:
+    """``(prontas, informada)`` de UMA fonte (raiz ou um item).
+
+    Informada é ``prontas`` explícita ou ``novas`` + ``ja_estavam``
+    as duas na mesma fonte. Só ``novas`` não informa as prontas: o
+    resto pode já estar no disco (``ja_estavam`` desconhecido).
+    """
+    if _contagem_presente([fonte], _CHAVES_PRONTAS):
+        return _primeiro_inteiro(fonte, _CHAVES_PRONTAS), True
+    if _contagem_presente([fonte], _CHAVES_NOVAS) and _contagem_presente([fonte], _CHAVES_JA_ESTAVAM):
+        return (
+            _primeiro_inteiro(fonte, _CHAVES_NOVAS) + _primeiro_inteiro(fonte, _CHAVES_JA_ESTAVAM),
+            True,
+        )
+    return 0, False
+
+
 def detalhe_incompleto(detalhe: Mapping[str, Any] | None) -> bool:
     """Faltou algo registrável p/ ``.falhou``/retry (regra única).
 
@@ -1135,9 +1153,14 @@ def detalhe_do_resultado(dados: Mapping[str, Any] | None, *, tipo_link: str = ""
     - ``faltaram``: ``[{nome, rotulo, motivo}]`` da raiz e dos
       itens, sem duplicata;
     - ``incompleto``: faltou algo registrável (ver
-      :func:`detalhe_incompleto`) -- contagens conhecidas com
-      ``prontas < total`` contam mesmo sem ``ok: false``/``falhas``/
-      ``faltaram``, e ``ok``/``falhas`` acompanham a verdade;
+      :func:`detalhe_incompleto`) -- contagem de prontas COMPLETA
+      (raiz informando, ou todos os itens informando) abaixo de um
+      total informado conta mesmo sem ``ok: false``/``falhas``/
+      ``faltaram``, e ``ok``/``falhas`` acompanham a verdade; soma
+      parcial (item sem contagem valendo zero) nunca prova falta --
+      playlist concluída com um item sem contagem não vira falha;
+    - ``contagem_completa``: as prontas são leitura completa (não
+      soma parcial), p/ resumo/motivo não mostrarem fração falsa;
     - ``motivo`` sanitizado (instrução acionável preservada),
       ``login_expirado`` e ``ok`` (``True``/``False``/``None`` =
       dono não informou; ``False`` em qualquer item vale).
@@ -1158,6 +1181,7 @@ def detalhe_do_resultado(dados: Mapping[str, Any] | None, *, tipo_link: str = ""
         "duracao_s": 0.0,
         "ok": None,
         "incompleto": False,
+        "contagem_completa": False,
         "nome_link_origem": "",
     }
     if not isinstance(dados, dict) or not dados:
@@ -1203,13 +1227,22 @@ def detalhe_do_resultado(dados: Mapping[str, Any] | None, *, tipo_link: str = ""
     for chave, sinonimos in (
         ("novas", _CHAVES_NOVAS),
         ("ja_estavam", _CHAVES_JA_ESTAVAM),
-        ("prontas", _CHAVES_PRONTAS),
         ("total", _CHAVES_TOTAL),
     ):
         detalhe[chave] = max(
             _primeiro_inteiro(dados, sinonimos),
             sum(_primeiro_inteiro(item, sinonimos) for item in com_itens),
         )
+    # Prontas por fonte: item informa prontas OU novas+ja_estavam;
+    # item sem contagem nenhuma entra zero na soma, mas marca a
+    # leitura como PARCIAL -- ela é piso conhecido, não o total de
+    # prontas, e não pode provar falta contra o total da playlist.
+    prontas_raiz, raiz_informou = _prontas_da_fonte(dados)
+    prontas_itens = [_prontas_da_fonte(item) for item in com_itens]
+    detalhe["prontas"] = max(prontas_raiz, sum(valor for valor, _informada in prontas_itens))
+    detalhe["contagem_completa"] = raiz_informou or (
+        bool(prontas_itens) and all(informada for _valor, informada in prontas_itens)
+    )
     faltaram: list[dict[str, str]] = []
     vistos: set[tuple[str, str]] = set()
     for fonte in [*com_itens, dados]:
@@ -1232,7 +1265,10 @@ def detalhe_do_resultado(dados: Mapping[str, Any] | None, *, tipo_link: str = ""
     detalhe["duracao_s"] = _primeiro_numero(dados, _CHAVES_DURACAO) or sum(
         _primeiro_numero(item, _CHAVES_DURACAO) for item in com_itens
     )
-    if not detalhe["prontas"] and (detalhe["novas"] or detalhe["ja_estavam"]):
+    if not com_itens and not detalhe["prontas"] and (detalhe["novas"] or detalhe["ja_estavam"]):
+        # Dono legado sem itens nem prontas: novas+ja_estavam da raiz
+        # são as prontas conhecidas (contagem_completa segue False
+        # se ja_estavam não foi informada -- não prova falta).
         detalhe["prontas"] = detalhe["novas"] + detalhe["ja_estavam"]
     if detalhe["total"] and detalhe["prontas"] > detalhe["total"]:
         # Prontas não passam do total: a leitura maior é a verdade
@@ -1240,18 +1276,18 @@ def detalhe_do_resultado(dados: Mapping[str, Any] | None, *, tipo_link: str = ""
         detalhe["total"] = detalhe["prontas"]
     if not detalhe["total"] and (detalhe["prontas"] or detalhe["falhas"]):
         detalhe["total"] = detalhe["prontas"] + detalhe["falhas"]
-    # Incompleto só com contagens: prontas conhecidas (informadas, ou
-    # novas+ja_estavam as duas informadas) abaixo de um total
-    # informado é falta registrável mesmo sem ok:false/falhas/
-    # faltaram e mesmo com saída 0 -- sem isto o parcial sumia e o
-    # retry removia o item. Prontas derivada só de novas (ja_estavam
-    # desconhecido) não prova falta: o resto pode já estar no disco.
-    fontes = [dados, *com_itens]
-    prontas_conhecidas = _contagem_presente(fontes, _CHAVES_PRONTAS) or (
-        _contagem_presente(fontes, _CHAVES_NOVAS) and _contagem_presente(fontes, _CHAVES_JA_ESTAVAM)
-    )
-    total_conhecido = _contagem_presente(fontes, _CHAVES_TOTAL)
-    if prontas_conhecidas and total_conhecido and detalhe["prontas"] < detalhe["total"]:
+    # Incompleto só com contagens: prontas COMPLETAS (raiz
+    # informando, ou todos os itens informando prontas ou
+    # novas+ja_estavam) abaixo de um total informado é falta
+    # registrável mesmo sem ok:false/falhas/faltaram e mesmo com
+    # saída 0 -- sem isto o parcial sumia e o retry removia o item.
+    # Soma parcial NÃO prova falta: item sem contagem vale zero na
+    # soma, e playlist concluída (ok, sem falhas) com um item assim
+    # ficava marcada falha. Total informado pode ser piso (soma de
+    # parte dos itens): prontas completas abaixo dele provam falta
+    # do mesmo jeito, com falhas pelo menos a diferença.
+    total_conhecido = _contagem_presente([dados, *com_itens], _CHAVES_TOTAL)
+    if detalhe["contagem_completa"] and total_conhecido and detalhe["prontas"] < detalhe["total"]:
         detalhe["falhas"] = max(detalhe["falhas"], detalhe["total"] - detalhe["prontas"])
         detalhe["ok"] = False
     detalhe["incompleto"] = bool(detalhe["ok"] is False or detalhe["falhas"] or detalhe["faltaram"])
@@ -1276,13 +1312,13 @@ def motivo_do_detalhe(detalhe: Mapping[str, Any], programa_nome: str = "") -> st
     total = _inteiro(detalhe.get("total"))
     motivo = _texto(detalhe.get("motivo"))
     if detalhe.get("login_expirado"):
-        if "udl login" in motivo:
+        if "login --em" in motivo:
             return motivo  # instrução já veio inteira: não duplicar
         base = motivo or "login expirado"
         return f"{base}: entre de novo no programa dono e rode udl retry"
     if faltaram:
         partes = []
-        if total and prontas:
+        if total and prontas and detalhe.get("contagem_completa") is not False:
             partes.append(f"parcial: {prontas}/{total} faixas prontas")
         elif prontas:
             partes.append(f"parcial: {prontas} faixa(s) pronta(s)")
@@ -2325,6 +2361,10 @@ class FilaCompartilhada:
             )
             if detalhe.get(chave)
         }
+        if parcial and "contagem_completa" in detalhe:
+            # False também grava: parcial relido depois (banner do
+            # retry) não pode tratar soma parcial como falta provada.
+            parcial["contagem_completa"] = bool(detalhe["contagem_completa"])
         if parcial and item.dados.get("parcial") != parcial:
             item.dados["parcial"] = parcial
             # Mesmo detalhe na chave que o resumo do baixar lê.

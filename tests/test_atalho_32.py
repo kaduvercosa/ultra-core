@@ -625,6 +625,87 @@ def test_detalhe_incompleto_so_com_contagens_conhecidas():
     assert not detalhe_incompleto(detalhe_do_json(None))
 
 
+def test_playlist_concluida_item_sem_contagem_nao_vira_falha(tmp_path):
+    # Devin PR #65 rodada 2 (2): playlist concluída, um item sem
+    # contagem valia zero na soma de prontas e a soma parcial abaixo
+    # do total marcava falha/incompleto mesmo com sucesso do dono.
+    detalhe = detalhe_do_json(
+        {
+            "ok": True,
+            "tipo": "Playlist",
+            "nome": "Dona Playlist — Mix",
+            "total": 20,
+            "itens": [
+                {"artista": "Artista Um", "titulo": "Disco Um", "prontas": 10, "total": 10},
+                {"artista": "Artista Dois", "titulo": "Disco Dois"},
+            ],
+        },
+        tipo_link="playlist",
+    )
+    assert detalhe["ok"] is True
+    assert detalhe["falhas"] == 0 and not detalhe_incompleto(detalhe) and not eh_parcial(detalhe)
+    assert detalhe["contagem_completa"] is False
+    # Novas+ja_estavam de parte dos itens também é soma parcial.
+    parcial = detalhe_do_json(
+        {
+            "ok": True,
+            "total": 20,
+            "itens": [
+                {"novas": 5, "ja_estavam": 5, "total": 10},
+                {"total": 10},
+            ],
+        }
+    )
+    assert not detalhe_incompleto(parcial) and parcial["falhas"] == 0
+    # Item com prontas + item com novas/ja_estavam: prontas somam os
+    # dois jeitos de informar e a contagem é completa.
+    misto = detalhe_do_json(
+        {
+            "ok": True,
+            "total": 20,
+            "itens": [
+                {"prontas": 10, "total": 10},
+                {"novas": 5, "ja_estavam": 5, "total": 10},
+            ],
+        }
+    )
+    assert misto["prontas"] == 20 and misto["contagem_completa"] is True
+    assert not detalhe_incompleto(misto)
+    # Todos os itens informando e soma abaixo do total: continua
+    # provando falta (contagem completa), mesmo com ok do dono.
+    falta = detalhe_do_json(
+        {
+            "ok": True,
+            "total": 20,
+            "itens": [
+                {"prontas": 10, "total": 10},
+                {"prontas": 9, "total": 10},
+            ],
+        }
+    )
+    assert detalhe_incompleto(falta) and falta["ok"] is False and falta["falhas"] == 1
+    # Raiz informando prontas também é contagem completa, mesmo com
+    # item sem contagem dentro.
+    raiz = detalhe_do_json(
+        {"ok": True, "prontas": 19, "total": 20, "itens": [{"prontas": 10}, {"nome": "Sem conta"}]}
+    )
+    assert detalhe_incompleto(raiz) and raiz["falhas"] == 1
+    # Resumo da concluída não mostra a soma parcial como fração.
+    item = Item(
+        nome="",
+        caminho="",
+        link="https://tidal.com/playlist/uuid-222",
+        programa="tidal",
+    )
+    texto = resumo_texto(
+        Resultado(links=1, concluidos=[item]),
+        FilaCompartilhada(str(tmp_path / "fila")),
+        {id(item): detalhe},
+    )
+    assert "✓ Fila: 1 link(s) baixados" in texto
+    assert "20 faixas" in texto and "10/20" not in texto
+
+
 def test_nome_link_playlist_artista_um_item_sem_raiz_nao_sobrescreve():
     dados = {
         "tipo": "Playlist",

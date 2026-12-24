@@ -1051,3 +1051,26 @@ def test_busca_ajuda_repasse_sem_termo(ambiente):
     feitas = chamadas(ambiente)
     assert feitas[0][0] == "tdl" and "--help" in feitas[0]
     assert feitas[1][0] == "qdl" and "--help" in feitas[1]
+
+
+def test_login_com_perfil_global_repassa_perfil_ao_dono(ambiente, capsys):
+    # Devin PR #65 rodada 2 (3): `udl --perfil casa login --em tidal`
+    # é o comando recomendado/guardado; além do executável de casa,
+    # a sessão tem que ser a do perfil casa no programa dono.
+    assert main(["config", "set", "--perfil", "casa", "accent_color", "1;2;3"]) == 0
+    capsys.readouterr()
+    assert main(["--perfil", "casa", "login", "--em", "tidal"]) == 0
+    capsys.readouterr()
+    feita = chamadas(ambiente)[-1]
+    assert feita[0] == "tdl" and feita[1] == "login"
+    assert feita[feita.index("--perfil") + 1] == "casa"
+    # Perfil explícito do dono vence: não duplica nem sobrescreve.
+    assert main(["--perfil", "casa", "login", "--em", "tidal", "--perfil", "viagem"]) == 0
+    capsys.readouterr()
+    feita = chamadas(ambiente)[-1]
+    assert feita.count("--perfil") == 1
+    assert feita[feita.index("--perfil") + 1] == "viagem"
+    # Sem perfil global, nada muda.
+    assert main(["login", "--em", "tidal"]) == 0
+    capsys.readouterr()
+    assert "--perfil" not in chamadas(ambiente)[-1]

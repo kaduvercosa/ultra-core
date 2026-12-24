@@ -25,11 +25,18 @@
   (`ULTRA_DL_FILA_MODO=direto`); código 0 com JSON dizendo que
   faltou (inclusive só contagens conhecidas `prontas < total`)
   conta como parcial/falha registrável (regra única
-  `detalhe_incompleto` no baixar, direto e retry).
+  `detalhe_incompleto` no baixar, direto e retry); só contagem
+  completa de prontas (raiz ou todos os itens informando) prova
+  falta -- soma parcial de playlist concluída não vira falha.
+  Item sem perfil numa rodada `--perfil <nome>` delega com o
+  perfil da rodada (dedup pelo destino efetivo, nenhum pedido
+  some sem executar no perfil dele).
   Playlist/artista sem nome próprio preserva o nome conhecido (item
   único de dentro não vira `nome_link`) e login expirado mostra
   `udl login --em <programa>` antes do retry, extraído do motivo do
-  dono e do erro gravado sem duplicar. Terminal sem `--atalho` mantém
+  dono e do erro gravado sem duplicar; com perfil efetivo,
+  `udl --perfil <nome> login --em <programa>` (executável e sessão
+  do perfil) no resumo e no `.falhou`. Terminal sem `--atalho` mantém
   o repasse rico agrupado por programa. Sem tag/release/PyPI;
   instalado segue 0.9.4.
 
