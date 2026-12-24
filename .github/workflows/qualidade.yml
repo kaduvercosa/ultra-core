@@ -2,9 +2,9 @@ name: Qualidade
 
 on:
   push:
-    branches: [main, master]
+    branches: [master]
   pull_request:
-    branches: [main, master]
+    branches: [master]
   schedule:
     # Toda segunda-feira, 06:00 em America/Recife (09:00 UTC).
     - cron: "0 9 * * 1"
