@@ -155,8 +155,8 @@ vai para `.falhou` com o motivo e a rodada segue; Ctrl+C devolve o
 link atual à fila. Programa dono não instalado: o item falha com a
 instrução de instalação e os demais seguem.
 
-**Download direto no Atalho** (`udl dl --atalho LINK`, na `master`,
-não lançado -- PyPI segue 0.9.4): sem `@fila`, o `--atalho` pode vir
+**Download direto no Atalho** (`udl dl --atalho LINK`, na 0.10.0
+preparada na `master`; PyPI ainda 0.9.4 até o lançamento): sem `@fila`, o `--atalho` pode vir
 antes, entre ou depois dos links, misto Qobuz+Tidal inclusive, e o
 resultado é **um resumo total único** em texto puro com
 `Artista — Título` em sucesso, parcial, falha e já existia
