@@ -801,6 +801,18 @@ def test_parcial_so_novas_sem_prontas_nao_vira_falha_total(tmp_path):
     # Só ja_estavam informadas também é limite inferior.
     so_ja = detalhe_do_json({"ok": False, "falhas": 1, "itens": [{"ja_estavam": 12, "total": 13}]})
     assert so_ja["prontas"] == 12 and eh_parcial(so_ja)
+    # Devin PR #65 rodada 4: prontas + falhas numéricas sem total
+    # nem faltaram -- total não iguala as prontas; 12 prontas e 1
+    # falha são parcial (total pelo menos 13), não falha total.
+    sem_total = detalhe_do_json({"ok": False, "itens": [{"prontas": 12, "falhas": 1}]})
+    assert sem_total["prontas"] == 12 and sem_total["total"] == 13
+    assert detalhe_incompleto(sem_total) and eh_parcial(sem_total)
+    # Falha total sem prontas continua falha total, e sucesso sem
+    # falha continua sucesso (sem total inventado além das prontas).
+    total_falha = detalhe_do_json({"ok": False, "itens": [{"prontas": 0, "falhas": 1}]})
+    assert not eh_parcial(total_falha)
+    sucesso_sem_total = detalhe_do_json({"ok": True, "itens": [{"prontas": 12}]})
+    assert sucesso_sem_total["total"] == 12 and not detalhe_incompleto(sucesso_sem_total)
     # Limite inferior sozinho, sem falha conhecida, não prova
     # falta: sucesso só com novas continua sucesso.
     sucesso = detalhe_do_json({"ok": True, "itens": [{"novas": 12, "total": 13}]})

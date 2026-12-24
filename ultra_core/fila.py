@@ -1418,7 +1418,19 @@ def detalhe_do_resultado(dados: Mapping[str, Any] | None, *, tipo_link: str = ""
     # Total cobre prontas + falta certa (provada ou listada em
     # faltaram): são faixas distintas, e sem isto total subestimado
     # igualava prontas e o parcial com prontas virava falha total.
-    falta_certa = max(falta_provada, len(faltaram))
+    # Sem total informado em fonte nenhuma, a contagem numérica de
+    # falhas também é falta certa: {itens: [{prontas: 12,
+    # falhas: 1}]} sem total/faltaram não pode igualar total às
+    # prontas (piso por item acima) e virar falha total -- são 12
+    # prontas e 1 que faltou, total pelo menos 13. Com total
+    # informado, falhas numéricas podem ser de links/álbuns e não
+    # somam faixas ao denominador conhecido.
+    total_informado = _contagem_presente([dados, *com_itens], _CHAVES_TOTAL)
+    falta_certa = max(
+        falta_provada,
+        len(faltaram),
+        0 if total_informado else detalhe["falhas"],
+    )
     if falta_certa and detalhe["prontas"]:
         detalhe["total"] = max(detalhe["total"], detalhe["prontas"] + falta_certa)
     if not detalhe["total"] and (detalhe["prontas"] or detalhe["falhas"]):
