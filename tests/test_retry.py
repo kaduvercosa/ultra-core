@@ -706,6 +706,16 @@ def test_entrada_python_m_ultra_core_e_fila_leve(ambiente, tmp_path):
     assert "baixa de novo só o que faltou/falhou" in feito.stdout
 
 
+def test_capturado_pede_utf8_ao_filho(monkeypatch):
+    """Windows: pipe cp1252 corrompia o nome (—) do JSON interno."""
+    monkeypatch.setenv("PYTHONIOENCODING", "cp1252")
+    codigo, saida, _erro = programas.executar_capturado(
+        [sys.executable, "-c", "print('KATSEYE — WILD · ÁLBUM')"]
+    )
+    assert codigo == 0
+    assert saida.strip() == "KATSEYE — WILD · ÁLBUM"
+
+
 def test_retry_flag_help_na_config_nao_conclui_sem_baixar(ambiente, capsys):
     """flags_tidal --help: dono sairia 0 sem baixar; item fica falho."""
     fila = FilaCompartilhada()

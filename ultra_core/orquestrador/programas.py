@@ -784,6 +784,10 @@ def executar_capturado(
         detalhe = falha_importacao(programa, base or comando)
         if detalhe:
             raise ProgramaQuebrado(_aviso_quebrado(programa, detalhe, base or comando))
+    # A saída capturada é decodificada como UTF-8 (contrato do JSON
+    # interno): pede UTF-8 ao filho Python, senão no Windows o pipe
+    # sai em cp1252 e o nome com "—"/acentos chega corrompido.
+    ambiente_filho = {**(_ambiente_extra(ambiente) or os.environ), "PYTHONIOENCODING": "utf-8"}
     try:
         processo = subprocess.Popen(
             _argv_executavel(comando),
@@ -792,7 +796,7 @@ def executar_capturado(
             text=True,
             encoding="utf-8",
             errors="replace",
-            env=_ambiente_extra(ambiente),
+            env=ambiente_filho,
         )
     except OSError as erro:
         return 1, "", str(erro)

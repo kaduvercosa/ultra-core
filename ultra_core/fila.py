@@ -68,7 +68,12 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ultra_core.orquestrador.referencia import PROGRAMAS, QOBUZ, TIDAL, rotear
-from ultra_core.plataforma import detectar_dispositivo, expandir_caminho, pasta_config_nativa
+from ultra_core.plataforma import (
+    detectar_dispositivo,
+    expandir_caminho,
+    pasta_config_nativa,
+    preparar_terminal,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -2621,6 +2626,9 @@ def executar(
 
 
 def main(argv: list[str] | None = None) -> int:
+    # UTF-8 nos fluxos: no Windows o pipe/console cp1252 corromperia
+    # (ou derrubaria) ajuda, nomes e símbolos (✓/⚠/—) da porta leve.
+    preparar_terminal()
     parser = argparse.ArgumentParser(
         prog="python3 -m ultra_core.fila",
         description=(
