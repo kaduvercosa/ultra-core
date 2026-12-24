@@ -85,7 +85,7 @@ def test_analisar_replaygain_captura_resumo_de_ambos_os_canais(tmp_path, monkeyp
         chamadas.append((comando, kwargs))
         return SimpleNamespace(returncode=0, stdout=stdout, stderr=stderr)
 
-    monkeypatch.setattr("ultra_core.replaygain.subprocess.run", executar)
+    monkeypatch.setattr("ultra_core.replaygain.executar_ffmpeg", executar)
     resultado = analisar_replaygain(arquivo, ffmpeg=_ffmpeg_falso(tmp_path))
 
     assert resultado is not None
@@ -94,8 +94,6 @@ def test_analisar_replaygain_captura_resumo_de_ambos_os_canais(tmp_path, monkeyp
     comando, kwargs = chamadas[0]
     assert comando[0] == _ffmpeg_falso(tmp_path)
     assert "ebur128=peak=true:framelog=verbose" in comando
-    # capture_output captura stdout e stderr separados; o resumo é lido dos dois.
-    assert kwargs["capture_output"] is True
     assert kwargs["timeout"] == pytest.approx(300, abs=1)
     assert arquivo.read_bytes() == b"audio de teste"
 
@@ -109,7 +107,7 @@ def test_sem_ffmpeg_arquivo_ausente_ou_erro_de_decode_degrada_para_none(tmp_path
     assert analisar_replaygain(tmp_path / "ausente.flac", ffmpeg=_ffmpeg_falso(tmp_path)) is None
 
     monkeypatch.setattr(
-        "ultra_core.replaygain.subprocess.run",
+        "ultra_core.replaygain.executar_ffmpeg",
         lambda *_args, **_kwargs: SimpleNamespace(returncode=1, stderr="erro"),
     )
     assert analisar_replaygain(arquivo, ffmpeg=_ffmpeg_falso(tmp_path)) is None
@@ -121,7 +119,7 @@ def test_callback_informa_saida_sem_medidas(tmp_path, monkeypatch):
     motivos = []
     saida = "Summary:\n  Integrated loudness:\n    I: -14.0 LUFS\n"
     monkeypatch.setattr(
-        "ultra_core.replaygain.subprocess.run",
+        "ultra_core.replaygain.executar_ffmpeg",
         lambda *_args, **_kwargs: SimpleNamespace(returncode=0, stdout=saida, stderr=""),
     )
 
@@ -150,7 +148,7 @@ def test_recuperacao_tolerante_tenta_uma_vez_e_marca_resultado(tmp_path, monkeyp
         chamadas.append(comando)
         return next(respostas)
 
-    monkeypatch.setattr("ultra_core.replaygain.subprocess.run", executar)
+    monkeypatch.setattr("ultra_core.replaygain.executar_ffmpeg", executar)
     resultado = analisar_replaygain(
         arquivo,
         ffmpeg=_ffmpeg_falso(tmp_path),
@@ -177,7 +175,7 @@ def test_recuperacao_tolerante_mantem_falha_com_motivos_das_duas_tentativas(tmp_
         ]
     )
     monkeypatch.setattr(
-        "ultra_core.replaygain.subprocess.run",
+        "ultra_core.replaygain.executar_ffmpeg",
         lambda *_args, **_kwargs: next(respostas),
     )
 
@@ -203,7 +201,7 @@ def test_callback_informa_timeout(tmp_path, monkeypatch):
     def timeout(*_args, **_kwargs):
         raise subprocess.TimeoutExpired("ffmpeg", 12)
 
-    monkeypatch.setattr("ultra_core.replaygain.subprocess.run", timeout)
+    monkeypatch.setattr("ultra_core.replaygain.executar_ffmpeg", timeout)
     assert (
         analisar_replaygain(arquivo, ffmpeg=_ffmpeg_falso(tmp_path), timeout=12, on_error=motivos.append)
         is None
@@ -218,7 +216,7 @@ def test_timeout_e_capturado(tmp_path, monkeypatch):
     def timeout(*_args, **_kwargs):
         raise __import__("subprocess").TimeoutExpired("ffmpeg", 1)
 
-    monkeypatch.setattr("ultra_core.replaygain.subprocess.run", timeout)
+    monkeypatch.setattr("ultra_core.replaygain.executar_ffmpeg", timeout)
     assert analisar_replaygain(arquivo, ffmpeg=_ffmpeg_falso(tmp_path)) is None
 
 
@@ -231,7 +229,7 @@ def test_erro_deterministico_nao_repete_na_tolerante(tmp_path, monkeypatch):
         chamadas.append(comando)
         return SimpleNamespace(returncode=1, stdout="", stderr="No such filter: 'ebur128'")
 
-    monkeypatch.setattr("ultra_core.replaygain.subprocess.run", executar)
+    monkeypatch.setattr("ultra_core.replaygain.executar_ffmpeg", executar)
     motivos = []
     resultado = analisar_replaygain(
         arquivo,
@@ -255,7 +253,7 @@ def test_silencio_nao_repete_na_tolerante(tmp_path, monkeypatch):
         chamadas.append(comando)
         return SimpleNamespace(returncode=0, stdout=silencio, stderr="")
 
-    monkeypatch.setattr("ultra_core.replaygain.subprocess.run", executar)
+    monkeypatch.setattr("ultra_core.replaygain.executar_ffmpeg", executar)
     resultado = analisar_replaygain(
         arquivo, ffmpeg=_ffmpeg_falso(tmp_path), recuperar_erros=True, espera_recuperacao=0
     )
@@ -275,7 +273,7 @@ def test_timeout_e_orcamento_total_das_tentativas(tmp_path, monkeypatch):
         relogio[0] += 8  # primeira passada consome 8 s do orçamento
         return SimpleNamespace(returncode=1, stdout="", stderr="invalid channel mode: 12")
 
-    monkeypatch.setattr("ultra_core.replaygain.subprocess.run", executar)
+    monkeypatch.setattr("ultra_core.replaygain.executar_ffmpeg", executar)
     monkeypatch.setattr(
         "ultra_core.replaygain.time",
         SimpleNamespace(monotonic=lambda: relogio[0]),
@@ -320,7 +318,7 @@ def test_fallback_framelog_build_antiga(tmp_path, monkeypatch):
         chamadas.append(comando)
         return next(respostas)
 
-    monkeypatch.setattr("ultra_core.replaygain.subprocess.run", executar)
+    monkeypatch.setattr("ultra_core.replaygain.executar_ffmpeg", executar)
     resultado = analisar_replaygain(arquivo, ffmpeg=_ffmpeg_falso(tmp_path))
     assert resultado is not None
     assert len(chamadas) == 2
@@ -335,7 +333,7 @@ def test_log_por_frame_enorme_com_resumo_no_fim(tmp_path, monkeypatch):
     arquivo.write_bytes(b"audio de teste")
     log = "\n".join(f"[Parsed_ebur128_0] t: {i} I: -14 LUFS" for i in range(5000))
     monkeypatch.setattr(
-        "ultra_core.replaygain.subprocess.run",
+        "ultra_core.replaygain.executar_ffmpeg",
         lambda *_a, **_k: SimpleNamespace(returncode=0, stdout="", stderr=log + _RESUMO),
     )
     resultado = analisar_replaygain(arquivo, ffmpeg=_ffmpeg_falso(tmp_path))
@@ -356,7 +354,7 @@ def test_ffmpeg_location_pasta_e_aviso_wasm(tmp_path, monkeypatch):
     wasm_pasta.mkdir(parents=True)
     (wasm_pasta / "ffmpeg.wasm").write_bytes(b"\x00asm")
     monkeypatch.setattr(
-        "ultra_core.replaygain.subprocess.run",
+        "ultra_core.replaygain.executar_ffmpeg",
         lambda *_a, **_k: SimpleNamespace(returncode=0, stdout=_RESUMO, stderr=""),
     )
     avisos = []

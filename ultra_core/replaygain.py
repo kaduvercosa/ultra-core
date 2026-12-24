@@ -32,6 +32,7 @@ from ultra_core.ffmpeg import (
     argv_ffmpeg,
     descobrir_ffmpeg,
     erro_deterministico_ffmpeg,
+    executar_ffmpeg,
     resumir_log_ffmpeg,
 )
 
@@ -237,20 +238,11 @@ def analisar_replaygain(
         )
         comando = argv_ffmpeg(executavel, argumentos, windows=windows, env=env)
         try:
-            resultado = subprocess.run(
-                comando,
-                stdin=subprocess.DEVNULL,
-                # Algumas builds do FFmpeg (incluindo a do a-Shell) escrevem
-                # os logs do ebur128 em stdout em vez de stderr.
-                capture_output=True,
-                text=True,
-                # Log do FFmpeg é UTF-8 (nome de arquivo com acento
-                # incluso); sem encoding, o locale cp1252 corrompia.
-                encoding="utf-8",
-                errors="replace",
-                timeout=restante,
-                check=False,
-            )
+            # executar_ffmpeg captura stdout+stderr (algumas builds,
+            # incluindo a do a-Shell, escrevem o ebur128 em stdout),
+            # decodifica UTF-8 e no estouro encerra a árvore de
+            # processos (batch no Windows não fura o prazo).
+            resultado = executar_ffmpeg(comando, timeout=restante)
         except subprocess.TimeoutExpired:
             return None, f"{prefixo}FFmpeg excedeu o limite total de {timeout:g} s", False
         except OSError as exc:

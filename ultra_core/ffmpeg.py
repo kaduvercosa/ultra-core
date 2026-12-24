@@ -44,7 +44,9 @@ from __future__ import annotations
 import ntpath
 import os
 import re
+import signal
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -63,6 +65,7 @@ __all__ = [
     "argv_ffmpeg",
     "descobrir_ffmpeg",
     "erro_deterministico_ffmpeg",
+    "executar_ffmpeg",
     "limpar_cache_sonda",
     "resumir_log_ffmpeg",
     "sondar_ffmpeg",
@@ -79,7 +82,8 @@ LIMITE_LOG_CARACTERES = 16_000
 _EXTENSOES_WINDOWS = (".exe", ".bat", ".cmd", ".com")
 _RE_VERSAO = re.compile(r"^(?:ffmpeg|ffprobe) version (\S+)", re.MULTILINE)
 _RE_ENCODER = re.compile(r"^\s*[VAS.][.A-Z]{5}\s+(\S+)\s", re.MULTILINE)
-_RE_FILTRO = re.compile(r"^\s*\S{2}\s+(\S+)\s+\S+->\S+", re.MULTILINE)
+# Flags de -filters: 2 colunas nas builds atuais, 3 (TSC) no FFmpeg 4.4.
+_RE_FILTRO = re.compile(r"^\s*[TSC.]{2,3}\s+(\S+)\s+\S+->\S+", re.MULTILINE)
 # Erros que repetir não resolve: recurso ausente na build, opção
 # desconhecida, permissão. Decode de arquivo danificado NÃO entra:
 # a tentativa tolerante do ReplayGain existe justamente para ele.
@@ -346,6 +350,17 @@ def _explicito(
     return None, f"ffmpeg_location={valor!r}: {expandido} não encontrado no PATH"
 
 
+def _absolutizar(caminho: str | None, windows: bool) -> str | None:
+    """Caminho absoluto do achado (nome pelado local não relê o PATH).
+
+    Na simulação Windows rodando em POSIX, ``abspath`` colaria a
+    pasta atual do host num caminho ``C:\\...``; aí fica como veio.
+    """
+    if not caminho or (windows and not eh_windows()):
+        return caminho
+    return os.path.abspath(caminho)
+
+
 def descobrir_ffmpeg(
     ffmpeg_location: str | PathLike[str] | None = None,
     *,
@@ -405,6 +420,10 @@ def descobrir_ffmpeg(
 
     avisos: list[str] = []
     ffprobe: str | None = None
+    # Absolutiza antes de procurar o ffprobe vizinho: nome pelado
+    # local ("ffmpeg" na pasta atual) não tem diretório p/ vizinhança
+    # e, devolvido pelado, a execução releria o PATH.
+    ffmpeg = _absolutizar(ffmpeg, win)
     if ffmpeg:
         if wasm:
             avisos.append(
@@ -424,7 +443,7 @@ def descobrir_ffmpeg(
             avisos.append("ffprobe não encontrado ao lado do ffmpeg nem no PATH (opcional)")
     return DescobertaFFmpeg(
         ffmpeg=ffmpeg,
-        ffprobe=ffprobe,
+        ffprobe=_absolutizar(ffprobe, win),
         origem=origem,
         avisos=tuple(avisos),
         motivo=motivo,
@@ -450,17 +469,66 @@ def limpar_cache_sonda() -> None:
         _CACHE_SONDA.clear()
 
 
-def _executar_padrao(comando: list[str] | str, timeout: float) -> Any:
-    return subprocess.run(
+def _encerrar_arvore(processo: subprocess.Popen[str], *, windows: bool) -> None:
+    """Encerra o processo e os descendentes (batch não deixa órfão).
+
+    No Windows, matar só o ``cmd.exe`` do lançador ``.bat``/``.cmd``
+    deixa o ffmpeg filho segurando stdout/stderr e a captura espera
+    além do prazo: ``taskkill /T`` derruba a árvore. No POSIX o
+    filho nasce em sessão nova e o grupo inteiro recebe SIGKILL.
+    """
+    if windows:
+        subprocess.run(
+            ["taskkill", "/PID", str(processo.pid), "/T", "/F"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+        return
+    try:
+        os.killpg(os.getpgid(processo.pid), signal.SIGKILL)
+    except (ProcessLookupError, PermissionError, OSError):
+        processo.kill()
+
+
+def executar_ffmpeg(comando: list[str] | str, *, timeout: float) -> subprocess.CompletedProcess[str]:
+    """Executa o argv pronto com teto de tempo de verdade.
+
+    Como ``subprocess.run(capture_output=True, timeout=...)``, mas
+    no estouro encerra a **árvore** de processos antes de fechar a
+    captura -- com lançador batch no Windows, o ``subprocess.run``
+    matava só o ``cmd.exe`` e esperava o ffmpeg filho até ele
+    sair, furando o prazo. Levanta ``subprocess.TimeoutExpired``
+    com a saída parcial, como o ``run``.
+    """
+    windows = sys.platform.startswith("win")
+    opcoes: dict[str, Any] = {}
+    if windows:
+        opcoes["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
+    else:
+        opcoes["start_new_session"] = True
+    processo = subprocess.Popen(
         comando,
         stdin=subprocess.DEVNULL,
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
         encoding="utf-8",
         errors="replace",
-        timeout=timeout,
-        check=False,
+        **opcoes,
     )
+    try:
+        stdout, stderr = processo.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _encerrar_arvore(processo, windows=windows)
+        stdout, stderr = processo.communicate()
+        raise subprocess.TimeoutExpired(comando, timeout, output=stdout, stderr=stderr) from None
+    return subprocess.CompletedProcess(comando, processo.returncode, stdout, stderr)
+
+
+def _executar_padrao(comando: list[str] | str, timeout: float) -> Any:
+    return executar_ffmpeg(comando, timeout=timeout)
 
 
 def _versao_de(saida: str) -> tuple[str | None, tuple[int, ...]]:
@@ -535,20 +603,25 @@ def sondar_ffmpeg(
     executar = executor or _executar_padrao
     prazo = time.monotonic() + timeout
     avisos = list(descoberta.avisos)
+    completa = [True]  # só sonda sem falha entra no cache
 
     def rodar(executavel: str, argumentos: list[str]) -> tuple[Any | None, str]:
         restante = prazo - time.monotonic()
         if restante <= 0:
+            completa[0] = False
             return None, f"sonda do FFmpeg excedeu o limite de {timeout:g} s"
         comando = argv_ffmpeg(executavel, argumentos, windows=win, env=ambiente)
         try:
             resultado = executar(comando, restante)
         except subprocess.TimeoutExpired:
+            completa[0] = False
             return None, f"sonda do FFmpeg excedeu o limite de {timeout:g} s"
         except (OSError, ValueError) as exc:
+            completa[0] = False
             return None, f"não foi possível executar {executavel}: {exc}"
         saida = f"{getattr(resultado, 'stdout', '') or ''}\n{getattr(resultado, 'stderr', '') or ''}"
         if resultado.returncode != 0:
+            completa[0] = False
             detalhe = resumir_log_ffmpeg(saida, max_linhas=5, max_caracteres=500).strip()
             motivo = f"{executavel} {' '.join(argumentos)} terminou com código {resultado.returncode}"
             return None, f"{motivo}: {detalhe}" if detalhe else motivo
@@ -595,7 +668,9 @@ def sondar_ffmpeg(
             filtros=filtros,
             avisos=tuple(avisos),
         )
-    if usar_cache:
+    if usar_cache and completa[0]:
+        # Falha/timeout não congela no cache: chamada seguinte com
+        # prazo maior (ou build consertada) sonda de novo.
         with _TRAVA_CACHE:
             _CACHE_SONDA[chave] = sonda
     return sonda

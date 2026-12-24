@@ -421,3 +421,94 @@ def test_config_ffmpeg_location_padrao_vazio(tmp_path):
     caminho.write_text("[tidal]\n", encoding="utf-8")
     valores = ler_valores(ler_config(str(caminho)), "tidal")
     assert valores["ffmpeg_location"] == ""
+
+
+def test_sonda_filtros_formato_ffmpeg_44_tres_flags(tmp_path):
+    # FFmpeg 4.4 lista -filters com 3 flags (TSC); builds atuais, 2.
+    executavel(tmp_path / "bin")
+    env = env_limpo(tmp_path, PATH=str(tmp_path / "bin"))
+    filtros_44 = """Filters:
+  T.. = Timeline support
+  .S. = Slice threading
+  ..C = Command support
+  TSC ebur128           A->N       EBU R128 scanner.
+  ... loudnorm          A->A       EBU R128 loudness normalization
+"""
+
+    def executor(comando, timeout):
+        texto = " ".join(comando)
+        saida = filtros_44 if "-filters" in texto else _VERSAO
+        if "-encoders" in texto:
+            saida = _ENCODERS
+        return SimpleNamespace(returncode=0, stdout=saida, stderr="")
+
+    sonda = sondar_ffmpeg(env=env, windows=False, casa=str(tmp_path), executor=executor)
+    assert sonda.tem_filtro("ebur128")
+    assert sonda.tem_filtro("loudnorm")
+
+
+def test_nome_pelado_local_volta_absoluto_com_ffprobe(tmp_path, monkeypatch):
+    executavel(tmp_path)
+    executavel(tmp_path, "ffprobe")
+    monkeypatch.chdir(tmp_path)
+    resultado = descobrir_ffmpeg("ffmpeg", env=env_limpo(tmp_path), windows=False, casa=str(tmp_path))
+    # Não é nome p/ reler no PATH: é o arquivo local validado.
+    assert resultado.ffmpeg == str(tmp_path / "ffmpeg")
+    assert resultado.ffprobe == str(tmp_path / "ffprobe")
+
+
+def test_sonda_com_falha_nao_congela_no_cache(tmp_path):
+    executavel(tmp_path / "bin")
+    env = env_limpo(tmp_path, PATH=str(tmp_path / "bin"))
+    chamadas = []
+
+    def executor_lento(comando, timeout):
+        chamadas.append(comando)
+        raise subprocess.TimeoutExpired("ffmpeg", timeout)
+
+    sonda = sondar_ffmpeg(env=env, windows=False, casa=str(tmp_path), executor=executor_lento, timeout=1)
+    assert "excedeu o limite" in sonda.motivo
+
+    # Mesmo executável, prazo maior: sonda de novo em vez de repetir a falha.
+    sonda = sondar_ffmpeg(
+        env=env,
+        windows=False,
+        casa=str(tmp_path),
+        executor=_executor_fake([]),
+        timeout=10,
+    )
+    assert sonda.motivo == ""
+    assert sonda.tem_filtro("ebur128")
+
+
+def test_executar_ffmpeg_timeout_encerra_arvore(tmp_path):
+    import sys
+    import time
+
+    from ultra_core.ffmpeg import executar_ffmpeg
+
+    filho = tmp_path / "filho.py"
+    filho.write_text(
+        "import subprocess, sys, time\n"
+        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+        "time.sleep(30)\n",
+        encoding="utf-8",
+    )
+    inicio = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired):
+        executar_ffmpeg([sys.executable, str(filho)], timeout=0.5)
+    # Sem encerrar a árvore, a captura esperaria o neto de 30 s.
+    assert time.monotonic() - inicio < 10
+
+
+def test_encerrar_arvore_windows_usa_taskkill(monkeypatch):
+    from ultra_core import ffmpeg as modulo
+
+    chamadas = []
+    monkeypatch.setattr(
+        modulo.subprocess,
+        "run",
+        lambda comando, **kwargs: chamadas.append(comando),
+    )
+    modulo._encerrar_arvore(SimpleNamespace(pid=1234), windows=True)
+    assert chamadas == [["taskkill", "/PID", "1234", "/T", "/F"]]
