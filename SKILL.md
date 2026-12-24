@@ -10,10 +10,10 @@ Pacote `ultra-core` (versão `0.9.4` no código e **publicada no
 PyPI em 2026-12-22**; antes, 0.9.3 também em 2026-12-22, 0.9.2 em
 2026-12-21 e 0.9.1/0.9.0 em 2026-12-20; a 0.9.4 traz a correção
 da raiz do caminho multibyte e do backup sem segredos do PR #43.
-A `main` está à frente da 0.9.4 e ainda não foi lançada: fila
+A `master` está à frente da 0.9.4 e ainda não foi lançada: fila
 única/retry/Atalho 32/nome em qualquer porta, canário de Python
 futuro ativo, artifact do changelog automático e aviso de
-demora -- README/docs/wiki distinguem sempre PyPI x `main`),
+demora -- README/docs/wiki distinguem sempre PyPI x `master`),
 núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra. Nasceu na
 Fase 1 do plano do núcleo compartilhado (2026-12-13), com a pilha de
 letras extraída do qobuz-dl-ultra; a Fase 2a (2026-12-13) acrescentou o
@@ -617,7 +617,7 @@ gerador em `ref: master` no qobuz, pin completo depende de lá).
 Cobertura é medida, tem piso de 74% e sobe ao Codecov pelo
 `tests.yml` (`coverage.xml` + resultados de teste, token do
 repositório; `codecov.yml` na raiz com project 74%/patch 60%,
-branch `main`) -- badge do README aponta para lá. Melhorar
+branch `master`) -- badge do README aponta para lá. Melhorar
 cobertura com testes reais, nunca baixar meta para fechar
 check. `python-futuro.yml` está **ativo desde 2026-12-24**
 (terça 06:00 UTC/manual, 3.15t + 3.16-dev allow-failure),
@@ -691,3 +691,4 @@ de release são as do changelog automático, sem descrição manual.
 | 2026-12-24 | **Artifact do changelog automático (sem bump, sem publicar):** pin do reutilizável do qobuz em `12f0d995`; artifact `changelog-<tag>` só com `changelog.md` integral aparece na execução daqui. Sem tag/release/PyPI; prova real na próxima tag | `.github/workflows/changelog.yml`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-24 | **Aviso de demora no núcleo + docs sempre atualizadas (sem bump, sem publicar):** novo `ultra_core/demora.py` (vigia sem thread nova, relógio injetável, 5 s viva/espera conhecida >= 4 s imediata/30 s permanente <= 1/min/fechamento/resumo, agregado paralelo, postfix sem dados, estreita, não-TTY, JSON só evento, quiet 60 s, NO_COLOR/ASCII, login/validade, Atalho <= 32, motivo fechado pt-BR sem token/URL query, rótulo accent); instrumentados HTTP resiliente retry/429/503/cooldown, capa Apple, MusicBrainz, trava de arquivo, lock do relatório, SQLite, sonda/update do udl, backoff/batimento da fila; API `configurar_demora`/`vigiar`/`vigiar_async` para os irmãos; 18 testes novos de relógio falso; README inteiro auditado (0.9.4 publicada no PyPI em 2026-12-22 x main não lançada, instalação, aviso de demora, python-futuro ativo, artifact do changelog), docs/ci-colavel sincronizado com os workflows ativos, fontes docs/wiki corrigidas; sem tag/release/PyPI | `ultra_core/demora.py`, `ultra_core/http_resiliente.py`, `tests/test_demora.py`, `README.md`, `CHANGELOG.md`, `docs/`, `SKILL.md` |
 | 2026-12-24 | **Atalho só resumo total no núcleo (sem bump, sem publicar):** consumidor `udl`/porta leve e retry não repassam barra/aviso/erro/log intermediários do dono ao stdout/stderr finais do Atalho, qualquer tipo de conteúdo; banner ao vivo intacto, terminal normal mantém avisos, barra nunca vira motivo, motivo sem ANSI/traceback/query/token, dedup/simulação sem link cru/comando, instrução de instalação inteira no resumo, fatal sem resumo vira texto final legível; 2 xfail do contrato viraram regressão; sem tag/release/PyPI | `ultra_core/orquestrador/consumo.py`, `ultra_core/orquestrador/retry.py`, `ultra_core/fila.py`, `tests/test_atalho_texto.py`, `tests/test_retry.py`, `README.md`, `CHANGELOG.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Fila compartilhada.md`, `SKILL.md` |
+| 2026-12-24 | **Branch padrão `master`, `main` apagada (sem bump, sem publicar):** Eduardo renomeou a padrão para `master`; conferido ao vivo: padrão `master`, `main` atrás sem commits únicos/PR/issues, badge já em `master`; referências atuais (README/SKILL/`codecov.yml`/modelos CI/fontes wiki) e triggers dos workflows só em `master`, histórico preservado; PR mirando `master`, `main` apagada só após merge e CI verde, restando só `master` | `README.md`, `SKILL.md`, `CHANGELOG.md`, `codecov.yml`, `docs/ci-colavel/`, `docs/wiki/`, `.github/workflows/` |

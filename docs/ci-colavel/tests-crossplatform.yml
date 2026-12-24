@@ -10,9 +10,9 @@ name: Tests cross-platform
 
 on:
   push:
-    branches: [main, master]
+    branches: [master]
   pull_request:
-    branches: [main, master]
+    branches: [master]
   workflow_dispatch:
   # Semanal (segunda 06:00 UTC, igual ao qobuz): único evento
   # automático com macOS (decisão de Eduardo, 2026-12-22: macOS fora

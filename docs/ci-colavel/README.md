@@ -46,7 +46,7 @@ Para atualizar, Eduardo:
    **Add file** → **Create new file** com esse nome exato, se um dia
    ele deixar de existir).
 2. Cole o conteúdo inteiro de `tests-crossplatform.yml` desta pasta.
-3. **Commit changes** direto na `main` (ou numa branch + PR).
+3. **Commit changes** direto na `master` (ou numa branch + PR).
 4. Aba **Actions** → **Tests cross-platform** → **Run workflow**
    deve rodar com 4 jobs (windows/macos × 3.10/3.13); em PR/push
    rodam só os 2 de Windows. Verde só vale depois disso.

@@ -43,7 +43,7 @@ github_checks:
   annotations: true
 
 codecov:
-  branch: main
+  branch: master
   require_ci_to_pass: true
   notify:
     wait_for_ci: true

@@ -2,6 +2,14 @@
 
 ## Em desenvolvimento
 
+- **Branch padrão `master` (sem bump, sem publicar):** a branch
+  padrão foi renomeada de `main` para `master` (badge do Codecov já
+  apontava para `master`); referências atuais de README, SKILL,
+  `codecov.yml`, modelos de CI e fontes da wiki atualizadas,
+  triggers dos workflows só em `master` e a `main` antiga apagada
+  após conferir que não tinha nenhum commit único. Registros
+  históricos de quando a padrão era `main` ficam como estavam.
+
 - **Atalho: resultado é só o resumo total da fila (sem bump, sem
   publicar):** no consumidor `udl`/porta leve e no retry, barra de
   progresso, aviso, erro e log intermediários do programa dono não

@@ -1,9 +1,9 @@
 # Fila única compartilhada (udl, Qobuz e Tidal)
 
 > Página preparada para a wiki do ultra-core (fonte em
-> `docs/wiki/Fila compartilhada.md` na `main`). Publicação é manual:
+> `docs/wiki/Fila compartilhada.md` na `master`). Publicação é manual:
 > rodar o workflow **Publicar wiki** a partir da branch de staging.
-> Estado: implementada no núcleo em 2026-12-23 e na `main`,
+> Estado: implementada no núcleo em 2026-12-23 e na `master`,
 > ainda **não lançada** (a versão publicada no PyPI segue a
 > 0.9.4, de 2026-12-22, anterior à fila única); os programas
 > irmãos adotam a mesma fila nas fatias deles.
