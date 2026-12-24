@@ -317,3 +317,17 @@ def test_reserva_timeout_nao_deixa_filho_orfao(tmp_path, monkeypatch):
     pid = int(pid_arquivo.read_text())
     with pytest.raises(ProcessLookupError):
         _os.kill(pid, 0)
+
+
+def test_reserva_nome_perto_do_prazo_e_aceito(tmp_path, monkeypatch):
+    # Devin PR #54: janela de resposta inteira, sem desconto fixo.
+    monkeypatch.setitem(fila_core._MODULOS_DONO, "qobuz", ("modulo_que_nao_existe_xyz.fila",))
+    monkeypatch.setenv(
+        "ULTRA_DL_QOBUZ_CMD",
+        _executavel_falso(
+            tmp_path,
+            "import time\ntime.sleep(0.85)\nprint('[ QOBUZ · ÁLBUM ] Artista — Título')\n",
+        ),
+    )
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    assert fila.nome_do_link(Q_SEM_SLUG, timeout=1.2, reserva=True) == "Artista — Título"

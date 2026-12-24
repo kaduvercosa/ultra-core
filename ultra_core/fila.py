@@ -400,7 +400,13 @@ def _aviso_sem_nome() -> str:
     return f"\n\nSem o nome: {motivo}" if motivo else ""
 
 
-def _com_prazo(funcao: Callable[[], tuple[str | None, str]], prazo: float, motivo_timeout: str) -> str | None:
+def _com_prazo(
+    funcao: Callable[[], tuple[str | None, str]],
+    prazo: float,
+    motivo_timeout: str,
+    *,
+    graca: float = 0.0,
+) -> str | None:
     """Roda ``funcao`` com deadline de ponta a ponta p/ quem chama.
 
     A espera é limitada ao prazo total numa thread daemon -- estourou,
@@ -425,7 +431,7 @@ def _com_prazo(funcao: Callable[[], tuple[str | None, str]], prazo: float, motiv
         if erro:
             _registrar_erro(erro)
         return nome
-    fio.join(prazo)
+    fio.join(prazo + graca)
     if fio.is_alive():
         _registrar_erro(motivo_timeout)
         return None
@@ -566,13 +572,13 @@ def _buscar_nome_do_dono(
                         break
                 else:
                     if reserva:
-                        # Margem p/ o subprocesso ser morto e recolhido
-                        # dentro do prazo absoluto (nada órfão após a CLI).
+                        # Janela de resposta inteira até o deadline
+                        # absoluto; matar/recolher o filho pode passar
+                        # dele pela graça do _com_prazo (nada órfão).
                         sobra = restante()
-                        limite = sobra - 0.25 if sobra > 0.5 else sobra / 2
-                        if limite <= 0:
+                        if sobra <= 0:
                             return None, "tempo esgotado ao consultar o nome"
-                        return _nome_pelo_executavel(programa, link, limite, diretorio)
+                        return _nome_pelo_executavel(programa, link, sobra, diretorio)
                     return None, f"módulo do {_NOME_PROGRAMA[programa]} indisponível"
                 if not achado:
                     # O dono registra o motivo dele (rede/API/timeout).
@@ -588,7 +594,7 @@ def _buscar_nome_do_dono(
         limpo = _texto_puro(achado)
         return (limpo if limpo and limpo != ident else None), ""
 
-    return _com_prazo(consultar, prazo, "tempo esgotado ao consultar o nome")
+    return _com_prazo(consultar, prazo, "tempo esgotado ao consultar o nome", graca=1.0 if reserva else 0.0)
 
 
 # ----------------------------------------------------------------------------
