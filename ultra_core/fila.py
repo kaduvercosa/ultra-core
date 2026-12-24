@@ -42,10 +42,12 @@ na fila velha, a próxima leitura importa só os itens novos. Migração
 só roda sem consumidor ativo e é idempotente.
 
 Este módulo é leve de propósito (o ``adicionar`` do Atalho tem que
-ser rápido): só biblioteca padrão mais ``ultra_core.plataforma`` e o
-roteamento de ``ultra_core.orquestrador.referencia`` -- conhecer os
-hosts dos dois programas é a exceção documentada do orquestrador, e
-a fila compartilhada é dela. Nada de login nem import pesado aqui:
+ser rápido): só biblioteca padrão mais ``ultra_core.plataforma``,
+``ultra_core.executores`` (só stdlib; thread isolada da consulta de
+nome) e o roteamento de ``ultra_core.orquestrador.referencia`` --
+conhecer os hosts dos dois programas é a exceção documentada do
+orquestrador, e a fila compartilhada é dela. Nada de login nem
+import pesado aqui:
 nome de link sem cache/slug é perguntado ao módulo leve do programa
 dono (``qobuz_dl.fila.buscar_nome``/``tidal_dl.fila.buscar_nome``,
 prazo curto, nome real gravado em ``nomes.json``; falha degrada com
@@ -68,13 +70,13 @@ import os
 import re
 import subprocess
 import sys
-import threading
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from ultra_core.executores import isolada, thread_isolada
 from ultra_core.orquestrador.referencia import PROGRAMAS, QOBUZ, TIDAL, rotear
 from ultra_core.plataforma import (
     detectar_dispositivo,
@@ -413,7 +415,10 @@ def _com_prazo(
     A espera é limitada ao prazo total numa thread daemon -- estourou,
     degrada na hora com motivo curto e o resultado tardio é descartado
     (nada é gravado no cache). Sem thread (ambiente restrito), chama
-    direto, ainda com o timeout que o dono recebeu.
+    direto, ainda com o timeout que o dono recebeu. Nos dois caminhos
+    a consulta roda com contexto vazio: orçamento HTTP/captura de
+    quem chamou não vaza para ela (no free-threaded a thread nova
+    herdaria o contexto do criador).
     """
     resultado: list[tuple[str | None, str]] = []
 
@@ -424,10 +429,10 @@ def _com_prazo(
             resultado.append((None, f"{type(exc).__name__}: {exc}"))
 
     try:
-        fio = threading.Thread(target=alvo, daemon=True)
+        fio = thread_isolada(alvo, daemon=True)
         fio.start()
     except Exception:
-        alvo()
+        isolada(alvo)()
         nome, erro = resultado[0]
         if erro:
             _registrar_erro(erro)

@@ -2,6 +2,26 @@
 
 ## Em desenvolvimento
 
+- **Thread nova sem herdar contexto no free-threaded (sem bump, sem
+  publicar):** achado do canário Python -- no build 3.15t a thread
+  nova herda uma cópia do `contextvars` de quem a criou
+  (`thread_inherit_context` ligado por padrão); no build com GIL
+  nasce vazia. Orçamento HTTP (`http_budget`), captura da capa Apple
+  e índice/vista da faixa vazariam para thread de fundo só num dos
+  builds. `executores.isolada`/`thread_isolada` rodam com contexto
+  vazio explícito (compatível 3.10+), o `submit` direto nos
+  executores dedicados também isola (nem herança do criador do pool,
+  nem `set` sem reset vazando entre tarefas da mesma thread) e a
+  consulta de nome da fila usa thread isolada, inclusive no caminho
+  sem thread. Quem precisa do contexto continua propagando de
+  propósito (`rodar`/`asyncio.to_thread`/task). Teste-guarda de APIs
+  removidas/deprecadas ganha `get_event_loop_policy` e
+  `os.path.commonprefix` e passa a olhar a AST (citar em
+  comentário/string não reprova); `threading.local` do Musixmatch
+  ganha teste de isolamento entre threads (não vaza, nem com a
+  herança simulada). Sem mudança de uso/config, sem
+  tag/release/PyPI.
+
 - **Porta solta `adicionar` no orquestrador (sem bump, sem
   publicar):** uso real do Eduardo -- `python3 -m ultra_core
   adicionar "LINK"` caía em comando desconhecido. Agora

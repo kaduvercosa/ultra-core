@@ -15,6 +15,7 @@ de quebrar só no Python novo do semanal.
 
 from __future__ import annotations
 
+import ast
 import os
 import pathlib
 import re
@@ -65,23 +66,46 @@ def test_ambiente_delegado_pede_utf8_mesmo_sem_extras(monkeypatch):
     assert forcado["PYTHONIOENCODING"] == "utf-8"
 
 
+def _apis_proibidas(texto: str) -> list[str]:
+    # Via AST (nome/atributo usado de verdade), não regex no texto:
+    # citar o nome em comentário/docstring/string não é usar a API.
+    proibidos = {
+        "set_event_loop_policy",
+        "get_event_loop_policy",
+        "commonprefix",
+        "iscoroutinefunction",
+        "is_reserved",
+        "__loader__",
+        "utcnow",
+        "get_event_loop",
+    }
+    achados = []
+    for no in ast.walk(ast.parse(texto)):
+        nome = None
+        if isinstance(no, ast.Attribute):
+            nome = no.attr
+        elif isinstance(no, ast.Name):
+            nome = no.id
+        elif isinstance(no, ast.alias):
+            nome = (no.asname or no.name).rsplit(".", 1)[-1]
+        if nome in proibidos or (nome and re.fullmatch(r"Windows\w*EventLoopPolicy", nome)):
+            achados.append(f"{no.lineno}: {nome}")
+    return achados
+
+
 def test_sem_api_removida_ou_deprecada_no_pacote():
-    padroes = [
-        r"set_event_loop_policy",
-        r"Windows\w*EventLoopPolicy",
-        r"iscoroutinefunction",
-        r"is_reserved",
-        r"__loader__",
-        r"utcnow",
-        r"get_event_loop\s*\(",
-    ]
     achados = []
     for caminho in sorted((RAIZ / "ultra_core").rglob("*.py")):
-        texto = caminho.read_text(encoding="utf-8")
-        for padrao in padroes:
-            if re.search(padrao, texto):
-                achados.append(f"{caminho.relative_to(RAIZ)}: {padrao}")
+        for achado in _apis_proibidas(caminho.read_text(encoding="utf-8")):
+            achados.append(f"{caminho.relative_to(RAIZ)}:{achado}")
     assert achados == []
+
+
+def test_guarda_de_apis_pega_uso_e_ignora_citacao():
+    uso = "import os, asyncio\nos.path.commonprefix([])\nasyncio.get_event_loop_policy()\n"
+    assert _apis_proibidas(uso) == ["2: commonprefix", "3: get_event_loop_policy"]
+    citacao = "# commonprefix e get_event_loop_policy\nX = 'commonprefix get_event_loop()'\n"
+    assert _apis_proibidas(citacao) == []
 
 
 def test_workflow_python_futuro_colavel_sem_mascara():

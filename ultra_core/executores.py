@@ -32,15 +32,26 @@ O contexto (``contextvars``) de quem chama é preservado, como no
 ``asyncio.to_thread``: a função roda numa cópia do contexto atual
 (o ``run_in_executor`` sozinho NÃO copia -- o relatório depende
 disso para o ``_render_html_context`` chegar na thread).
+
+Thread crua/de fundo é o oposto: no build free-threaded (3.15t) a
+thread nova herda uma cópia do contexto de quem a criou
+(``thread_inherit_context`` ligado por padrão); no build com GIL
+nasce vazia. Sem isolamento explícito, orçamento HTTP, captura da
+capa Apple e índice/vista da faixa vazariam para o fundo só num dos
+builds. ``isolada``/``thread_isolada`` rodam com contexto vazio
+explícito nos dois, e o ``submit`` direto nestes executores também
+isola -- quem precisa do contexto propaga de propósito via
+``rodar`` (ou ``asyncio.to_thread``/task, que copiam por desenho).
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextvars
+import functools
 import threading
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from functools import partial
 from typing import Any, TypeVar
 
@@ -58,6 +69,48 @@ _executores: dict[str, ThreadPoolExecutor] = {}
 _trava = threading.Lock()
 
 
+def isolada(funcao: Callable[..., _T]) -> Callable[..., _T]:
+    """``funcao`` rodando com contexto vazio, sem herdar o de quem chama.
+
+    Para thread crua/de fundo e ``submit`` direto: o comportamento é o
+    mesmo no build com GIL (thread nasce vazia) e no free-threaded
+    (thread nova herdaria o contexto do criador). Contexto novo a
+    cada chamada: um mesmo ``Context`` não pode ser entrado ao mesmo
+    tempo em threads diferentes.
+    """
+
+    @functools.wraps(funcao)
+    def embrulho(*args: Any, **kwargs: Any) -> _T:
+        return contextvars.Context().run(partial(funcao, *args, **kwargs))
+
+    return embrulho
+
+
+def thread_isolada(
+    alvo: Callable[[], Any],
+    *,
+    daemon: bool | None = None,
+    nome: str | None = None,
+) -> threading.Thread:
+    """Thread (ainda não iniciada) que roda ``alvo`` com contexto vazio."""
+    return threading.Thread(target=isolada(alvo), daemon=daemon, name=nome)
+
+
+class _ExecutorIsolado(ThreadPoolExecutor):
+    """Pool cujas threads não vazam contexto entre tarefas.
+
+    A thread do pool nasce de quem submeteu primeiro e é reaproveitada:
+    no free-threaded ela herdaria o contexto desse criador, e um
+    ``ContextVar.set`` sem reset numa tarefa vazaria para a seguinte
+    na mesma thread. Isolar cada ``submit`` fecha os dois; o
+    ``rodar`` continua propagando porque passa o ``Context.run`` da
+    cópia de quem chama por dentro do isolamento.
+    """
+
+    def submit(self, fn: Callable[..., _T], /, *args: Any, **kwargs: Any) -> Future[_T]:
+        return super().submit(isolada(fn), *args, **kwargs)
+
+
 def executor(categoria: str) -> ThreadPoolExecutor:
     """O executor da categoria, criado no primeiro uso e reaproveitado."""
     try:
@@ -69,7 +122,7 @@ def executor(categoria: str) -> ThreadPoolExecutor:
         with _trava:
             atual = _executores.get(categoria)
             if atual is None:
-                atual = ThreadPoolExecutor(
+                atual = _ExecutorIsolado(
                     max_workers=tamanho,
                     thread_name_prefix=f"ultra-{categoria}",
                 )
