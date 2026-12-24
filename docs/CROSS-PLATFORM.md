@@ -19,7 +19,38 @@ permite testar Windows/Termux rodando no Linux.
   `PATHEXT`**: um arquivo pelado `qdl` ao lado não sombreia mais o
   `qdl.exe` (PR #36; caminho explícito configurado continua aceito
   pelo fallback do orquestrador). Lançador `.bat`/`.cmd` roda via
-  `cmd /c` (o `CreateProcess` não executa batch direto).
+  `cmd /c` (o `CreateProcess` não executa batch direto). PATH
+  vazio no ambiente dado é "sem PATH": nunca vaza para o PATH
+  real do processo nem para a pasta atual.
+## FFmpeg/ffprobe (`ultra_core.ffmpeg`, master não lançada)
+
+> Estado: a 0.10.0 está publicada no PyPI; esta API está na
+> `master` ainda não lançada, para o próximo patch. Na 0.10.0 o
+> ReplayGain procura o FFmpeg só no `PATH`.
+
+Descoberta única para os três programas, nesta ordem:
+`ffmpeg_location` explícito estilo yt-dlp (pasta ou arquivo,
+`~`/`$VAR`/`%VAR%` expandidos; chave comum `ffmpeg_location` do
+`config.ini`, vazia por padrão) > `ULTRA_CORE_FFMPEG_LOCATION` >
+`$APPDIR/bin` (AppImage) > `PATH` seguro. PATH seguro é busca
+manual: sem o cwd implícito do Windows, sem entradas vazias/`.`
+do PATH, `PATHEXT` seguro (`.exe`/`.bat`/`.cmd`/`.com`), batch
+via `cmd /d /s /c`, argv em lista sem shell. Explícito inválido é
+motivo claro e não cai para o PATH em silêncio. O `ffprobe` vem
+ao lado do ffmpeg, depois de `$APPDIR/bin`/PATH (ausente é aviso,
+é opcional). No a-Shell, `~/Documents/bin/ffmpeg.wasm` tem
+prioridade no shell do aparelho mas é invisível para o Python
+(`subprocess` não executa `.wasm`): havendo nativo, o aviso nomeia
+os dois caminhos; só wasm, o motivo explica a invisibilidade em
+vez de "não encontrado". `sondar_ffmpeg` lê `-version`,
+`-encoders` e `-filters` uma vez por executável (cache por
+caminho+mtime+tamanho) com versão/recursos parseados
+(`tem_filtro("ebur128")`, `tem_encoder("flac")`); falha vira
+motivo/aviso, nunca exceção. O ReplayGain usa a API com
+`timeout` como orçamento total das tentativas, backoff curto,
+sem repetir erro determinístico e log com teto
+(`framelog=verbose` com fallback, `resumir_log_ffmpeg`).
+
 
 ## Caminho: orçamento total, bytes e colisão
 

@@ -148,6 +148,18 @@ CHAVES_COMUNS: tuple[ChaveConfig, ...] = (
     ChaveConfig("delay", "float", "0", minimo=0, descricao="pausa (s) entre faixas"),
     ChaveConfig("retries", "int", "5", minimo=1, maximo=10),
     ChaveConfig("requests_per_minute", "int", "240", minimo=1),
+    # FFmpeg explícito estilo yt-dlp (ultra_core.ffmpeg): pasta ou
+    # arquivo, ~/$VAR/%VAR% expandidos na descoberta. Vazio =
+    # ULTRA_CORE_FFMPEG_LOCATION > $APPDIR/bin > PATH seguro. O
+    # programa repassa o valor como ffmpeg_location às APIs do
+    # núcleo (ReplayGain e afins); inválido é motivo claro, sem
+    # cair para o PATH em silêncio.
+    ChaveConfig(
+        "ffmpeg_location",
+        "texto",
+        "",
+        descricao="pasta ou arquivo do FFmpeg (vazio = ambiente/$APPDIR/bin/PATH)",
+    ),
     # Nomes de pasta e arquivo (templates únicos da biblioteca)
     ChaveConfig("folder_format", "texto", DEFAULT_FOLDER),
     ChaveConfig("track_format", "texto", DEFAULT_TRACK),

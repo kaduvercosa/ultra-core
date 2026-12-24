@@ -10,14 +10,13 @@
 > rodar o workflow **Publicar wiki**, que publica a partir da
 > branch temporária e a apaga após o sucesso.
 
-> Estado: a **0.10.0 está preparada na `master`** (2026-12-24)
-> para o lançamento autorizado, com o cross-platform da 0.9.3,
-> a correção da raiz do caminho multibyte e o contrato de
-> backup sem segredos da 0.9.4 e o acumulado desde então (fila
-> única/retry, Atalho 32, canário de Python futuro, artifact do
-> changelog e aviso de demora); o **PyPI ainda serve a 0.9.4**
-> (2026-12-22) até a tag/release publicar, e quem instala do
-> PyPI recebe a 0.9.4 até lá.
+> Estado: a **0.10.0 está publicada no PyPI** (2026-12-24), com
+> o cross-platform da 0.9.3, a correção da raiz do caminho
+> multibyte e o contrato de backup sem segredos da 0.9.4 e o
+> acumulado desde então (fila única/retry, Atalho 32, canário de
+> Python futuro, artifact do changelog e aviso de demora). A
+> `master` já tem a API compartilhada de FFmpeg ainda **não
+> lançada** (próximo patch), descrita abaixo.
 
 O núcleo trata todo sistema do mesmo jeito, divergindo só onde a
 plataforma impõe:
@@ -33,6 +32,16 @@ plataforma impõe:
   case-insensitive/NFC-NFD resolvida com sufixo.
 - **Linux**: XDG (`~/.config`, `~/.cache`) respeitado.
 - **iOS/a-Shell**: `Documents/.ultra-dl`, como sempre.
+- **FFmpeg/ffprobe** (API `ultra_core.ffmpeg` na `master` não
+  lançada; a 0.10.0 do PyPI ainda procura só no PATH):
+  `ffmpeg_location` explícito (pasta/arquivo, chave comum do
+  `config.ini`) > `ULTRA_CORE_FFMPEG_LOCATION` > `$APPDIR/bin` >
+  PATH seguro sem cwd implícito do Windows, PATHEXT seguro e
+  batch via `cmd /d /s /c`; ffprobe ao lado; sonda
+  versão/encoders/filtros com cache. No a-Shell,
+  `~/Documents/bin/ffmpeg.wasm` tem prioridade no shell mas é
+  invisível para o Python: o programa avisa nomeando o nativo
+  que ele usa, ou explica a invisibilidade quando só há wasm.
 - **Termux**: detecção automática, config no HOME do app, download
   padrão em `~/storage/shared/Download` após `termux-setup-storage`.
 
