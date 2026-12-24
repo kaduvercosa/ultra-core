@@ -473,9 +473,9 @@ def _nome_pelo_executavel(
     argv: list[str] | str = [*base, "fila", "nome", link]
     if eh_windows() and base[0].lower().endswith((".bat", ".cmd")):
         # CreateProcess não executa batch direto: via cmd, linha única.
-        comando: list[str] = [os.path.abspath(base[0]), "fila", "nome", link]
+        comando_batch = [os.path.abspath(base[0]), "fila", "nome", link]
         interpretador = os.environ.get("COMSPEC", "cmd.exe")
-        argv = f'{interpretador} /d /s /c "{juntar_comando(comando, windows=True)}"'
+        argv = f'{interpretador} /d /s /c "{juntar_comando(comando_batch, windows=True)}"'
     try:
         resultado = subprocess.run(
             argv,
