@@ -2,6 +2,18 @@
 
 ## Em desenvolvimento
 
+- **Modelos coláveis de todos os workflows (sem bump, sem
+  publicar):** `docs/ci-colavel/` ganha os modelos que faltavam
+  -- `tests.yml`, `qualidade.yml`, `pypi.yml` e `changelog.yml`
+  -- byte a byte idênticos aos ativos em `.github/workflows/`
+  (paridade com qobuz/tidal, que já tinham todos). Agora os 8
+  workflows ativos têm modelo, e o teste de contrato
+  `test_todos_workflows_tem_modelo_colavel_identico` derruba a
+  suíte se um workflow nascer sem modelo ou se modelo e ativo
+  divergirem. Nenhum workflow ativo mudou: nenhum portão
+  enfraquecido. README de `docs/ci-colavel/` e SKILL
+  atualizados. Sem tag/release/PyPI; instalado segue 0.9.4.
+
 - **pre-commit do Ruff + piso sincronizado (sem bump, sem
   publicar):** novo `.pre-commit-config.yaml` na raiz (paridade
   com os programas ultra; faltava neste repositório) com os hooks

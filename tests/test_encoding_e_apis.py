@@ -227,6 +227,35 @@ def test_workflow_publicar_wiki_checkout_v7_modelo_e_ativo():
             assert "actions/checkout@v4" not in texto, arquivo
 
 
+def test_todos_workflows_tem_modelo_colavel_identico():
+    """Todo workflow ativo tem modelo em docs/ci-colavel/, idêntico.
+
+    Faltavam tests/qualidade/pypi/changelog (qobuz/tidal já tinham
+    todos). Modelo e ativo byte a byte iguais (CRLF de checkout
+    Windows normalizado): workflow novo sem modelo, ou edição num
+    só dos dois, derruba aqui em vez de virar doc vencida.
+    """
+    ativos = {caminho.name: caminho for caminho in (RAIZ / ".github" / "workflows").glob("*.yml")}
+    modelos = {caminho.name: caminho for caminho in (RAIZ / "docs" / "ci-colavel").glob("*.yml")}
+    assert set(modelos) == set(ativos)
+    for nome, ativo in sorted(ativos.items()):
+        esperado = ativo.read_bytes().replace(b"\r\n", b"\n")
+        modelo = modelos[nome].read_bytes().replace(b"\r\n", b"\n")
+        assert modelo == esperado, nome
+    # Portões que o modelo não pode enfraquecer ao ser colado.
+    testes = modelos["tests.yml"].read_text(encoding="utf-8")
+    assert '"3.10"' in testes and '"3.15"' in testes
+    qualidade = modelos["qualidade.yml"].read_text(encoding="utf-8")
+    assert "run: mypy ultra_core" in qualidade
+    assert "run: vulture ultra_core" in qualidade
+    pypi = modelos["pypi.yml"].read_text(encoding="utf-8")
+    assert "uses: ./.github/workflows/tests.yml" in pypi
+    assert "needs: testes" in pypi
+    changelog = modelos["changelog.yml"].read_text(encoding="utf-8")
+    assert "qobuz-dl-ultra/.github/workflows/changelog.yml@" in changelog
+    assert "changelog.yml@master" not in changelog
+
+
 def test_filtro_deprecation_cobre_submodulo_e_nao_dependencia():
     """A regex do workflow futuro reprova o pacote, não a dependência."""
     with warnings.catch_warnings():

@@ -1,0 +1,100 @@
+name: Tests
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+# Push novo no mesmo PR cancela o run do head substituído (ele só
+# baixaria/instalaria tudo de novo para um commit que ninguém vai
+# mergear); push na branch padrão, workflow_dispatch e
+# workflow_call (chamada do pypi.yml) nunca cancelam (grupo único por run). Mesmo desenho
+# já ativo no tests-crossplatform.yml.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  pytest:
+    name: Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    # Teto finito (o padrão é 360 min), igual ao cross-platform:
+    # job travado libera o runner em vez de segurar a fila.
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@v7
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      # Só o necessário para testar: o extra dev também traz
+      # ruff/mypy/vulture, que são o portão do ruff.yml/qualidade.yml e não
+      # rodam aqui -- baixá-los nos 6 jobs da matriz era desperdício.
+      # pytest-cov é obrigatório (addopts do pyproject usa --cov e o
+      # piso de cobertura derruba a suíte). Pisos iguais aos do extra
+      # dev; se ele ganhar dependência de teste nova, replicar aqui.
+      # Sem --upgrade pip: o pip do setup-python já basta.
+      - name: Instala o pacote e só as dependências de teste
+        run: python -m pip install -e . "pytest>=8" pytest-cov
+
+      - name: Testes
+        if: matrix.python-version != '3.12'
+        run: python -m pytest -q --junitxml=test-results.xml
+
+      # Igual ao qobuz-dl-ultra: só a perna Ubuntu + Python 3.12
+      # gera o coverage.xml que sobe para o Codecov (este job já é
+      # só ubuntu-latest; o runner.os mantém isso se a matriz
+      # ganhar outro sistema um dia). O addopts do pyproject já
+      # traz --cov=ultra_core e --cov-report=term; o
+      # --cov-report=xml daqui soma a ele, não substitui.
+      - name: Testes com cobertura XML
+        if: ${{ runner.os == 'Linux' && matrix.python-version == '3.12' }}
+        run: python -m pytest -q --cov-report=xml --junitxml=test-results.xml
+
+      # Artefato só quando algo falha (é para diagnóstico da falha;
+      # em run verde o log já basta): não sobe 6 JUnit por push/PR.
+      - name: Sobe o relatório JUnit XML como artefato
+        if: ${{ failure() && hashFiles('test-results.xml') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: junit-py${{ matrix.python-version }}
+          path: test-results.xml
+          if-no-files-found: ignore
+
+      # codecov/test-results-action está deprecated; o envio de
+      # resultados de teste é o codecov-action com report_type
+      # (igual ao qobuz-dl-ultra).
+      - name: Upload test results to Codecov
+        if: ${{ !cancelled() && runner.os == 'Linux' && matrix.python-version == '3.12' }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          report_type: test_results
+          files: ./test-results.xml
+
+      # !cancelled() aqui também: no qobuz o pytest tem
+      # continue-on-error, então a cobertura sobe mesmo com teste
+      # falhando; sem isso, neste workflow o upload seria pulado
+      # justamente na falha (o if ganharia success() implícito).
+      - name: Envia cobertura para o Codecov
+        if: ${{ !cancelled() && runner.os == 'Linux' && matrix.python-version == '3.12' }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage.xml
+          fail_ci_if_error: false
