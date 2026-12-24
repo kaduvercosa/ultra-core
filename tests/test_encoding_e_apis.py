@@ -111,9 +111,12 @@ def test_guarda_de_apis_pega_uso_e_ignora_citacao():
 def test_workflow_python_futuro_colavel_sem_mascara():
     caminho = RAIZ / "docs" / "ci-colavel" / "python-futuro.yml"
     texto = caminho.read_text(encoding="utf-8")
-    # Destino exato e estado honesto: modelo, não ativo.
+    # Destino exato e estado honesto: ativo desde 2026-12-24,
+    # modelo idêntico ao workflow que roda.
     assert ".github/workflows/python-futuro.yml" in texto
-    assert "NÃO está ativo" in texto
+    assert "ATIVO desde 2026-12-24" in texto
+    ativo = RAIZ / ".github" / "workflows" / "python-futuro.yml"
+    assert ativo.read_text(encoding="utf-8") == texto
     # Só semanal/manual: nenhum minuto novo em PR/push.
     assert "schedule:" in texto and "workflow_dispatch:" in texto
     assert "pull_request" not in texto
