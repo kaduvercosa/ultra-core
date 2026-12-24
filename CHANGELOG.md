@@ -2,6 +2,29 @@
 
 ## Em desenvolvimento
 
+- **Auditoria Python fatias 1–3 (sem bump, sem publicar):** encoding
+  explícito em toda a delegação -- sonda de importação, `versao`,
+  `executar` (herdando terminal) e `executar_capturado` pedem
+  `PYTHONIOENCODING=utf-8` ao programa dono e decodificam UTF-8 com
+  `errors="replace"` (a fila já fazia); `icacls`/notificação
+  (`plataforma`) e log do FFmpeg (`replaygain`) idem, sem depender do
+  locale cp1252 do Windows. Ruff ganha `PLW1514`
+  (`open`/`read_text`/`write_text` sem encoding) com baseline zerado
+  -- regra ainda preview, ligada só no lint com as demais regras
+  preview ignoradas de propósito (ver `pyproject.toml`). Regressão
+  com filho UTF-8 (acento/emoji/`—`) sob pai `PYTHONIOENCODING=cp1252`
+  simulado; CI não força `PYTHONUTF8`/`PYTHONIOENCODING`, para não
+  mascarar o cp1252 real. Novo modelo colável
+  `docs/ci-colavel/python-futuro.yml` (destino
+  `.github/workflows/python-futuro.yml`, **não ativo** até Eduardo
+  colar): só semanal/manual, 3.15t free-threaded com instalação
+  mínima `--only-binary=:all:` sem extras pesados, 3.16-dev
+  allow-failure e `-W error::DeprecationWarning:ultra_core`. Busca
+  de APIs removidas/deprecadas (`set_event_loop_policy`,
+  `Windows*EventLoopPolicy`, `iscoroutinefunction`, `is_reserved`,
+  `__loader__`, `utcnow`, `get_event_loop()`) sem achado no pacote,
+  com teste-guarda. Sem tag/release/PyPI.
+
 - **Nome na fila por qualquer porta (sem bump, sem publicar):**
   adicionar/listar/nome/remover por `python3 -m ultra_core.fila` e
   `udl fila` não mostram mais só o ID quando o cache está vazio e o

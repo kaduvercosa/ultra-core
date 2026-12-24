@@ -1,0 +1,107 @@
+name: Python futuro (semanal/manual)
+
+# Modelo colável -- NÃO está ativo só por existir nesta pasta.
+# Destino exato da colagem: .github/workflows/python-futuro.yml
+# (o app do GitHub não grava em .github/workflows/; passo a passo em
+# docs/ci-colavel/README.md). Até Eduardo colar, nenhum job daqui
+# roda e nada aqui é prova de CI.
+#
+# Por que existe: o CI de PR/push (tests.yml) cobre 3.10--3.15 no
+# Linux e o cross-platform cobre Windows/macOS, mas ninguém exercita
+# o Python free-threaded (3.15t, sem GIL) nem o próximo Python em
+# desenvolvimento (3.16-dev). Este workflow roda SÓ no semanal e no
+# botão manual: zero minuto novo em PR/push.
+#
+# Sem PYTHONUTF8/PYTHONIOENCODING forçados em nenhum job (nem aqui,
+# nem no tests-crossplatform.yml): forçar UTF-8 no CI esconderia o
+# comportamento real do Windows cp1252 que a regressão de encoding
+# simula no teste. Quem pede UTF-8 é o código, ao filho delegado.
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Terça 06:00 UTC (03:00 America/Recife): fora do caminho dos
+    # semanais de segunda (cross-platform 06:00 UTC, qualidade
+    # 09:00 UTC). Schedule só roda na branch padrão.
+    - cron: "0 6 * * 2"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  # 3.15 free-threaded (3.15t): prova que a suíte passa sem o GIL
+  # (pool/executores/fila têm threads e travas próprias). Instalação
+  # mínima: pacote sem extras pesados ([covers]/[speed]/[all] ficam
+  # fora -- Pillow/rapidfuzz compilados não são o alvo aqui e o
+  # código degrada sem eles) + pytest, sem pytest-cov (o piso de
+  # cobertura é portão do CI de PR; aqui o addopts é substituído).
+  # --only-binary=:all: dependência sem wheel para o 3.15t falha na
+  # instalação, alto e cedo, em vez de compilar em silêncio -- é o
+  # mesmo sinal que o a-Shell (só pacote puro) precisa.
+  pytest-315t:
+    name: Python 3.15t free-threaded (sem GIL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@v7
+
+      - name: Setup Python 3.15 free-threaded
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+          freethreaded: true
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      # Se o setup entregar build com GIL, o job não prova nada:
+      # falhar aqui é melhor que verde falso.
+      - name: Confere que o GIL está desligado
+        run: |
+          python -c "import sys; print(sys.version); assert not sys._is_gil_enabled(), 'build com GIL: não é o 3.15t'"
+
+      - name: Instala o pacote (mínimo, só wheels) e o pytest
+        run: 'python -m pip install --only-binary=:all: . "pytest>=8"'
+
+      # -W error::DeprecationWarning:ultra_core: DeprecationWarning
+      # emitida pelo próprio pacote vira erro (API deprecada nova não
+      # entra calada); warning de dependência não derruba o job.
+      - name: Testes (DeprecationWarning do pacote é erro)
+        run: >-
+          python -W error::DeprecationWarning:ultra_core -m pytest -q
+          -ra --tb=short -o addopts="-ra --strict-markers --tb=short"
+          -p no:cacheprovider
+
+  # 3.16 em desenvolvimento: pode quebrar por mudança do CPython ou
+  # dependência ainda sem wheel -- por isso continue-on-error (o
+  # semanal avisa sem virar vermelho obrigatório) e a instalação sem
+  # --only-binary (sdist compila se precisar; o sinal aqui é "o
+  # código roda no próximo Python", não "há wheel").
+  pytest-316-dev:
+    name: Python 3.16-dev (allow-failure)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    continue-on-error: true
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@v7
+
+      - name: Setup Python 3.16-dev
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.16-dev"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Instala o pacote (mínimo) e o pytest
+        run: python -m pip install . "pytest>=8"
+
+      - name: Testes (DeprecationWarning do pacote é erro)
+        run: >-
+          python -W error::DeprecationWarning:ultra_core -m pytest -q
+          -ra --tb=short -o addopts="-ra --strict-markers --tb=short"
+          -p no:cacheprovider

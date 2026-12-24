@@ -690,7 +690,7 @@ def test_entrada_python_m_ultra_core_e_fila_leve(ambiente, tmp_path):
         [sys.executable, "-m", "ultra_core.fila", "retry", "--simular"],
     ):
         feito = subprocess.run(
-            comando, capture_output=True, text=True, encoding="utf-8", env=env, check=False
+            comando, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, check=False
         )
         assert feito.returncode == 0, feito.stderr
         assert feito.stdout.strip() == SEM_FALHA
@@ -699,6 +699,7 @@ def test_entrada_python_m_ultra_core_e_fila_leve(ambiente, tmp_path):
         capture_output=True,
         text=True,
         encoding="utf-8",
+        errors="replace",
         env=env,
         check=False,
     )

@@ -48,3 +48,32 @@ Para atualizar, Eduardo:
 
 Se um job falhar, o relatório JUnit de cada job fica como artefato da
 execução (`junit-<os>-py<versão>`).
+
+## `python-futuro.yml`
+
+Semanal (terça 06:00 UTC) e botão manual, **nunca** em PR/push:
+Python 3.15t free-threaded (sem GIL, conferido no job) com
+instalação mínima `--only-binary=:all:` sem extras pesados
+(`covers`/`speed`/`all` fora; dependência sem wheel para o 3.15t
+falha na instalação, alto e cedo) e Python 3.16-dev
+allow-failure (`continue-on-error`), os dois com
+`-W error::DeprecationWarning:ultra_core` (warning do próprio
+pacote vira erro; de dependência, não). Nenhum workflow daqui --
+nem este, nem o `tests-crossplatform.yml` -- força
+`PYTHONUTF8`/`PYTHONIOENCODING`: isso mascararia o cp1252 real do
+Windows que a regressão de encoding simula no teste
+(`tests/test_encoding_e_apis.py`).
+
+**Estado:** modelo pronto, **não colado e não ativo** (2026-12-24).
+Para ativar, Eduardo:
+
+1. No GitHub, abra o repositório `ultra-core` → **Add file** →
+   **Create new file** com o nome exato
+   `.github/workflows/python-futuro.yml`.
+2. Cole o conteúdo inteiro de `python-futuro.yml` desta pasta.
+3. **Commit changes** direto na `main` (ou numa branch + PR).
+4. Aba **Actions** → **Python futuro (semanal/manual)** →
+   **Run workflow**: os 2 jobs (3.15t e 3.16-dev) devem aparecer;
+   verde só vale depois disso. O teste
+   `test_workflow_python_futuro_colavel_sem_mascara` exige modelo e
+   ativo idênticos depois da colagem.

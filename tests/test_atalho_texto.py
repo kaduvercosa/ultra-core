@@ -110,7 +110,7 @@ def ambiente(tmp_path, monkeypatch):
             "import json, os, sys\n"
             "sys.exit(0) if '--version' in sys.argv else None\n"
             "sys.exit(0) if sys.argv[1:3] == ['fila', 'nome'] else None\n"
-            "with open(os.environ['UDL_REGISTRO'], 'a') as f:\n"
+            "with open(os.environ['UDL_REGISTRO'], 'a', encoding='utf-8') as f:\n"
             f"    f.write(json.dumps(['{nome}', *sys.argv[1:], "
             "os.environ.get('ULTRA_DL_FILA_SESSAO', ''), "
             "os.environ.get('ULTRA_DL_FILA_POSICAO', '')]) + '\\n')\n"
@@ -162,7 +162,7 @@ def _isolamento(tmp_path, monkeypatch):
 def chamadas(registro: Path) -> list[list[str]]:
     if not registro.exists():
         return []
-    return [json.loads(linha) for linha in registro.read_text().splitlines()]
+    return [json.loads(linha) for linha in registro.read_text(encoding="utf-8").splitlines()]
 
 
 # --- porta leve: python3 -m ultra_core.fila AÇÃO ------------------------------

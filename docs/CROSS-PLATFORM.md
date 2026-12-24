@@ -158,6 +158,17 @@ ativo em 2026-12-22 (main `8b2f1a4`; o app do GitHub não grava
 workflows) e o modelo em `docs/ci-colavel/` fica idêntico a ele; o
 teste `test_workflow_colavel_existe_e_nao_finge_ci` exige isso. Verde
 no Windows/macOS só vale pelo resultado dos jobs na aba Actions.
+Nenhum workflow força `PYTHONUTF8`/`PYTHONIOENCODING` -- forçar
+UTF-8 no CI mascararia o cp1252 real do Windows; quem pede UTF-8 é
+o código ao filho delegado (sonda, versão, execução herdada e
+capturada, fila), com regressão simulando pai cp1252 em
+`tests/test_encoding_e_apis.py`, e o Ruff barra leitura/escrita de
+texto sem encoding (`PLW1514`, baseline zerado). Python futuro
+(3.15t free-threaded + 3.16-dev allow-failure, só semanal/manual,
+instalação mínima `--only-binary=:all:` sem extras pesados e
+`-W error::DeprecationWarning:ultra_core`) é modelo colável em
+`docs/ci-colavel/python-futuro.yml`, destino
+`.github/workflows/python-futuro.yml`, ainda não ativo.
 A primeira execução Windows (2026-12-21) falhou e cortou o log sem
 nomes; o modelo foi atualizado com `pytest -ra --tb=short` e upload
 do JUnit com `if: always()` -- recolando o arquivo, cada falha sai

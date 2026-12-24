@@ -181,6 +181,9 @@ def analisar_replaygain(
                 # os logs do ebur128 em stdout em vez de stderr.
                 capture_output=True,
                 text=True,
+                # Log do FFmpeg é UTF-8 (nome de arquivo com acento
+                # incluso); sem encoding, o locale cp1252 corrompia.
+                encoding="utf-8",
                 errors="replace",
                 timeout=timeout,
                 check=False,

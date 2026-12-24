@@ -118,6 +118,8 @@ def test_trava_de_processo_morto_libera(tmp_path):
         [sys.executable, "-c", codigo],
         stdout=subprocess.PIPE,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     try:
         assert filho.stdout is not None

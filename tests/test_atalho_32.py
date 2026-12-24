@@ -338,7 +338,7 @@ def _programa_parcial(bin_dir: Path) -> None:
         "import json, os, sys\n"
         "sys.exit(0) if '--version' in sys.argv else None\n"
         "sys.exit(0) if sys.argv[1:3] == ['fila', 'nome'] else None\n"
-        "with open(os.environ['UDL_REGISTRO'], 'a') as f:\n"
+        "with open(os.environ['UDL_REGISTRO'], 'a', encoding='utf-8') as f:\n"
         "    f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
         "print('resumo do link (suprimido)')\n"
         "if '--atalho-json' in sys.argv:\n"
@@ -391,7 +391,7 @@ def test_consumidor_parcial_codigo1_texto_puro_e_falhou(ambiente_parcial, capsys
     assert "{" not in saida.out and "\x1b" not in saida.out
     assert "resumo do link" not in saida.out
     # O dono foi chamado com o JSON interno mesmo sem --atalho-json.
-    feita = json.loads(ambiente_parcial.read_text().splitlines()[0])
+    feita = json.loads(ambiente_parcial.read_text(encoding="utf-8").splitlines()[0])
     assert "--atalho" in feita and "--atalho-json" in feita
     # Parcial fica .falhou com nome aprendido gravado: repetir traz de volta.
     falhos = fila.falhos()

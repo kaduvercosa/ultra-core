@@ -381,7 +381,14 @@ fila do GitHub e cancelavam sem rodar. O workflow ativo
 (`.github/workflows/tests-crossplatform.yml`, colado em 2026-12-21)
 já traz o macOS só semanal/manual (colado em 2026-12-22); o modelo
 em [`docs/ci-colavel/`](docs/ci-colavel/README.md) fica idêntico a
-ele.
+ele. A delegação ao programa dono pede UTF-8 ao filho
+(`PYTHONIOENCODING=utf-8`, decodificação `utf-8`/`replace`), sem
+depender do locale cp1252 do Windows, e o Ruff barra
+`open`/`read_text`/`write_text` sem encoding (`PLW1514`). O modelo
+semanal/manual de Python futuro (3.15t free-threaded + 3.16-dev
+allow-failure) mora em `docs/ci-colavel/python-futuro.yml` e ainda
+não está ativo: só roda depois de colado em
+`.github/workflows/python-futuro.yml`.
 
 ## Uso
 

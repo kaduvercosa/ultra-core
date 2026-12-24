@@ -557,6 +557,10 @@ def aplicar_permissao_privada(
             ["icacls", caminho, "/inheritance:r", "/grant:r", f"{usuario}:F"],
             capture_output=True,
             text=True,
+            # Saída do icacls não é interpretada (só o código): UTF-8
+            # com replace nunca levanta decode no locale cp1252.
+            encoding="utf-8",
+            errors="replace",
             timeout=15,
             check=False,
         )
@@ -999,7 +1003,17 @@ def notificar(
         return False
     executar = runner or subprocess.run
     try:
-        resultado = executar(comando, capture_output=True, text=True, timeout=15, check=False)
+        resultado = executar(
+            comando,
+            capture_output=True,
+            text=True,
+            # Saída não interpretada (só o código): UTF-8/replace não
+            # levanta decode sob locale cp1252 do Windows.
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+            check=False,
+        )
     except (OSError, subprocess.TimeoutExpired):
         return False
     return getattr(resultado, "returncode", 1) == 0

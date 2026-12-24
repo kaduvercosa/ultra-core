@@ -56,7 +56,7 @@ def ambiente(tmp_path, monkeypatch):
             "import json, os, sys\n"
             "sys.exit(0) if '--version' in sys.argv else None\n"
             "sys.exit(0) if sys.argv[1:3] == ['fila', 'nome'] else None\n"
-            "with open(os.environ['UDL_REGISTRO'], 'a') as f:\n"
+            "with open(os.environ['UDL_REGISTRO'], 'a', encoding='utf-8') as f:\n"
             f"    f.write(json.dumps(['{nome}', *sys.argv[1:]]) + '\\n')\n"
             "print('falso', sys.argv[1:])\n"
             "sys.exit(3 if '--falhar' in sys.argv else 0)\n",
@@ -75,7 +75,7 @@ def ambiente(tmp_path, monkeypatch):
 def chamadas(registro):
     if not registro.exists():
         return []
-    return [json.loads(linha) for linha in registro.read_text().splitlines()]
+    return [json.loads(linha) for linha in registro.read_text(encoding="utf-8").splitlines()]
 
 
 # --- roteamento -------------------------------------------------------
@@ -696,6 +696,8 @@ def test_python_m_ultra_core_igual_ao_udl(ambiente):
         [sys.executable, "-m", "ultra_core", "rotear", "https://tidal.com/album/1"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     assert rotear.returncode == 0
@@ -705,6 +707,8 @@ def test_python_m_ultra_core_igual_ao_udl(ambiente):
         [sys.executable, "-m", "ultra_core", "--version"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     assert versao.returncode == 0
@@ -714,6 +718,8 @@ def test_python_m_ultra_core_igual_ao_udl(ambiente):
         [sys.executable, "-m", "ultra_core", "--perfil"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     assert erro.returncode == 2
@@ -945,7 +951,7 @@ def test_sonda_lancador_relativo_dependente_da_pasta(tmp_path, monkeypatch):
     lancador = _script(
         tmp_path / "lancador",
         "import os, sys\n"
-        f"open({str(contador)!r}, 'a').write('sonda\\n')\n"
+        f"open({str(contador)!r}, 'a', encoding='utf-8').write('sonda\\n')\n"
         "if not os.path.exists('marcador.txt'):\n"
         "    print('ModuleNotFoundError: marcador da pasta atual', file=sys.stderr)\n"
         "    sys.exit(1)\n"
@@ -961,7 +967,7 @@ def test_sonda_lancador_relativo_dependente_da_pasta(tmp_path, monkeypatch):
     # Sonda isolada + confirmação na pasta atual; a confirmação fica
     # em cache, então repetir não sonda de novo.
     assert programas.falha_importacao("tidal", [f"./{lancador.name}"]) == ""
-    assert len(contador.read_text().splitlines()) == 2
+    assert len(contador.read_text(encoding="utf-8").splitlines()) == 2
     detalhe = programas.falha_importacao("tidal", [f"./{quebrado.name}"])
     assert detalhe.startswith("ImportError: cannot import name 'Optional'")
     # ``python3 -m modulo`` com o módulo só no clone da pasta atual:
@@ -983,18 +989,18 @@ def test_sonda_cache_por_caminho_e_mtime_sem_perder_dessincronia(tmp_path, monke
     contador = tmp_path / "sondas.txt"
     sonda = _script(
         tmp_path / "sonda",
-        f"open({str(contador)!r}, 'a').write('sonda\\n')\nprint('tdl 1.0')\n",
+        f"open({str(contador)!r}, 'a', encoding='utf-8').write('sonda\\n')\nprint('tdl 1.0')\n",
     )
     programas._IMPORT_OK.clear()
     monkeypatch.chdir(tmp_path)
     assert programas.falha_importacao("tidal", [str(sonda)]) == ""
     assert programas.falha_importacao("tidal", [f"./{sonda.name}"]) == ""
     assert programas.versao([str(sonda)]) == "tdl 1.0"
-    assert len(contador.read_text().splitlines()) == 1
+    assert len(contador.read_text(encoding="utf-8").splitlines()) == 1
     # Atualização que dessincroniza o irmão: mtime novo revalida.
     _script(
         sonda,
-        f"open({str(contador)!r}, 'a').write('sonda\\n')\n"
+        f"open({str(contador)!r}, 'a', encoding='utf-8').write('sonda\\n')\n"
         "import sys\n"
         "print(\"ImportError: cannot import name 'Optional'\", file=sys.stderr)\n"
         "sys.exit(1)\n",
@@ -1003,7 +1009,7 @@ def test_sonda_cache_por_caminho_e_mtime_sem_perder_dessincronia(tmp_path, monke
     os.utime(sonda, ns=(stat_sonda.st_atime_ns, stat_sonda.st_mtime_ns + 1_000_000_000))
     detalhe = programas.falha_importacao("tidal", [str(sonda)])
     assert detalhe.startswith("ImportError: cannot import name 'Optional'")
-    assert len(contador.read_text().splitlines()) == 2
+    assert len(contador.read_text(encoding="utf-8").splitlines()) == 2
 
 
 def test_sonda_cache_invalida_quando_ambiente_do_venv_muda(tmp_path):
@@ -1027,16 +1033,16 @@ def test_sonda_cache_invalida_quando_ambiente_do_venv_muda(tmp_path):
     (venv / pasta_bin / nome_python).write_text("", encoding="utf-8")
     tdl = _script(
         venv / pasta_bin / "tdl",
-        f"open({str(contador)!r}, 'a').write('sonda\\n')\nprint('tdl 1.0')\n",
+        f"open({str(contador)!r}, 'a', encoding='utf-8').write('sonda\\n')\nprint('tdl 1.0')\n",
     )
     programas._IMPORT_OK.clear()
     assert programas.falha_importacao("tidal", [str(tdl)]) == ""
     assert programas.falha_importacao("tidal", [str(tdl)]) == ""
-    assert len(contador.read_text().splitlines()) == 1
+    assert len(contador.read_text(encoding="utf-8").splitlines()) == 1
     stat_site = site_packages.stat()
     os.utime(site_packages, ns=(stat_site.st_atime_ns, stat_site.st_mtime_ns + 1_000_000_000))
     assert programas.falha_importacao("tidal", [str(tdl)]) == ""
-    assert len(contador.read_text().splitlines()) == 2
+    assert len(contador.read_text(encoding="utf-8").splitlines()) == 2
 
 
 def test_busca_ajuda_repasse_sem_termo(ambiente):
