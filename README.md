@@ -324,7 +324,10 @@ de mapa curto, sequencial com faixa atual + %, paralelo com
 agregado/em voo/última pronta rotulada; consumidor lê o JSON do
 dono mesmo com código 1 -- parcial `12/13` com nome, faixa que
 faltou e motivo curto, item em `.falhou` para `udl retry` baixar só
-o que faltou, nome nunca só ID e resultado só texto puro),
+o que faltou, nome nunca só ID -- adicionar/listar/nome sem cache/slug perguntam
+`Artista — Título` ao módulo leve do dono (4 s/consulta, 8 s/comando,
+gravado em `nomes.json`; sem dono/rede, tipo+id + motivo curto) --
+e resultado só texto puro),
 config/perfis na pasta nativa
 de cada sistema (com backup sem segredos) e completion
 (bash/zsh/fish/PowerShell). Programa ausente avisa com o dispositivo detectado

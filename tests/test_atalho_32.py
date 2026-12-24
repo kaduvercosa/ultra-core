@@ -337,6 +337,7 @@ def _programa_parcial(bin_dir: Path) -> None:
     corpo = (
         "import json, os, sys\n"
         "sys.exit(0) if '--version' in sys.argv else None\n"
+        "sys.exit(0) if sys.argv[1:3] == ['fila', 'nome'] else None\n"
         "with open(os.environ['UDL_REGISTRO'], 'a') as f:\n"
         "    f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
         "print('resumo do link (suprimido)')\n"

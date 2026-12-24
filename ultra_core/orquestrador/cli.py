@@ -17,7 +17,7 @@ import urllib.request
 from ultra_core import __version__
 from ultra_core.configuracao import backup_sem_segredos
 from ultra_core.fila import TOKEN as TOKEN_FILA
-from ultra_core.fila import FilaCompartilhada, FilaOcupada, Item, rotulo_com_nome
+from ultra_core.fila import FilaCompartilhada, FilaOcupada, Item, rotulo_com_nome, ultimo_erro
 from ultra_core.orquestrador import programas
 from ultra_core.orquestrador.config import CHAVES, Config, gravar, ler_config, perfis_disponiveis
 from ultra_core.orquestrador.consumo import baixar_fila
@@ -695,14 +695,24 @@ def _fila(config: Config, args: list[str]) -> int:
             print(f"[!] {programas.diagnostico_ausente(programa, config)}", file=sys.stderr)
         total = len([item for item in fila.todos_sem_migrar() if item.estado != "andamento"])
         print(f"{len(refs)} item(ns) na fila compartilhada (total {total})")
+        # Nome ao adicionar também por esta porta: sem cache/slug,
+        # pergunta ao dono (prazo curto) e grava em nomes.json.
+        # Link sem esquema entra normalizado: o nome é procurado na
+        # referência roteada, não no texto original.
+        normalizadas = [referencia.valor for referencia in referencias]
+        nomes = fila.nomes_dos_links(normalizadas, reserva=True)
+        for ref, nome in zip(normalizadas, nomes, strict=True):
+            print(rotulo_com_nome(ref, nome))
+        if ultimo_erro():
+            print(f"Sem o nome: {ultimo_erro()}")
         return 0
     if acao in ("listar", "list", "ls"):
         if resto:
             raise ErroUso("uso: udl fila listar (sem argumentos)")
         itens = fila.todos()
         linhas = []
-        for i, item in enumerate(itens, 1):
-            nome = fila.nome_do_item(item)
+        nomes_itens = fila.nomes_dos_itens(itens, reserva=True)
+        for i, (item, nome) in enumerate(zip(itens, nomes_itens, strict=True), 1):
             sufixo = ""
             if item.estado == "andamento":
                 sufixo += " (baixando agora)"
@@ -729,13 +739,17 @@ def _fila(config: Config, args: list[str]) -> int:
                 )
             )
         )
+        if ultimo_erro():
+            print(f"Sem o nome: {ultimo_erro()}")
         return 0
     if acao == "nome":
         if not resto:
             raise ErroUso("uso: udl fila nome <url> [url...]")
-        nomes = fila.nomes_dos_links(resto)
+        nomes = fila.nomes_dos_links(resto, reserva=True)
         for link, nome in zip(resto, nomes, strict=True):
             print(rotulo_com_nome(link, nome))
+        if ultimo_erro():
+            print(f"Sem o nome: {ultimo_erro()}")
         return 0
     if acao == "repetir":
         if resto:
@@ -797,8 +811,12 @@ def _fila(config: Config, args: list[str]) -> int:
             removido = fila.remover(int(resto[0]))
         except ValueError as erro:
             raise ErroUso(str(erro)) from None
-        rotulo = rotulo_com_nome(removido.link, fila.nome_do_item(removido), programa=removido.programa)
+        rotulo = rotulo_com_nome(
+            removido.link, fila.nome_do_item(removido, rede=True, reserva=True), programa=removido.programa
+        )
         print(f"Removido da fila: {rotulo}")
+        if ultimo_erro():
+            print(f"Sem o nome: {ultimo_erro()}")
         return 0
     if acao in ("limpar", "clear"):
         # Argumento inesperado nunca apaga a fila: --help pede ajuda
