@@ -9,7 +9,12 @@
 # - disparo manual com `corrigir: true`: job `corrigir`, que ordena os
 #   imports (`ruff check --select I --fix`), aplica o autofix geral
 #   (`ruff check . --fix`), formata (`ruff format .`) e commita na
-#   branch de onde foi disparado.
+#   branch de onde foi disparado. Os `--fix` levam `--exit-zero`:
+#   infração sem autofix não pode impedir formatação/commit do que
+#   já foi corrigido (o conferir bloqueante acusa o que sobrou). Se
+#   houve commit, o job redispara ruff/tests/qualidade na branch --
+#   commit com o token padrão não dispara workflow de push, e sem
+#   isso a correção entraria na master sem validação.
 #
 # mypy e Vulture seguem no qualidade.yml; Ruff só aqui.
 
@@ -74,6 +79,8 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.corrigir }}
     permissions:
       contents: write
+      # Para redisparar a validação após o commit automático.
+      actions: write
     # Um corrigir de cada vez, sem cancelar o que já está rodando: dois
     # commits automáticos simultâneos na mesma branch se atropelariam.
     concurrency:
@@ -96,15 +103,29 @@ jobs:
         run: pip install ruff
 
       - name: Ruff check --select I --fix (ordena imports)
-        run: ruff check --select I --fix
+        run: ruff check --select I --fix --exit-zero
 
       - name: Ruff check . --fix (autofix geral)
-        run: ruff check . --fix
+        run: ruff check . --fix --exit-zero
 
       - name: Ruff format . (formatação)
         run: ruff format .
 
       - name: Commit das correções
+        id: commit
         uses: stefanzweifel/git-auto-commit-action@v7
         with:
           commit_message: "style: correções automáticas do Ruff"
+
+      # Commit feito com o GITHUB_TOKEN não dispara workflow de push
+      # (proteção anti-loop do GitHub); workflow_dispatch é a exceção
+      # permitida. Sem este redisparo, a correção entraria na branch
+      # -- inclusive na master -- sem Ruff/testes/mypy/Vulture.
+      - name: Redispara a validação na branch
+        if: ${{ steps.commit.outputs.commit_hash != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run ruff.yml --ref "$GITHUB_REF_NAME"
+          gh workflow run tests.yml --ref "$GITHUB_REF_NAME"
+          gh workflow run qualidade.yml --ref "$GITHUB_REF_NAME"
