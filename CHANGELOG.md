@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## 0.10.1 - 2026-12-24
 
 - **Pós-release 0.10.0: repin do changelog automático:** a
   **0.10.0 está publicada no PyPI** (2026-12-24; release `v0.10.0`
@@ -13,15 +13,14 @@
   idênticos, como sempre. Com o repin na `master`, o changelog da
   `v0.10.0` é regerado pelo botão manual (tag informada) e o
   `changelog.md` do artifact vira o corpo da release, integral e
-  sem descrição manual. Sem nova tag, sem nova release e sem
-  republicar no PyPI nesta fatia; a API compartilhada de FFmpeg
-  abaixo segue não lançada, para o próximo patch. README, SKILL,
-  `docs/` e fontes `docs/wiki/` conferidos no estado publicado
-  (0.10.0 publicada, não preparada; `master` não lançada só no
-  que é do próximo patch).
+  sem descrição manual. O repin entra nesta 0.10.1, junto com a
+  API compartilhada de FFmpeg abaixo; README, SKILL, `docs/` e
+  fontes `docs/wiki/` conferidos no estado desta versão --
+  0.10.1 preparada na `master`, PyPI ainda servindo a 0.10.0
+  até a tag/release publicar.
 
 - **API compartilhada de FFmpeg (`ultra_core.ffmpeg`) + ReplayGain
-  com orçamento total (master não lançada; PyPI segue 0.10.0):**
+  com orçamento total:**
   descoberta única para os três programas -- `ffmpeg_location`
   explícito estilo yt-dlp (pasta ou arquivo, `~`/`$VAR`/`%VAR%`
   expandidos; nova chave comum `ffmpeg_location` do `config.ini`,
@@ -44,8 +43,7 @@
   (filtro/encoder/opção ausente, silêncio) não repete, log por
   frame abaixo do nível padrão (`framelog=verbose` com fallback para
   build antiga) e log retido com teto de linhas/caracteres
-  (`resumir_log_ffmpeg`). Sem tag/release/PyPI nesta fatia:
-  próximo patch quando Eduardo liberar.
+  (`resumir_log_ffmpeg`).
 
 ## 0.10.0 - 2026-12-24
 
@@ -217,7 +215,7 @@
   colar o `changelog.md` do artifact inteiro, sem descrição manual.
   A prova real do artifact era a tag desta versão: o checkout do
   gerador falhou com esse pin, e o repin que corrige está no
-  [Unreleased] acima.
+  seção 0.10.1 acima.
 
 - **Thread nova sem herdar contexto no free-threaded:** achado
   do canário Python -- no build 3.15t a thread

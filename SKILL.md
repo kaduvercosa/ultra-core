@@ -6,10 +6,12 @@
 
 ## 1. O que é
 
-Pacote `ultra-core` (versão `0.10.0` no código, **publicada no
-PyPI em 2026-12-24** -- é o que quem instala recebe; a `master`
-já tem a API compartilhada de FFmpeg ainda **não lançada**, para
-o próximo patch quando Eduardo liberar; antes, 0.9.4 em
+Pacote `ultra-core` (versão `0.10.1` no código, **preparada na
+`master` em 2026-12-24** para o lançamento autorizado por
+Eduardo; o **PyPI ainda serve a 0.10.0**, publicada em
+2026-12-24, até a tag/release desta versão publicar; a 0.10.1
+traz a API compartilhada de FFmpeg do PR #68 e o repin do
+changelog automático para `e83b2578`; antes, 0.9.4 em
 2026-12-22,
 0.9.3 também em 2026-12-22, 0.9.2 em 2026-12-21 e 0.9.1/0.9.0 em
 2026-12-20; a 0.9.4 traz a correção da raiz do caminho
@@ -19,7 +21,7 @@ qualquer porta, COMMENT com categorias, desempenho, cobertura,
 canário de Python futuro ativo, artifact do changelog
 automático, Ruff unificado + pre-commit, modelos coláveis de
 todos os workflows e aviso de demora -- README/docs/wiki
-distinguem sempre PyPI 0.10.0 x `master` não lançada),
+distinguem sempre PyPI 0.10.0 x `master` 0.10.1 preparada),
 núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra. Nasceu na
 Fase 1 do plano do núcleo compartilhado (2026-12-13), com a pilha de
 letras extraída do qobuz-dl-ultra; a Fase 2a (2026-12-13) acrescentou o
@@ -79,7 +81,8 @@ SIGTERM repassado e notificação opt-in; CI Windows/macOS arm64
 Python 3.10+3.13 ativo em `.github/workflows/tests-crossplatform.yml`
 desde 2026-12-21 (modelo em `docs/ci-colavel/`, alinhado byte a
 byte ao ativo após a colagem de 2026-12-22). Quem instala do PyPI
-(0.10.0) já recebe o cross-platform e a correção da raiz do
+(ainda 0.10.0 até o lançamento da 0.10.1) já recebe o
+cross-platform e a correção da raiz do
 caminho multibyte/backup sem segredos (PR #43).
 A caça a bugs do PR #36 (mergeado em 2026-12-22) corrigiu quatro
 achados: dica de reparo
@@ -137,8 +140,8 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   via pip, e os três de `ultra_core.utilidades` ainda degradam para
   reserva só-stdlib sem o pacote. Nada que quebre o a-Shell. FFmpeg é opcional
   (`ultra_core.ffmpeg` descobre/sonda, `ultra_core.replaygain` mede;
-  na `master` não lançada -- a 0.10.0 do PyPI ainda procura só no
-  PATH), injetável via `ffmpeg_location` e não é dependência
+  na 0.10.1 preparada na `master` -- a 0.10.0 do PyPI ainda
+  procura só no PATH), injetável via `ffmpeg_location` e não é dependência
   Python; sem ele, a análise retorna `None` com motivo claro. Recursos compilados só como extras opcionais com degradação
   elegante, nos nomes dos programas e sem piso de versão:
   `covers` (Pillow, prova da capa Apple; sem ele "não verificada") e
@@ -309,8 +312,9 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   Atmos só de quem sabe pela API (`QualidadeReal(atmos=True)`).
   `sufixo_qualidade` delega para `QualidadeReal.rotulo_pasta`
   mantendo o histórico (`ec-3` -> `ATMOS` só nessa função).
-- FFmpeg compartilhado (`ultra_core.ffmpeg`, master não lançada,
-  próximo patch; PyPI 0.10.0 ainda sem ele): descoberta única
+- FFmpeg compartilhado (`ultra_core.ffmpeg`, na 0.10.1 preparada
+  na `master`; PyPI ainda 0.10.0, sem ele até o lançamento):
+  descoberta única
   `ffmpeg_location` explícito pasta/arquivo (expansão
   `~`/`$VAR`/`%VAR%`, chave comum `ffmpeg_location` vazia por
   padrão) > `ULTRA_CORE_FFMPEG_LOCATION` > `$APPDIR/bin` > PATH
@@ -325,7 +329,7 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   `resolver_executavel` com PATH vazio no env dado não vaza mais
   para o PATH real.
 - ReplayGain local (`ultra_core.replaygain`, 0.8.2; API de FFmpeg
-  na master não lançada): `analisar_replaygain` usa FFmpeg/EBU R128
+  na 0.10.1 preparada): `analisar_replaygain` usa FFmpeg/EBU R128
   sem alterar o arquivo, calcula ganho de faixa a -18 LUFS por
   padrão e converte o pico dBFS para amplitude linear;
   `calcular_replaygain` oferece o mesmo cálculo sem executar FFmpeg.
@@ -409,7 +413,8 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   opcional, primeiro fatal/cancelamento externo encerra sem começar
   item da fila, limpeza completa uma vez, sem task órfã; TaskGroup
   3.11+/manual 3.10 com o mesmo contrato).
-- `ultra_core/ffmpeg.py` (master não lançada): `descobrir_ffmpeg`/
+- `ultra_core/ffmpeg.py` (0.10.1 preparada na `master`):
+  `descobrir_ffmpeg`/
   `DescobertaFFmpeg`, `sondar_ffmpeg`/`SondaFFmpeg` (cache),
   `argv_ffmpeg`, `resumir_log_ffmpeg`, `erro_deterministico_ffmpeg`,
   `ENV_FFMPEG_LOCATION`.
@@ -773,3 +778,4 @@ de release são as do changelog automático, sem descrição manual.
 | 2026-12-24 | **Fechamento da 0.10.0 (preparada para release):** bump `0.9.4` -> `0.10.0` em `ultra_core/__init__.py` (o `pyproject.toml` lê a versão de lá, dinâmica), título do README, primeira seção datada do CHANGELOG e §1 deste SKILL.md (teste de sincronia de versão); seção "Em desenvolvimento" do CHANGELOG fechada como `0.10.0 - 2026-12-24` com todo o acumulado desde a 0.9.4, removidas as frases "sem bump, sem publicar"/"sem tag/release/PyPI"/"instalado segue 0.9.4" só dentro da seção nova (histórico intacto); caixa de estado do README, §1, `docs/ORQUESTRADOR.md` e fontes `docs/wiki/` dizendo a verdade do estado -- 0.10.0 preparada na `master`, PyPI ainda serve a 0.9.4 até a tag/release publicar; bump puro, sem mudança de comportamento, nada do a-Shell a ajustar; validação local completa: suíte 1147 testes, cobertura 84,66% (piso 74%), Ruff check + format, mypy (71 arquivos) e Vulture verdes, build sdist/wheel 0.10.0 e clean install em venv temporária com smoke de import/`udl --version`/`udl --help`; sem tag, sem release e sem PyPI nesta fatia -- lançamento posterior, núcleo primeiro, release com corpo vazio e notas do changelog automático | `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Cross-platform.md`, `docs/wiki/Fila compartilhada.md` |
 | 2026-12-24 | **API compartilhada de FFmpeg + ReplayGain com orçamento total (sem bump, sem publicar; PyPI segue 0.10.0 publicada, master não lançada p/ próximo patch):** auditoria achou ReplayGain só com `shutil.which`, sem `ffmpeg_location` explícito, sem `$APPDIR/bin`, sem sonda versão/recursos/cache, wasm do a-Shell invisível sem explicação, retry tolerante dobrando o timeout p/ ~600 s e log por frame sem teto; novo `ultra_core/ffmpeg.py` (explícito pasta/arquivo com expansão > `ULTRA_CORE_FFMPEG_LOCATION` > `$APPDIR/bin` > PATH seguro sem cwd implícito/entradas vazias/`.`, PATHEXT seguro + batch via `cmd /d /s /c`, ffprobe ao lado, aviso/motivo do `~/Documents/bin/ffmpeg.wasm`, sonda `-version`/`-encoders`/`-filters` com cache caminho+mtime+tamanho, log com teto, erro determinístico), chave comum `ffmpeg_location` (config do núcleo existe; vazia por padrão), `resolver_executavel` PATH vazio sem vazar p/ PATH real, ReplayGain na API com orçamento total, backoff, sem repetir determinístico/silêncio, `framelog=verbose` com fallback; docs do a-Shell conferidas (holzschu/a-shell + a-Shell-commands: wasm em `~/Documents/bin` com prioridade sobre o nativo no shell); README/CHANGELOG [Unreleased]/docs/wiki-fonte distinguindo PyPI 0.10.0 x master não lançada; validação real no a-Shell pendente de Eduardo; sem tag/release/PyPI | `ultra_core/ffmpeg.py`, `ultra_core/replaygain.py`, `ultra_core/configuracao.py`, `ultra_core/plataforma.py`, `tests/test_ffmpeg.py`, `tests/test_replaygain.py`, `README.md`, `CHANGELOG.md`, `docs/`, `SKILL.md` |
 | 2026-12-24 | **Pós-release 0.10.0 publicada + repin do changelog (sem nova tag/release/PyPI):** 0.10.0 confirmada publicada no PyPI e release `v0.10.0` com corpo vazio; o Changelog automático da tag falhou no checkout do gerador com o pin `12f0d995`, então ativo e modelo `docs/ci-colavel/changelog.yml` sobem juntos para `e83b2578` (master do qobuz, checkout por `job.workflow_sha` + provedor muse primeiro); README/CHANGELOG/SKILL/docs/wiki-fonte conferidos no estado publicado (0.10.0 publicada, não preparada) com a API de FFmpeg do PR #68 já mergeada na `master` e ainda não lançada p/ próximo patch; depois do merge, disparar o Changelog automático manual com tag `v0.10.0` e pôr o `changelog.md` do artifact integral como corpo da release; sem bump, sem nova tag/release e sem republicar | `.github/workflows/changelog.yml`, `docs/ci-colavel/changelog.yml`, `docs/ci-colavel/README.md`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
+| 2026-12-24 | **Fechamento da 0.10.1 (preparada para release):** bump `0.10.0` -> `0.10.1` em `ultra_core/__init__.py` (o `pyproject.toml` lê a versão de lá, dinâmica), título do README, primeira seção datada do CHANGELOG e §1 deste SKILL.md (teste de sincronia de versão); seção `[Unreleased]` fechada como `0.10.1 - 2026-12-24` com a API compartilhada de FFmpeg do PR #68 e o repin do changelog automático para `e83b2578` (PR #69), removidas as frases de não lançado/próximo patch só dentro da seção nova e dos estados atuais (histórico intacto); caixa de estado do README, §1 e demais estados do SKILL, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md` e fontes `docs/wiki/` dizendo a verdade do estado -- 0.10.1 preparada na `master`, PyPI ainda serve a 0.10.0 até a tag/release publicar; modelos `docs/ci-colavel/` conferidos byte a byte idênticos aos 8 workflows ativos (changelog ativo e modelo no pin `e83b2578`); bump puro sobre a `master` atual, sem mudança de comportamento além do já mergeado, nada do a-Shell a ajustar; validação local completa: suíte 1188 testes, cobertura 84,77% (piso 74%), Ruff check + format (124 arquivos), mypy (72 arquivos) e Vulture verdes, build sdist/wheel 0.10.1 e clean install da wheel em venv temporária com smoke de import/`ultra_core.ffmpeg`/`udl --version`/`udl --help`; sem tag, sem release e sem PyPI nesta fatia -- lançamento posterior, núcleo primeiro, release com corpo vazio e notas do changelog automático | `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Cross-platform.md`, `docs/wiki/Fila compartilhada.md` |

@@ -4,8 +4,10 @@
 > `docs/wiki/Fila compartilhada.md` na `master`). Publicação é manual:
 > rodar o workflow **Publicar wiki** a partir da branch de staging.
 > Estado: implementada no núcleo em 2026-12-23 e incluída na
-> **0.10.0 publicada no PyPI** (2026-12-24); os programas
-> irmãos adotam a mesma fila nas fatias deles.
+> **0.10.0 publicada no PyPI** (2026-12-24), que o PyPI ainda
+> serve até a tag/release da **0.10.1 preparada na `master`**
+> publicar; os programas irmãos adotam a mesma fila nas fatias
+> deles.
 
 Uma fila só para os três programas. Não existe fila "do Qobuz" nem
 "do Tidal": existe a fila, e cada item sabe qual programa é dono do
@@ -120,7 +122,7 @@ por uma versão antiga.
 
 ## Download direto no Atalho (sem `@fila`)
 
-`udl dl --atalho LINK` (na 0.10.0 publicada no PyPI): sem `@fila`, o `--atalho` pode vir
+`udl dl --atalho LINK` (desde a 0.10.0 publicada no PyPI): sem `@fila`, o `--atalho` pode vir
 antes, entre ou depois dos links, misto Qobuz+Tidal inclusive, e o
 resultado é **um resumo total único** em texto puro com
 `Artista — Título` em sucesso, parcial, falha e já existia
