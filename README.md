@@ -311,7 +311,10 @@ Entry point opcional do pacote: `udl`/`ultra-dl` reconhece pela URL
 qual programa usar e repassa comandos/flags fiéis ao qobuz-dl-ultra ou
 ao tidal-dl-ultra instalado, sem duplicar lógica de download. Busca e
 comparação nos dois, fila única compartilhada com os dois programas
-(`udl fila adicionar|listar|nome|repetir|retry|limpar|baixar|remover`,
+(`udl fila adicionar|listar|nome|repetir|retry|limpar|baixar|remover`
+e o atalho solto `udl adicionar <url>`/`add` -- idem `ultra-dl` e
+`python3 -m ultra_core adicionar "LINK"`, mesma fila e mesma
+confirmação com o nome --,
 `udl dl --atalho @fila`; quem consome esvazia tudo delegando o link
 do outro programa ao dono, com `--tentativas`), modo retry da fila
 (`udl retry [N] [--atalho] [--simular]`: baixa de novo só o que
@@ -357,6 +360,8 @@ udl https://tidal.com/album/.../u     # tidal-dl-ultra
 udl dl <url-qobuz> <url-tidal>        # lote misto agrupado
 udl comparar artista álbum            # busca nos dois catálogos
 udl fila adicionar <url>              # fila única udl/Qobuz/Tidal
+udl adicionar <url>                   # atalho: mesmo fila adicionar (add idem)
+python3 -m ultra_core adicionar "LINK"  # mesma porta, sem entry point
 udl dl --atalho @fila                 # esvazia a fila (Atalho iOS)
 udl retry --atalho                    # baixa só o que faltou/falhou (Atalho iOS)
 python3 -m ultra_core doctor          # mesma CLI, sem entry point no PATH

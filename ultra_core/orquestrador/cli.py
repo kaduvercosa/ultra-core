@@ -77,6 +77,7 @@ _COMANDOS = (
     "perfil",
     "perfis",
     "fila",
+    "adicionar",
     "retry",
     "completion",
     "hooks",
@@ -666,7 +667,7 @@ def _fila(config: Config, args: list[str]) -> int:
     ap = apresentacao(config)
     fila = FilaCompartilhada()
     if acao in ("adicionar", "add"):
-        em, _simular, limpos = _extrair_orquestrador(resto)
+        em, simular, limpos = _extrair_orquestrador(resto)
         refs, flags = _separar_refs_flags(_expandir_listas(limpos))
         if not refs:
             raise ErroUso("uso: udl fila adicionar <url> [url...] [flags]")
@@ -675,6 +676,14 @@ def _fila(config: Config, args: list[str]) -> int:
             rotear(ref, em=em, isrc_padrao=config["isrc_padrao"], id_padrao=config["id_padrao"])
             for ref in refs
         ]
+        if simular:
+            # Simular não grava nem consulta nome na rede: só mostra
+            # o que entraria (cache/slug), fila intacta.
+            print(f"Simulação: {len(refs)} item(ns) entrariam na fila (nada foi gravado)")
+            normalizadas = [referencia.valor for referencia in referencias]
+            for ref, nome in zip(normalizadas, fila.nomes_dos_links(normalizadas, rede=False), strict=True):
+                print(rotulo_com_nome(ref, nome))
+            return 0
         # Ausência avisa já na entrada, antes de gravar, sem barrar a
         # fila nem o outro programa: o item espera a instalação.
         ausentes = [
@@ -954,6 +963,8 @@ _PROPRIOS = {
     "perfis",
     "fila",
     "queue",
+    "adicionar",
+    "add",
     "retry",
     "completion",
     "hooks",
@@ -977,11 +988,16 @@ def _pediu_ajuda(comando: str, resto: list[str]) -> bool:
         if depois[:1] == ["--perfil"]:
             depois = depois[2:]
         return depois[:1] in (["--help"], ["-h"])
-    if comando in ("fila", "queue") and antes[:1] in (["adicionar"], ["add"]):
+    if comando in ("adicionar", "add") or (
+        comando in ("fila", "queue") and antes[:1] in (["adicionar"], ["add"])
+    ):
         # Opções do orquestrador antes da primeira referência não
         # escondem o pedido: `adicionar --em tidal --help` é ajuda;
         # depois da referência, --help é flag guardada do irmão.
-        depois = antes[1:]
+        # Na porta solta (`udl adicionar ...`, uso real do Eduardo via
+        # `python3 -m ultra_core adicionar "LINK"`), resto já é o
+        # depois do comando; em `fila adicionar`, pula a ação.
+        depois = antes if comando in ("adicionar", "add") else antes[1:]
         while depois:
             if depois[0] == "--em":
                 depois = depois[2:]
@@ -1051,6 +1067,11 @@ def main(argv: list[str] | None = None) -> int:
             return _config(config, ["perfis", *resto])
         if comando in ("fila", "queue"):
             return _fila(config, resto)
+        if comando in ("adicionar", "add"):
+            # Porta solta = `fila adicionar` (mesma fila única, mesmo
+            # nome/confirmação, --perfil global e flags guardadas):
+            # é o uso real `python3 -m ultra_core adicionar "LINK"`.
+            return _fila(config, ["adicionar", *resto])
         if comando == "retry":
             return _retry(config, resto)
         if comando == "completion":

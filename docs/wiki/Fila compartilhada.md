@@ -19,6 +19,8 @@ python3 -m ultra_core.fila adicionar "LINK"
 python3 -m qobuz_dl.fila  adicionar "LINK"   # link do Tidal entra igual
 python3 -m tidal_dl.fila  adicionar "LINK"   # link do Qobuz entra igual
 udl fila adicionar "LINK"                    # idem qobuz-dl / tidal-dl fila
+udl adicionar "LINK"                         # atalho solto (add/queue idem)
+python3 -m ultra_core adicionar "LINK"       # mesma porta, sem entry point
 
 # Listar / nome / repetir / limpar / remover — mesmo resultado nas três portas
 udl fila listar
@@ -116,6 +118,7 @@ ativo, é idempotente e importa itens novos gravados na fila velha
 por uma versão antiga.
 
 Um Atalho único serve aos dois serviços por qualquer porta: o
-rápido adiciona com `python3 -m ultra_core.fila adicionar "LINK"` e
+rápido adiciona com `python3 -m ultra_core adicionar "LINK"`
+(ou `python3 -m ultra_core.fila adicionar "LINK"`) e
 o Long Command baixa com `udl dl --atalho @fila` (ou o `dl --atalho
 @fila` de qualquer um dos programas).

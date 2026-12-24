@@ -1824,6 +1824,8 @@ class FilaCompartilhada:
             if achado:
                 self.guardar_nome(f"{chave[0]}:{chave[1]}:{chave[2]}", achado)
                 return achado
+        elif rede:
+            _registrar_erro("consulta de nome desligada (ULTRA_DL_FILA_REDE=0)")
         if usar_slug and chave[0] == QOBUZ:
             return nome_do_slug(link)
         return ""
@@ -1881,6 +1883,8 @@ class FilaCompartilhada:
                         novos[indice] = nome
                 else:
                     _registrar_erro("tempo esgotado ao consultar os nomes")
+            elif rede:
+                _registrar_erro("consulta de nome desligada (ULTRA_DL_FILA_REDE=0)")
             if not nome and chave[0] == QOBUZ:
                 nome = nome_do_slug(link)
             for posicao in posicoes:
@@ -2925,7 +2929,7 @@ async def consumir_falhos(
 # ----------------------------------------------------------------------------
 # Linha de comando leve: python3 -m ultra_core.fila AÇÃO ...
 # ----------------------------------------------------------------------------
-ACOES = ("adicionar", "listar", "nome", "repetir", "retry", "limpar", "baixar", "remover")
+ACOES = ("adicionar", "add", "listar", "nome", "repetir", "retry", "limpar", "baixar", "remover")
 LIMPAR_OPCOES = ("tudo", "falhos", "pendentes")
 
 
@@ -3043,6 +3047,8 @@ def executar(
     Uso errado devolve 2 e escreve no stderr.
     """
     itens = [str(a) for a in argumentos]
+    if acao == "add":  # apelido de adicionar, como no udl
+        acao = "adicionar"
     f = fila or FilaCompartilhada()
     if acao in ("adicionar", "nome"):
         if not itens:
@@ -3138,7 +3144,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dir", metavar="PASTA", default=None, help="pasta da fila (avançado)")
     parser.add_argument("--perfil", metavar="NOME", default="", help="perfil gravado no item")
     sub = parser.add_subparsers(dest="acao", required=True)
-    add = sub.add_parser("adicionar", help="coloca um ou mais links na fila")
+    add = sub.add_parser("adicionar", aliases=["add"], help="coloca um ou mais links na fila")
     add.add_argument("LINK", nargs="+")
     sub.add_parser("listar", help="mostra o que está na fila e o andamento")
     nm = sub.add_parser("nome", help="mostra o programa, o tipo e o nome de cada link")
@@ -3168,8 +3174,8 @@ def main(argv: list[str] | None = None) -> int:
     remover.add_argument("NUMERO")
     args = parser.parse_args(argv)
     fila = FilaCompartilhada(args.dir)
-    if args.acao in ("adicionar", "nome"):
-        return executar(args.acao, args.LINK, fila, perfil=args.perfil)
+    if args.acao in ("adicionar", "add", "nome"):
+        return executar("adicionar" if args.acao == "add" else args.acao, args.LINK, fila, perfil=args.perfil)
     if args.acao == "limpar":
         return executar("limpar", [args.o_que], fila)
     if args.acao == "baixar":

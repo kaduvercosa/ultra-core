@@ -93,6 +93,8 @@ qual programa é dono do link e com qual perfil foi adicionado
 
 ```text
 udl fila adicionar <url> [url...] [flags]
+udl adicionar <url> [url...] [flags]  # atalho solto (add idem; ultra-dl idem)
+python3 -m ultra_core adicionar "LINK"  # mesma porta, sem entry point
 udl fila listar
 udl fila nome <url>
 udl fila repetir      # devolve os que falharam (não baixa)
@@ -105,10 +107,12 @@ udl fila baixar       # esvazia a fila (rodar é apelido antigo)
 udl fila remover 2
 udl dl --atalho @fila # baixar no Atalho do iOS (Long Command)
 udl dl <url> @fila    # link direto primeiro, depois a fila
-python3 -m ultra_core.fila adicionar "LINK"   # Atalho rápido
+python3 -m ultra_core.fila adicionar "LINK"   # Atalho rápido (add idem)
 ```
 
-Nome ao adicionar/listar/nomear, por qualquer porta: sem cache e
+Nome ao adicionar/listar/nomear, por qualquer porta (inclusive a
+solta `adicionar`/`add`, que é o mesmo `fila adicionar`: mesma
+fila, `--perfil` global, `--em` e flags guardadas no item): sem cache e
 sem trecho legível no link (`play.qobuz.com/album/<id>`), o núcleo
 pergunta `Artista — Título` ao módulo leve do programa dono
 (pipx em ambiente separado: reserva `<dono> fila nome` capturada;
