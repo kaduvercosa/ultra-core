@@ -11,7 +11,7 @@ jobs:
       # rodam antes do rsync --delete: se o sparse falhar, o job
       # falha sem tocar na wiki e a branch temporária é mantida
       # (o passo de apagar só roda após sucesso).
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: wiki-publicacao-temp
           sparse-checkout: wiki-temp

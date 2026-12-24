@@ -515,5 +515,11 @@ em `docs/ci-colavel/ruff.yml`): em push/PR ele confere
 aplica o autofix geral e formata (`ruff format .`), commitando na
 branch e redisparando a validação nela. Local, o equivalente do corrigir é rodar esses três
 comandos na ordem. mypy e Vulture seguem no `qualidade.yml`.
+Todos os workflows usam `actions/checkout@v7` (o
+`publicar-wiki.yml` foi o último a sair do `@v4`, em
+2026-12-24, com modelo idêntico em
+`docs/ci-colavel/publicar-wiki.yml`); o Dependabot semanal
+(pip + github-actions) etiqueta os PRs com
+`dependencies`/`github-actions`/`python`.
 
 Licença: GPL-3.0-or-later (ver `LICENSE`).
