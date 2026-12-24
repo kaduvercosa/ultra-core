@@ -18,11 +18,10 @@ só aparece quando o pai pede ``--atalho --atalho-json`` para
 capturar -- nunca no ``--atalho`` sozinho, que é o comando do
 Atalho (Long Command).
 
-Onde o código atual ainda vaza, o teste do contrato desejado fica
-como ``xfail(strict=True)`` nomeando o vazamento: é a evidência para
-o Eduardo decidir a correção depois, sem mergear vermelho e sem
-mudar produção nesta fatia. Quando a correção entrar, o strict
-avisa para tirar o xfail.
+Regra de 2026-12-24: no baixar/retry do Atalho, stdout/stderr
+finais são só o resumo total da fila, qualquer que seja o tipo de
+conteúdo; barra/aviso/log intermediário não vaza e erro fatal sem
+resumo vira texto final legível, nunca vazio nem traceback.
 
 Programas irmãos são scripts falsos (argv/ambiente gravados, banner,
 resumo do link e linha JSON como os de verdade): nenhum teste toca
@@ -42,8 +41,9 @@ import pytest
 
 from ultra_core import fila as fila_core
 from ultra_core.fila import FilaCompartilhada, Item, Resultado, executar, publicar_andamento
+from ultra_core.orquestrador import programas
 from ultra_core.orquestrador.cli import main
-from ultra_core.orquestrador.consumo import resumo_texto
+from ultra_core.orquestrador.consumo import baixar_fila, motivo_do_stderr, resumo_texto
 
 Q1 = "https://www.qobuz.com/br-pt/album/x/abc123"
 Q_QUERY = "https://play.qobuz.com/album/abc123?token=SEGREDO123"
@@ -124,6 +124,9 @@ def ambiente(tmp_path, monkeypatch):
             "    print('resumo do link (deve ser suprimido no atalho)')\n"
             "if '--aviso' in sys.argv:\n"
             "    print('aviso do dono: rede lenta', file=sys.stderr)\n"
+            "if '--barra' in sys.argv:\n"
+            "    print('  0%|          | 0.00/30.0M [00:00<?, ?B/s]', file=sys.stderr)\n"
+            "    print('100%|██████████| 30.0M/30.0M [00:01<00:00, 30MB/s]', file=sys.stderr)\n"
             "if '--atalho-json' in sys.argv:\n"
             "    print(json.dumps({'ok': '--falhar' not in sys.argv, 'albuns': 1, "
             "'novas': 2, 'falhas': 1 if '--falhar' in sys.argv else 0, "
@@ -616,15 +619,15 @@ def test_udl_dl_atalho_fila_falha_resumo_texto_codigo_do_filho(ambiente, capsys)
     assert [item.estado for item in fila.todos()] == ["falhou"]
 
 
-def test_udl_dl_atalho_aviso_do_filho_stderr_texto(ambiente, capsys):
+def test_udl_dl_atalho_aviso_do_filho_nao_vaza_so_resumo(ambiente, capsys):
     fila = FilaCompartilhada()
-    fila.adicionar(Q1, flags=["--aviso"])
+    fila.adicionar(Q1, flags=["--aviso", "--barra"])
     assert main(["dl", "--atalho", "@fila"]) == 0
     saida = capsys.readouterr()
     assert_texto_puro(saida.out, sem_url=True)
-    assert "✓ Fila: 1 link(s) baixados" in saida.out
-    assert_texto_puro(saida.err)
-    assert "aviso do dono: rede lenta" in saida.err
+    assert saida.out.splitlines()[0] == "✓ Fila: 1 link(s) baixados"
+    assert "aviso do dono" not in saida.out and "%|" not in saida.out
+    assert saida.err == ""
 
 
 def test_udl_dl_atalho_filho_barulhento_stdout_suprimido(ambiente, capsys):
@@ -638,16 +641,13 @@ def test_udl_dl_atalho_filho_barulhento_stdout_suprimido(ambiente, capsys):
     assert "✓ Fila: 1 link(s) baixados" in saida.out
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="vazamento: o stderr do dono é repassado cru no modo Atalho; "
-    "ANSI/traceback do filho chegam ao resultado do Atalho",
-)
-def test_udl_dl_atalho_stderr_do_filho_tambem_texto_puro(ambiente, capsys):
+def test_udl_dl_atalho_stderr_do_filho_nao_vaza(ambiente, capsys):
     fila = FilaCompartilhada()
     fila.adicionar(Q1, flags=["--barulhento"])
     assert main(["dl", "--atalho", "@fila"]) == 0
-    assert_texto_puro(capsys.readouterr().err)
+    saida = capsys.readouterr()
+    assert saida.out.splitlines()[0] == "✓ Fila: 1 link(s) baixados"
+    assert saida.err == ""
 
 
 def test_udl_dl_link_mais_fila_atalho_texto(ambiente, capsys):
@@ -725,9 +725,9 @@ def test_udl_dl_atalho_programa_ausente_resumo_texto(ambiente, capsys, monkeypat
     assert_texto_puro(saida.out, sem_url=True)
     assert "⚠ Fila: 1 de 2 link(s) baixados, 1 falharam" in saida.out
     assert "[ LINKS QUE FALHARAM ]" in saida.out
-    # Diagnóstico de instalação é texto no stderr e no motivo do falho.
-    assert_texto_puro(saida.err)
-    assert "pip install" in saida.err or "não está instalado" in saida.err
+    # Diagnóstico de instalação entra no resumo/motivo, sem aviso antes.
+    assert saida.err == ""
+    assert "pip install" in saida.out or "não está instalado" in saida.out
     falhos = fila.falhos()
     assert len(falhos) == 1 and falhos[0].erro
 
@@ -822,15 +822,99 @@ def test_resumo_texto_item_legado_nao_vaza_query(tmp_path):
     assert_texto_puro(texto)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="vazamento: 'já baixado nesta rodada' imprime item.link cru "
-    "no stdout do Atalho, com a query ?token=SEGREDO123",
-)
-def test_udl_dl_atalho_dedup_nao_vaza_link_cru(ambiente, capsys):
+def test_udl_dl_atalho_dedup_so_resumo_sem_link_cru(ambiente, capsys):
     # Mesmo destino efetivo duas vezes na rodada (direto + fila): o
-    # segundo conclui sem delegar e avisa com o link cru.
+    # segundo conclui sem delegar e sem linha intermediária no Atalho.
     fila = FilaCompartilhada()
     fila.adicionar(Q_QUERY)
     assert main(["dl", "--atalho", Q_QUERY, "@fila"]) == 0
-    assert_texto_puro(capsys.readouterr().out, sem_url=True)
+    saida = capsys.readouterr()
+    assert_texto_puro(saida.out, sem_url=True)
+    assert saida.out.splitlines()[0] == "✓ Fila: 2 link(s) baixados"
+    assert "já baixado nesta rodada" not in saida.out
+    assert saida.err == ""
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "https://play.qobuz.com/track/abc123",
+        "https://play.qobuz.com/album/abc123",
+        "https://play.qobuz.com/playlist/abc123",
+        "https://tidal.com/video/111/u",
+    ],
+)
+def test_atalho_so_resumo_qualquer_tipo_com_barra_e_aviso(ambiente, capsys, link):
+    fila = FilaCompartilhada()
+    fila.adicionar(link, flags=["--barra", "--aviso"])
+    assert main(["dl", "--atalho", "@fila"]) == 0
+    saida = capsys.readouterr()
+    assert saida.out.splitlines()[0] == "✓ Fila: 1 link(s) baixados"
+    assert "%|" not in saida.out and "aviso do dono" not in saida.out
+    assert saida.err == ""
+
+
+def test_motivo_do_stderr_barra_nunca_vira_motivo():
+    barra = "  0%|          | 0.00/30.0M [00:00<?, ?B/s]\r100%|████| 30.0M/30.0M [00:01<00:00, 30MB/s]"
+    assert motivo_do_stderr(barra) == ""
+    assert motivo_do_stderr("rede caiu\n" + barra) == "rede caiu"
+    assert SEGREDO not in motivo_do_stderr(f"falhou https://exemplo.com/x?token={SEGREDO}")
+
+
+def test_atalho_fatal_sem_resumo_texto_final_sem_traceback(ambiente, capsys, monkeypatch):
+    fila = FilaCompartilhada()
+    fila.adicionar(Q1)
+
+    def explode(*_args, **_kwargs):
+        raise RuntimeError(f"quebrou https://exemplo.com/x?token={SEGREDO}")
+
+    monkeypatch.setattr(programas, "executar_capturado", explode)
+    from ultra_core.orquestrador.config import ler_config
+
+    assert baixar_fila(ler_config(), fila=fila, atalho=True) == 1
+    saida = capsys.readouterr()
+    # Exceção por item vira resumo total; fatal fora do item usa a
+    # linha final do wrapper. Nos dois casos, sem traceback/segredo.
+    assert saida.out.startswith("⚠ Fila: 0 de 1 link(s) baixados, 1 falharam")
+    assert_texto_puro(saida.out, sem_url=True)
+    assert saida.err == ""
+
+
+def test_atalho_simular_sem_comando_nem_query(ambiente, capsys):
+    fila = FilaCompartilhada()
+    fila.adicionar(Q_QUERY)
+    from ultra_core.orquestrador.config import ler_config
+
+    assert baixar_fila(ler_config(), fila=fila, atalho=True, simular=True) == 0
+    saida = capsys.readouterr()
+    assert_texto_puro(saida.out, sem_url=True)
+    assert "simulação" in saida.out and "qdl" not in saida.out
+    assert saida.err == ""
+
+
+def test_motivo_do_stderr_barra_com_descricao_nao_esconde_causa() -> None:
+    stderr = "rede caiu\nBaixando: 100%|██████████| 30.0M/30.0M [00:01<00:00, 30MB/s]\n"
+    assert motivo_do_stderr(stderr) == "rede caiu"
+
+
+def test_reparo_longo_sobrevive_ao_motivo_gravado_e_ao_resumo(tmp_path) -> None:
+    from ultra_core.fila import FilaCompartilhada
+    from ultra_core.orquestrador.consumo import Resultado, resumo_texto
+    from ultra_core.orquestrador.retry import resumo_retry_texto
+
+    fila = FilaCompartilhada(tmp_path)
+    fila.adicionar("https://tidal.com/album/123")
+    item = fila.pendentes()[0]
+    comando = '"/home/eu/venv com espaço/bin/python" -m pip install -U tidal-dl-ultra ultra-core'
+    aviso = (
+        "tidal-dl-ultra está instalado, mas falhou ao importar: "
+        + "ImportError: cannot import name 'x' from 'ultra_core' "
+        + "(/caminho/muito/longo/do/modulo.py) " * 12
+        + "\nProvável dessincronia entre o programa e o ultra-core. Atualize os dois juntos:\n"
+        + f"  {comando}\nDepois confira com: udl doctor"
+    )
+    fila.falhar(item, aviso)
+    assert comando in item.erro
+    resultado = Resultado(links=1, falharam=[item])
+    assert comando in resumo_texto(resultado, fila)
+    assert comando in resumo_retry_texto(resultado, fila)

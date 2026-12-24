@@ -19,6 +19,11 @@ nada por conta própria, delega em sessão externa do Atalho:
   devolvido continua só texto puro) e é lido mesmo com código de
   saída 1: código 1 com itens = parcial (X/Y prontas, faixa que
   faltou e motivo curto), nunca descarte nem ``saiu com código 1``.
+  No Atalho, stdout/stderr finais são só esse resumo total da fila,
+  qualquer que seja o tipo de conteúdo: barra, aviso, erro e log
+  intermediários do dono/consumidor não são repassados (o progresso
+  ao vivo continua no banner); erro fatal antes do resumo vira uma
+  linha final legível, nunca resultado vazio nem traceback cru.
   O nome nunca é só o ID: JSON do dono > ``nomes.json`` > nome
   aprendido gravado no item > ID com o motivo ao lado. Item parcial
   vai para ``.falhou``: ``udl retry`` baixa só o que faltou
@@ -157,22 +162,65 @@ def json_da_saida(saida: str) -> dict[str, object] | None:
 
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]|\x1b\][^\x07]*\x07")
+_BARRA_PROGRESSO = re.compile(
+    r"(\d{1,3}%\s*\|)|(\|[^|]*\|\s*\d+(?:[.,]\d+)?\s*[kKMGT]?B\b)|"
+    r"(\b\d+/\d+\s*\[[^\]]*(?:<|it/s|B/s))|([█▉▊▋▌▍▎▏]{3,}.*\d{1,3}%)|"
+    r"(\d{1,3}%\s+\d+(?:[.,]\d+)?\s*[kKMGT]?B\b)"
+)
+_URL_COM_QUERY = re.compile(r"(https?://[^\s?]+)\?[^\s]+")
+_SEGREDO = re.compile(r"\b(token|code|codigo|senha|password|secret)=[^\s&]+", re.IGNORECASE)
+
+
+def _texto_final_seguro(texto: object) -> str:
+    """Uma linha legível, sem ANSI/URL com query/segredo/traceback."""
+    limpo = " ".join(_ANSI.sub("", str(texto or "")).split()).strip(" [!]")
+    limpo = _URL_COM_QUERY.sub(r"\1", limpo)
+    return _SEGREDO.sub(r"\1=…", limpo)[:300]
 
 
 def motivo_do_stderr(erro_texto: str) -> str:
-    """Última linha útil do stderr do dono, sem ANSI/traceback.
+    """Última linha útil do stderr do dono, sem ANSI/traceback/barra.
 
     Plano B do motivo quando o dono não devolveu JSON: a mensagem
-    dele em pt-BR vale mais que o código de saída sozinho.
+    dele em pt-BR vale mais que o código de saída sozinho. Barra de
+    progresso (tqdm escreve com ``\\r`` no stderr), JSON interno,
+    traceback e URL com query nunca viram motivo do resumo.
     """
-    for linha in reversed(erro_texto.splitlines()):
-        texto = " ".join(_ANSI.sub("", linha).split()).strip(" [!]")
+    segmentos = re.split(r"[\r\n]+", erro_texto)
+    for linha in reversed(segmentos):
+        texto = _texto_final_seguro(linha)
         if not texto or texto.startswith(("Traceback", "File ", "During handling")):
             continue
         if texto.startswith("{") and texto.endswith("}"):
             continue  # JSON interno não é motivo legível
-        return texto[:300]
+        if _BARRA_PROGRESSO.search(texto):
+            continue
+        return texto
     return ""
+
+
+def linhas_instrucao(motivo: object) -> list[str]:
+    """Linhas acionáveis do motivo (reparo/login/retry), inteiras.
+
+    O motivo curto do resumo corta em 48 caracteres; o comando de
+    reparo de um programa quebrado é longo e não pode sumir nem
+    perder as aspas do caminho do Python. Só as linhas com marca
+    acionável voltam, sanitizadas sem truncar o comando.
+    """
+    linhas: list[str] = []
+    for linha in str(motivo or "").splitlines():
+        limpa = _texto_final_seguro(linha.strip())
+        if limpa and any(
+            marca in limpa for marca in ("pip install", "udl login", "udl retry", "udl config set")
+        ):
+            linhas.append(limpa[:400])
+    return linhas[:4]
+
+
+def avisar_antes_resumo(texto: str, *, atalho: bool) -> None:
+    """Aviso intermediário: terminal vê; Atalho só recebe o resumo."""
+    if not atalho and texto.strip():
+        print(texto.rstrip("\n"), file=sys.stderr)
 
 
 def agregar_json(agregado: dict[str, object], parcial: dict[str, object] | None) -> None:
@@ -420,11 +468,14 @@ def resumo_texto(
         for item in inteiros:
             detalhe = _detalhe_do_item(item, detalhes)
             nome = _nome_resolvido(item, fila, detalhe)
-            motivo = motivo_curto(detalhe.get("motivo") or item.erro)
+            motivo_bruto = _texto_final_seguro(detalhe.get("motivo") or item.erro)
+            motivo = motivo_curto(motivo_bruto)
             rotulo = rotulo_com_nome(
                 item.link, nome, programa=item.programa, tipo=_texto_json(detalhe.get("tipo"))
             )
             linhas.append(f"⚠ {rotulo} ({motivo})")
+            # Instrução acionável não pode sumir no corte do motivo.
+            linhas.extend(f"    {linha}" for linha in linhas_instrucao(detalhe.get("motivo") or item.erro))
     if resultado.falharam:
         # O próximo passo é o retry (baixa só o que faltou/falhou),
         # não o repetir (que só devolve para pendente, sem baixar).
@@ -434,6 +485,43 @@ def resumo_texto(
 
 
 def baixar_fila(
+    config: Config,
+    *,
+    fila: FilaCompartilhada | None = None,
+    iniciais: Iterable[Item] = (),
+    atalho: bool = False,
+    atalho_json: bool = False,
+    tentativas_max: int = 1,
+    espera: float = 5.0,
+    simular: bool = False,
+    flags_extras: Iterable[str] = (),
+    dormir: Callable[[float], None] | None = None,
+) -> int:
+    """Consumidor da fila; no Atalho, fatal sem resumo não é vazio."""
+    try:
+        return _baixar_fila_impl(
+            config,
+            fila=fila,
+            iniciais=iniciais,
+            atalho=atalho,
+            atalho_json=atalho_json,
+            tentativas_max=tentativas_max,
+            espera=espera,
+            simular=simular,
+            flags_extras=flags_extras,
+            dormir=dormir,
+        )
+    except FilaOcupada:
+        raise
+    except Exception as erro:  # fatal antes do resumo: texto, sem traceback
+        if not atalho:
+            raise
+        motivo = motivo_do_stderr(str(erro)) or "falha sem detalhe do programa"
+        print(f"⚠ Fila: não consegui concluir a rodada ({motivo_curto(motivo)})")
+        return 1
+
+
+def _baixar_fila_impl(
     config: Config,
     *,
     fila: FilaCompartilhada | None = None,
@@ -460,7 +548,7 @@ def baixar_fila(
         orfaos = [] if f.esta_ativo() else f.em_andamento()
         itens = lista_iniciais + orfaos + f.pendentes()
         if not itens:
-            print("Fila vazia: nada para rodar.")
+            print(resumo_texto(Resultado(), f) if atalho else "Fila vazia: nada para rodar.")
             return 0
         for indice, item in enumerate(itens, start=1):
             montado = comando_do_item(
@@ -469,10 +557,15 @@ def baixar_fila(
             if montado is None:
                 dono = resolver_dono(config, item)
                 if not dono:
-                    print(f"Fila {indice}/{len(itens)} · {item.link} sem catálogo (seria marcado como falho)")
+                    alvo = rotulo_com_nome(item.link) if atalho else item.link
+                    print(f"Fila {indice}/{len(itens)} · {alvo} sem catálogo (seria marcado como falho)")
                 else:
                     nome = str(programas.info(dono)["nome"])
                     print(f"Fila {indice}/{len(itens)} · {nome} não instalado (seria marcado como falho)")
+            elif atalho:
+                # Simulação no Atalho também é resultado em texto:
+                # nome/tipo, nunca comando nem link com query.
+                print(f"Fila {indice}/{len(itens)} · {rotulo_com_nome(item.link)} (simulação)")
             else:
                 print(f"Fila {indice}/{len(itens)} · {juntar_comando(montado[0])}")
         return 0
@@ -517,7 +610,7 @@ def baixar_fila(
             # Ajuda/versão saem com código 0 sem baixar nada: delegar
             # concluiria o item e o link sumia da fila sem download.
             motivos[id(item)] = "flag --help/--version não baixa: remova o item ou a flag"
-            print(f"[!] {motivos[id(item)]}: {item.link}", file=sys.stderr)
+            avisar_antes_resumo(f"[!] {motivos[id(item)]}: {item.link}", atalho=atalho)
             return 2
         dono = resolver_dono(config, item)
         # Destino efetivo completo: catálogo+referência, perfil
@@ -532,7 +625,8 @@ def baixar_fila(
             # Mesmo destino efetivo já baixado nesta rodada (ex.: ID
             # legado sem --em resolvido p/ o catálogo do --em dele):
             # conclui sem delegar de novo.
-            print(f"Fila {posicao} · já baixado nesta rodada: {item.link}")
+            if not atalho:
+                print(f"Fila {posicao} · já baixado nesta rodada: {item.link}")
             return 0
         # No Atalho o JSON do dono é canal interno capturado: pedido
         # sempre (mesmo sem --atalho-json do pai) para o resumo ter
@@ -546,12 +640,12 @@ def baixar_fila(
                     "ID/ISRC sem catálogo: configure id_padrao/isrc_padrao "
                     "(udl config set) ou remova e adicione com --em qobuz|tidal"
                 )
-                print(f"[!] {motivos[id(item)]}: {item.link}", file=sys.stderr)
+                avisar_antes_resumo(f"[!] {motivos[id(item)]}: {item.link}", atalho=atalho)
                 return 1
             # Dono ausente: falhou com a instrução de instalação e a
             # rodada segue para os demais links.
             motivos[id(item)] = programas.motivo_ausente(dono, config)
-            print(f"[!] {programas.diagnostico_ausente(dono, config)}", file=sys.stderr)
+            avisar_antes_resumo(f"[!] {programas.diagnostico_ausente(dono, config)}", atalho=atalho)
             return 1
         comando, base = montado
         ambiente = {ENV_SESSAO: "1", ENV_POSICAO: posicao}
@@ -571,8 +665,9 @@ def baixar_fila(
                         ambiente=ambiente,
                         batimento=f.marcar_ativo,
                     )
-                    if erro_texto.strip():
-                        print(erro_texto.rstrip("\n"), file=sys.stderr)
+                    # Atalho: stderr do dono é só fonte do motivo
+                    # sanitizado; repassar cru vazaria barra/log.
+                    avisar_antes_resumo(erro_texto, atalho=atalho)
                     dados_dono = _json_da_saida(saida)
                     agregar_json(agregado, dados_dono)
                     motivo_stderr = motivo_do_stderr(erro_texto)
@@ -608,7 +703,7 @@ def baixar_fila(
                 # Quebrado (dessincronia) ou sumiu no meio: o item
                 # falha com o aviso completo e a rodada segue.
                 motivos[id(item)] = str(erro)
-                print(f"[!] {erro}", file=sys.stderr)
+                avisar_antes_resumo(f"[!] {erro}", atalho=atalho)
                 return 1
             if codigo == 0 or _cancelado(codigo) or tentativa >= tentativas_max:
                 if codigo and not _cancelado(codigo):
