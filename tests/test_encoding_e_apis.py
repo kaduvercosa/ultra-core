@@ -41,6 +41,7 @@ def test_versao_filho_utf8_sob_pai_cp1252(monkeypatch):
     # Comando novo (fora do cache da sonda): imprime a "versão" com
     # acento/emoji; sem pedir UTF-8 ao filho, a decodificação UTF-8
     # do pai receberia bytes cp1252 e devolveria �/mojibake.
+    programas._IMPORT_OK.clear()
     comando = [sys.executable, "-c", f"print({TEXTO!r}) # versao-encoding"]
     assert programas.versao(comando) == TEXTO
 
