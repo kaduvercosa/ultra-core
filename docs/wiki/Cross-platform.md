@@ -61,7 +61,11 @@ Windows, e o CI não força UTF-8 (mascararia o comportamento real).
 Python futuro (3.15t sem GIL + 3.16-dev) está **ativo** desde
 2026-12-24 em `.github/workflows/python-futuro.yml` (terça
 06:00 UTC/manual, nunca em PR/push), idêntico ao modelo em
-`docs/ci-colavel/python-futuro.yml`.
+`docs/ci-colavel/python-futuro.yml`. No desenvolvimento local, o
+`.pre-commit-config.yaml` (rev `v0.17.8`, piso `ruff>=0.17.8` do
+extra `dev`) roda `ruff-check --fix` + `ruff-format` a cada
+commit, em paridade com os programas; o CI segue com o Ruff mais
+novo sem pin.
 
 **Utilidades puras (na 0.9.3):** `httpx[http2,socks]`
 declarado (HTTP/2 e proxy `socks5://` sem instalar nada a mais) e

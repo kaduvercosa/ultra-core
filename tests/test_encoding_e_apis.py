@@ -185,6 +185,26 @@ def test_workflow_ruff_unificado_modelo_e_ativo():
     assert "run: vulture ultra_core" in qualidade
 
 
+def test_pre_commit_ruff_rev_e_piso_em_sincronia():
+    """Hook local do Ruff em paridade, rev = piso do extra dev.
+
+    Faltava o .pre-commit-config.yaml neste repositório e o piso era
+    ruff>=0.6, enquanto o CI já rodava o Ruff mais novo sem pin
+    (provado v0.17.8). Rev e piso sobem juntos: divergir derruba
+    aqui, não no commit de quem desenvolve.
+    """
+    config = (RAIZ / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+    assert "repo: https://github.com/astral-sh/ruff-pre-commit" in config
+    rev = re.search(r"^\s*rev:\s*v(\d+\.\d+\.\d+)\s*$", config, re.MULTILINE)
+    assert rev, ".pre-commit-config.yaml sem rev vX.Y.Z"
+    assert "- id: ruff-check" in config
+    assert "args: [--fix]" in config
+    assert "- id: ruff-format" in config
+    pyproject = (RAIZ / "pyproject.toml").read_text(encoding="utf-8")
+    assert f'"ruff>={rev.group(1)}"' in pyproject
+    assert '"pre-commit"' in pyproject
+
+
 def test_workflow_publicar_wiki_checkout_v7_modelo_e_ativo():
     """Publicar wiki em checkout@v7, modelo idêntico ao ativo.
 

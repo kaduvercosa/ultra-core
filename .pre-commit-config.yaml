@@ -1,0 +1,16 @@
+# Hooks locais do Ruff, em paridade com os programas ultra e com o
+# portão do CI (.github/workflows/ruff.yml): `ruff-check --fix` aplica
+# o autofix do lint (isort incluso, pela configuração do
+# pyproject.toml) e `ruff-format` formata. A rev é a mesma versão do
+# piso do extra `dev` (ruff>=0.17.8 no pyproject.toml) -- subir os
+# dois juntos; o teste de contrato em tests/test_encoding_e_apis.py
+# derruba a suíte se divergirem. O CI segue instalando o Ruff mais
+# novo sem pin: o hook local não enfraquece nem substitui o portão.
+# Uso: pip install -e ".[dev]" && pre-commit install
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.8
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+      - id: ruff-format

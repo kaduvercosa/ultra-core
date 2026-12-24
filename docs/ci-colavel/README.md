@@ -97,6 +97,12 @@ branch para validar o commit (commit com o token padrão não
 dispara workflow de push). Cache pip, concurrency de PR, timeout 15,
 checkout do `conferir` sem credencial persistida.
 
+Local, o `.pre-commit-config.yaml` da raiz (rev `v0.17.8`, mesmo
+piso `ruff>=0.17.8` do extra `dev` no `pyproject.toml`) roda os
+hooks `ruff-check --fix` + `ruff-format` a cada commit; o CI segue
+com o Ruff mais novo sem pin, e o teste de contrato cobra rev e
+piso em sincronia.
+
 **Estado:** ativo desde 2026-12-24
 (`.github/workflows/ruff.yml`), idêntico a este modelo; o teste
 `test_workflow_ruff_unificado_modelo_e_ativo` exige modelo e ativo

@@ -2,6 +2,19 @@
 
 ## Em desenvolvimento
 
+- **pre-commit do Ruff + piso sincronizado (sem bump, sem
+  publicar):** novo `.pre-commit-config.yaml` na raiz (paridade
+  com os programas ultra; faltava neste repositório) com os hooks
+  `ruff-check --fix` + `ruff-format` na rev `v0.17.8`, e o piso
+  do extra `dev` sobe de `ruff>=0.6` para `ruff>=0.17.8` -- a
+  mesma versão, para hook local e `ruff` do ambiente não
+  divergirem; `pre-commit` entra no extra `dev` para o hook
+  funcionar com o mesmo `pip install -e ".[dev]"`. Teste de
+  contrato leve cobra rev, hooks e piso em sincronia. O CI segue
+  instalando o Ruff mais novo sem pin (o hook antecipa o portão,
+  não o substitui). README, `docs/ci-colavel/`, wiki-fonte e
+  SKILL atualizados. Sem tag/release/PyPI; instalado segue 0.9.4.
+
 - **Download direto do Atalho com resumo total único (sem bump, sem
   publicar):** `udl dl --atalho LINK` (sem `@fila`; `--atalho`
   antes/entre/depois dos links, misto Qobuz+Tidal inclusive, também
