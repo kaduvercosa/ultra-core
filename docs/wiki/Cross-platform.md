@@ -4,15 +4,15 @@
 > `wiki-temp/Cross-platform.md` da branch `wiki-publicacao-temp`
 > (staging atualizado em 2026-12-22 com a 0.9.3 publicada e a
 > tradução automática opt-in, sem esta nota; a branch temporária
-> não existe no momento -- só `main` --, então este espelho na
-> `main` é a fonte até o staging ser recriado completo).
+> não existe no momento -- só `master` --, então este espelho na
+> `master` é a fonte até o staging ser recriado completo).
 > Publicação é manual:
 > rodar o workflow **Publicar wiki**, que publica a partir da
 > branch temporária e a apaga após o sucesso.
 
 > Estado: a **0.9.4 está publicada no PyPI** (2026-12-22), com
 > o cross-platform da 0.9.3, a correção da raiz do caminho
-> multibyte e o contrato de backup sem segredos. A `main` está
+> multibyte e o contrato de backup sem segredos. A `master` está
 > à frente e ainda não foi lançada (fila única/retry, Atalho
 > 32, canário de Python futuro, artifact do changelog e aviso
 > de demora); quem instala do PyPI recebe a 0.9.4.

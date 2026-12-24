@@ -25,14 +25,14 @@ com o comando `udl`/`ultra-dl`.
 > (cross-platform Windows/macOS/Linux/Termux, caça a bugs do
 > PR #36, utilidades puras `httpx[http2,socks]`/`aiolimiter`/
 > `filelock`/`wcwidth` e tradução automática opt-in das letras,
-> desligada por padrão). A **`main` está à frente da 0.9.4 e
+> desligada por padrão). A **`master` está à frente da 0.9.4 e
 > ainda não foi lançada** (sem tag/release/PyPI novos): fila
 > única compartilhada com retry que baixa o que faltou, banner
 > do Atalho iOS em 32 caracteres com nome em qualquer porta,
 > canário de Python futuro ativo, artifact do changelog
 > automático e o **aviso de demora** abaixo. Quem instala do
 > PyPI recebe a 0.9.4; o resto só chega na próxima versão que
-> Eduardo liberar. Este README descreve a `main`, marcando o
+> Eduardo liberar. Este README descreve a `master`, marcando o
 > que ainda não saiu no PyPI.
 
 A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a **base de configuração unificada** (`ultra_core.configuracao`): o mesmo terminal nos dois programas -- caixas coloridas com `accent_color` (`R;G;B` ou nome de cor, ex.: `red`/`vermelho`; inválido degrada para o padrão com aviso, sem bloquear comando), árvore de downloads paralelos com bloco atômico, home/help/doctor em painéis -- e uma tabela única de chaves de `config.ini` com migração das chaves antigas dos dois. O específico de cada serviço (nome do programa, comandos, qualidade, métricas, env de caixa) entra como parâmetro; o núcleo não lê env de programa nem ganha dependência nova (sem colorama/prompt_toolkit: ANSI à mão, tema do seletor como dict).
@@ -415,7 +415,7 @@ da release publica o resultado como artifact `changelog-<tag>`
 com um único `changelog.md` integral, para virar o corpo da
 release sem descrição manual.
 
-## Aviso de demora (`ultra_core.demora`, na `main`, não lançado)
+## Aviso de demora (`ultra_core.demora`, na `master`, não lançado)
 
 Nenhuma espera possível fica muda. O vigia do núcleo (sem thread
 nova: tarefa no laço principal no caminho assíncrono, fatias de
