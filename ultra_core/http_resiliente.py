@@ -56,6 +56,7 @@ class HttpBudgetExceeded(Exception):
 class _Budget:
     deadline: float  # time.monotonic() em que o orçamento acaba
     max_cooldown_wait: float  # maior pausa de cooldown aceita (s)
+    total: float  # duração do orçamento ao abrir (teto do restante)
 
 
 # ContextVar: vale para a thread/tarefa que abriu o ``with`` e é independente
@@ -77,13 +78,15 @@ def http_budget(seconds: float, *, max_cooldown_wait: float = 5.0) -> Iterator[N
 
     Combina com um orçamento já aberto pegando o mais restrito dos dois.
     """
-    deadline = time.monotonic() + max(0.0, float(seconds))
+    total = max(0.0, float(seconds))
+    deadline = time.monotonic() + total
     cap = max(0.0, float(max_cooldown_wait))
     atual = _budget.get()
     if atual is not None:
         deadline = min(deadline, atual.deadline)
         cap = min(cap, atual.max_cooldown_wait)
-    token = _budget.set(_Budget(deadline, cap))
+        total = min(total, atual.total)
+    token = _budget.set(_Budget(deadline, cap, total))
     try:
         yield
     finally:
@@ -100,7 +103,10 @@ def tempo_restante_orcamento() -> float | None:
     budget = _budget.get()
     if budget is None:
         return None
-    return budget.deadline - time.monotonic()
+    # Teto no total: a subtração de floats do relógio monotônico pode
+    # devolver 60.00000000000003 para um orçamento de 60 s (visto no
+    # Windows), e restante maior que o orçamento não faz sentido.
+    return min(budget.total, budget.deadline - time.monotonic())
 
 
 def _check_budget(host: str, delay: float = 0.0) -> None:
