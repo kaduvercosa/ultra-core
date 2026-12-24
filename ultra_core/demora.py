@@ -297,6 +297,7 @@ class _Registro:
     ultimo_byte: float | None = None
     permanente_em: float | None = None  # última linha permanente
     avisou: bool = False
+    agregado: bool = False  # permanente saiu no aviso agregado do grupo
 
 
 class EsperaDemora:
@@ -396,8 +397,10 @@ class VigiaDemora:
         self._duracoes: list[float] = []
         self._linha_viva = False
         self._ultima_viva_em = 0.0
+        self._ultimo_permanente_em: float | None = None
         self._tarefa: asyncio.Task[None] | None = None
         self._tarefa_loop: asyncio.AbstractEventLoop | None = None
+        self._armado_ate = 0.0
 
     # -- superfície resolvida -------------------------------------------
     def _agora(self) -> float:
@@ -489,8 +492,13 @@ class VigiaDemora:
                 self._historico.append(registro)
                 self._duracoes.append(decorrido)
             restantes = bool(self._ativos)
-        if registro.permanente_em is not None or (
-            decorrido >= self.config.limiar_permanente and not registro.aguardando_usuario
+        limiar_emissao = self.config.limiar_quiet if self.config.quiet else self.config.limiar_permanente
+        with self._trava:
+            grupo_restante = any(r.agregado for r in self._ativos.values())
+        if registro.agregado and grupo_restante:
+            pass  # fechamento do grupo sai uma vez, no último que terminar
+        elif registro.permanente_em is not None or (
+            decorrido >= limiar_emissao and not registro.aguardando_usuario
         ):
             rotulo = "Demora encerrada" if not falhou else "Demora interrompida"
             self._linha_permanente(registro, agora, rotulo=rotulo, tipo="fechamento")
@@ -630,12 +638,26 @@ class VigiaDemora:
             )
             if (conhecida and not self.config.quiet) or decorrido >= limiar:
                 devidos.append(registro)
-            # Permanente: aos 30 s (60 no quiet), depois <= 1/min.
-            if not registro.aguardando_usuario and decorrido >= permanente:
-                ultima = registro.permanente_em
-                if ultima is None or instante - ultima >= _INTERVALO_PERMANENTE_S:
-                    registro.permanente_em = instante
-                    self._linha_permanente(registro, instante)
+        # Permanente: aos 30 s (60 no quiet), depois <= 1/min -- um
+        # aviso só para o grupo paralelo, com limite compartilhado.
+        atrasados = [r for r in ativos if not r.aguardando_usuario and instante - r.inicio >= permanente]
+        if atrasados and (
+            self._ultimo_permanente_em is None
+            or instante - self._ultimo_permanente_em >= _INTERVALO_PERMANENTE_S
+        ):
+            self._ultimo_permanente_em = instante
+            for registro in atrasados:
+                registro.permanente_em = instante
+                registro.agregado = len(atrasados) > 1
+            mais_antiga = min(atrasados, key=lambda r: r.inicio)
+            if len(atrasados) == 1:
+                self._linha_permanente(mais_antiga, instante)
+            else:
+                self._linha_permanente(
+                    mais_antiga,
+                    instante,
+                    rotulo=f"{len(atrasados)} esperas longas, mais antiga",
+                )
         if not devidos:
             return
         if self.config.json_modo:
@@ -653,6 +675,11 @@ class VigiaDemora:
                         decorrido_s=max(0.0, instante - mais_antiga.inicio),
                         tentativa=mais_antiga.tentativa,
                         total_tentativas=mais_antiga.total_tentativas,
+                        proxima_em_s=(
+                            max(0.0, mais_antiga.espera_ate - instante)
+                            if mais_antiga.espera_ate is not None
+                            else None
+                        ),
                         esperas=len(devidos),
                     )
                 )
@@ -688,6 +715,9 @@ class VigiaDemora:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return
+        # Carência: quem arma (executor) registra a espera no worker
+        # um instante depois; sem ela a tarefa via zero ativos e morria.
+        self._armado_ate = time.monotonic() + 5.0
         if self._tarefa is not None and not self._tarefa.done() and self._tarefa_loop is loop:
             return
         self._tarefa_loop = loop
@@ -698,10 +728,10 @@ class VigiaDemora:
             while True:
                 with self._trava:
                     tem = bool(self._ativos)
-                if not tem:
+                if not tem and time.monotonic() >= self._armado_ate:
                     return
                 self.tick()
-                await asyncio.sleep(1.0)
+                await asyncio.sleep(min(1.0, max(0.05, self.config.limiar_viva)))
         except asyncio.CancelledError:
             return
         finally:

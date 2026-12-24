@@ -1047,11 +1047,14 @@ def main(argv: list[str] | None = None) -> int:
         config = ler_config(perfil)
         # Superfície do aviso de demora: Atalho/JSON sem linha de texto
         # (heartbeat é o banner de 32), quiet só aos 60 s, accent do config.
+        modo_env = os.environ.get("ULTRA_CORE_DEMORA", "").strip().lower()
         configurar_demora(
             accent=config["accent_color"],
             atalho="--atalho" in args or "--atalho-json" in args,
-            json_modo="--json" in args,
-            quiet=any(a in ("--quiet", "-q") for a in args),
+            # Flag ausente não apaga o modo vindo do ambiente.
+            json_modo="--json" in args or modo_env == "json",
+            quiet=any(a in ("--quiet", "-q") for a in args) or modo_env == "quiet",
+            ativo=modo_env not in {"off", "0", "nao", "não", "false"},
         )
         if not args or args[0] in ("home", "ajuda", "--help", "-h", "help"):
             return _mostrar_home(config)

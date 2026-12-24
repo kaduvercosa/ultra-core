@@ -308,3 +308,64 @@ def test_http_retry_avisa_motivo_e_tentativa(monkeypatch):
     finally:
         http_resiliente._reset_state_for_tests()
         reiniciar()
+
+
+def test_paralelo_permanente_agregado_um_so():
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, tty=False)
+    esperas = [vigia.iniciar("buscando capa", servico="Apple") for _ in range(3)]
+    relogio.avancar(35)
+    vigia.tick()
+    permanentes = [linha for linha in saida if linha.startswith("[!]")]
+    assert len(permanentes) == 1 and "3 esperas longas" in permanentes[0]
+    for espera in esperas:
+        espera.concluir()
+    fechamentos = [linha for linha in saida if "Demora encerrada" in linha]
+    assert len(fechamentos) == 1
+
+
+def test_quiet_fechamento_antes_de_60_silencioso():
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, quiet=True, tty=False)
+    espera = vigia.iniciar("buscando capa", servico="Apple")
+    relogio.avancar(40)
+    vigia.tick()
+    espera.concluir()
+    assert saida == []
+    assert vigia.resumo()  # contabiliza >= 30 s mesmo sem anunciar
+
+
+def test_json_aviso_com_proxima_tentativa():
+    relogio, saida, eventos = Relogio(), [], []
+    vigia = _vigia(relogio, saida, json_modo=True, eventos=eventos.append)
+    espera = vigia.iniciar("consultando serviço", servico="api", motivo="limite", espera_conhecida=30)
+    relogio.avancar(10)
+    vigia.tick()
+    avisos = [e for e in eventos if e["tipo"] == "aviso"]
+    assert avisos and avisos[-1]["proxima_em_s"] == 20.0
+    espera.concluir()
+
+
+def test_executor_arma_vigia_do_laco_principal():
+    """Operação bloqueante no executor avisa sem outro vigia ativo."""
+    import time as _time
+
+    from ultra_core.demora import configurar_demora as configurar
+    from ultra_core.demora import reiniciar_demora_para_testes as reiniciar
+    from ultra_core.demora import vigiar as vigiar_padrao_ctx
+    from ultra_core.executores import rodar
+
+    reiniciar()
+    saida: list[str] = []
+    configurar(escrever=saida.append, tty=True, cor=False, largura=100, limiar_viva=0.1)
+
+    def bloqueante():
+        with vigiar_padrao_ctx("acessando biblioteca", motivo="banco"):
+            _time.sleep(1.2)
+        return 42
+
+    try:
+        assert asyncio.run(rodar("disco", bloqueante)) == 42
+        assert any("acessando biblioteca" in linha for linha in saida), saida
+    finally:
+        reiniciar()
