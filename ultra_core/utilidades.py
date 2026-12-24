@@ -47,6 +47,8 @@ from collections.abc import Iterator
 from types import TracebackType
 from typing import Any
 
+from ultra_core.demora import vigia_padrao, vigiar
+
 logger = logging.getLogger(__name__)
 
 __all__ = [
@@ -128,7 +130,10 @@ class LimitadorAssincrono:
                 self._fichas = 0.0
                 self._ultimo = agora + espera
         if espera > 0:
-            await asyncio.sleep(espera)
+            async with vigia_padrao().vigiar_async(
+                "aguardando vaga", motivo="aguardando_vaga", espera_conhecida=espera
+            ):
+                await vigia_padrao().dormir_async(espera)
 
     async def __aenter__(self) -> LimitadorAssincrono:
         await self.acquire()
@@ -235,9 +240,10 @@ class TravaArquivo:
             return self
         espera = self.timeout if timeout is None else float(timeout)
         pacote = _pacote("filelock")
-        if pacote is not None and getattr(pacote, "FileLock", None) is not None:
-            return self._adquirir_filelock(pacote, espera)
-        return self._adquirir_local(espera)
+        with vigiar("aguardando trava", motivo="trava"):
+            if pacote is not None and getattr(pacote, "FileLock", None) is not None:
+                return self._adquirir_filelock(pacote, espera)
+            return self._adquirir_local(espera)
 
     def _adquirir_filelock(self, pacote: Any, espera: float) -> TravaArquivo:
         pasta = os.path.dirname(os.path.abspath(self.caminho))

@@ -54,6 +54,8 @@ from collections.abc import Iterable, Iterator
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
+from ultra_core.demora import vigiar
+
 if TYPE_CHECKING:
     from ultra_core.biblioteca.modelo import VocabularioBiblioteca
 
@@ -174,7 +176,8 @@ class LibraryDB:
                 # fato ativo: sem ele, synchronous fica no padrão
                 # (FULL), como era quando o WAL falhava.
                 conn.execute("PRAGMA synchronous=NORMAL")
-            with conn:  # commit/rollback automático
+            with vigiar("acessando biblioteca", motivo="banco"), conn:
+                # commit/rollback automático; busy_timeout vigiado
                 yield conn
         finally:
             conn.close()

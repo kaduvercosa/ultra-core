@@ -36,6 +36,7 @@ import httpx
 
 from ultra_core import __version__ as _versao_nucleo
 from ultra_core.cache import CacheCompartilhado
+from ultra_core.demora import vigiar_async
 from ultra_core.http_cliente import make_async_client as make_client
 from ultra_core.http_resiliente import request_async
 from ultra_core.utilidades import criar_limitador
@@ -164,7 +165,7 @@ async def lookup_by_isrc(
 
     sem = _get_sem()
 
-    async with sem:
+    async with vigiar_async("consultando MusicBrainz", servico="MusicBrainz", motivo="aguardando_vaga"), sem:
         # Re-checar apos pegar o semaphore: outra task pode ter preenchido
         # o cache enquanto esperavamos.
         if isrc in _MB_CACHE:
@@ -460,7 +461,15 @@ async def lookup_matching(
         _aparar_cache(_MB_MATCH_CACHE)
         return resultado_cache
 
-    async with _get_sem():
+    async with (
+        vigiar_async(
+            "consultando MusicBrainz",
+            servico="MusicBrainz",
+            item=title,
+            motivo="aguardando_vaga",
+        ),
+        _get_sem(),
+    ):
         if chave in _MB_MATCH_CACHE:
             return _MB_MATCH_CACHE[chave]
         try:

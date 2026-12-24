@@ -177,8 +177,14 @@ def test_espera_e_falha_preemptam():
 def test_sequencial_faixa_atual_com_percentual():
     assert tela_faixa_atual(7, 13, "Hootie Frutti", 62) == "07/13 · Hootie Frutti · 62%"
     estado = EstadoBanner(
-        feitas=6, total=13, nome="KATSEYE — WILD", faixa_atual=7,
-        nome_faixa="Hootie Frutti", percentual_faixa=62, fase="letra", em_voo=1,
+        feitas=6,
+        total=13,
+        nome="KATSEYE — WILD",
+        faixa_atual=7,
+        nome_faixa="Hootie Frutti",
+        percentual_faixa=62,
+        fase="letra",
+        em_voo=1,
     )
     telas = telas_banner(estado)
     assert telas[0] == "Álbum 6/13 · KATSEYE"  # progresso é a casa
@@ -196,8 +202,12 @@ def test_paralelo_agregado_em_voo_ultima_pronta_e_falhas():
     assert tela_progresso(feitas=12, total=13, falhas=1, paralelo=True) == "12/13 prontas · ⚠ 1 falha"
     assert tela_varios_albuns(2, 31, 48) == "2 álbuns · 31/48 faixas"
     estado = EstadoBanner(
-        feitas=12, total=13, falhas=1, em_voo=5,
-        fases={"baixando": 4, "letra": 1}, ultima_pronta=(7, "Hootie Frutti"),
+        feitas=12,
+        total=13,
+        falhas=1,
+        em_voo=5,
+        fases={"baixando": 4, "letra": 1},
+        ultima_pronta=(7, "Hootie Frutti"),
         nomes_ativos=["KATSEYE — WILD", "Outro — Álbum"],
     )
     telas = telas_banner(estado, ciclo=0)
@@ -310,8 +320,13 @@ def test_resumo_nome_ordem_json_cache_item_id(tmp_path):
     # nomes.json vence o nome gravado no item; JSON vence os dois.
     fila.guardar_nome("tidal:album:152663613", "Do Cache — Álbum")
     item = Item(
-        nome="", caminho="", link=T1, programa="tidal", estado="falhou",
-        erro="rede caiu", dados={"nome": "Aprendido — Álbum"},
+        nome="",
+        caminho="",
+        link=T1,
+        programa="tidal",
+        estado="falhou",
+        erro="rede caiu",
+        dados={"nome": "Aprendido — Álbum"},
     )
     resultado = Resultado(links=1, falharam=[item], codigo=1)
     texto = resumo_texto(resultado, fila)
@@ -352,7 +367,8 @@ def _programa_parcial(bin_dir: Path) -> None:
         (bin_dir / "tdl.py").write_text(corpo, encoding="utf-8")
         (bin_dir / "tdl.bat").write_text(
             f'@echo off\r\n"{sys.executable}" "%~dp0tdl.py" %*\r\nexit /b %ERRORLEVEL%\r\n',
-            encoding="utf-8", newline="",
+            encoding="utf-8",
+            newline="",
         )
     else:
         script = bin_dir / "tdl"
@@ -462,8 +478,12 @@ def test_link_direto_parcial_mantem_bloco_no_resumo(ambiente_parcial, capsys):
 def test_nome_aprendido_id_isrc_sem_prefixo(tmp_path):
     fila = FilaCompartilhada(str(tmp_path / "fila"))
     item = Item(
-        nome="", caminho="", link="BRXXX2600001", programa="tidal",
-        estado="concluido", dados={"nome": "Artista — Faixa"},
+        nome="",
+        caminho="",
+        link="BRXXX2600001",
+        programa="tidal",
+        estado="concluido",
+        dados={"nome": "Artista — Faixa"},
     )
     texto = resumo_texto(Resultado(links=1, concluidos=[item]), fila)
     assert "Artista — Faixa" in texto and "BRXXX2600001" not in texto
@@ -472,9 +492,7 @@ def test_nome_aprendido_id_isrc_sem_prefixo(tmp_path):
     assert fila.nome_do_item(item) == "Artista — Faixa"
 
 
-def test_parcial_antigo_nao_vaza_para_nova_tentativa_sem_json(
-    ambiente_parcial, capsys, monkeypatch
-):
+def test_parcial_antigo_nao_vaza_para_nova_tentativa_sem_json(ambiente_parcial, capsys, monkeypatch):
     fila = FilaCompartilhada()
     fila.adicionar(T1)
     assert executar("baixar", ["--atalho"], fila) == 1

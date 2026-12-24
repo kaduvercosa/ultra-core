@@ -16,6 +16,7 @@ import urllib.request
 
 from ultra_core import __version__
 from ultra_core.configuracao import backup_sem_segredos
+from ultra_core.demora import configurar_demora, vigiar
 from ultra_core.fila import TOKEN as TOKEN_FILA
 from ultra_core.fila import FilaCompartilhada, FilaOcupada, Item, rotulo_com_nome, ultimo_erro
 from ultra_core.orquestrador import programas
@@ -881,7 +882,10 @@ def _versao_pypi(pacote: str) -> str:
         f"https://pypi.org/pypi/{pacote}/json",
         headers={"User-Agent": f"ultra-core-udl/{__version__}"},
     )
-    with urllib.request.urlopen(pedido, timeout=10) as resposta:  # URL fixa do PyPI
+    with (
+        vigiar("verificando atualização", servico="PyPI", item=pacote, motivo="atualizacao"),
+        urllib.request.urlopen(pedido, timeout=10) as resposta,  # URL fixa do PyPI
+    ):
         dados = json.load(resposta)
     return str(dados["info"]["version"])
 
@@ -1041,6 +1045,14 @@ def main(argv: list[str] | None = None) -> int:
         perfil, args = args[1], args[2:]
     try:
         config = ler_config(perfil)
+        # Superfície do aviso de demora: Atalho/JSON sem linha de texto
+        # (heartbeat é o banner de 32), quiet só aos 60 s, accent do config.
+        configurar_demora(
+            accent=config["accent_color"],
+            atalho="--atalho" in args or "--atalho-json" in args,
+            json_modo="--json" in args,
+            quiet=any(a in ("--quiet", "-q") for a in args),
+        )
         if not args or args[0] in ("home", "ajuda", "--help", "-h", "help"):
             return _mostrar_home(config)
         if args[0] in ("--version", "-V", "version"):

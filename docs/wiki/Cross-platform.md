@@ -10,10 +10,12 @@
 > rodar o workflow **Publicar wiki**, que publica a partir da
 > branch temporária e a apaga após o sucesso.
 
-> Estado: o cross-platform do núcleo saiu na **0.9.3**, publicada
-> no PyPI em 2026-12-22. A **0.9.4** está preparada na `main`
-> (2026-12-22), ainda não publicada, com a correção da raiz do
-> caminho multibyte e do contrato de backup sem segredos.
+> Estado: a **0.9.4 está publicada no PyPI** (2026-12-22), com
+> o cross-platform da 0.9.3, a correção da raiz do caminho
+> multibyte e o contrato de backup sem segredos. A `main` está
+> à frente e ainda não foi lançada (fila única/retry, Atalho
+> 32, canário de Python futuro, artifact do changelog e aviso
+> de demora); quem instala do PyPI recebe a 0.9.4.
 
 O núcleo trata todo sistema do mesmo jeito, divergindo só onde a
 plataforma impõe:
@@ -56,8 +58,10 @@ iOS/a-Shell e Termux não têm matriz no CI: validação é no aparelho
 real. A delegação ao programa dono pede UTF-8 ao filho
 (`PYTHONIOENCODING=utf-8`) em vez de depender do locale cp1252 do
 Windows, e o CI não força UTF-8 (mascararia o comportamento real).
-Python futuro (3.15t sem GIL + 3.16-dev) é modelo colável semanal/
-manual em `docs/ci-colavel/python-futuro.yml`, ainda não ativo.
+Python futuro (3.15t sem GIL + 3.16-dev) está **ativo** desde
+2026-12-24 em `.github/workflows/python-futuro.yml` (terça
+06:00 UTC/manual, nunca em PR/push), idêntico ao modelo em
+`docs/ci-colavel/python-futuro.yml`.
 
 **Utilidades puras (na 0.9.3):** `httpx[http2,socks]`
 declarado (HTTP/2 e proxy `socks5://` sem instalar nada a mais) e
