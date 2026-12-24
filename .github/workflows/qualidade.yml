@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   qualidade:
-    name: Ruff + mypy + código sem uso (vulture)
+    name: mypy + código sem uso (vulture)
     runs-on: ubuntu-latest
     # Teto finito (o padrão é 360 min): job travado libera o runner.
     timeout-minutes: 60
@@ -47,10 +47,10 @@ jobs:
       # resolver (aiolimiter/filelock/wcwidth/Pillow/rapidfuzz já têm
       # ignore_missing_imports no pyproject e não são instalados).
       - name: Instala as ferramentas
-        run: pip install ruff mypy "vulture>=2.11" httpx mutagen tqdm
+        run: pip install mypy "vulture>=2.11" httpx mutagen tqdm
 
-      - name: Ruff
-        run: ruff check .
+      # Ruff (lint + formatação) mora no ruff.yml unificado desde
+      # 2026-12-24; aqui ficam só mypy e Vulture.
 
       # Bloqueante: erro novo derruba o job. A baseline conhecida
       # (engine/provedores_extra/http_resiliente sem tipagem estrita)
