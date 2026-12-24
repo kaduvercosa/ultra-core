@@ -44,6 +44,7 @@ import time
 from collections.abc import Callable, Iterable
 
 from ultra_core.atalho import motivo_curto, nome_curto, prefixo_fila
+from ultra_core.demora import tela_espera_atalho, vigia_padrao, vigiar
 from ultra_core.fila import (
     ATIVO_VALIDADE_S,
     ENV_POSICAO,
@@ -618,11 +619,33 @@ def baixar_fila(
             # Espera em pedaços renovando a marca: backoff maior que
             # a validade (30 s) não libera a fila no meio da rodada.
             restante = min(espera * (2 ** (tentativa - 1)), 300.0)
-            while restante > 0:
-                passo = min(5.0, restante)
-                (dormir or time.sleep)(passo)
-                restante -= passo
-                f.marcar_ativo()
+            with vigiar(
+                "aguardando nova tentativa",
+                motivo="pausa",
+                tentativa=tentativa + 1,
+                total_tentativas=tentativas_max,
+                espera_conhecida=restante,
+            ) as espera_demora:
+                while restante > 0:
+                    if atalho or atalho_json:
+                        # Banner do Atalho com regressiva (<= 32, texto
+                        # puro): sem isto ele congela e some aos 30 s.
+                        f.gravar_andamento(
+                            tela_espera_atalho(
+                                proxima_em=restante,
+                                tentativa=tentativa + 1,
+                                total_tentativas=tentativas_max,
+                            ),
+                            nome_conhecido,
+                            programa=dono,
+                            posicao=posicao,
+                        )
+                    passo = min(5.0, restante)
+                    (dormir or time.sleep)(passo)
+                    restante -= passo
+                    espera_demora.atualizar(proxima_em=restante)
+                    vigia_padrao().tick()
+                    f.marcar_ativo()
         if codigo == 0 and dono:
             concluidas.add(destino)
         if codigo and id(item) not in motivos:

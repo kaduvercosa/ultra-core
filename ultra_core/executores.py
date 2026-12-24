@@ -146,6 +146,12 @@ async def rodar(
     fazia).
     """
     loop = asyncio.get_running_loop()
+    # Operação síncrona no executor (SQLite, disco) vigiada pela
+    # tarefa do laço principal: sem isto, registro criado no worker
+    # nunca tickava durante a espera.
+    from ultra_core.demora import vigia_padrao
+
+    vigia_padrao()._garantir_tarefa()
     contexto = contextvars.copy_context()
     return await loop.run_in_executor(
         executor(categoria),

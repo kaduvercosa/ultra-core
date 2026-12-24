@@ -6,11 +6,14 @@
 
 ## 1. O que é
 
-Pacote `ultra-core` (versão `0.9.4` no código, preparada na `main`
-em 2026-12-22 e ainda não publicada -- publicada no PyPI segue a
-0.9.3, de 2026-12-22; antes, 0.9.2 em 2026-12-21 e 0.9.1/0.9.0 em
-2026-12-20; a 0.9.4 traz a correção da raiz do caminho multibyte e
-do backup sem segredos do PR #43),
+Pacote `ultra-core` (versão `0.9.4` no código e **publicada no
+PyPI em 2026-12-22**; antes, 0.9.3 também em 2026-12-22, 0.9.2 em
+2026-12-21 e 0.9.1/0.9.0 em 2026-12-20; a 0.9.4 traz a correção
+da raiz do caminho multibyte e do backup sem segredos do PR #43.
+A `main` está à frente da 0.9.4 e ainda não foi lançada: fila
+única/retry/Atalho 32/nome em qualquer porta, canário de Python
+futuro ativo, artifact do changelog automático e aviso de
+demora -- README/docs/wiki distinguem sempre PyPI x `main`),
 núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra. Nasceu na
 Fase 1 do plano do núcleo compartilhado (2026-12-13), com a pilha de
 letras extraída do qobuz-dl-ultra; a Fase 2a (2026-12-13) acrescentou o
@@ -70,8 +73,8 @@ SIGTERM repassado e notificação opt-in; CI Windows/macOS arm64
 Python 3.10+3.13 ativo em `.github/workflows/tests-crossplatform.yml`
 desde 2026-12-21 (modelo em `docs/ci-colavel/`, alinhado byte a
 byte ao ativo após a colagem de 2026-12-22). Quem instala do PyPI
-(0.9.3) já recebe o cross-platform; a correção da raiz do caminho
-multibyte e do backup sem segredos (PR #43) sai na 0.9.4 preparada.
+(0.9.4) já recebe o cross-platform e a correção da raiz do
+caminho multibyte/backup sem segredos (PR #43).
 A caça a bugs do PR #36 (mergeado em 2026-12-22) corrigiu quatro
 achados: dica de reparo
 editável com o interpretador do dispositivo (`py` no Windows,
@@ -96,6 +99,29 @@ rodar): modelo em `docs/ci-colavel/` com macOS só semanal/manual e
 Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
 
 ## 2. Regras que não se quebram
+
+- **Nenhuma espera possível fica muda** (`ultra_core.demora`,
+  desenho aprovado em 2026-12-23): 0--4 s nada, linha viva TTY
+  aos 5 s (1x/s, operação/serviço/item/decorrido/tentativa/
+  motivo/próxima tentativa, rótulo em accent e resto padrão),
+  espera conhecida >= 4 s imediata com regressiva, permanente
+  `[!]` aos 30 s e depois <= 1/min, fechamento/resumo >= 30 s,
+  paralelo agregado, barra sem bytes com `sem dados há Xs`,
+  estreita < 60 colunas abreviada, não-TTY só permanentes sem
+  ANSI, JSON só evento no canal de eventos, quiet nada até
+  60 s, `NO_COLOR`/ASCII, login/QR sem permanente mas com
+  validade, Atalho texto puro <= 32. Motivo é vocabulário
+  fechado pt-BR; nunca token/URL query/código. Sem thread nova
+  (tarefa no laço principal, fatias no síncrono, executor
+  existente). O núcleo instrumenta HTTP resiliente, Apple,
+  MusicBrainz, trava/relatório/SQLite, sonda/update do `udl`,
+  backoff/batimento da fila; programas configuram a superfície
+  (`configurar_demora`) e adaptam os modos deles.
+- **README/docs nunca vencidos**: mesmo após lançar versão,
+  atualizar README inteiro e informações relacionadas (docs,
+  wiki fonte/publicada, CHANGELOG, SKILL, modelos ci-colavel),
+  distinguindo versão publicada no PyPI de `main` não lançada
+  (regra de Eduardo, 2026-12-24).
 
 - Só dependências Python puras: `httpx[http2,socks]`, `aiolimiter`,
   `filelock`, `wcwidth`, `mutagen`, `tqdm`, com pisos conservadores
@@ -586,9 +612,14 @@ propósito; **falha antes do build se a tag não for
 workflow reutilizável do qobuz-dl-ultra **fixado por SHA**, não
 `@master`; entrou na 0.8.1 -- o reutilizável ainda faz checkout do
 gerador em `ref: master` no qobuz, pin completo depende de lá).
-Cobertura é medida e tem piso, mas nada é enviado a serviço externo
-(sem Codecov), então o README não tem badge de cobertura -- badge
-sem cobertura real não volta. `.github/dependabot.yml` (pip +
+Cobertura é medida, tem piso de 74% e sobe ao Codecov pelo
+`tests.yml` (`coverage.xml` + resultados de teste, token do
+repositório; `codecov.yml` na raiz com project 74%/patch 60%,
+branch `main`) -- badge do README aponta para lá. Melhorar
+cobertura com testes reais, nunca baixar meta para fechar
+check. `python-futuro.yml` está **ativo desde 2026-12-24**
+(terça 06:00 UTC/manual, 3.15t + 3.16-dev allow-failure),
+idêntico ao modelo em `docs/ci-colavel/`. `.github/dependabot.yml` (pip +
 github-actions, semanal agrupado, mesmo padrão dos programas)
 entrou no lote barato de 2026-12-14; **não há auto-merge do
 Dependabot** (sem `dependabot-auto-merge.yml`): PR de dependência
@@ -656,3 +687,4 @@ de release são as do changelog automático, sem descrição manual.
 | 2026-12-24 | **Porta solta `adicionar` no núcleo (sem bump, sem publicar):** uso real do Eduardo `python3 -m ultra_core adicionar "LINK"` caía em comando desconhecido -- `adicionar`/`add` soltos viram alias exato de `fila adicionar` em `udl`/`ultra-dl`/`python3 -m ultra_core` (`queue` = `fila` já existia): mesma fila única, confirmação texto puro pt-BR com `Artista — Título` sem cache/slug (pergunta ao dono, prazo curto existente, `Sem o nome: motivo`, sem JSON/ANSI/query/token), `--perfil` global/`--em`/flags guardadas preservados, `--help` antes do link abre home e depois é flag guardada; porta leve ganha `python3 -m ultra_core.fila add`; home/completion anunciam; rede de nome desligada degrada com motivo explícito; erro de roteamento sem query/token (2 xfail viraram passando); sem tag/release/PyPI | `ultra_core/orquestrador/cli.py`, `ultra_core/orquestrador/home.py`, `ultra_core/orquestrador/referencia.py`, `ultra_core/fila.py`, `tests/test_nome_fila.py`, `tests/test_atalho_texto.py`, `README.md`, `CHANGELOG.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Fila compartilhada.md`, `SKILL.md` |
 | 2026-12-24 | **Thread nova sem herdar contexto no free-threaded (sem bump, sem publicar):** canário 3.15t -- thread nova herda cópia do `contextvars` do criador (`thread_inherit_context`); orçamento HTTP/captura Apple/índice da faixa vazariam p/ fundo só nesse build. `executores.isolada`/`thread_isolada` com contexto vazio explícito (3.10+), `submit` direto nos executores dedicados isolado (sem herança do criador do pool nem `set` sem reset entre tarefas), consulta de nome da fila em thread isolada inclusive sem thread; `rodar`/`to_thread`/task propagam de propósito. Guarda de APIs ganha `get_event_loop_policy`/`commonprefix` via AST (citação em comentário/string não reprova); `threading.local` do Musixmatch com teste de isolamento entre threads. Sem mudança de uso/config; sem tag/release/PyPI | `ultra_core/executores.py`, `ultra_core/fila.py`, `ultra_core/http_resiliente.py`, `tests/test_thread_contexto.py`, `tests/test_encoding_e_apis.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-24 | **Artifact do changelog automático (sem bump, sem publicar):** pin do reutilizável do qobuz em `12f0d995`; artifact `changelog-<tag>` só com `changelog.md` integral aparece na execução daqui. Sem tag/release/PyPI; prova real na próxima tag | `.github/workflows/changelog.yml`, `CHANGELOG.md`, `SKILL.md` |
+| 2026-12-24 | **Aviso de demora no núcleo + docs sempre atualizadas (sem bump, sem publicar):** novo `ultra_core/demora.py` (vigia sem thread nova, relógio injetável, 5 s viva/espera conhecida >= 4 s imediata/30 s permanente <= 1/min/fechamento/resumo, agregado paralelo, postfix sem dados, estreita, não-TTY, JSON só evento, quiet 60 s, NO_COLOR/ASCII, login/validade, Atalho <= 32, motivo fechado pt-BR sem token/URL query, rótulo accent); instrumentados HTTP resiliente retry/429/503/cooldown, capa Apple, MusicBrainz, trava de arquivo, lock do relatório, SQLite, sonda/update do udl, backoff/batimento da fila; API `configurar_demora`/`vigiar`/`vigiar_async` para os irmãos; 18 testes novos de relógio falso; README inteiro auditado (0.9.4 publicada no PyPI em 2026-12-22 x main não lançada, instalação, aviso de demora, python-futuro ativo, artifact do changelog), docs/ci-colavel sincronizado com os workflows ativos, fontes docs/wiki corrigidas; sem tag/release/PyPI | `ultra_core/demora.py`, `ultra_core/http_resiliente.py`, `tests/test_demora.py`, `README.md`, `CHANGELOG.md`, `docs/`, `SKILL.md` |

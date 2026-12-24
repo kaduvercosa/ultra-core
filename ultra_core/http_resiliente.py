@@ -15,7 +15,6 @@ segue para outra fonte. Fora do ``with`` nada muda.
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import contextvars
 import email.utils
@@ -29,6 +28,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
+
+from ultra_core.demora import EsperaDemora, motivo_de_status, vigia_padrao
 
 logger = logging.getLogger(__name__)
 _MAX_ATTEMPTS = 4
@@ -147,20 +148,24 @@ def _publish_cooldown(host: str, delay: float) -> None:
         _cooldowns[host] = max(_cooldowns.get(host, 0.0), until)
 
 
-def _wait_host(host: str) -> None:
+def _wait_host(host: str, espera: EsperaDemora | None = None) -> None:
     with _lock:
         delay = max(0.0, _cooldowns.get(host, 0.0) - time.monotonic())
     _check_budget(host, delay)
     if delay:
-        time.sleep(delay)
+        if espera is not None:
+            espera.atualizar(motivo="cooldown", proxima_em=delay)
+        vigia_padrao().dormir_sync(delay, espera)
 
 
-async def _await_host(host: str) -> None:
+async def _await_host(host: str, espera: EsperaDemora | None = None) -> None:
     with _lock:
         delay = max(0.0, _cooldowns.get(host, 0.0) - time.monotonic())
     _check_budget(host, delay)
     if delay:
-        await asyncio.sleep(delay)
+        if espera is not None:
+            espera.atualizar(motivo="cooldown", proxima_em=delay)
+        await vigia_padrao().dormir_async(delay, espera)
 
 
 def request_sync(
@@ -184,8 +189,22 @@ def request_sync(
     attempts = _MAX_ATTEMPTS if method in {"GET", "HEAD"} else 1
     if max_attempts is not None:
         attempts = max(1, min(int(max_attempts), attempts))
+    espera = vigia_padrao().iniciar(
+        "consultando serviço", servico=host, motivo="rede", total_tentativas=attempts
+    )
+    try:
+        return _request_sync_vigiado(client, method, url, host, attempts, espera, kwargs)
+    except BaseException:
+        espera.concluir(falhou=True)
+        raise
+    finally:
+        espera.concluir()
+
+
+def _request_sync_vigiado(client, method, url, host, attempts, espera, kwargs):
     for attempt in range(1, attempts + 1):
-        _wait_host(host)
+        espera.atualizar(tentativa=attempt, motivo="rede")
+        _wait_host(host, espera)
         try:
             response = getattr(client, method.lower())(url, **kwargs)
             status = getattr(response, "status_code", 200)
@@ -219,15 +238,21 @@ def request_sync(
                 attempts,
                 delay,
             )
+            espera.atualizar(
+                motivo=motivo_de_status(response.status_code),
+                tentativa=attempt + 1,
+                proxima_em=delay,
+            )
             if not shared_cooldown:
                 _check_budget(host, delay)
-                time.sleep(delay)
+                vigia_padrao().dormir_sync(delay, espera)
         except httpx.TransportError:
             if attempt == attempts:
                 raise
             delay = _delay(attempt, None)
             _check_budget(host, delay)
-            time.sleep(delay)
+            espera.atualizar(motivo="reconectando", tentativa=attempt + 1, proxima_em=delay)
+            vigia_padrao().dormir_sync(delay, espera)
     raise RuntimeError("fluxo de retry HTTP inesperado")
 
 
@@ -248,8 +273,23 @@ async def request_async(
     attempts = _MAX_ATTEMPTS if method in {"GET", "HEAD"} else 1
     if max_attempts is not None:
         attempts = max(1, min(int(max_attempts), attempts))
+    espera = vigia_padrao().iniciar(
+        "consultando serviço", servico=host, motivo="rede", total_tentativas=attempts
+    )
+    vigia_padrao()._garantir_tarefa()
+    try:
+        return await _request_async_vigiado(client, method, url, host, attempts, espera, kwargs)
+    except BaseException:
+        espera.concluir(falhou=True)
+        raise
+    finally:
+        espera.concluir()
+
+
+async def _request_async_vigiado(client, method, url, host, attempts, espera, kwargs):
     for attempt in range(1, attempts + 1):
-        await _await_host(host)
+        espera.atualizar(tentativa=attempt, motivo="rede")
+        await _await_host(host, espera)
         try:
             # O endpoint assinado do Qobuz historicamente usa .request() no projeto;
             # manter essa interface também preserva clientes e mocks compatíveis.
@@ -288,15 +328,21 @@ async def request_async(
                 attempts,
                 delay,
             )
+            espera.atualizar(
+                motivo=motivo_de_status(response.status_code),
+                tentativa=attempt + 1,
+                proxima_em=delay,
+            )
             if not shared_cooldown:
                 _check_budget(host, delay)
-                await asyncio.sleep(delay)
+                await vigia_padrao().dormir_async(delay, espera)
         except httpx.TransportError:
             if attempt == attempts:
                 raise
             delay = _delay(attempt, None)
             _check_budget(host, delay)
-            await asyncio.sleep(delay)
+            espera.atualizar(motivo="reconectando", tentativa=attempt + 1, proxima_em=delay)
+            await vigia_padrao().dormir_async(delay, espera)
     raise RuntimeError("fluxo de retry HTTP inesperado")
 
 

@@ -6,19 +6,34 @@ Núcleo compartilhado do **qobuz-dl-ultra** e do **tidal-dl-ultra**: o código
 que os dois programas têm em comum, num pacote só, para parar de portar
 melhorias à mão de um para o outro.
 
+## Instalação
+
+```bash
+pip install ultra-core
+```
+
+Python 3.10 a 3.15, só dependências Python puras (instala no
+a-Shell sem compilar). Quem usa o qobuz-dl-ultra ou o
+tidal-dl-ultra já recebe o núcleo como dependência deles, junto
+com o comando `udl`/`ultra-dl`.
+
 ## O que tem aqui (0.9.4)
 
-> **Estado:** a 0.9.4 está **preparada na `main`** (2026-12-22),
-> ainda não publicada: ela traz a correção da raiz do
-> `ajustar_caminho_total` multibyte e do contrato de backup sem
-> segredos (PR #43) sobre a 0.9.3, que é a versão **publicada no
-> PyPI** (2026-12-22) com o cross-platform
-> (Windows/macOS/Linux/Termux), a caça a bugs do PR #36, as
-> utilidades puras (`httpx[http2,socks]`, `aiolimiter`,
-> `filelock`, `wcwidth`) e a tradução automática opt-in das letras
-> (`lyrics_auto_translation`, desligada por padrão). As seções
-> **Orquestrador `udl`** e **Cross-platform** abaixo descrevem a
-> base 0.9.3.
+> **Estado:** a **0.9.4 está publicada no PyPI** (2026-12-22):
+> correção da raiz do `ajustar_caminho_total` multibyte e do
+> contrato de backup sem segredos (PR #43) sobre a 0.9.3
+> (cross-platform Windows/macOS/Linux/Termux, caça a bugs do
+> PR #36, utilidades puras `httpx[http2,socks]`/`aiolimiter`/
+> `filelock`/`wcwidth` e tradução automática opt-in das letras,
+> desligada por padrão). A **`main` está à frente da 0.9.4 e
+> ainda não foi lançada** (sem tag/release/PyPI novos): fila
+> única compartilhada com retry que baixa o que faltou, banner
+> do Atalho iOS em 32 caracteres com nome em qualquer porta,
+> canário de Python futuro ativo, artifact do changelog
+> automático e o **aviso de demora** abaixo. Quem instala do
+> PyPI recebe a 0.9.4; o resto só chega na próxima versão que
+> Eduardo liberar. Este README descreve a `main`, marcando o
+> que ainda não saiu no PyPI.
 
 A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a **base de configuração unificada** (`ultra_core.configuracao`): o mesmo terminal nos dois programas -- caixas coloridas com `accent_color` (`R;G;B` ou nome de cor, ex.: `red`/`vermelho`; inválido degrada para o padrão com aviso, sem bloquear comando), árvore de downloads paralelos com bloco atômico, home/help/doctor em painéis -- e uma tabela única de chaves de `config.ini` com migração das chaves antigas dos dois. O específico de cada serviço (nome do programa, comandos, qualidade, métricas, env de caixa) entra como parâmetro; o núcleo não lê env de programa nem ganha dependência nova (sem colorama/prompt_toolkit: ANSI à mão, tema do seletor como dict).
 
@@ -389,11 +404,61 @@ em [`docs/ci-colavel/`](docs/ci-colavel/README.md) fica idêntico a
 ele. A delegação ao programa dono pede UTF-8 ao filho
 (`PYTHONIOENCODING=utf-8`, decodificação `utf-8`/`replace`), sem
 depender do locale cp1252 do Windows, e o Ruff barra
-`open`/`read_text`/`write_text` sem encoding (`PLW1514`). O modelo
+`open`/`read_text`/`write_text` sem encoding (`PLW1514`). O canário
 semanal/manual de Python futuro (3.15t free-threaded + 3.16-dev
-allow-failure) mora em `docs/ci-colavel/python-futuro.yml` e ainda
-não está ativo: só roda depois de colado em
-`.github/workflows/python-futuro.yml`.
+allow-failure) está **ativo** em
+`.github/workflows/python-futuro.yml` desde 2026-12-24 (terça
+06:00 UTC e botão manual, nunca em PR/push), idêntico ao modelo
+em `docs/ci-colavel/python-futuro.yml`. O changelog automático
+da release publica o resultado como artifact `changelog-<tag>`
+com um único `changelog.md` integral, para virar o corpo da
+release sem descrição manual.
+
+## Aviso de demora (`ultra_core.demora`, na `main`, não lançado)
+
+Nenhuma espera possível fica muda. O vigia do núcleo (sem thread
+nova: tarefa no laço principal no caminho assíncrono, fatias de
+sono no síncrono, executor existente para o bloqueante) avisa
+com operação, serviço, item, decorrido, tentativa, motivo em
+vocabulário fechado pt-BR e contagem para a próxima tentativa —
+nunca token, URL com código/query ou segredo:
+
+- 0–4 s: nada. Aos 5 s: linha viva sobrescritível em TTY,
+  1x/s, rótulo em `accent_color` e resto na cor padrão.
+- Espera conhecida >= 4 s (Retry-After/cooldown/pausa): aviso
+  imediato com contagem regressiva.
+- Aos 30 s: linha permanente `[!]`; depois no máximo 1/min,
+  fechamento curto ao terminar e resumo das esperas >= 30 s.
+- Paralelo: um aviso agregado; barra sem bytes há 5 s ganha
+  `sem dados há Xs` (`postfix_sem_dados`).
+- iPhone (< 60 colunas): uma linha abreviada. Não-TTY: só
+  permanentes, sem ANSI. JSON: stdout intocado, evento só no
+  canal de eventos. `quiet`: nada até 60 s. `NO_COLOR`/sem
+  Unicode: ASCII. Login/QR: espera do usuário não é demora
+  incomum, com contagem de validade quando informada. Atalho:
+  heartbeat em texto puro <= 32 caracteres, sem linha extra.
+
+O núcleo já instrumenta o que controla: HTTP resiliente
+(retry/429/503/cooldown, inclusive letras/Apple/MusicBrainz que
+passam por ele), busca de capa Apple, semáforo/limitador do
+MusicBrainz, trava de arquivo, lock do relatório, SQLite da
+biblioteca, sonda `--version`/update do `udl`, backoff da fila
+e batimento do consumidor. Os programas configuram a superfície
+uma vez e adaptam os modos deles (download, organize, hooks,
+watch/sync, login) com a mesma API:
+
+```python
+from ultra_core.demora import configurar_demora, vigiar, vigiar_async
+
+configurar_demora(accent=settings.accent_color, quiet=quiet, json_modo=json_modo, eventos=emitir_evento)
+async with vigiar_async("buscando capa", servico="Apple", item=album) as espera:
+    espera.atualizar(motivo="limite", tentativa=2, total_tentativas=4, proxima_em=30)
+with vigiar("executando hook", motivo="hook"):
+    ...
+```
+
+Sem configurar, o vigia padrão escreve em stderr respeitando
+`NO_COLOR` e `ULTRA_CORE_DEMORA=off|quiet|json`.
 
 ## Uso
 
@@ -426,8 +491,9 @@ faixas, resolve a própria configuração e entrega `OpcoesLetra` prontas
 - O núcleo não lê `config.ini` nem credenciais por conta própria: a
   base de configuração recebe caminho/seção de quem chama, e
   credenciais ficam fora da tabela e do `set` genérico. Variáveis de ambiente
-  aceitas: `ULTRA_CORE_MXM_TRADUCAO=off` e `ULTRA_CORE_MXM_ISRC=off`
-  (os nomes antigos `QOBUZ_DL_MXM_*` continuam aceitos).
+  aceitas: `ULTRA_CORE_MXM_TRADUCAO=off`,
+  `ULTRA_CORE_MXM_ISRC=off` (os nomes antigos `QOBUZ_DL_MXM_*`
+  continuam aceitos) e `ULTRA_CORE_DEMORA=off|quiet|json`.
 - Testes nunca tocam a rede real.
 
 ## Desenvolvimento

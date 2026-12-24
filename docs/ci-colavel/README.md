@@ -1,10 +1,15 @@
 # Workflows coláveis
 
-O app do GitHub usado pela Muse **não grava** em `.github/workflows/`.
-Arquivo nesta pasta é o modelo pronto para colar: ele, sozinho, não
-roda nem aparece na aba Actions — quem roda é a cópia colada em
-`.github/workflows/`. Modelo e workflow ativo precisam ficar
-idênticos; divergência entre os dois é defeito de documentação.
+Arquivo nesta pasta é o modelo: ele, sozinho, não roda nem
+aparece na aba Actions — quem roda é a cópia em
+`.github/workflows/` (colada por Eduardo ou gravada pelo
+conector de workflows `custom.github-workflows`, restrito aos
+três repositórios ultra). Modelo e workflow ativo precisam
+ficar idênticos; divergência entre os dois é defeito de
+documentação. Os demais workflows ativos sem modelo aqui:
+`tests.yml`, `qualidade.yml`, `pypi.yml`, `publicar-wiki.yml` e
+`changelog.yml` (este fixando o reutilizável do qobuz-dl-ultra
+por SHA, com artifact `changelog-<tag>`/`changelog.md`).
 
 ## `tests-crossplatform.yml`
 
@@ -64,16 +69,11 @@ nem este, nem o `tests-crossplatform.yml` -- força
 Windows que a regressão de encoding simula no teste
 (`tests/test_encoding_e_apis.py`).
 
-**Estado:** modelo pronto, **não colado e não ativo** (2026-12-24).
-Para ativar, Eduardo:
-
-1. No GitHub, abra o repositório `ultra-core` → **Add file** →
-   **Create new file** com o nome exato
-   `.github/workflows/python-futuro.yml`.
-2. Cole o conteúdo inteiro de `python-futuro.yml` desta pasta.
-3. **Commit changes** direto na `main` (ou numa branch + PR).
-4. Aba **Actions** → **Python futuro (semanal/manual)** →
-   **Run workflow**: os 2 jobs (3.15t e 3.16-dev) devem aparecer;
-   verde só vale depois disso. O teste
-   `test_workflow_python_futuro_colavel_sem_mascara` exige modelo e
-   ativo idênticos depois da colagem.
+**Estado:** colado e **ativo desde 2026-12-24**
+(`.github/workflows/python-futuro.yml`), idêntico a este modelo;
+o teste `test_workflow_python_futuro_colavel_sem_mascara` exige
+modelo e ativo idênticos. Para atualizar, cole o conteúdo
+inteiro de `python-futuro.yml` desta pasta sobre o ativo (ou
+grave pelo conector de workflows) e confira na aba **Actions**
+→ **Python futuro (semanal/manual)** → **Run workflow**: os
+2 jobs (3.15t e 3.16-dev) devem aparecer.

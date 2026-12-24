@@ -76,6 +76,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from ultra_core.demora import vigia_padrao
 from ultra_core.executores import isolada, thread_isolada
 from ultra_core.orquestrador.referencia import PROGRAMAS, QOBUZ, TIDAL, rotear
 from ultra_core.plataforma import (
@@ -2696,6 +2697,7 @@ async def consumir(
         while True:
             await asyncio.sleep(batimento)
             f.marcar_ativo()
+            vigia_padrao().tick()
 
     coracao = asyncio.get_running_loop().create_task(_bater())
     resultado = Resultado()
@@ -2881,6 +2883,7 @@ async def consumir_falhos(
         while True:
             await asyncio.sleep(batimento)
             f.marcar_ativo()
+            vigia_padrao().tick()
 
     coracao = asyncio.get_running_loop().create_task(_bater())
     resultado = Resultado()

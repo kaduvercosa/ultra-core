@@ -25,6 +25,7 @@ import time
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from ultra_core.demora import vigia_padrao, vigiar
 from ultra_core.orquestrador.config import Config
 from ultra_core.orquestrador.exceptions import ProgramaAusente, ProgramaQuebrado
 from ultra_core.orquestrador.referencia import QOBUZ, TIDAL
@@ -390,17 +391,18 @@ def _sondar(argv: list[str], pasta: str, ambiente: Mapping[str, str] | None) -> 
     inconclusiva nunca bloqueia o programa, como já era.
     """
     try:
-        resultado = subprocess.run(
-            _argv_executavel(argv),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=30,
-            check=False,
-            cwd=pasta,
-            env=_com_utf8(ambiente),
-        )
+        with vigiar("verificando programa", motivo="sonda"):
+            resultado = subprocess.run(
+                _argv_executavel(argv),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+                check=False,
+                cwd=pasta,
+                env=_com_utf8(ambiente),
+            )
     except (OSError, subprocess.TimeoutExpired):
         return None
     if resultado.returncode == 0 and "Traceback" not in (resultado.stderr or ""):
@@ -708,7 +710,9 @@ def _esperar(
     """
     limite = None if timeout is None else time.monotonic() + timeout
     while True:
-        espera = intervalo_batimento if batimento is not None else None
+        # Fatia de até 5 s mesmo sem batimento: o vigia de demora
+        # ticka aqui, sem thread nova, enquanto o filho roda.
+        espera = intervalo_batimento if batimento is not None else 5.0
         if limite is not None:
             restante = limite - time.monotonic()
             if restante <= 0:
@@ -719,6 +723,7 @@ def _esperar(
         except subprocess.TimeoutExpired:
             if limite is not None and time.monotonic() >= limite:
                 raise
+            vigia_padrao().tick()
             if batimento is not None:
                 batimento()
 
@@ -830,7 +835,7 @@ def executar_capturado(
     try:
         with sinais_encerramento(_encerrar):
             while True:
-                espera = intervalo_batimento if batimento is not None else None
+                espera = intervalo_batimento if batimento is not None else 5.0
                 if limite is not None:
                     restante = limite - time.monotonic()
                     if restante <= 0:
@@ -842,6 +847,7 @@ def executar_capturado(
                 except subprocess.TimeoutExpired:
                     if limite is not None and time.monotonic() >= limite:
                         raise
+                    vigia_padrao().tick()
                     if batimento is not None:
                         batimento()
     except subprocess.TimeoutExpired:
@@ -883,16 +889,17 @@ def versao(comando: list[str]) -> str:
     if chave_pasta is not None and chave_pasta in _IMPORT_OK:
         return _IMPORT_OK[chave_pasta]
     try:
-        resultado = subprocess.run(
-            _argv_executavel([*comando, "--version"]),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=15,
-            check=False,
-            env=_com_utf8(None),
-        )
+        with vigiar("verificando programa", motivo="sonda"):
+            resultado = subprocess.run(
+                _argv_executavel([*comando, "--version"]),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=15,
+                check=False,
+                env=_com_utf8(None),
+            )
     except (OSError, subprocess.TimeoutExpired):
         return ""
     if resultado.returncode != 0 or "Traceback" in (resultado.stderr or ""):

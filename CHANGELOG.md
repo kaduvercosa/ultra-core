@@ -2,6 +2,37 @@
 
 ## Em desenvolvimento
 
+- **Aviso de demora no núcleo (sem bump, sem publicar):** novo
+  `ultra_core.demora` -- nenhuma espera possível fica muda.
+  Linha viva TTY aos 5 s (operação/serviço/item/decorrido/
+  tentativa/motivo/próxima tentativa, rótulo em `accent_color`),
+  espera conhecida >= 4 s (Retry-After/cooldown/pausa) imediata
+  com regressiva, permanente `[!]` aos 30 s e depois no máximo
+  1/min, fechamento e resumo das esperas >= 30 s, aviso
+  agregado no paralelo, `sem dados há Xs` na barra sem bytes,
+  linha abreviada em tela estreita (< 60 colunas), não-TTY só
+  permanentes sem ANSI, JSON só evento no canal de eventos
+  (stdout intocado), quiet nada até 60 s, `NO_COLOR`/ASCII,
+  login/QR sem permanente mas com contagem de validade e
+  heartbeat do Atalho em texto puro <= 32 caracteres. Motivo em
+  vocabulário fechado pt-BR; nunca token/URL com código/query.
+  Sem thread nova (tarefa no laço principal, fatias de sono no
+  síncrono, executor existente). Instrumentado no núcleo: HTTP
+  resiliente (retry/429/503/cooldown, inclusive letras), capa
+  Apple, MusicBrainz (semáforo/limitador), trava de arquivo,
+  lock do relatório, SQLite da biblioteca, sonda `--version` e
+  update do `udl`, backoff e batimento da fila. API para os
+  programas: `configurar_demora(...)`, `vigiar(...)`,
+  `vigiar_async(...)`, `postfix_sem_dados(...)`,
+  `tela_espera_atalho(...)`, `resumo_esperas()`. Sem configurar,
+  escreve em stderr respeitando `NO_COLOR` e
+  `ULTRA_CORE_DEMORA=off|quiet|json`. Docs sempre atualizadas:
+  README inteiro auditado distinguindo a 0.9.4 publicada no
+  PyPI (2026-12-22) da `main` não lançada, `docs/ci-colavel`
+  sincronizado com os workflows ativos (python-futuro ativo
+  desde 2026-12-24, changelog com artifact) e fontes
+  `docs/wiki` corrigidas. Sem tag/release/PyPI.
+
 - **Artifact do changelog automático (sem bump, sem publicar):** o
   `changelog.yml` fixou o reutilizável do qobuz-dl-ultra no commit
   `12f0d995` (pin SHA, nunca `@master`), que publica o resultado como
@@ -64,8 +95,8 @@
   simulado; CI não força `PYTHONUTF8`/`PYTHONIOENCODING`, para não
   mascarar o cp1252 real. Novo modelo colável
   `docs/ci-colavel/python-futuro.yml` (destino
-  `.github/workflows/python-futuro.yml`, **não ativo** até Eduardo
-  colar): só semanal/manual, 3.15t free-threaded com instalação
+  `.github/workflows/python-futuro.yml`, colado e **ativo desde
+  2026-12-24**): só semanal/manual, 3.15t free-threaded com instalação
   mínima `--only-binary=:all:` sem extras pesados, 3.16-dev
   allow-failure e `filterwarnings=error::DeprecationWarning:^ultra_core(\.|$)`. Busca
   de APIs removidas/deprecadas (`set_event_loop_policy`,

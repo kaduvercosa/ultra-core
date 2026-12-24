@@ -32,6 +32,7 @@ from typing import Optional as Optional  # reexport p/ shims dos programas
 
 from ultra_core.apple import links as apple_links
 from ultra_core.apple.vocabulario import VocabularioApple, vocabulario_de
+from ultra_core.demora import vigiar_async
 from ultra_core.executores import rodar
 from ultra_core.http_cliente import make_async_client
 from ultra_core.http_streaming import get_json_limitado
@@ -1819,7 +1820,8 @@ async def get_apple_hq_cover(
     }
     quer_links = apple_links.destino_atual() is not None
     if trace is not None:
-        resultado, payload, _cacheavel = await _buscar_apple_hq_cover(**pedido, quer_links=quer_links)
+        async with vigiar_async("buscando capa", servico="Apple", item=album or artist or track_title or ""):
+            resultado, payload, _cacheavel = await _buscar_apple_hq_cover(**pedido, quer_links=quer_links)
         _entregar_links(payload)
         return resultado
 
@@ -1883,7 +1885,8 @@ async def get_apple_hq_cover(
                 del _pedidos_em_voo[chave]
 
         tarefa.add_done_callback(_limpar_em_voo)
-    resultado, payload, cacheavel = await asyncio.shield(tarefa)
+    async with vigiar_async("buscando capa", servico="Apple", item=album or artist or track_title or ""):
+        resultado, payload, cacheavel = await asyncio.shield(tarefa)
     if cacheavel and escopo_ref is not None:
         ttl = _CACHE_POSITIVO_TTL_S if resultado[0] else _CACHE_NEGATIVO_TTL_S
         _cache_pedidos[chave] = (time.monotonic() + ttl, resultado, payload, escopo_ref)

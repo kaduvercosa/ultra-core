@@ -168,7 +168,8 @@ texto sem encoding (`PLW1514`, baseline zerado). Python futuro
 instalação mínima `--only-binary=:all:` sem extras pesados e
 `filterwarnings=error::DeprecationWarning:^ultra_core(\.|$)`) é modelo colável em
 `docs/ci-colavel/python-futuro.yml`, destino
-`.github/workflows/python-futuro.yml`, ainda não ativo.
+`.github/workflows/python-futuro.yml`, **ativo desde
+2026-12-24** (terça 06:00 UTC/manual, nunca em PR/push), idêntico ao modelo.
 A primeira execução Windows (2026-12-21) falhou e cortou o log sem
 nomes; o modelo foi atualizado com `pytest -ra --tb=short` e upload
 do JUnit com `if: always()` -- recolando o arquivo, cada falha sai

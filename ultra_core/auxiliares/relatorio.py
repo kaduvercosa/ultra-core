@@ -45,6 +45,7 @@ from ultra_core.auxiliares.arquivos import (
     atomic_write_text,
     fsync_dir,
 )
+from ultra_core.demora import vigiar_async
 from ultra_core.executores import rodar
 from ultra_core.utilidades import TravaArquivo
 
@@ -108,12 +109,13 @@ class _ReportLock:
         self.lider_ativo = False
 
     async def __aenter__(self) -> "_ReportLock":
-        await self.local_lock.acquire()
-        try:
-            self.process_handle = await _acquire_process_lock(self.path)
-        except BaseException:
-            self.local_lock.release()
-            raise
+        async with vigiar_async("gravando relatório", motivo="trava"):
+            await self.local_lock.acquire()
+            try:
+                self.process_handle = await _acquire_process_lock(self.path)
+            except BaseException:
+                self.local_lock.release()
+                raise
         return self
 
     async def __aexit__(self, _exc_type: Any, _exc: Any, _traceback: Any) -> None:

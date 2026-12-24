@@ -45,6 +45,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from ultra_core.auxiliares.arquivos import atomic_copy
+from ultra_core.demora import vigiar
 from ultra_core.executores import rodar
 
 if TYPE_CHECKING:
@@ -188,7 +189,7 @@ def _conn(path: str, *, readonly: bool = False, afirmar_wal: bool = False) -> It
                     wal_ativo = os.path.abspath(path) in _bancos_wal
                 if wal_ativo:
                     conn.execute("PRAGMA synchronous=NORMAL")
-        with conn:
+        with vigiar("acessando biblioteca", motivo="banco"), conn:
             yield conn
     finally:
         conn.close()

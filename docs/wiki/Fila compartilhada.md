@@ -3,9 +3,10 @@
 > Página preparada para a wiki do ultra-core (fonte em
 > `docs/wiki/Fila compartilhada.md` na `main`). Publicação é manual:
 > rodar o workflow **Publicar wiki** a partir da branch de staging.
-> Estado: implementada no núcleo em 2026-12-23, ainda não publicada
-> (sem tag/release/PyPI); os programas irmãos adotam a mesma fila nas
-> fatias deles.
+> Estado: implementada no núcleo em 2026-12-23 e na `main`,
+> ainda **não lançada** (a versão publicada no PyPI segue a
+> 0.9.4, de 2026-12-22, anterior à fila única); os programas
+> irmãos adotam a mesma fila nas fatias deles.
 
 Uma fila só para os três programas. Não existe fila "do Qobuz" nem
 "do Tidal": existe a fila, e cada item sabe qual programa é dono do
