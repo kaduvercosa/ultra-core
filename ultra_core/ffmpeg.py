@@ -85,7 +85,8 @@ _RE_FILTRO = re.compile(r"^\s*\S{2}\s+(\S+)\s+\S+->\S+", re.MULTILINE)
 # a tentativa tolerante do ReplayGain existe justamente para ele.
 _RE_DETERMINISTICO = re.compile(
     r"(no such filter|unknown (?:filter|encoder|decoder|option|format)|"
-    r"option .+ not found|(?:encoder|decoder|filter) .+ not found|"
+    r"option .+ not found|error setting option .+ to value|"
+    r"(?:encoder|decoder|filter) .+ not found|"
     r"unrecognized option|permission denied|"
     r"requested output format .+ is not a suitable output format)",
     re.IGNORECASE,
@@ -312,6 +313,8 @@ def _explicito(
 ) -> tuple[str | None, str]:
     """``(caminho, motivo)`` do ``ffmpeg_location`` informado."""
     expandido = expandir_caminho(valor.strip().strip('"'), env=env, casa=casa)
+    if expandido and (os.path.sep in expandido or "/" in expandido or "\\" in expandido):
+        expandido = os.path.normpath(expandido)
     if not expandido:
         return None, "ffmpeg_location vazio"
     if expandido.lower().endswith(".wasm"):

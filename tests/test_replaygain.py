@@ -93,7 +93,7 @@ def test_analisar_replaygain_captura_resumo_de_ambos_os_canais(tmp_path, monkeyp
     assert resultado.pico == pytest.approx(10 ** (-1 / 20))
     comando, kwargs = chamadas[0]
     assert comando[0] == _ffmpeg_falso(tmp_path)
-    assert "ebur128=peak=true:framelog=quiet" in comando
+    assert "ebur128=peak=true:framelog=verbose" in comando
     # capture_output captura stdout e stderr separados; o resumo é lido dos dois.
     assert kwargs["capture_output"] is True
     assert kwargs["timeout"] == pytest.approx(300, abs=1)
@@ -307,7 +307,11 @@ def test_fallback_framelog_build_antiga(tmp_path, monkeypatch):
     chamadas = []
     respostas = iter(
         [
-            SimpleNamespace(returncode=1, stdout="", stderr="Option framelog not found."),
+            SimpleNamespace(
+                returncode=1,
+                stdout="",
+                stderr="Error setting option framelog to value verbose.",
+            ),
             SimpleNamespace(returncode=0, stdout=_RESUMO, stderr=""),
         ]
     )
@@ -320,7 +324,7 @@ def test_fallback_framelog_build_antiga(tmp_path, monkeypatch):
     resultado = analisar_replaygain(arquivo, ffmpeg=_ffmpeg_falso(tmp_path))
     assert resultado is not None
     assert len(chamadas) == 2
-    assert "ebur128=peak=true:framelog=quiet" in chamadas[0]
+    assert "ebur128=peak=true:framelog=verbose" in chamadas[0]
     assert "ebur128=peak=true" in chamadas[1]
     filtro = chamadas[1][chamadas[1].index("-filter_complex") + 1]
     assert filtro == "ebur128=peak=true"

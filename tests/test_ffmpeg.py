@@ -117,14 +117,15 @@ def test_ambiente_e_appdir_antes_do_path(tmp_path):
 def test_path_seguro_sem_cwd_implicito(tmp_path, monkeypatch):
     executavel(tmp_path)  # ffmpeg plantado na pasta atual
     monkeypatch.chdir(tmp_path)
-    for path in ("", ".", ".:/pasta-que-nao-existe", ":/pasta-que-nao-existe"):
+    sep = os.pathsep
+    for path in ("", ".", f".{sep}/pasta-que-nao-existe", f"{sep}/pasta-que-nao-existe"):
         env = env_limpo(tmp_path, PATH=path)
         resultado = descobrir_ffmpeg(env=env, windows=False, casa=str(tmp_path))
         assert resultado.ffmpeg is None, path
         assert "não encontrado" in resultado.motivo
 
     executavel(tmp_path / "bin")
-    env = env_limpo(tmp_path, PATH=f".:{tmp_path / 'bin'}")
+    env = env_limpo(tmp_path, PATH=f".{os.pathsep}{tmp_path / 'bin'}")
     resultado = descobrir_ffmpeg(env=env, windows=False, casa=str(tmp_path))
     assert resultado.ffmpeg == str(tmp_path / "bin" / "ffmpeg")
     assert resultado.origem == "path"
@@ -394,6 +395,7 @@ def test_resumir_log_teto_de_linhas_e_caracteres():
         "No such filter: 'ebur128'",
         "Unknown encoder 'libmp3lame'",
         "Option framelog not found.",
+        "Error setting option framelog to value quiet.",
         "Decoder (codec flac) not found for input stream",
         "Permission denied",
     ],

@@ -182,8 +182,8 @@ def analisar_replaygain(
     orçamento restante), marcada em ``medicao_tolerante``; erro
     determinístico (filtro/encoder/opção ausente na build,
     permissão, silêncio com medidas não finitas) não repete. O log
-    por frame do ebur128 é desligado na origem
-    (``framelog=quiet``, com fallback para builds antigas sem a
+    por frame do ebur128 sai abaixo do nível padrão
+    (``framelog=verbose``, com fallback para builds antigas sem a
     opção) e o log retido tem teto de linhas/caracteres.
     """
     if timeout <= 0:
@@ -220,7 +220,7 @@ def analisar_replaygain(
         argumentos: list[str] = []
         if tolerante:
             argumentos.extend(["-fflags", "+discardcorrupt", "-err_detect", "ignore_err"])
-        filtro = "ebur128=peak=true:framelog=quiet" if framelog else "ebur128=peak=true"
+        filtro = "ebur128=peak=true:framelog=verbose" if framelog else "ebur128=peak=true"
         argumentos.extend(
             [
                 "-nostdin",

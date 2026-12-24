@@ -24,7 +24,7 @@
   total das tentativas (antes a tolerante dobrava para ~600 s),
   backoff curto antes da tolerante, erro determinístico
   (filtro/encoder/opção ausente, silêncio) não repete, log por
-  frame desligado na origem (`framelog=quiet` com fallback para
+  frame abaixo do nível padrão (`framelog=verbose` com fallback para
   build antiga) e log retido com teto de linhas/caracteres
   (`resumir_log_ffmpeg`). Sem tag/release/PyPI nesta fatia:
   próximo patch quando Eduardo liberar.

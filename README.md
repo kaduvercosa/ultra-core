@@ -158,7 +158,7 @@ motivo/aviso, nunca exceção. O ReplayGain usa essa API
 **total** das tentativas (antes a tolerante dobrava para ~600 s),
 backoff curto antes da tolerante, sem repetir erro determinístico
 (recurso ausente na build, silêncio) e log com teto: o log por
-frame do ebur128 é desligado na origem (`framelog=quiet`, com
+frame do ebur128 sai abaixo do nível padrão (`framelog=verbose`, com
 fallback para build antiga sem a opção) e o log retido guarda só
 as últimas linhas (`resumir_log_ffmpeg`).
 

@@ -49,7 +49,7 @@ caminho+mtime+tamanho) com versão/recursos parseados
 motivo/aviso, nunca exceção. O ReplayGain usa a API com
 `timeout` como orçamento total das tentativas, backoff curto,
 sem repetir erro determinístico e log com teto
-(`framelog=quiet` com fallback, `resumir_log_ffmpeg`).
+(`framelog=verbose` com fallback, `resumir_log_ffmpeg`).
 
 
 ## Caminho: orçamento total, bytes e colisão
