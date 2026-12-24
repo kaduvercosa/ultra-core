@@ -45,8 +45,12 @@ Este módulo é leve de propósito (o ``adicionar`` do Atalho tem que
 ser rápido): só biblioteca padrão mais ``ultra_core.plataforma`` e o
 roteamento de ``ultra_core.orquestrador.referencia`` -- conhecer os
 hosts dos dois programas é a exceção documentada do orquestrador, e
-a fila compartilhada é dela. Nada de login, rede ou import pesado; o
-``baixar`` importa o consumidor do orquestrador só quando chamado.
+a fila compartilhada é dela. Nada de login nem import pesado aqui:
+nome de link sem cache/slug é perguntado ao módulo leve do programa
+dono (``qobuz_dl.fila.buscar_nome``/``tidal_dl.fila.buscar_nome``,
+prazo curto, nome real gravado em ``nomes.json``; falha degrada com
+motivo curto, sem travar a fila nem inventar nome) e o ``baixar``
+importa o consumidor do orquestrador só quando chamado.
 """
 
 from __future__ import annotations
@@ -56,11 +60,14 @@ import asyncio
 import contextlib
 import functools
 import hashlib
+import importlib
+import importlib.util
 import json
 import logging
 import os
 import re
 import sys
+import threading
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Iterable, Mapping
@@ -84,11 +91,13 @@ __all__ = [
     "ARQUIVO_NOMES",
     "ATIVO_VALIDADE_S",
     "BATIMENTO_S",
+    "BUSCA_TIMEOUT_S",
     "ENV_FILA_DIR",
     "ENV_MODO",
     "ENV_POSICAO",
     "ENV_SESSAO",
     "LIMPAR_OPCOES",
+    "LISTAR_ORCAMENTO_S",
     "MODO_RETRY",
     "SUFIXO_ANDAMENTO",
     "SUFIXO_FALHOU",
@@ -124,6 +133,7 @@ __all__ = [
     "rotulo_do_link",
     "titulo_falta",
     "titulo_retry",
+    "ultimo_erro",
 ]
 
 TOKEN = "@fila"
@@ -266,8 +276,13 @@ def chave_com_dono(link: str, programa: str) -> str:
 
 
 def link_curto(link: str, limite: int = 40) -> str:
-    """``play.qobuz.com/album/123`` (sem esquema, cortado)."""
+    """``play.qobuz.com/album/123`` (sem esquema/query, cortado).
+
+    Query/fragmento podem trazer token/código: nunca vão ao
+    resultado do Atalho.
+    """
     texto = re.sub(r"^https?://", "", str(link).strip())
+    texto = texto.split("?")[0].split("#")[0]
     return texto if len(texto) <= limite else texto[: limite - 1] + "…"
 
 
@@ -292,14 +307,15 @@ def rotulo_com_nome(link: str, nome: str = "", *, programa: str = "", tipo: str 
     programa/tipo de quem chama): nome conhecido nunca é descartado
     só porque a referência não tem chave de link.
     """
+    limpo = _texto_puro(nome)
     chave = chave_do_link(link)
     if chave is None:
-        if nome:
+        if limpo:
             if programa or tipo:
-                return f"{etiqueta_do_tipo(programa, tipo or 'id')} {nome}"
-            return nome
+                return f"{etiqueta_do_tipo(programa, tipo or 'id')} {limpo}"
+            return limpo
         return link_curto(link)
-    return f"{etiqueta_do_tipo(chave[0], chave[1])} {nome or chave[2]}"
+    return f"{etiqueta_do_tipo(chave[0], chave[1])} {limpo or chave[2]}"
 
 
 def nome_do_slug(link: str) -> str:
@@ -308,6 +324,162 @@ def nome_do_slug(link: str) -> str:
     if achado is None or len(achado.group(1)) < 3:
         return ""  # trecho de 1-2 letras não é nome (é só o caminho)
     return " ".join(parte.capitalize() for parte in achado.group(1).split("-") if parte)
+
+
+# ----------------------------------------------------------------------------
+# Nome legível: cache compartilhado -> módulo leve do dono -> slug -> id
+# ----------------------------------------------------------------------------
+BUSCA_TIMEOUT_S = 4.0  # por consulta ao dono (deadline de ponta a ponta)
+LISTAR_ORCAMENTO_S = 8.0  # tempo total de consulta por comando
+_ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
+_CONTROLE = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
+_SEGREDO = re.compile(
+    r"(?i)[\"']?\b(user_auth_token|auth_token|access_token|token|app_id|"
+    r"api_key|password|senha)\b[\"']?\s*[:=]\s*[\"']?[^\s,;}\]\"']+"
+)
+_URL = re.compile(r"https?://[^\s]+")
+_MODULOS_DONO = {
+    QOBUZ: ("qobuz_dl.auxiliares.fila", "qobuz_dl.fila"),
+    TIDAL: ("tidal_dl.auxiliares.fila", "tidal_dl.fila"),
+}
+_NOME_PROGRAMA = {QOBUZ: "Qobuz", TIDAL: "Tidal"}
+
+
+def _texto_puro(valor: object, limite: int = 200) -> str:
+    """Texto de uma linha p/ Atalho: sem ANSI/controle/quebra."""
+    texto = _CONTROLE.sub(" ", _ANSI.sub("", str(valor or "")))
+    texto = " ".join(texto.split())
+    return texto[:limite].rstrip() if limite > 0 else ""
+
+
+def _motivo_curto(valor: object) -> str:
+    """Motivo de falha curto e seguro: sem query/token/JSON/ANSI."""
+    texto = _texto_puro(valor, 500)
+    texto = _URL.sub(lambda achado: achado.group(0).split("?")[0].split("#")[0], texto)
+    texto = _SEGREDO.sub(r"\1=…", texto)
+    texto = " ".join(texto.replace("{", " ").replace("}", " ").replace('"', " ").split())
+    return texto if len(texto) <= 140 else texto[:139].rstrip() + "…"
+
+
+def _rede_ligada() -> bool:
+    # Qualquer uma das variáveis (nova ou antigas dos dois programas)
+    # desligando vale p/ a fila única inteira.
+    return not any(
+        os.environ.get(env, "1").strip().lower() in {"0", "false", "nao", "não"}
+        for env in ("ULTRA_DL_FILA_REDE", "QOBUZ_DL_FILA_REDE", "TIDAL_DL_FILA_REDE")
+    )
+
+
+# Por que o último nome não veio (p/ adicionar/listar/nome dizerem na tela).
+_ultimo_erro: list[str] = []
+
+
+def ultimo_erro() -> str:
+    """Motivo curto da última consulta de nome que falhou ("" se veio)."""
+    return _ultimo_erro[-1] if _ultimo_erro else ""
+
+
+def _registrar_erro(texto: str) -> None:
+    _ultimo_erro.append(_motivo_curto(texto))
+
+
+def _aviso_sem_nome() -> str:
+    """Linha final dizendo por que uma consulta de nome falhou (se falhou)."""
+    motivo = ultimo_erro()
+    return f"\n\nSem o nome: {motivo}" if motivo else ""
+
+
+def _com_prazo(funcao: Callable[[], tuple[str | None, str]], prazo: float, motivo_timeout: str) -> str | None:
+    """Roda ``funcao`` com deadline de ponta a ponta p/ quem chama.
+
+    A espera é limitada ao prazo total numa thread daemon -- estourou,
+    degrada na hora com motivo curto e o resultado tardio é descartado
+    (nada é gravado no cache). Sem thread (ambiente restrito), chama
+    direto, ainda com o timeout que o dono recebeu.
+    """
+    resultado: list[tuple[str | None, str]] = []
+
+    def alvo() -> None:
+        try:
+            resultado.append(funcao())
+        except Exception as exc:  # degrada, nunca trava o comando
+            resultado.append((None, f"{type(exc).__name__}: {exc}"))
+
+    try:
+        fio = threading.Thread(target=alvo, daemon=True)
+        fio.start()
+    except Exception:
+        alvo()
+        nome, erro = resultado[0]
+        if erro:
+            _registrar_erro(erro)
+        return nome
+    fio.join(prazo)
+    if fio.is_alive():
+        _registrar_erro(motivo_timeout)
+        return None
+    nome, erro = resultado[0]
+    if erro:
+        _registrar_erro(erro)
+    return nome
+
+
+def _buscar_nome_do_dono(
+    link: str,
+    timeout: float,
+    buscar: Callable[[str, float], str | None] | None = None,
+) -> str | None:
+    """Nome legível perguntado ao dono do link (nunca inventado aqui).
+
+    Delega ao módulo leve do dono (``buscar_nome`` do qobuz/tidal, o
+    mesmo contrato da porta ``python3 -m qobuz_dl.fila nome LINK``):
+    login/credencial/rede são dele. Sem o programa instalado, ``None``
+    com motivo curto em ``ultimo_erro()`` e o rótulo fica tipo+id.
+    Deadline curto de ponta a ponta, resposta sempre texto puro de uma
+    linha; nome só de dígitos vale (playlist ``2026``), exceto o id.
+    """
+    if timeout <= 0:
+        _registrar_erro("tempo esgotado ao consultar o nome")
+        return None
+    prazo = min(float(timeout), BUSCA_TIMEOUT_S)
+    chave = chave_do_link(link)
+    ident = chave[2] if chave else ""
+    programa = chave[0] if chave else ""
+
+    def consultar() -> tuple[str | None, str]:
+        try:
+            if buscar is not None:
+                achado = buscar(link, prazo)
+            elif programa in _MODULOS_DONO:
+                achado = None
+                for nome_modulo in _MODULOS_DONO[programa]:
+                    try:
+                        if importlib.util.find_spec(nome_modulo) is None:
+                            continue
+                    except (ImportError, ValueError):
+                        continue
+                    modulo = importlib.import_module(nome_modulo)
+                    funcao = getattr(modulo, "buscar_nome", None)
+                    if callable(funcao):
+                        achado = funcao(link, prazo)
+                        break
+                else:
+                    return None, f"módulo do {_NOME_PROGRAMA[programa]} indisponível"
+                if not achado:
+                    # O dono registra o motivo dele (rede/API/timeout).
+                    motivo_dono = getattr(modulo, "ultimo_erro", None)
+                    if callable(motivo_dono) and motivo_dono():
+                        return None, str(motivo_dono())
+            else:
+                return None, ""
+        except Exception as exc:  # dono ausente/quebrado: degrada, não trava
+            if isinstance(exc, TimeoutError) or "timed out" in str(exc).lower():
+                return None, "tempo esgotado ao consultar o nome"
+            return None, f"{type(exc).__name__}: {exc}"
+        limpo = _texto_puro(achado)
+        return (limpo if limpo and limpo != ident else None), ""
+
+    return _com_prazo(consultar, prazo, "tempo esgotado ao consultar o nome")
 
 
 # ----------------------------------------------------------------------------
@@ -1382,7 +1554,11 @@ class FilaCompartilhada:
                 dados = json.load(arquivo)
         except (OSError, ValueError):
             return {}
-        return {str(k): str(v) for k, v in dados.items()} if isinstance(dados, dict) else {}
+        if not isinstance(dados, dict):
+            return {}
+        # Cache compartilhado pode ter sido gravado por versão antiga:
+        # só nome de verdade, em texto puro, volta p/ a tela.
+        return {str(k): limpo for k, v in dados.items() if (limpo := _texto_puro(v))}
 
     def guardar_nome(self, chave: str, nome: str) -> None:
         self.guardar_nomes({chave: nome})
@@ -1394,7 +1570,11 @@ class FilaCompartilhada:
         é o programa dono do link; o núcleo só guarda, com a chave
         ``programa:tipo:id`` para Qobuz e Tidal não se atropelarem.
         """
-        limpos = {str(k): str(v) for k, v in novos.items() if str(v).strip()}
+        limpos = {
+            str(chave): limpo
+            for chave, nome in novos.items()
+            if (limpo := _texto_puro(nome)) and limpo != str(chave).rpartition(":")[2]
+        }
         if not limpos:
             return
         try:
@@ -1408,6 +1588,17 @@ class FilaCompartilhada:
         except OSError:
             pass  # o nome é só enfeite: sem cache, a próxima consulta refaz
 
+    def _nome_no_cache(self, cache: Mapping[str, str], chave: tuple[str, str, str]) -> str:
+        guardado = _texto_puro(cache.get(f"{chave[0]}:{chave[1]}:{chave[2]}", ""))
+        if guardado and guardado != chave[2]:
+            return guardado
+        # Cache antigo do Qobuz (`album:id`, sem programa) continua
+        # valendo p/ link do Qobuz; p/ Tidal nunca se inventa dele.
+        if chave[0] == QOBUZ:
+            antigo = _texto_puro(cache.get(f"{chave[1]}:{chave[2]}", ""))
+            return antigo if antigo and antigo != chave[2] else ""
+        return ""
+
     def nome_cache(self, link: str, programa: str = "") -> str:
         """Nome só do ``nomes.json`` compartilhado (sem slug do link).
 
@@ -1420,39 +1611,173 @@ class FilaCompartilhada:
         if chave is None:
             # ID/ISRC sem prefixo: a chave leva o programa dono.
             if programa:
-                return cache.get(f"{programa}:id:{str(link).strip().lower()}") or ""
+                guardado = _texto_puro(cache.get(f"{programa}:id:{str(link).strip().lower()}", ""))
+                return guardado if guardado != str(link).strip() else ""
             return ""
-        return cache.get(f"{chave[0]}:{chave[1]}:{chave[2]}") or cache.get(f"{chave[1]}:{chave[2]}") or ""
+        return self._nome_no_cache(cache, chave)
 
-    def nome_do_item(self, item: Item) -> str:
-        """Nome do item na ordem: ``nomes.json`` > gravado > slug."""
-        return self.nome_cache(item.link, item.programa) or item.nome_aprendido or nome_do_slug(item.link)
+    def nome_do_item(
+        self,
+        item: Item,
+        *,
+        rede: bool = False,
+        timeout: float = BUSCA_TIMEOUT_S,
+        buscar: Callable[[str, float], str | None] | None = None,
+        usar_slug: bool = True,
+    ) -> str:
+        """Nome do item: ``nomes.json`` > gravado > dono (se rede) > slug.
 
-    def nome_do_link(self, link: str) -> str:
-        """Nome legível do cache compartilhado ou do trecho do link.
-
-        Sem rede: quem consulta a API é o programa dono (login e
-        credencial são dele); aqui o nome vem do ``nomes.json`` que
-        ele guardou, ou do slug do link do Qobuz.
+        Sem rede é a leitura rápida de sempre (resumo/listar interno).
+        Com rede (adicionar/listar/nome por qualquer porta, item que
+        entrou com o cache vazio e link sem trecho legível) pergunta
+        ao dono com prazo curto e grava o nome real em ``nomes.json``;
+        falha degrada p/ slug/``""`` com motivo em ``ultimo_erro()``.
+        Nome igual ao trecho do link (gravado por versão antiga) é só
+        exibição: não bloqueia a consulta nem vai p/ o cache.
         """
+        chave = chave_do_link(item.link)
+        ident = chave[2] if chave else ""
+        slug = nome_do_slug(item.link) if chave and chave[0] == QOBUZ else ""
+        exibicao = ""
+        aprendido = _texto_puro(item.nome_aprendido)
+        if aprendido and aprendido != ident:
+            if slug and aprendido == slug:
+                exibicao = aprendido
+            else:
+                guardado = self.nome_cache(item.link, item.programa)
+                return guardado or aprendido
+        nome = self.nome_do_link(item.link, rede=rede, timeout=timeout, buscar=buscar, usar_slug=usar_slug)
+        return nome or (exibicao if usar_slug else "")
+
+    def nome_do_link(
+        self,
+        link: str,
+        *,
+        rede: bool = True,
+        timeout: float = BUSCA_TIMEOUT_S,
+        buscar: Callable[[str, float], str | None] | None = None,
+        usar_slug: bool = True,
+    ) -> str:
+        """Nome legível: cache compartilhado -> dono do link -> slug.
+
+        Sem cache e sem slug (``play.qobuz.com/album/<id>``), pergunta
+        ao módulo leve do dono com prazo curto e grava o nome real em
+        ``nomes.json`` (slug é só exibição, nunca vai p/ o cache).
+        ``ULTRA_DL_FILA_REDE=0`` (ou a variável antiga de um irmão)
+        desliga a consulta; falha degrada sem inventar nome.
+        """
+        _ultimo_erro.clear()
         chave = chave_do_link(link)
         if chave is None:
             return ""
-        cache = self.nomes()
-        guardado = cache.get(f"{chave[0]}:{chave[1]}:{chave[2]}") or cache.get(f"{chave[1]}:{chave[2]}")
-        return guardado or nome_do_slug(link)
+        guardado = self._nome_no_cache(self.nomes(), chave)
+        if guardado:
+            return guardado
+        if rede and _rede_ligada():
+            achado = _buscar_nome_do_dono(link, timeout, buscar)
+            if achado:
+                self.guardar_nome(f"{chave[0]}:{chave[1]}:{chave[2]}", achado)
+                return achado
+        if usar_slug and chave[0] == QOBUZ:
+            return nome_do_slug(link)
+        return ""
 
-    def nomes_dos_links(self, links: Iterable[str]) -> list[str]:
-        """Nomes legíveis de vários links, com uma leitura do cache."""
+    def nomes_dos_links(
+        self,
+        links: Iterable[str],
+        *,
+        rede: bool = True,
+        orcamento_s: float | None = LISTAR_ORCAMENTO_S,
+        buscar: Callable[[str, float], str | None] | None = None,
+    ) -> list[str]:
+        """Nomes legíveis de vários links, alinhados com ``links``.
+
+        Cache compartilhado lido uma vez e gravado uma vez no fim;
+        link repetido consulta uma vez só. ``orcamento_s`` limita o
+        tempo total de consulta ao dono (padrão curto, Atalho);
+        estourado, Qobuz cai no trecho do link e Tidal fica sem nome
+        (``[ TIDAL · TIPO ] id``) com motivo em ``ultimo_erro()`` --
+        nome nunca é inventado: vem do cache ou do dono.
+        """
+        _ultimo_erro.clear()
+        lista = list(links)
         cache = self.nomes()
-        resultado: list[str] = []
-        for link in links:
+        resultado: list[str] = [""] * len(lista)
+        faltando: dict[str, tuple[str, tuple[str, str, str], list[int]]] = {}
+        for posicao, link in enumerate(lista):
             chave = chave_do_link(link)
             if chave is None:
-                resultado.append("")
                 continue
-            guardado = cache.get(f"{chave[0]}:{chave[1]}:{chave[2]}") or cache.get(f"{chave[1]}:{chave[2]}")
-            resultado.append(guardado or nome_do_slug(link))
+            guardado = self._nome_no_cache(cache, chave)
+            if guardado:
+                resultado[posicao] = guardado
+                continue
+            indice = f"{chave[0]}:{chave[1]}:{chave[2]}"
+            if indice in faltando:
+                faltando[indice][2].append(posicao)
+            else:
+                faltando[indice] = (link, chave, [posicao])
+        novos: dict[str, str] = {}
+        fim = None if orcamento_s is None else time.monotonic() + orcamento_s
+        for indice, (link, chave, posicoes) in faltando.items():
+            nome = ""
+            if rede and _rede_ligada():
+                restante = BUSCA_TIMEOUT_S
+                if fim is not None:
+                    restante = min(restante, fim - time.monotonic())
+                if restante > 0:
+                    nome = _buscar_nome_do_dono(link, restante, buscar) or ""
+                    if nome:
+                        novos[indice] = nome
+                else:
+                    _registrar_erro("tempo esgotado ao consultar os nomes")
+            if not nome and chave[0] == QOBUZ:
+                nome = nome_do_slug(link)
+            for posicao in posicoes:
+                resultado[posicao] = nome
+        if novos:
+            self.guardar_nomes(novos)
+        return resultado
+
+    def nomes_dos_itens(
+        self,
+        itens: Iterable[Item],
+        *,
+        orcamento_s: float | None = LISTAR_ORCAMENTO_S,
+        buscar: Callable[[str, float], str | None] | None = None,
+    ) -> list[str]:
+        """Nomes dos itens p/ listar: aprendido real > cache/dono > slug.
+
+        Nome aprendido no item também alimenta o cache compartilhado
+        (a próxima porta já encontra em ``nomes.json``), exceto slug
+        gravado por versão antiga, que não é nome confirmado.
+        """
+        lista = list(itens)
+        resultado: list[str] = [""] * len(lista)
+        consultar: list[int] = []
+        aprendidos: dict[str, str] = {}
+        for posicao, item in enumerate(lista):
+            chave = chave_do_link(item.link)
+            ident = chave[2] if chave else ""
+            slug = nome_do_slug(item.link) if chave and chave[0] == QOBUZ else ""
+            aprendido = _texto_puro(item.nome_aprendido)
+            if aprendido and aprendido != ident and aprendido != slug:
+                guardado = self.nome_cache(item.link, item.programa)
+                resultado[posicao] = guardado or aprendido
+                if chave is not None and not guardado:
+                    aprendidos[f"{chave[0]}:{chave[1]}:{chave[2]}"] = aprendido
+            else:
+                consultar.append(posicao)
+        if aprendidos:
+            self.guardar_nomes(aprendidos)
+        if consultar:
+            nomes = self.nomes_dos_links(
+                [lista[posicao].link for posicao in consultar],
+                orcamento_s=orcamento_s,
+                buscar=buscar,
+            )
+            for posicao, nome in zip(consultar, nomes, strict=True):
+                resultado[posicao] = nome
         return resultado
 
     def guardar_detalhe(self, item: Item, detalhe: Mapping[str, Any]) -> None:
@@ -2469,13 +2794,19 @@ def _texto_adicao(adicao: Adicao, nome: str = "") -> str:
 
 
 def _comando_adicionar(fila: FilaCompartilhada, links: list[str], perfil: str = "") -> int:
+    _ultimo_erro.clear()
     adicoes = fila.adicionar_varios(links, perfil=perfil)
-    nomes = fila.nomes_dos_links([a.link if a.resultado != "invalido" else "" for a in adicoes])
-    print("\n\n".join(_texto_adicao(a, nome) for a, nome in zip(adicoes, nomes, strict=True)))
+    nomes = fila.nomes_dos_links(
+        [a.link if a.resultado != "invalido" else "" for a in adicoes],
+        orcamento_s=LISTAR_ORCAMENTO_S,
+    )
+    textos = [_texto_adicao(a, nome) for a, nome in zip(adicoes, nomes, strict=True)]
+    print("\n\n".join(textos) + _aviso_sem_nome())
     return 2 if any(a.resultado == "invalido" for a in adicoes) else 0
 
 
 def _comando_listar(fila: FilaCompartilhada) -> int:
+    _ultimo_erro.clear()
     todos = fila.todos()
     pendentes = [item for item in todos if item.estado == "pendente"]
     andamento = [item for item in todos if item.estado == "andamento"]
@@ -2493,11 +2824,13 @@ def _comando_listar(fila: FilaCompartilhada) -> int:
         total_posicao = posicao.partition("/")[2]
         rotulo_modo = "Retry" if ao_vivo.get("modo") == MODO_RETRY else "Fila"
         prefixo = f"{rotulo_modo} {posicao} · " if posicao and total_posicao not in ("", "1") else ""
-        linhas.append(f"Agora: {prefixo}{ao_vivo['nome'] or ao_vivo['titulo']}")
-        if ao_vivo["nome"] and ao_vivo["titulo"]:
-            linhas.append(f"       {ao_vivo['titulo']}")
+        nome_vivo = _texto_puro(ao_vivo["nome"])
+        titulo_vivo = _texto_puro(ao_vivo["titulo"])
+        linhas.append(f"Agora: {prefixo}{nome_vivo or titulo_vivo}")
+        if nome_vivo and titulo_vivo:
+            linhas.append(f"       {titulo_vivo}")
     posicao_de = {id(item): posicao for posicao, item in enumerate(todos, start=1)}
-    nome_de = {id(item): fila.nome_do_item(item) for item in todos}
+    nome_de = dict(zip(map(id, todos), fila.nomes_dos_itens(todos), strict=True))
     for titulo, itens in (("Baixando", andamento), ("Esperando", pendentes), ("Falharam", falhos)):
         if not itens:
             continue
@@ -2506,25 +2839,32 @@ def _comando_listar(fila: FilaCompartilhada) -> int:
         for item in itens:
             extras = []
             if item.perfil:
-                extras.append(f"perfil {item.perfil}")
+                extras.append(f"perfil {_texto_puro(item.perfil)}")
             if item.erro:
-                extras.append(item.erro)
+                extras.append(_motivo_curto(item.erro))
             extra = f" ({'; '.join(extras)})" if extras else ""
             rotulo = rotulo_com_nome(item.link, nome_de[id(item)], programa=item.programa)
             linhas.append(f"{posicao_de[id(item)]}. {rotulo}{extra}")
-    print("\n".join(linhas))
+    print("\n".join(linhas) + _aviso_sem_nome())
     return 0
 
 
 def _comando_nome(fila: FilaCompartilhada, links: list[str]) -> int:
-    nomes = fila.nomes_dos_links(links)
+    """``[ QOBUZ · ÁLBUM ] Artista — Título`` por link (texto puro).
+
+    Sem cache/slug pergunta ao dono (prazo/orçamento curtos) e grava
+    o nome real em ``nomes.json``; falha degrada p/ tipo+id com
+    ``Sem o nome: <motivo curto>``, sem travar nem inventar.
+    """
+    _ultimo_erro.clear()
+    nomes = fila.nomes_dos_links(links, orcamento_s=LISTAR_ORCAMENTO_S)
     linhas = []
     for link, nome in zip(links, nomes, strict=True):
         if chave_do_link(link) is None:
             linhas.append(f"Link não reconhecido: {link_curto(link)}")
         else:
             linhas.append(rotulo_com_nome(link, nome))
-    print("\n".join(linhas))
+    print("\n".join(linhas) + _aviso_sem_nome())
     return 2 if any(chave_do_link(link) is None for link in links) else 0
 
 
@@ -2542,7 +2882,8 @@ def executar(
 ) -> int:
     """Roda uma ação da fila compartilhada e devolve o código de saída.
 
-    É a porta leve (sem login nem rede) que os três programas usam;
+    É a porta leve que os três programas usam: sem login aqui, nome
+    sem cache/slug é perguntado ao módulo leve do dono (prazo curto);
     ``baixar`` importa o consumidor do orquestrador só quando chamado.
     Uso errado devolve 2 e escreve no stderr.
     """
@@ -2575,8 +2916,11 @@ def executar(
             removido = f.remover(int(itens[0]))
         except LinkInvalido as erro:
             return _uso(str(erro))
-        rotulo = rotulo_com_nome(removido.link, f.nome_do_item(removido), programa=removido.programa)
-        print(f"Removido da fila: {rotulo}")
+        _ultimo_erro.clear()
+        rotulo = rotulo_com_nome(
+            removido.link, f.nome_do_item(removido, rede=True), programa=removido.programa
+        )
+        print(f"Removido da fila: {rotulo}" + _aviso_sem_nome())
         return 0
     if acao in ("baixar", "rodar"):
         # Import tardio: o consumidor conhece os programas instalados;

@@ -206,11 +206,6 @@ def test_leve_adicionar_invalido_texto_no_stdout_codigo_2(tmp_path, capsys):
     assert fila.todos() == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="vazamento: link_curto não corta a query; adicionar inválido "
-    "devolve ?code=SEGREDO123 no stdout do Atalho",
-)
 def test_leve_adicionar_invalido_nao_vaza_query(tmp_path, capsys):
     fila = FilaCompartilhada(str(tmp_path / "fila"))
     assert executar("adicionar", [INVALIDO_QUERY], fila) == 2
@@ -230,10 +225,6 @@ def test_leve_nome_valido_e_invalido_texto(tmp_path, capsys):
     assert "Link não reconhecido:" in saida.out
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="vazamento: nome inválido usa link_curto e devolve a query (?code=SEGREDO123) no stdout do Atalho",
-)
 def test_leve_nome_invalido_nao_vaza_query(tmp_path, capsys):
     fila = FilaCompartilhada(str(tmp_path / "fila"))
     assert executar("nome", [INVALIDO_QUERY], fila) == 2
@@ -833,11 +824,6 @@ def test_resumo_texto_casos_texto_puro(tmp_path):
     assert texto.splitlines()[0] == "⚠ Fila interrompida: 1 de 2 link(s) baixados"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="vazamento: item sem chave de link (legado) no resumo final "
-    "usa link_curto e devolve a query ?code=SEGREDO123",
-)
 def test_resumo_texto_item_legado_nao_vaza_query(tmp_path):
     fila = FilaCompartilhada(str(tmp_path / "fila"))
     falho = Item(nome="", caminho="", link=INVALIDO_QUERY, estado="falhou", erro="sem catálogo")

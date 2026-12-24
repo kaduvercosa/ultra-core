@@ -86,7 +86,7 @@ Nada de chute: referência ambígua é erro claro pedindo a escolha.
 Uma fila só para os três programas: adicionar, listar, nome, repetir,
 limpar, remover e baixar enxergam exatamente os mesmos itens, não
 importa a porta (`udl fila`, `qobuz-dl fila`, `tidal-dl fila` ou o
-módulo leve `python3 -m ultra_core.fila`, sem login nem rede, que
+módulo leve `python3 -m ultra_core.fila`, sem login aqui, que
 aceita link do Qobuz ou do Tidal roteando pelo host). Cada item sabe
 qual programa é dono do link e com qual perfil foi adicionado
 (perfil não cria fila separada: fica gravado no item).
@@ -107,6 +107,15 @@ udl dl --atalho @fila # baixar no Atalho do iOS (Long Command)
 udl dl <url> @fila    # link direto primeiro, depois a fila
 python3 -m ultra_core.fila adicionar "LINK"   # Atalho rápido
 ```
+
+Nome ao adicionar/listar/nomear, por qualquer porta: sem cache e
+sem trecho legível no link (`play.qobuz.com/album/<id>`), o núcleo
+pergunta `Artista — Título` ao módulo leve do programa dono
+(prazo de 4 s por consulta, orçamento de 8 s por comando) e grava
+o nome real no `nomes.json` compartilhado; slug é só exibição.
+Sem o dono/rede, degrada p/ tipo+id com `Sem o nome: <motivo
+curto>` em texto puro, sem travar a fila nem inventar nome
+(`ULTRA_DL_FILA_REDE=0` desliga a consulta).
 
 Quem consome esvazia a fila inteira na ordem global de chegada, um
 link por vez (anel por link; `Fila i/N` no título do banner só

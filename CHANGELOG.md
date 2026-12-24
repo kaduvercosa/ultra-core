@@ -2,6 +2,25 @@
 
 ## Em desenvolvimento
 
+- **Nome na fila por qualquer porta (sem bump, sem publicar):**
+  adicionar/listar/nome/remover por `python3 -m ultra_core.fila` e
+  `udl fila` não mostram mais só o ID quando o cache está vazio e o
+  link não tem trecho legível (`play.qobuz.com/album/<id>`, Tidal sem
+  slug): o núcleo pergunta o nome ao módulo leve do programa dono
+  (`buscar_nome` do qobuz/tidal, o contrato da porta
+  `python3 -m qobuz_dl.fila nome LINK`), com prazo curto de ponta a
+  ponta (4 s por consulta, orçamento de 8 s por comando, link
+  repetido consulta uma vez) e grava o nome real `Artista — Título`
+  no `nomes.json` compartilhado (slug é só exibição, nunca vai ao
+  cache nem bloqueia o nome real; nome aprendido no item alimenta o
+  cache; cache legado sem programa só vale p/ Qobuz). Dono ausente/
+  quebrado, rede/API/timeout degradam em texto puro pt-BR
+  (`[ QOBUZ · ÁLBUM ] <id>` + `Sem o nome: <motivo curto>`), sem
+  travar a fila, inventar nome ou vazar query/token/JSON/ANSI --
+  `link_curto` também corta query/fragmento (3 xfail de vazamento
+  viraram teste passando). `ULTRA_DL_FILA_REDE=0` (ou a variável
+  antiga de um irmão) desliga a consulta. Sem tag/release/PyPI.
+
 - **Atalho em 32 caracteres (desenho aprovado, sem bump, sem
   publicar):** resultado do Atalho continua só texto puro; o banner
   iOS ganha telas de no máximo 32 caracteres em novo módulo puro

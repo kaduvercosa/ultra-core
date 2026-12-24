@@ -27,6 +27,10 @@ udl fila repetir       # devolve os que falharam (não baixa)
 udl fila limpar [tudo|pendentes|falhos]
 udl fila remover 2
 
+# Nome: sem cache/slug, pergunta ao dono (4 s/consulta, 8 s/comando),
+# grava Artista — Título em nomes.json; sem dono/rede, tipo+id +
+# "Sem o nome: <motivo curto>" em texto puro (ULTRA_DL_FILA_REDE=0 desliga)
+
 # Retry — baixa de novo só o que faltou/falhou (parcial inclusive)
 udl retry              # terminal
 udl retry --atalho     # Long Command do Atalho (texto puro no resultado)
