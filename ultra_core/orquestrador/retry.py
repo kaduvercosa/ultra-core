@@ -69,6 +69,7 @@ from ultra_core.orquestrador.consumo import (
     comando_do_item,
     detalhe_do_json,
     json_da_saida,
+    linhas_instrucao,
     motivo_do_stderr,
     resolver_dono,
 )
@@ -144,7 +145,7 @@ def _linha_item(
         if ja_estavam:
             partes.append(f"{ja_estavam} já estava" if ja_estavam == 1 else f"{ja_estavam} já estavam")
         if not faltaram and item.erro:
-            partes.append(item.erro)
+            partes.append(item.erro.splitlines()[0])
     tempo = _duracao(duracao)
     if tempo:
         partes.append(tempo)
@@ -167,6 +168,9 @@ def _linha_item(
         linhas.append(f"  {texto}")
     if len(faltaram) > 10:
         linhas.append(f"  e mais {len(faltaram) - 10} faixa(s) que faltaram")
+    if not completo:
+        # Comando de reparo inteiro, sem sumir no motivo curto.
+        linhas.extend(f"    {linha}" for linha in linhas_instrucao(item.erro))
     return linhas
 
 

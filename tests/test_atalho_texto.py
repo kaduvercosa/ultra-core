@@ -890,3 +890,31 @@ def test_atalho_simular_sem_comando_nem_query(ambiente, capsys):
     assert_texto_puro(saida.out, sem_url=True)
     assert "simulação" in saida.out and "qdl" not in saida.out
     assert saida.err == ""
+
+
+def test_motivo_do_stderr_barra_com_descricao_nao_esconde_causa() -> None:
+    stderr = "rede caiu\nBaixando: 100%|██████████| 30.0M/30.0M [00:01<00:00, 30MB/s]\n"
+    assert motivo_do_stderr(stderr) == "rede caiu"
+
+
+def test_reparo_longo_sobrevive_ao_motivo_gravado_e_ao_resumo(tmp_path) -> None:
+    from ultra_core.fila import FilaCompartilhada
+    from ultra_core.orquestrador.consumo import Resultado, resumo_texto
+    from ultra_core.orquestrador.retry import resumo_retry_texto
+
+    fila = FilaCompartilhada(tmp_path)
+    fila.adicionar("https://tidal.com/album/123")
+    item = fila.pendentes()[0]
+    comando = '"/home/eu/venv com espaço/bin/python" -m pip install -U tidal-dl-ultra ultra-core'
+    aviso = (
+        "tidal-dl-ultra está instalado, mas falhou ao importar: "
+        + "ImportError: cannot import name 'x' from 'ultra_core' "
+        + "(/caminho/muito/longo/do/modulo.py) " * 12
+        + "\nProvável dessincronia entre o programa e o ultra-core. Atualize os dois juntos:\n"
+        + f"  {comando}\nDepois confira com: udl doctor"
+    )
+    fila.falhar(item, aviso)
+    assert comando in item.erro
+    resultado = Resultado(links=1, falharam=[item])
+    assert comando in resumo_texto(resultado, fila)
+    assert comando in resumo_retry_texto(resultado, fila)

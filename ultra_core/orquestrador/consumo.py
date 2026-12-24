@@ -163,9 +163,9 @@ def json_da_saida(saida: str) -> dict[str, object] | None:
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]|\x1b\][^\x07]*\x07")
 _BARRA_PROGRESSO = re.compile(
-    r"(^\d{1,3}%\s*\|)|(\|[^|]*\|\s*\d+(?:[.,]\d+)?\s*[kKMGT]?B\b)|"
+    r"(\d{1,3}%\s*\|)|(\|[^|]*\|\s*\d+(?:[.,]\d+)?\s*[kKMGT]?B\b)|"
     r"(\b\d+/\d+\s*\[[^\]]*(?:<|it/s|B/s))|([█▉▊▋▌▍▎▏]{3,}.*\d{1,3}%)|"
-    r"(^\d{1,3}%\s+\d+(?:[.,]\d+)?\s*[kKMGT]?B\b)"
+    r"(\d{1,3}%\s+\d+(?:[.,]\d+)?\s*[kKMGT]?B\b)"
 )
 _URL_COM_QUERY = re.compile(r"(https?://[^\s?]+)\?[^\s]+")
 _SEGREDO = re.compile(r"\b(token|code|codigo|senha|password|secret)=[^\s&]+", re.IGNORECASE)
@@ -197,6 +197,24 @@ def motivo_do_stderr(erro_texto: str) -> str:
             continue
         return texto
     return ""
+
+
+def linhas_instrucao(motivo: object) -> list[str]:
+    """Linhas acionáveis do motivo (reparo/login/retry), inteiras.
+
+    O motivo curto do resumo corta em 48 caracteres; o comando de
+    reparo de um programa quebrado é longo e não pode sumir nem
+    perder as aspas do caminho do Python. Só as linhas com marca
+    acionável voltam, sanitizadas sem truncar o comando.
+    """
+    linhas: list[str] = []
+    for linha in str(motivo or "").splitlines():
+        limpa = _texto_final_seguro(linha.strip())
+        if limpa and any(
+            marca in limpa for marca in ("pip install", "udl login", "udl retry", "udl config set")
+        ):
+            linhas.append(limpa[:400])
+    return linhas[:4]
 
 
 def avisar_antes_resumo(texto: str, *, atalho: bool) -> None:
@@ -456,11 +474,8 @@ def resumo_texto(
                 item.link, nome, programa=item.programa, tipo=_texto_json(detalhe.get("tipo"))
             )
             linhas.append(f"⚠ {rotulo} ({motivo})")
-            if len(motivo_bruto) > 48 and any(
-                marca in motivo_bruto for marca in ("pip install", "udl login", "udl retry")
-            ):
-                # Instrução acionável não pode sumir no corte do motivo.
-                linhas.append(f"    {motivo_bruto}")
+            # Instrução acionável não pode sumir no corte do motivo.
+            linhas.extend(f"    {linha}" for linha in linhas_instrucao(detalhe.get("motivo") or item.erro))
     if resultado.falharam:
         # O próximo passo é o retry (baixa só o que faltou/falhou),
         # não o repetir (que só devolve para pendente, sem baixar).

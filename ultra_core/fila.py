@@ -367,12 +367,32 @@ def _texto_puro(valor: object, limite: int = 200) -> str:
 
 
 def _motivo_curto(valor: object, limite: int = 140) -> str:
-    """Motivo de falha curto e seguro: sem query/token/JSON/ANSI."""
+    """Motivo de falha curto e seguro: sem query/token/JSON/ANSI.
+
+    Linha acionável (comando de reparo/instalação, login, retry) é
+    preservada inteira depois do resumo curto, com as aspas do
+    caminho: cortar em 300 caracteres fazia o comando sumir do
+    resumo do Atalho quando a mensagem de importação era longa.
+    """
+    bruto = _ANSI.sub("", str(valor or ""))[:4000]
+    instrucoes: list[str] = []
+    for linha in bruto.splitlines():
+        limpa = " ".join(linha.split())
+        limpa = _URL.sub(lambda achado: link_curto(achado.group(0), 80), limpa)
+        limpa = _SEGREDO.sub(r"\1=…", limpa)
+        if limpa and any(
+            marca in limpa for marca in ("pip install", "udl login", "udl retry", "udl config set")
+        ):
+            instrucoes.append(limpa[:400])
     texto = _texto_puro(valor, max(500, limite))
     texto = _URL.sub(lambda achado: link_curto(achado.group(0), 80), texto)
     texto = _SEGREDO.sub(r"\1=…", texto)
     texto = " ".join(texto.replace("{", " ").replace("}", " ").replace('"', " ").split())
-    return texto if len(texto) <= limite else texto[: limite - 1].rstrip() + "…"
+    curto = texto if len(texto) <= limite else texto[: limite - 1].rstrip() + "…"
+    if not instrucoes:
+        return curto
+    cabeca = curto[:180].rstrip(" …")
+    return (cabeca + "\n" + "\n".join(instrucoes[:4]))[:1200]
 
 
 def _rede_ligada() -> bool:
