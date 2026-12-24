@@ -697,8 +697,11 @@ def _fila(config: Config, args: list[str]) -> int:
         print(f"{len(refs)} item(ns) na fila compartilhada (total {total})")
         # Nome ao adicionar também por esta porta: sem cache/slug,
         # pergunta ao dono (prazo curto) e grava em nomes.json.
-        nomes = fila.nomes_dos_links(refs, reserva=True)
-        for ref, nome in zip(refs, nomes, strict=True):
+        # Link sem esquema entra normalizado: o nome é procurado na
+        # referência roteada, não no texto original.
+        normalizadas = [referencia.valor for referencia in referencias]
+        nomes = fila.nomes_dos_links(normalizadas, reserva=True)
+        for ref, nome in zip(normalizadas, nomes, strict=True):
             print(rotulo_com_nome(ref, nome))
         if ultimo_erro():
             print(f"Sem o nome: {ultimo_erro()}")
@@ -812,6 +815,8 @@ def _fila(config: Config, args: list[str]) -> int:
             removido.link, fila.nome_do_item(removido, rede=True, reserva=True), programa=removido.programa
         )
         print(f"Removido da fila: {rotulo}")
+        if ultimo_erro():
+            print(f"Sem o nome: {ultimo_erro()}")
         return 0
     if acao in ("limpar", "clear"):
         # Argumento inesperado nunca apaga a fila: --help pede ajuda

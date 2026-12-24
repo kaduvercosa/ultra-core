@@ -255,3 +255,41 @@ def test_reserva_executavel_sem_delegacao_em_circulo(tmp_path, monkeypatch):
     fila = FilaCompartilhada(str(tmp_path / "fila"))
     assert fila.nome_do_link(Q_SEM_SLUG) == ""
     assert "indisponível" in ultimo_erro()
+
+
+def test_item_id_sem_prefixo_usa_cache_com_programa(tmp_path, capsys):
+    # Devin PR #54: ID/ISRC sem prefixo não pode perder o nome em cache.
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    fila.adicionar("BRXXX2600001", programa="qobuz")
+    fila.guardar_nome("qobuz:id:brxxx2600001", "Artista — Faixa")
+    item = fila.todos()[0]
+    assert fila.nome_do_item(item, rede=True, reserva=True) == "Artista — Faixa"
+    assert fila.nomes_dos_itens([item], reserva=True) == ["Artista — Faixa"]
+    assert executar("listar", (), fila) == 0
+    assert "Artista — Faixa" in capsys.readouterr().out
+
+
+def test_udl_adicionar_link_sem_esquema_usa_nome_do_cache(tmp_path, monkeypatch, capsys):
+    # Devin PR #54: nome é procurado na referência normalizada.
+    monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("ULTRA_DL_FILA_DIR", str(tmp_path / "fila"))
+    monkeypatch.setenv("NO_COLOR", "1")
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    fila.guardar_nome("qobuz:album:abc123", "Artista — Título")
+    assert main(["fila", "adicionar", "play.qobuz.com/album/abc123"]) == 0
+    assert "[ QOBUZ · ÁLBUM ] Artista — Título" in capsys.readouterr().out
+
+
+def test_udl_remover_mostra_motivo_sem_nome(tmp_path, monkeypatch, capsys):
+    # Devin PR #54: remover pelo udl também explica o nome que faltou.
+    monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("ULTRA_DL_FILA_DIR", str(tmp_path / "fila"))
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setitem(fila_core._MODULOS_DONO, "qobuz", ("modulo_que_nao_existe_xyz.fila",))
+    monkeypatch.setenv("ULTRA_DL_QOBUZ_CMD", "comando_que_nao_existe_xyz")
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    fila.adicionar(Q_SEM_SLUG)
+    assert main(["fila", "remover", "1"]) == 0
+    saida = capsys.readouterr().out
+    assert "Removido da fila: [ QOBUZ · ÁLBUM ] abc123" in saida
+    assert "Sem o nome:" in saida

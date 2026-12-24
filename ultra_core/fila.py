@@ -1727,7 +1727,18 @@ class FilaCompartilhada:
             else:
                 guardado = self.nome_cache(item.link, item.programa)
                 return guardado or aprendido
-        nome = self.nome_do_link(item.link, rede=rede, timeout=timeout, buscar=buscar, usar_slug=usar_slug)
+        if chave is None:
+            # ID/ISRC sem prefixo: o nome conhecido mora no cache com
+            # o programa do item (sem dono inequívoco p/ consultar).
+            return self.nome_cache(item.link, item.programa) or (exibicao if usar_slug else "")
+        nome = self.nome_do_link(
+            item.link,
+            rede=rede,
+            timeout=timeout,
+            buscar=buscar,
+            usar_slug=usar_slug,
+            reserva=reserva,
+        )
         return nome or (exibicao if usar_slug else "")
 
     def nome_do_link(
@@ -1853,6 +1864,8 @@ class FilaCompartilhada:
                 resultado[posicao] = guardado or aprendido
                 if chave is not None and not guardado:
                     aprendidos[f"{chave[0]}:{chave[1]}:{chave[2]}"] = aprendido
+            elif chave is None:
+                resultado[posicao] = self.nome_cache(item.link, item.programa)
             else:
                 consultar.append(posicao)
         if aprendidos:
