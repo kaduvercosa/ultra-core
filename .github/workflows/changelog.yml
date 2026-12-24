@@ -16,12 +16,17 @@ jobs:
     permissions:
       contents: write
       models: read
-    # Fixado por SHA (master do qobuz-dl-ultra em 2026-12-20): mudança
-    # no workflow reutilizável só entra aqui com bump deliberado deste
-    # pin, nunca sozinha via @master. Atenção: o reutilizável ainda
-    # faz checkout do gerador em `ref: master` lá no qobuz -- o pin
-    # completo depende de fixar também aquele ref no outro repo.
-    uses: kaduvercosa/qobuz-dl-ultra/.github/workflows/changelog.yml@7e2a821ddf3ef882d07d5f9a3251ddc745ce0deb
+    # Fixado por SHA: mudança no workflow reutilizável do
+    # qobuz-dl-ultra só entra aqui com bump deliberado deste pin,
+    # nunca sozinha via @master. O gerador é baixado no mesmo commit
+    # referenciado (github.workflow_sha), então workflow e script
+    # nunca divergem.
+    #
+    # Artifact: quem publica é o job reutilizável do qobuz, e o
+    # artifact changelog-<tag> (só changelog.md dentro) aparece na
+    # execução deste repositório. O pin abaixo é o commit do qobuz
+    # que adicionou o passo de artifact (2026-12-24).
+    uses: kaduvercosa/qobuz-dl-ultra/.github/workflows/changelog.yml@12f0d995e90639827349c72ce8e85412ba766201
     with:
       tag: ${{ inputs.tag || github.ref_name }}
       projeto: ${{ github.repository }}
