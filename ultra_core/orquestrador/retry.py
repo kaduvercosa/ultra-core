@@ -1,0 +1,467 @@
+"""Modo retry do ``udl``: baixa de novo só o que faltou/falhou.
+
+Desenho aprovado pelo Eduardo (2026-12-23): ``repetir`` só devolvia
+o item falho para pendente e nada baixava até rodar o baixar de
+novo; o ``retry`` faz os dois passos num comando só, sobre a fila
+única compartilhada:
+
+- só itens ``.falhou`` (parcial e falha total), na ordem original,
+  um por vez, delegando ao programa dono do link com o perfil
+  gravado no item; pendentes intocados (para eles, ``baixar @fila``);
+- as prontas são puladas sem rebaixar pela verificação já-existe do
+  dono -- o retry delega o link inteiro e quem sabe o que já está no
+  disco é ele; arquivo apagado depois volta a baixar;
+- completou, o item sai da fila; faltou/falhou de novo, continua
+  ``.falhou`` atualizado com a falta e o motivo real em pt-BR (JSON
+  parcial do dono lido mesmo com código 1, nunca só ID nem "saiu com
+  código 1") e tentativas incrementadas;
+- uma passada por item/comando, sem loop infinito: se ainda faltar,
+  o resumo diz para rodar ``udl retry`` de novo depois;
+- sem falha nenhuma: ``Nenhuma falha para repetir.`` e código 0;
+- login expirado ou programa dono ausente: o item fica falho com a
+  instrução e os outros seguem; outro consumidor ativo: avisa e sai
+  sem mexer; Ctrl+C devolve o item atual a falho, sem perder os
+  demais;
+- banner em telas de no máximo 32 caracteres (``Retry 1/3 · nome``,
+  ``Retry · falta 1 faixa``) via ``ULTRA_DL_FILA_MODO=retry`` +
+  posição entre os falhos para o dono prefixar, e andamento gravado
+  no mesmo desenho para o ``listar``;
+- resultado do Atalho (``--atalho``) só texto puro; o JSON do dono é
+  canal interno capturado (``--atalho-json`` só quando o programa
+  pai pede, como no baixar).
+
+Os irmãos implementam o mesmo contrato nas portas deles
+(``qobuz-dl retry``/``tidal-dl retry`` sobre a mesma fila, baixando
+os próprios nativamente e delegando os do outro assim), usando o
+consumidor de falhos e os títulos de :mod:`ultra_core.fila`.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import time
+from collections.abc import Iterable
+
+from ultra_core.fila import (
+    ATIVO_VALIDADE_S,
+    ENV_MODO,
+    ENV_POSICAO,
+    ENV_SESSAO,
+    MODO_RETRY,
+    FilaCompartilhada,
+    FilaOcupada,
+    Item,
+    Resultado,
+    chave_do_link,
+    consumir_falhos_sincrono,
+    etiqueta_do_tipo,
+    motivo_do_detalhe,
+    rotulo_com_nome,
+    titulo_falta,
+    titulo_retry,
+)
+from ultra_core.orquestrador import programas
+from ultra_core.orquestrador.config import Config
+from ultra_core.orquestrador.consumo import (
+    agregar_json,
+    comando_do_item,
+    detalhe_do_json,
+    json_da_saida,
+    motivo_do_stderr,
+    resolver_dono,
+)
+from ultra_core.orquestrador.exceptions import ProgramaAusente
+from ultra_core.plataforma import juntar_comando, notificar
+
+__all__ = ["SEM_FALHA", "resumo_retry_texto", "retry_fila"]
+
+SEM_FALHA = "Nenhuma falha para repetir."
+
+
+def _nome_conhecido(fila: FilaCompartilhada, item: Item, detalhe: dict[str, object]) -> str:
+    """Nome do item: JSON do dono, aprendido/cache/slug; ID é o último."""
+    return str(detalhe.get("nome") or "") or fila.nome_do_item(item)
+
+
+def _rotulo(fila: FilaCompartilhada, item: Item, detalhe: dict[str, object]) -> str:
+    """``[ TIDAL · ÁLBUM ] KATSEYE — WILD`` (nome, não ID, quando há)."""
+    nome = _nome_conhecido(fila, item, detalhe)
+    chave = chave_do_link(item.link)
+    if chave is not None and nome:
+        return f"{etiqueta_do_tipo(chave[0], chave[1])} {nome}"
+    return rotulo_com_nome(item.link, nome)
+
+
+def _inteiro(detalhe: dict[str, object], chave: str) -> int:
+    valor = detalhe.get(chave)
+    return valor if isinstance(valor, int) and not isinstance(valor, bool) else 0
+
+
+def _duracao(segundos: float) -> str:
+    total = int(segundos)
+    if total < 1:
+        return ""
+    if total < 60:
+        return f"{total} s"
+    return f"{total // 60} min {total % 60:02d} s"
+
+
+def _linha_item(
+    fila: FilaCompartilhada,
+    item: Item,
+    detalhe: dict[str, object],
+    *,
+    completo: bool,
+    duracao: float = 0.0,
+) -> list[str]:
+    """Bloco de um item no resumo: etiqueta, nome e o que aconteceu."""
+    rotulo = _rotulo(fila, item, detalhe)
+    novas = _inteiro(detalhe, "novas")
+    ja_estavam = _inteiro(detalhe, "ja_estavam")
+    prontas = _inteiro(detalhe, "prontas")
+    total = _inteiro(detalhe, "total")
+    faltaram_bruto = detalhe.get("faltaram")
+    faltaram: list[object] = faltaram_bruto if isinstance(faltaram_bruto, list) else []
+    partes: list[str] = []
+    if completo:
+        if novas:
+            partes.append(f"{novas} nova" if novas == 1 else f"{novas} novas")
+        if ja_estavam:
+            partes.append(f"{ja_estavam} já estava" if ja_estavam == 1 else f"{ja_estavam} já estavam")
+        if not partes and total:
+            partes.append(f"{total}/{total} faixas")
+    else:
+        if total and prontas:
+            partes.append(f"{prontas}/{total} faixas")
+        if faltaram:
+            partes.append(
+                f"falta {len(faltaram)} faixa" if len(faltaram) == 1 else f"faltam {len(faltaram)} faixas"
+            )
+        if novas:
+            partes.append(f"{novas} nova" if novas == 1 else f"{novas} novas")
+        if ja_estavam:
+            partes.append(f"{ja_estavam} já estava" if ja_estavam == 1 else f"{ja_estavam} já estavam")
+        if not faltaram and item.erro:
+            partes.append(item.erro)
+    tempo = _duracao(duracao)
+    if tempo:
+        partes.append(tempo)
+    sinal = "✓" if completo else "⚠"
+    linhas = [f"{rotulo} {sinal}" + (f" · {' · '.join(partes)}" if partes else "")]
+    # O desenho põe o sinal depois da etiqueta: "[ TIDAL · ÁLBUM ] ✓ nome".
+    etiqueta, _, resto = rotulo.partition("] ")
+    if resto:
+        linhas[0] = f"{etiqueta}] {sinal} {resto}" + (f" · {' · '.join(partes)}" if partes else "")
+    for falta in faltaram[:10]:
+        if not isinstance(falta, dict):
+            continue
+        rotulo_faixa = str(falta.get("rotulo") or falta.get("nome") or "").strip()
+        motivo = str(falta.get("motivo") or "").strip()
+        texto = "falhou"
+        if rotulo_faixa:
+            texto += f": {rotulo_faixa}"
+        if motivo:
+            texto += f" — {motivo}"
+        linhas.append(f"  {texto}")
+    if len(faltaram) > 10:
+        linhas.append(f"  e mais {len(faltaram) - 10} faixa(s) que faltaram")
+    return linhas
+
+
+def resumo_retry_texto(
+    resultado: Resultado,
+    fila: FilaCompartilhada,
+    detalhes: dict[int, dict[str, object]] | None = None,
+    duracoes: dict[int, float] | None = None,
+) -> str:
+    """Resumo final do retry, só texto puro (Atalho e terminal).
+
+    Primeira linha curta com o total real de faixas quando o dono
+    informou (``✓ Retry · 13/13 faixas``), um bloco por item com
+    programa/tipo/nome e, se ainda faltar, a indicação de rodar
+    ``udl retry`` de novo depois.
+    """
+    detalhes = detalhes or {}
+    duracoes = duracoes or {}
+    concluidos = resultado.concluidos
+    falharam = resultado.falharam
+    prontas = sum(_inteiro(detalhes.get(id(item), {}), "prontas") for item in concluidos + falharam)
+    total_faixas = sum(_inteiro(detalhes.get(id(item), {}), "total") for item in concluidos + falharam)
+    if resultado.cancelado:
+        primeira = "⚠ Retry interrompido"
+        if concluidos:
+            primeira += f": {len(concluidos)} link(s) completos"
+    elif not falharam and total_faixas and prontas >= total_faixas:
+        primeira = f"✓ Retry · {total_faixas}/{total_faixas} faixas"
+    elif not falharam:
+        primeira = f"✓ Retry · {len(concluidos)} link(s) completos"
+    elif concluidos or prontas:
+        primeira = "⚠ Retry parcial"
+        if total_faixas:
+            primeira += f" · {prontas}/{total_faixas} faixas"
+        else:
+            primeira += f": {len(concluidos)} de {resultado.links} link(s) completos"
+    else:
+        primeira = f"⚠ Retry · 0 de {resultado.links} link(s) completos"
+    linhas = [primeira, ""]
+    for item in concluidos:
+        linhas.extend(
+            _linha_item(
+                fila,
+                item,
+                detalhes.get(id(item), {}),
+                completo=True,
+                duracao=duracoes.get(id(item), 0.0),
+            )
+        )
+    for item in falharam:
+        linhas.extend(
+            _linha_item(
+                fila,
+                item,
+                detalhes.get(id(item), {}),
+                completo=False,
+                duracao=duracoes.get(id(item), 0.0),
+            )
+        )
+    if falharam and not resultado.cancelado:
+        linhas.append("")
+        linhas.append("rode `udl retry` de novo depois para tentar o que faltou.")
+    elif resultado.cancelado:
+        linhas.append("")
+        linhas.append("O item interrompido continua falho: rode `udl retry` para tentar de novo.")
+    return "\n".join(linhas)
+
+
+def _falta_conhecida(item: Item) -> int:
+    """Quantas faixas faltavam no parcial gravado (0 = desconhecido)."""
+    parcial = item.dados.get("parcial")
+    if isinstance(parcial, dict):
+        faltaram = parcial.get("faltaram")
+        if isinstance(faltaram, list) and faltaram:
+            return len(faltaram)
+        total = parcial.get("total")
+        prontas = parcial.get("prontas")
+        if isinstance(total, int) and isinstance(prontas, int) and total > prontas:
+            return total - prontas
+    return 0
+
+
+def retry_fila(
+    config: Config,
+    *,
+    fila: FilaCompartilhada | None = None,
+    somente: int | None = None,
+    atalho: bool = False,
+    atalho_json: bool = False,
+    simular: bool = False,
+    flags_extras: Iterable[str] = (),
+) -> int:
+    """Baixa de novo só os falhos da fila, delegando ao dono de cada um.
+
+    Devolve o código da rodada (0 sem falha/tudo completo, o primeiro
+    erro se algo continuar falho, 130/143 se interrompido). Levanta
+    ``FilaOcupada`` se outro consumidor já estiver rodando e
+    ``ValueError`` se ``somente`` não apontar para um falho existente
+    -- quem chama avisa em texto e sai, sem mexer na fila.
+    """
+    f = fila or FilaCompartilhada()
+    extras = list(flags_extras)
+    # Simular é só leitura: lista mesmo com outro consumidor ativo.
+    if not simular and f.esta_ativo() and not f._sou_dono_ativo():
+        raise FilaOcupada(
+            "Outro download da fila já está rodando "
+            f"(se ele foi encerrado, aguarde {ATIVO_VALIDADE_S:.0f} s)."
+        )
+    if simular:
+        # Órfão de retry morto pelo sistema conta como falho na
+        # lista, sem mover nada (simular é só leitura). Com outro
+        # consumidor ativo, .andamento é download em curso, não
+        # órfão: não entra nem muda a numeração.
+        orfaos = (
+            []
+            if f.esta_ativo()
+            else [item for item in f.em_andamento() if item.dados.get("origem_andamento") == MODO_RETRY]
+        )
+        falhos = sorted([*f.falhos(), *orfaos], key=lambda item: item.nome)
+    else:
+        # Sob posse: órfão de retry encerrado pelo sistema volta a
+        # .falhou antes de contar/selecionar (senão o retry diria
+        # "nenhuma falha" com o álbum ainda incompleto).
+        f.adquirir_ativo()
+        try:
+            f._garantir_migracao()
+            f.recuperar_andamento()
+        finally:
+            f.limpar_ativo()
+        falhos = f.falhos()
+    if not falhos:
+        print(SEM_FALHA)
+        if atalho and atalho_json:
+            print(json.dumps({"ok": True, "links": 0, "falhas": 0}, ensure_ascii=False))
+        return 0
+    if somente is not None and not 1 <= somente <= len(falhos):
+        raise ValueError(
+            f"retry {somente} não existe: a fila tem {len(falhos)} falha(s) "
+            f"(use udl retry 1..{len(falhos)} ou udl retry para todas)"
+        )
+    selecionados = [(somente, falhos[somente - 1])] if somente is not None else list(enumerate(falhos, 1))
+    total = len(falhos)
+
+    if simular:
+        for posicao, item in selecionados:
+            nome = f.nome_do_item(item)
+            titulo = titulo_retry(posicao, total, nome)
+            falta = _falta_conhecida(item)
+            detalhe_falta = f" · {titulo_falta(falta).removeprefix('Retry · ')}" if falta else ""
+            montado = comando_do_item(config, item, atalho=atalho, atalho_json=True, flags_extras=extras)
+            if montado is None:
+                dono = resolver_dono(config, item)
+                if not dono:
+                    print(f"{titulo}{detalhe_falta} · sem catálogo (continuaria falho)")
+                else:
+                    nome_programa = str(programas.info(dono)["nome"])
+                    print(f"{titulo}{detalhe_falta} · {nome_programa} não instalado (continuaria falho)")
+            else:
+                print(f"{titulo}{detalhe_falta} · {juntar_comando(montado[0])}")
+        return 0
+
+    agregado: dict[str, object] = {"ok": True}
+    motivos: dict[int, str] = {}
+    detalhes: dict[int, dict[str, object]] = {}
+    duracoes: dict[int, float] = {}
+
+    def baixar(item: Item, posicao: int, total_falhos: int) -> int:
+        comeco = time.monotonic()
+        nome = f.nome_do_item(item)
+        falta = _falta_conhecida(item)
+        # Banner ≤ 32: posição entre os falhos + nome; o andamento
+        # guarda também a tela do que falta, quando conhecida.
+        f.gravar_andamento(
+            titulo_retry(posicao, total_falhos, nome),
+            titulo_falta(falta) if falta else nome,
+            programa=resolver_dono(config, item) or item.programa,
+            posicao=f"{posicao}/{total_falhos}",
+            modo=MODO_RETRY,
+        )
+        if not atalho:
+            print(titulo_retry(posicao, total_falhos, nome))
+            if falta:
+                print(titulo_falta(falta))
+        dono_flags = resolver_dono(config, item)
+        fontes_flags = (
+            ("do item", item.flags),
+            ("do comando", extras),
+            (f"da configuração (flags_{dono_flags})", config.flags(dono_flags) if dono_flags else []),
+        )
+        flag_bloqueada = next(
+            (
+                (flag, fonte)
+                for fonte, flags_fonte in fontes_flags
+                for flag in flags_fonte
+                if flag in ("--help", "-h", "--version", "-V")
+            ),
+            None,
+        )
+        if flag_bloqueada is not None:
+            flag, fonte = flag_bloqueada
+            motivos[id(item)] = f"flag {flag} {fonte} não baixa: remova a flag e rode udl retry de novo"
+            print(f"[!] {motivos[id(item)]}", file=sys.stderr)
+            duracoes[id(item)] = time.monotonic() - comeco
+            return 2
+        dono = resolver_dono(config, item)
+        montado = comando_do_item(config, item, atalho=atalho, atalho_json=True, flags_extras=extras)
+        if montado is None:
+            if not dono:
+                motivos[id(item)] = (
+                    "ID/ISRC sem catálogo: configure id_padrao/isrc_padrao "
+                    "(udl config set) ou remova e adicione com --em qobuz|tidal"
+                )
+            else:
+                # Dono ausente: continua falho com a instrução e o
+                # retry segue para os demais falhos.
+                motivos[id(item)] = programas.motivo_ausente(dono, config)
+                print(f"[!] {programas.diagnostico_ausente(dono, config)}", file=sys.stderr)
+                duracoes[id(item)] = time.monotonic() - comeco
+                return 1
+            print(f"[!] {motivos[id(item)]}", file=sys.stderr)
+            duracoes[id(item)] = time.monotonic() - comeco
+            return 1
+        comando, base = montado
+        ambiente = {
+            ENV_SESSAO: "1",
+            ENV_POSICAO: f"{posicao}/{total_falhos}",
+            ENV_MODO: MODO_RETRY,
+        }
+        try:
+            # Captura sempre: o resumo do retry precisa do JSON do
+            # dono (novas/já estavam/falta/motivo), inclusive no
+            # terminal e inclusive com código 1 de parcial. Avisos e
+            # erros do dono continuam saindo no stderr.
+            codigo, saida, erro_texto = programas.executar_capturado(
+                comando,
+                timeout=None,
+                programa=dono,
+                base=base,
+                ambiente=ambiente,
+                batimento=f.marcar_ativo,
+            )
+        except ProgramaAusente as erro:
+            motivos[id(item)] = str(erro)
+            print(f"[!] {erro}", file=sys.stderr)
+            duracoes[id(item)] = time.monotonic() - comeco
+            return 1
+        duracoes[id(item)] = time.monotonic() - comeco
+        if erro_texto.strip():
+            print(erro_texto.rstrip("\n"), file=sys.stderr)
+        dados_dono = json_da_saida(saida)
+        agregar_json(agregado, dados_dono)
+        detalhe = detalhe_do_json(dados_dono)
+        detalhes[id(item)] = detalhe
+        if detalhe.get("nome") or detalhe.get("faltaram") or detalhe.get("total"):
+            f.guardar_detalhe(item, detalhe)
+        if codigo and not _cancelado(codigo):
+            nome_programa = str(programas.info(dono)["nome"])
+            if detalhe.get("login_expirado"):
+                motivos[id(item)] = (
+                    f"login expirado no {nome_programa}: rode `udl login --em {dono}` e depois `udl retry`"
+                )
+            elif detalhe.get("faltaram") or detalhe.get("motivo"):
+                motivos[id(item)] = motivo_do_detalhe(detalhe, nome_programa)
+            elif motivo_do_stderr(erro_texto):
+                motivos[id(item)] = motivo_do_stderr(erro_texto)
+            else:
+                motivos[id(item)] = motivo_do_detalhe(detalhe, nome_programa)
+        return codigo
+
+    resultado = consumir_falhos_sincrono(
+        baixar,
+        f,
+        somente=somente,
+        eh_cancelamento=_cancelado,
+        motivo_falha=lambda item, _codigo: motivos.get(id(item), item.erro),
+    )
+    resultado.agregado = agregado
+    print(resumo_retry_texto(resultado, f, detalhes, duracoes))
+    if atalho and atalho_json:
+        final = dict(agregado)
+        final["ok"] = bool(agregado.get("ok", True)) and resultado.ok
+        final["links"] = resultado.links
+        final["concluidos"] = len(resultado.concluidos)
+        final["falhas"] = len(resultado.falharam)
+        final["falharam"] = [item.link for item in resultado.falharam]
+        print(json.dumps(final, ensure_ascii=False))
+    if not atalho:
+        notificar(
+            "ultra-dl: retry concluído",
+            f"{len(resultado.concluidos)} item(ns) completos, "
+            f"{len(resultado.falharam)} ainda falho(s) na fila.",
+            habilitado=config.notificar,
+        )
+    return resultado.codigo
+
+
+def _cancelado(codigo: int) -> bool:
+    """130/143 só cancelam o retry se o sinal chegou no consumidor."""
+    return codigo in (130, 143) and programas.cancelado_por_sinal()

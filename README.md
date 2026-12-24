@@ -311,16 +311,19 @@ Entry point opcional do pacote: `udl`/`ultra-dl` reconhece pela URL
 qual programa usar e repassa comandos/flags fiéis ao qobuz-dl-ultra ou
 ao tidal-dl-ultra instalado, sem duplicar lógica de download. Busca e
 comparação nos dois, fila única compartilhada com os dois programas
-(`udl fila adicionar|listar|nome|repetir|limpar|baixar|remover`,
+(`udl fila adicionar|listar|nome|repetir|retry|limpar|baixar|remover`,
 `udl dl --atalho @fila`; quem consome esvazia tudo delegando o link
-do outro programa ao dono, com `--tentativas` e retry),
+do outro programa ao dono, com `--tentativas`), modo retry da fila
+(`udl retry [N] [--atalho] [--simular]`: baixa de novo só o que
+faltou/falhou — parcial inclusive — delegando ao dono, que pula as
+prontas; `repetir` continua existindo, mas só devolve para pendente),
 doctor dos dois (`--json` expandido), banner do Atalho iOS em 32
 caracteres (`ultra_core/atalho.py`: sem `Fila 1/1`, rotação de
 2,5 s com progresso como tela-casa, nome com corte no meio, etapa
 de mapa curto, sequencial com faixa atual + %, paralelo com
 agregado/em voo/última pronta rotulada; consumidor lê o JSON do
 dono mesmo com código 1 -- parcial `12/13` com nome, faixa que
-faltou e motivo curto, item em `.falhou` para `repetir` baixar só
+faltou e motivo curto, item em `.falhou` para `udl retry` baixar só
 o que faltou, nome nunca só ID e resultado só texto puro),
 config/perfis na pasta nativa
 de cada sistema (com backup sem segredos) e completion
@@ -352,6 +355,7 @@ udl dl <url-qobuz> <url-tidal>        # lote misto agrupado
 udl comparar artista álbum            # busca nos dois catálogos
 udl fila adicionar <url>              # fila única udl/Qobuz/Tidal
 udl dl --atalho @fila                 # esvazia a fila (Atalho iOS)
+udl retry --atalho                    # baixa só o que faltou/falhou (Atalho iOS)
 python3 -m ultra_core doctor          # mesma CLI, sem entry point no PATH
 ```
 

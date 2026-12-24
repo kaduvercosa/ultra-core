@@ -181,6 +181,30 @@ def diagnostico_ausente(programa: str, config: Config, dispositivo: str | None =
     )
 
 
+def motivo_ausente(programa: str, config: Config) -> str:
+    """Motivo curto de ausência para gravar no ``.falhou`` da fila.
+
+    O diagnóstico completo vai para o stderr na hora; o que fica
+    gravado no item precisa caber no motivo e ainda dizer o próximo
+    passo (instalar/corrigir e rodar ``udl retry``), sem truncar a
+    instrução no meio.
+    """
+    dados = _INFO[programa]
+    explicito = configurado(programa, config)
+    comandos = comandos_instalacao(programa)
+    # Termux tem duas etapas (pkg + pip): a que instala o programa
+    # é a do pip; sem ela a instrução gravada não resolve.
+    instalacao = " e depois ".join(comandos) if comandos[0].startswith("pkg ") else comandos[0]
+    if explicito:
+        caminho = explicito if len(explicito) <= 80 else explicito[:39] + "…" + explicito[-40:]
+        return (
+            f"executável configurado do {dados['nome']} não encontrado ({caminho}): "
+            f"corrija o caminho ou limpe executavel_{programa}; se não estiver "
+            f"instalado, rode `{instalacao}`; depois `udl retry`"
+        )
+    return f"{dados['nome']} não instalado: rode `{instalacao}` e depois `udl retry`"
+
+
 def resolver(programa: str, config: Config) -> list[str] | None:
     """Argv do programa irmão, ou ``None`` se não encontrado.
 
@@ -760,6 +784,10 @@ def executar_capturado(
         detalhe = falha_importacao(programa, base or comando)
         if detalhe:
             raise ProgramaQuebrado(_aviso_quebrado(programa, detalhe, base or comando))
+    # A saída capturada é decodificada como UTF-8 (contrato do JSON
+    # interno): pede UTF-8 ao filho Python, senão no Windows o pipe
+    # sai em cp1252 e o nome com "—"/acentos chega corrompido.
+    ambiente_filho = {**(_ambiente_extra(ambiente) or os.environ), "PYTHONIOENCODING": "utf-8"}
     try:
         processo = subprocess.Popen(
             _argv_executavel(comando),
@@ -768,7 +796,7 @@ def executar_capturado(
             text=True,
             encoding="utf-8",
             errors="replace",
-            env=_ambiente_extra(ambiente),
+            env=ambiente_filho,
         )
     except OSError as erro:
         return 1, "", str(erro)

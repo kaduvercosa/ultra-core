@@ -111,7 +111,13 @@ COMANDOS: tuple[ComandoInfo, ...] = (
         "fila",
         "fila compartilhada udl/Qobuz/Tidal (@fila)",
         "queue",
-        "fila adicionar|listar|nome|repetir|limpar|baixar|remover",
+        "fila adicionar|listar|nome|repetir|retry|limpar|baixar|remover",
+    ),
+    ComandoInfo(
+        "retry",
+        "baixa de novo só o que faltou/falhou na fila",
+        "",
+        "retry [N] [--atalho] [--simular]",
     ),
     ComandoInfo(
         "config",

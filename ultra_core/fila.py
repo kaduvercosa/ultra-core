@@ -1,7 +1,7 @@
 """Fila única compartilhada do udl, do qobuz-dl-ultra e do tidal-dl-ultra.
 
 Uma fila só para os três programas: adicionar, listar, nome, repetir,
-limpar, remover e baixar enxergam exatamente os mesmos itens, não
+retry, limpar, remover e baixar enxergam exatamente os mesmos itens, não
 importa a porta (``udl fila``, ``qobuz-dl fila``, ``tidal-dl fila`` ou
 ``python3 -m ultra_core.fila``). Cada item sabe qual programa é dono
 do link; quem consome esvazia a fila inteira na ordem global de
@@ -17,12 +17,15 @@ Armazenamento (sem trava, sem banco, Python puro -- a-Shell ok):
   para os três de uma vez; sem ela, ``QOBUZ_DL_FILA_DIR``/
   ``TIDAL_DL_FILA_DIR`` antigas apontam para o mesmo lugar);
 - um arquivo por item: ``<instante>-<id>.link`` (pendente),
-  ``.andamento`` (baixando agora) ou ``.falhou`` (não baixou, volta
-  com ``repetir``). Criar/renomear é atômico e a ordem global é a do
-  nome do arquivo (instante em nanossegundos);
+  ``.andamento`` (baixando agora) ou ``.falhou`` (não baixou ou
+  baixou parcial; ``retry`` baixa de novo só o que faltou/falhou e
+  ``repetir`` só devolve para pendente). Criar/renomear é atômico e a
+  ordem global é a do nome do arquivo (instante em nanossegundos);
 - conteúdo JSON com ``link``, ``programa``, ``perfil``, ``flags``,
-  ``tentativas``, ``erro`` e ``criado_em`` (arquivo legado dos irmãos,
-  link na 1ª linha e motivo na 2ª, continua legível);
+  ``tentativas``, ``erro`` e ``criado_em`` (falho/parcial também pode
+  guardar ``nome`` aprendido e ``parcial`` com o que falta; arquivo
+  legado dos irmãos, link na 1ª linha e motivo na 2ª, continua
+  legível);
 - marca ``ativo`` compartilhada: o consumidor renova a cada poucos
   segundos e ela vale 30 s -- um consumidor só por vez, e se o iPhone
   matar o comando a marca expira sozinha;
@@ -65,7 +68,12 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ultra_core.orquestrador.referencia import PROGRAMAS, QOBUZ, TIDAL, rotear
-from ultra_core.plataforma import detectar_dispositivo, expandir_caminho, pasta_config_nativa
+from ultra_core.plataforma import (
+    detectar_dispositivo,
+    expandir_caminho,
+    pasta_config_nativa,
+    preparar_terminal,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -77,9 +85,11 @@ __all__ = [
     "ATIVO_VALIDADE_S",
     "BATIMENTO_S",
     "ENV_FILA_DIR",
+    "ENV_MODO",
     "ENV_POSICAO",
     "ENV_SESSAO",
     "LIMPAR_OPCOES",
+    "MODO_RETRY",
     "SUFIXO_ANDAMENTO",
     "SUFIXO_FALHOU",
     "SUFIXO_PENDENTE",
@@ -94,19 +104,26 @@ __all__ = [
     "chave_com_dono",
     "chave_do_link",
     "consumir",
+    "consumir_falhos",
+    "consumir_falhos_sincrono",
     "consumir_sincrono",
+    "detalhe_do_resultado",
     "diretorio_padrao",
     "encerrar_andamento",
+    "encurtar_nome",
     "executar",
     "fontes_migracao",
     "link_curto",
     "main",
     "migrar_filas_antigas",
+    "motivo_do_detalhe",
     "pasta_config_ultra",
     "programa_do_link",
     "publicar_andamento",
     "rotulo_com_nome",
     "rotulo_do_link",
+    "titulo_falta",
+    "titulo_retry",
 ]
 
 TOKEN = "@fila"
@@ -120,9 +137,15 @@ ENV_SEM_MIGRACAO = "ULTRA_DL_FILA_SEM_MIGRACAO"
 # o banner com "Fila i/N ·" só quando a rodada tem mais de 1 link
 # (desenho de 32 caracteres: "Fila 1/1 ·" sai), suprime o resumo do
 # link (o resumo final é de quem consumiu) e devolve a linha JSON
-# para agregar -- lida mesmo com código de saída 1 (parcial).
+# para agregar -- lida mesmo com código de saída 1 (parcial). No
+# retry, ENV_MODO="retry" e a posição é entre os falhos: o dono
+# prefixa o banner com "Retry i/N ·" (só com mais de 1 falho; tela
+# ≤ 32, ver titulo_retry) e pula as faixas prontas pela
+# verificação já-existe dele, baixando só o que faltou/falhou.
 ENV_SESSAO = "ULTRA_DL_FILA_SESSAO"
 ENV_POSICAO = "ULTRA_DL_FILA_POSICAO"
+ENV_MODO = "ULTRA_DL_FILA_MODO"
+MODO_RETRY = "retry"
 
 SUFIXO_PENDENTE = ".link"
 SUFIXO_ANDAMENTO = ".andamento"
@@ -285,6 +308,79 @@ def nome_do_slug(link: str) -> str:
     if achado is None or len(achado.group(1)) < 3:
         return ""  # trecho de 1-2 letras não é nome (é só o caminho)
     return " ".join(parte.capitalize() for parte in achado.group(1).split("-") if parte)
+
+
+# ----------------------------------------------------------------------------
+# Banner do retry (telas de no máximo 32 caracteres, desenho aprovado)
+# ----------------------------------------------------------------------------
+TITULO_MAX = 32
+
+
+def _encurtar_parte(texto: str, limite: int) -> str:
+    """Corta uma parte com reticências no fim dela (não do nome todo)."""
+    if limite <= 0:
+        return ""
+    if len(texto) <= limite:
+        return texto
+    if limite == 1:
+        return "…"
+    if texto[limite] == " ":
+        return texto[:limite]  # cortou numa fronteira de palavra
+    return texto[: limite - 1].rstrip() + "…"
+
+
+def encurtar_nome(nome: str, limite: int = TITULO_MAX) -> str:
+    """Nome ``artista — título`` cabendo em ``limite`` sem perder o título.
+
+    O orçamento é dividido entre as duas partes (reticências no meio
+    de cada uma quando preciso): artista longo não come o título
+    inteiro, como cortava o truncamento só à direita.
+    """
+    texto = " ".join(str(nome).split())
+    if len(texto) <= limite:
+        return texto
+    if limite <= 0:
+        return ""
+    artista, separador, titulo = texto.partition(" — ")
+    if not separador:
+        artista, separador, titulo = texto.partition(" - ")
+    if not separador or not artista or not titulo:
+        return _encurtar_parte(texto, limite)
+    sobra = limite - len(" — ")
+    if sobra < 2:
+        return _encurtar_parte(texto, limite)
+    # Quem é curto fica inteiro; o resto vai para quem é longo. Com
+    # os dois longos, o título fica com a maior parte (é o que
+    # identifica o lançamento na tela curta) e o artista com o resto.
+    limite_titulo = min(len(titulo), max((sobra * 3 + 4) // 5, sobra - len(artista)))
+    limite_artista = sobra - limite_titulo
+    if limite_artista > len(artista):
+        limite_titulo += limite_artista - len(artista)
+        limite_artista = len(artista)
+    return f"{_encurtar_parte(artista, limite_artista)} — {_encurtar_parte(titulo, limite_titulo)}"
+
+
+def titulo_retry(indice: int, total: int, nome: str = "") -> str:
+    """Tela do banner do retry: ``Retry 1/3 · KATSEYE — WILD`` (≤ 32).
+
+    A posição é entre os falhos da rodada e só entra com mais de 1
+    falho (``Retry 1/1 ·`` não informa, como ``Fila 1/1 ·`` no
+    desenho de 32); sem nome conhecido, só a posição (nunca o ID
+    sozinho ocupando a tela).
+    """
+    base = f"Retry {indice}/{total}" if total > 1 else "Retry"
+    limpo = " ".join(str(nome).split())
+    if not limpo:
+        return base[:TITULO_MAX]
+    prefixo = f"{base} · "
+    return prefixo + encurtar_nome(limpo, TITULO_MAX - len(prefixo))
+
+
+def titulo_falta(quantidade: int) -> str:
+    """Tela do que falta: ``Retry · falta 1 faixa`` (≤ 32)."""
+    if quantidade <= 1:
+        return "Retry · falta 1 faixa"
+    return f"Retry · faltam {quantidade} faixas"[:TITULO_MAX]
 
 
 # ----------------------------------------------------------------------------
@@ -460,6 +556,179 @@ def _numero(valor: object) -> float:
 
 def _texto(valor: object) -> str:
     return valor.strip() if isinstance(valor, str) else ""
+
+
+# ----------------------------------------------------------------------------
+# Detalhe do resultado do programa dono (JSON interno --atalho-json)
+# ----------------------------------------------------------------------------
+# O dono devolve uma linha JSON mesmo quando sai com código 1 por
+# parcial (12/13 prontas): quem consome lê esse JSON e agrega, em vez
+# de descartar e mostrar só "saiu com código 1" + ID. As chaves
+# aceitas são as do contrato dos irmãos, com sinônimos defensivos
+# para versão antiga do dono não quebrar o resumo (valor ausente ou
+# vazio nunca apaga o que já se sabia do item).
+_CHAVES_NOME = ("nome", "titulo", "title", "album", "álbum")
+_CHAVES_ARTISTA = ("artista", "artist")
+_CHAVES_NOVAS = ("novas", "baixadas", "novos")
+_CHAVES_JA_ESTAVAM = ("ja_estavam", "ja_existiam", "puladas", "existentes", "ja_tinha")
+_CHAVES_PRONTAS = ("prontas", "concluidas", "concluídas", "ok_faixas")
+_CHAVES_TOTAL = ("total_faixas", "faixas_total", "total", "faixas")
+_CHAVES_FALTARAM = ("faltaram", "faixas_que_faltaram", "falhas_detalhe", "erros_detalhe")
+_CHAVES_MOTIVO = ("motivo", "erro", "mensagem", "detalhe")
+
+
+def _primeiro_inteiro(dados: Mapping[str, Any], chaves: Iterable[str]) -> int:
+    for chave in chaves:
+        valor = dados.get(chave)
+        if isinstance(valor, int) and not isinstance(valor, bool) and valor >= 0:
+            return valor
+    return 0
+
+
+def _primeiro_texto(dados: Mapping[str, Any], chaves: Iterable[str]) -> str:
+    for chave in chaves:
+        texto = _texto(dados.get(chave))
+        if texto:
+            return " ".join(texto.split())
+    return ""
+
+
+def _nome_do_detalhe(dados: Mapping[str, Any]) -> str:
+    nome = _primeiro_texto(dados, _CHAVES_NOME)
+    artista = _primeiro_texto(dados, _CHAVES_ARTISTA)
+    if artista and nome and " — " not in nome and not nome.lower().startswith(artista.lower()):
+        return f"{artista} — {nome}"
+    return nome or artista
+
+
+def _faltaram_do_detalhe(dados: Mapping[str, Any]) -> list[dict[str, str]]:
+    """Faixas que faltaram: ``[{rotulo, motivo}]`` em pt-BR, sem ID cru."""
+    bruto: object = None
+    for chave in _CHAVES_FALTARAM:
+        if isinstance(dados.get(chave), list):
+            bruto = dados[chave]
+            break
+    if bruto is None and isinstance(dados.get("falhas"), list):
+        bruto = dados["falhas"]
+    faltaram: list[dict[str, str]] = []
+    if not isinstance(bruto, list):
+        return faltaram
+    for entrada in bruto:
+        if isinstance(entrada, dict):
+            numero = entrada.get("numero", entrada.get("track", entrada.get("posicao", "")))
+            titulo = _primeiro_texto(entrada, ("titulo", "nome", "title", "faixa"))
+            motivo = _primeiro_texto(entrada, _CHAVES_MOTIVO)
+            rotulo = " ".join(parte for parte in (str(numero).strip(), titulo) if parte and parte != "0")
+            if rotulo or motivo:
+                faltaram.append({"rotulo": rotulo, "motivo": motivo})
+        elif isinstance(entrada, str) and entrada.strip():
+            faltaram.append({"rotulo": " ".join(entrada.split()), "motivo": ""})
+    return faltaram
+
+
+def detalhe_do_resultado(dados: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Normaliza o JSON do dono num detalhe único do item.
+
+    Aceita o agregado com ``itens`` (um lançamento por entrada) ou o
+    item direto. Devolve sempre as mesmas chaves: ``nome``, ``novas``,
+    ``ja_estavam``, ``prontas``, ``total``, ``faltaram`` (lista de
+    ``{rotulo, motivo}``), ``motivo`` e ``login_expirado``. Contagem
+    que o dono não informou fica 0 (desconhecida), nunca inventada.
+    """
+    detalhe: dict[str, Any] = {
+        "nome": "",
+        "novas": 0,
+        "ja_estavam": 0,
+        "prontas": 0,
+        "total": 0,
+        "faltaram": [],
+        "motivo": "",
+        "login_expirado": False,
+    }
+    if not isinstance(dados, dict) or not dados:
+        return detalhe
+    itens = dados.get("itens")
+    fontes: list[Mapping[str, Any]] = [dados]
+    if isinstance(itens, list):
+        fontes.extend(item for item in itens if isinstance(item, dict))
+    for fonte in fontes:
+        if not detalhe["nome"]:
+            detalhe["nome"] = _nome_do_detalhe(fonte)
+        if not detalhe["motivo"]:
+            detalhe["motivo"] = _primeiro_texto(fonte, _CHAVES_MOTIVO)
+        if fonte.get("login_expirado") is True or fonte.get("sessao_expirada") is True:
+            detalhe["login_expirado"] = True
+    # Contagens: o item direto vale; com vários itens, soma os itens
+    # (o agregado do topo já é a soma nos irmãos novos, mas versão
+    # antiga só trazia o detalhe por item).
+    com_itens = [item for item in itens if isinstance(item, dict)] if isinstance(itens, list) else []
+    if com_itens:
+        for chave, sinonimos in (
+            ("novas", _CHAVES_NOVAS),
+            ("ja_estavam", _CHAVES_JA_ESTAVAM),
+            ("prontas", _CHAVES_PRONTAS),
+            ("total", _CHAVES_TOTAL),
+        ):
+            detalhe[chave] = sum(_primeiro_inteiro(item, sinonimos) for item in com_itens) or (
+                _primeiro_inteiro(dados, sinonimos)
+            )
+        for item in com_itens:
+            detalhe["faltaram"].extend(_faltaram_do_detalhe(item))
+    else:
+        detalhe["novas"] = _primeiro_inteiro(dados, _CHAVES_NOVAS)
+        detalhe["ja_estavam"] = _primeiro_inteiro(dados, _CHAVES_JA_ESTAVAM)
+        detalhe["prontas"] = _primeiro_inteiro(dados, _CHAVES_PRONTAS)
+        detalhe["total"] = _primeiro_inteiro(dados, _CHAVES_TOTAL)
+        detalhe["faltaram"] = _faltaram_do_detalhe(dados)
+    if not detalhe["prontas"] and (detalhe["novas"] or detalhe["ja_estavam"]):
+        detalhe["prontas"] = detalhe["novas"] + detalhe["ja_estavam"]
+    if not detalhe["total"] and detalhe["prontas"] and detalhe["faltaram"]:
+        detalhe["total"] = detalhe["prontas"] + len(detalhe["faltaram"])
+    motivo_minusculo = str(detalhe["motivo"]).lower()
+    if any(
+        marca in motivo_minusculo
+        for marca in ("login expirado", "sessão expirada", "sessao expirada", "autenticação expirada")
+    ):
+        detalhe["login_expirado"] = True
+    return detalhe
+
+
+def motivo_do_detalhe(detalhe: Mapping[str, Any], programa_nome: str = "") -> str:
+    """Motivo real em pt-BR para gravar no ``.falhou`` (nunca só código).
+
+    Parcial diz quantas prontas e o que faltou; login expirado traz a
+    instrução; sem detalhe nenhum, diz isso em palavras -- o código
+    de saída sozinho não é motivo para quem lê a fila depois.
+    """
+    faltaram = detalhe.get("faltaram") if isinstance(detalhe.get("faltaram"), list) else []
+    prontas = _inteiro(detalhe.get("prontas"))
+    total = _inteiro(detalhe.get("total"))
+    motivo = _texto(detalhe.get("motivo"))
+    if detalhe.get("login_expirado"):
+        base = motivo or "login expirado"
+        return f"{base}: entre de novo no programa dono e rode udl retry"
+    if faltaram:
+        partes = []
+        if total and prontas:
+            partes.append(f"parcial: {prontas}/{total} faixas prontas")
+        elif prontas:
+            partes.append(f"parcial: {prontas} faixa(s) pronta(s)")
+        primeira = faltaram[0] if isinstance(faltaram[0], dict) else {}
+        rotulo = _texto(primeira.get("rotulo") or primeira.get("nome"))
+        motivo_faixa = _texto(primeira.get("motivo")) or motivo
+        falta = f"falta {len(faltaram)} faixa" if len(faltaram) == 1 else f"faltam {len(faltaram)} faixas"
+        if rotulo:
+            falta += f" ({rotulo})"
+        if motivo_faixa:
+            falta += f": {motivo_faixa}"
+        partes.append(falta)
+        return "; ".join(partes)
+    if motivo:
+        return motivo
+    dono = programa_nome.strip()
+    if dono:
+        return f"{dono} não baixou e não informou o motivo"
+    return "não baixou e o programa dono não informou o motivo"
 
 
 def _instante_do_nome(nome: str) -> int:
@@ -772,8 +1041,39 @@ class FilaCompartilhada:
                 _com_retry_windows(functools.partial(os.rename, origem, destino))
             except OSError:
                 continue  # outro consumidor foi mais rápido / item sumiu
-            return self._ler_item(os.path.basename(destino))
+            item = self._ler_item(os.path.basename(destino))
+            if item is not None:
+                # Origem da reivindicação persistida: se o sistema
+                # matar o processo, o órfão volta ao estado certo.
+                item.dados["origem_andamento"] = "baixar"
+                with contextlib.suppress(OSError):
+                    self._gravar_item(item)
+            return item
         return None
+
+    def reivindicar_falho(self, item: Item) -> Item | None:
+        """Pega um ``.falhou`` específico para o retry (vira andamento).
+
+        Renomeia o arquivo do item (atômico, posição original
+        preservada no nome); se ele sumiu ou outra porta já o pegou,
+        devolve ``None`` e o retry segue para o próximo falho.
+        Pendentes nunca são tocados aqui.
+        """
+        if item.estado != "falhou":
+            return None
+        destino = item.caminho[: -len(SUFIXO_FALHOU)] + SUFIXO_ANDAMENTO
+        try:
+            _com_retry_windows(functools.partial(os.rename, item.caminho, destino))
+        except OSError:
+            return None
+        reivindicado = self._ler_item(os.path.basename(destino))
+        if reivindicado is not None:
+            # Se o sistema encerrar o retry no meio, o órfão volta a
+            # .falhou (não a pendente) e o próximo retry o retoma.
+            reivindicado.dados["origem_andamento"] = MODO_RETRY
+            with contextlib.suppress(OSError):
+                self._gravar_item(reivindicado)
+        return reivindicado
 
     def _mover(self, item: Item, estado: str) -> None:
         raiz, _ = os.path.splitext(item.caminho)
@@ -789,9 +1089,19 @@ class FilaCompartilhada:
 
     def devolver(self, item: Item) -> None:
         """Volta à fila (comando interrompido no meio do link)."""
+        item.dados.pop("origem_andamento", None)
         # Já movido/apagado por outra porta: a fila já está certa.
         with contextlib.suppress(OSError):
+            self._gravar_item(item)
             self._mover(item, "pendente")
+
+    def devolver_falho(self, item: Item, motivo: str = "") -> None:
+        """Volta a ``.falhou`` sem somar tentativa (Ctrl+C no retry).
+
+        O item continua falho na posição original, com o motivo que
+        já tinha (vazio nunca apaga) e os demais falhos intocados.
+        """
+        self.falhar(item, motivo, quantidade=0)
 
     def falhar(
         self,
@@ -808,10 +1118,13 @@ class FilaCompartilhada:
         lançamento iniciado / JSON do dono): grava no item para o
         resumo e o ``listar`` seguintes nunca mostrarem só o ID.
         Nome vazio nunca apaga o que já estava gravado.
+        ``quantidade=0`` devolve a falho sem somar tentativa
+        (Ctrl+C no retry: a passada nem terminou).
         """
+        item.dados.pop("origem_andamento", None)
         if nome.strip():
             item.dados["nome"] = " ".join(nome.split())[:200]
-        item.tentativas += max(1, quantidade)
+        item.tentativas += max(0, quantidade)
         if motivo:
             item.erro = " ".join(str(motivo).split())[:300]
         if codigo is not None:
@@ -860,10 +1173,21 @@ class FilaCompartilhada:
             return None
 
     def recuperar_andamento(self) -> int:
-        """``.andamento`` órfão de comando morto volta a pendente."""
+        """``.andamento`` órfão de comando morto volta à origem.
+
+        Download normal volta a pendente; retry encerrado pelo
+        sistema volta a ``.falhou`` (posição e motivo preservados),
+        para o próximo ``retry`` retomar o que faltava.
+        """
         total = 0
         for item in self.em_andamento():
-            self.devolver(item)
+            if item.dados.get("origem_andamento") == MODO_RETRY:
+                item.dados.pop("origem_andamento", None)
+                with contextlib.suppress(OSError):
+                    self._gravar_item(item)
+                    self._mover(item, "falhou")
+            else:
+                self.devolver(item)
             total += 1
         return total
 
@@ -874,6 +1198,7 @@ class FilaCompartilhada:
         for item in self._listar("falhou"):
             try:
                 item.erro = ""
+                item.dados.pop("origem_andamento", None)
                 self._gravar_item(item)  # antes de publicar pendente
                 self._mover(item, "pendente")
                 total += 1
@@ -1004,7 +1329,9 @@ class FilaCompartilhada:
         return self._relogio() - marca[0] <= ATIVO_VALIDADE_S
 
     # -- andamento ao vivo (banner) -----------------------------------------
-    def gravar_andamento(self, titulo: str, nome: str = "", *, programa: str = "", posicao: str = "") -> None:
+    def gravar_andamento(
+        self, titulo: str, nome: str = "", *, programa: str = "", posicao: str = "", modo: str = ""
+    ) -> None:
         try:
             self._garantir()
             # O título é a tela do banner do iOS: nunca passa de 32
@@ -1017,6 +1344,7 @@ class FilaCompartilhada:
                 "nome": nome,
                 "programa": programa,
                 "posicao": posicao,
+                "modo": modo,
                 "ts": self._relogio(),
             }
             _gravar_atomico(
@@ -1038,6 +1366,7 @@ class FilaCompartilhada:
                 "nome": str(dados.get("nome", "")),
                 "programa": str(dados.get("programa", "")),
                 "posicao": str(dados.get("posicao", "")),
+                "modo": str(dados.get("modo", "")),
             }
         except (OSError, ValueError, AttributeError):
             return None
@@ -1126,6 +1455,50 @@ class FilaCompartilhada:
             resultado.append(guardado or nome_do_slug(link))
         return resultado
 
+    def guardar_detalhe(self, item: Item, detalhe: Mapping[str, Any]) -> None:
+        """Grava nome aprendido e parcial no item (vazio nunca apaga).
+
+        É o que faz o resumo/listar seguintes mostrarem nome e o que
+        falta, mesmo quando o cache de nomes estava vazio na entrada.
+        Só grava o arquivo se algo novo chegou; o nome também entra
+        no cache compartilhado para as outras portas.
+        """
+        mudou = False
+        nome = _texto(detalhe.get("nome"))
+        if nome and _texto(item.dados.get("nome")) != nome:
+            item.dados["nome"] = nome
+            mudou = True
+            chave = chave_do_link(item.link)
+            if chave is not None:
+                self.guardar_nome(f"{chave[0]}:{chave[1]}:{chave[2]}", nome)
+            elif item.programa:
+                self.guardar_nome(f"{item.programa}:id:{item.link.strip().lower()}", nome)
+        parcial = {
+            chave: detalhe[chave]
+            for chave in (
+                "novas",
+                "ja_estavam",
+                "falhas",
+                "prontas",
+                "total",
+                "faltaram",
+                "motivo",
+                "tipo",
+                "duracao_s",
+            )
+            if detalhe.get(chave)
+        }
+        if parcial and item.dados.get("parcial") != parcial:
+            item.dados["parcial"] = parcial
+            # Mesmo detalhe na chave que o resumo do baixar lê.
+            item.dados["detalhe_atalho"] = dict(detalhe)
+            mudou = True
+        if mudou and item.caminho:
+            # Item de link direto ainda sem arquivo: detalhe fica em
+            # memória/cache; gravar caminho vazio deixaria .tmp-*.
+            with contextlib.suppress(OSError):
+                self._gravar_item(item)
+
     # -- migração ------------------------------------------------------------
     def _garantir_migracao(self) -> None:
         if not self._migrar_automatico or self._migracao_feita:
@@ -1168,18 +1541,19 @@ def publicar_andamento(
     *,
     programa: str = "",
     posicao: str = "",
+    modo: str = "",
 ) -> None:
     """Grava o andamento (no máx. 1x a cada 2 s se o texto não mudou)."""
     try:
         instante = time.monotonic() if agora is None else agora
-        texto = f"{posicao}\n{programa}\n{nome}\n{titulo}"
+        texto = f"{posicao}\n{programa}\n{modo}\n{nome}\n{titulo}"
         if fila is None:
             if _PUBLICADO[2] is None:
                 _PUBLICADO[2] = FilaCompartilhada()
             fila = _PUBLICADO[2]
         if texto == _PUBLICADO[0] and instante - float(_PUBLICADO[1]) < 2.0:
             return
-        fila.gravar_andamento(titulo, nome, programa=programa, posicao=posicao)
+        fila.gravar_andamento(titulo, nome, programa=programa, posicao=posicao, modo=modo)
         _PUBLICADO[0], _PUBLICADO[1] = texto, instante
     except Exception as exc:  # informação de cortesia: nunca atrapalha
         logger.debug("fila: não consegui publicar o andamento: %s", exc)
@@ -1910,10 +2284,169 @@ async def consumir(
     return resultado
 
 
+def _selecionar_falhos(fila: FilaCompartilhada, somente: int | None) -> tuple[list[tuple[int, Item]], int]:
+    """Falhos da passada do retry: ``[(posição entre os falhos, item)]``.
+
+    Fotografia do começo da passada, na ordem original: falho novo
+    que aparecer durante a rodada fica para o próximo ``retry``
+    (uma passada por item/comando, sem loop infinito) e pendente
+    nunca entra. ``somente`` é 1-based entre os falhos.
+    """
+    falhos = fila.falhos()
+    total = len(falhos)
+    if somente is None:
+        return list(enumerate(falhos, start=1)), total
+    if 1 <= somente <= total:
+        return [(somente, falhos[somente - 1])], total
+    return [], total
+
+
+def consumir_falhos_sincrono(
+    baixar: Callable[[Item, int, int], int],
+    fila: FilaCompartilhada | None = None,
+    *,
+    somente: int | None = None,
+    ao_link: Callable[[Item, int, int], None] | None = None,
+    eh_cancelamento: Callable[[int], bool] | None = None,
+    motivo_falha: Callable[[Item, int], str] | None = None,
+) -> Resultado:
+    """Retry síncrono: baixa de novo só os ``.falhou``, um por vez.
+
+    Mesma delegação do baixar (quem chama baixa nativo ou delega ao
+    dono, com ``ENV_MODO=retry`` e posição entre os falhos no
+    banner). Completou, o item sai da fila; faltou/falhou de novo,
+    continua ``.falhou`` atualizado com o motivo e tentativas
+    incrementadas; Ctrl+C devolve o item atual a falho sem perder
+    os demais. Pendentes intocados. Um consumidor só (marca
+    ``ativo``): levanta ``FilaOcupada`` se outro já estiver rodando.
+    """
+    f = fila or FilaCompartilhada()
+    _preparar_consumo(f)
+    resultado = Resultado()
+    try:
+        selecionados, total = _selecionar_falhos(f, somente)
+        for posicao, original in selecionados:
+            item = f.reivindicar_falho(original)
+            if item is None:
+                continue  # sumiu/foi pego por outra porta: segue
+            resultado.links += 1
+            if ao_link is not None:
+                ao_link(item, posicao, total)
+            f.marcar_ativo()
+            # Detalhe parcial da rodada anterior não vaza para esta.
+            item.dados.pop("detalhe_atalho", None)
+            try:
+                codigo = baixar(item, posicao, total)
+            except KeyboardInterrupt:
+                f.devolver_falho(item)
+                resultado.cancelado = True
+                resultado.codigo = 130
+                resultado.falharam.append(item)
+                break
+            except Exception as exc:  # falha do link não derruba a rodada
+                codigo = 1
+                item.erro = f"{type(exc).__name__}: {exc}"
+            f.marcar_ativo()
+            if codigo and eh_cancelamento is not None and eh_cancelamento(codigo):
+                f.devolver_falho(item)
+                resultado.cancelado = True
+                resultado.codigo = codigo
+                resultado.falharam.append(item)
+                break
+            if codigo:
+                motivo = motivo_falha(item, codigo) if motivo_falha is not None else item.erro
+                f.falhar(item, motivo or "não baixou e o programa dono não informou o motivo", codigo=codigo)
+                resultado.falharam.append(item)
+                if not resultado.codigo:
+                    resultado.codigo = codigo
+            else:
+                f.concluir(item)
+                resultado.concluidos.append(item)
+    finally:
+        f.limpar_ativo()
+        f.limpar_andamento()
+    return resultado
+
+
+async def consumir_falhos(
+    baixar: Callable[[Item, int, int], Awaitable[int]],
+    fila: FilaCompartilhada | None = None,
+    *,
+    somente: int | None = None,
+    ao_link: Callable[[Item, int, int], None] | None = None,
+    problemas: Callable[[], int] | None = None,
+    ao_falhar: Callable[[Item], None] | None = None,
+    batimento: float = BATIMENTO_S,
+) -> Resultado:
+    """Versão assíncrona do retry, para os programas irmãos.
+
+    Mesmo contrato de :func:`consumir_falhos_sincrono` e de
+    :func:`consumir`: ``problemas()`` subindo durante o link conta
+    como parcial (continua falho), interrupção devolve o item atual
+    a falho e relança, e a marca ``ativo`` é renovada por task de
+    batimento (sem thread).
+    """
+    f = fila or FilaCompartilhada()
+    _preparar_consumo(f)
+
+    async def _bater() -> None:
+        while True:
+            await asyncio.sleep(batimento)
+            f.marcar_ativo()
+
+    coracao = asyncio.get_running_loop().create_task(_bater())
+    resultado = Resultado()
+    try:
+        selecionados, total = _selecionar_falhos(f, somente)
+        for posicao, original in selecionados:
+            item = f.reivindicar_falho(original)
+            if item is None:
+                continue
+            resultado.links += 1
+            if ao_link is not None:
+                ao_link(item, posicao, total)
+            item.dados.pop("detalhe_atalho", None)
+            antes = problemas() if problemas is not None else 0
+            motivo = ""
+            codigo = 0
+            try:
+                codigo = await baixar(item, posicao, total)
+            except (asyncio.CancelledError, KeyboardInterrupt):
+                f.devolver_falho(item)
+                resultado.cancelado = True
+                resultado.codigo = 130
+                resultado.falharam.append(item)
+                raise
+            except Exception as exc:
+                codigo = 1
+                motivo = f"{type(exc).__name__}: {exc}"
+                logger.warning("Retry falhou em %s: %s", link_curto(item.link), exc)
+            if not motivo and problemas is not None and problemas() > antes:
+                motivo = item.erro or "faixas com falha ou álbum incompleto"
+                codigo = codigo or 1
+            if not motivo and codigo:
+                motivo = item.erro or "não baixou e o programa dono não informou o motivo"
+            if motivo:
+                if ao_falhar is not None:
+                    ao_falhar(item)
+                f.falhar(item, motivo, codigo=codigo)
+                resultado.falharam.append(item)
+                if not resultado.codigo:
+                    resultado.codigo = codigo
+            else:
+                f.concluir(item)
+                resultado.concluidos.append(item)
+    finally:
+        coracao.cancel()
+        f.limpar_ativo()
+        f.limpar_andamento()
+    return resultado
+
+
 # ----------------------------------------------------------------------------
 # Linha de comando leve: python3 -m ultra_core.fila AÇÃO ...
 # ----------------------------------------------------------------------------
-ACOES = ("adicionar", "listar", "nome", "repetir", "limpar", "baixar", "remover")
+ACOES = ("adicionar", "listar", "nome", "repetir", "retry", "limpar", "baixar", "remover")
 LIMPAR_OPCOES = ("tudo", "falhos", "pendentes")
 
 
@@ -1958,7 +2491,8 @@ def _comando_listar(fila: FilaCompartilhada) -> int:
     if ao_vivo:
         posicao = ao_vivo.get("posicao") or ""
         total_posicao = posicao.partition("/")[2]
-        prefixo = f"Fila {posicao} · " if posicao and total_posicao not in ("", "1") else ""
+        rotulo_modo = "Retry" if ao_vivo.get("modo") == MODO_RETRY else "Fila"
+        prefixo = f"{rotulo_modo} {posicao} · " if posicao and total_posicao not in ("", "1") else ""
         linhas.append(f"Agora: {prefixo}{ao_vivo['nome'] or ao_vivo['titulo']}")
         if ao_vivo["nome"] and ao_vivo["titulo"]:
             linhas.append(f"       {ao_vivo['titulo']}")
@@ -2060,10 +2594,41 @@ def executar(
         except FilaOcupada as erro:
             print(str(erro))
             return 0
+    if acao == "retry":
+        # Import tardio, como o baixar: delegar é do orquestrador.
+        from ultra_core.orquestrador.config import ler_config
+        from ultra_core.orquestrador.retry import retry_fila
+
+        atalho = "--atalho" in itens
+        atalho_json = "--atalho-json" in itens
+        simular = "--simular" in itens
+        sobra = [a for a in itens if a not in ("--atalho", "--atalho-json", "--simular")]
+        somente: int | None = None
+        if len(sobra) == 1 and sobra[0].isdigit():
+            somente = int(sobra[0])
+        elif sobra:
+            return _uso("Uso: python3 -m ultra_core.fila retry [N] [--atalho] [--simular]")
+        try:
+            return retry_fila(
+                ler_config(perfil),
+                fila=f,
+                somente=somente,
+                atalho=atalho,
+                atalho_json=atalho_json,
+                simular=simular,
+            )
+        except FilaOcupada as erro:
+            print(str(erro))
+            return 0
+        except ValueError as erro:  # retry N fora da lista de falhos
+            return _uso(str(erro))
     return _uso(f"Ação desconhecida: {acao}. Use: {', '.join(ACOES)}.")
 
 
 def main(argv: list[str] | None = None) -> int:
+    # UTF-8 nos fluxos: no Windows o pipe/console cp1252 corromperia
+    # (ou derrubaria) ajuda, nomes e símbolos (✓/⚠/—) da porta leve.
+    preparar_terminal()
     parser = argparse.ArgumentParser(
         prog="python3 -m ultra_core.fila",
         description=(
@@ -2079,7 +2644,16 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("listar", help="mostra o que está na fila e o andamento")
     nm = sub.add_parser("nome", help="mostra o programa, o tipo e o nome de cada link")
     nm.add_argument("LINK", nargs="+")
-    sub.add_parser("repetir", help="devolve à fila os links que falharam")
+    sub.add_parser("repetir", help="devolve à fila os links que falharam (não baixa)")
+    retry = sub.add_parser(
+        "retry",
+        help="baixa de novo só o que faltou/falhou na fila",
+        description="Retry: baixa de novo só o que faltou/falhou na fila compartilhada.",
+    )
+    retry.add_argument("N", nargs="?", help="só o N-ésimo falho da lista")
+    retry.add_argument("--atalho", action="store_true", help="modo Atalho do iOS (texto puro)")
+    retry.add_argument("--atalho-json", action="store_true", help="resumo final com linha JSON")
+    retry.add_argument("--simular", action="store_true", help="lista o que tentaria, sem baixar")
     lim = sub.add_parser("limpar", help="apaga links da fila")
     lim.add_argument(
         "o_que",
@@ -2102,6 +2676,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.acao == "baixar":
         extras = (["--atalho"] if args.atalho else []) + (["--atalho-json"] if args.atalho_json else [])
         return executar("baixar", extras, fila, perfil=args.perfil)
+    if args.acao == "retry":
+        extras = [args.N] if args.N else []
+        extras += ["--atalho"] if args.atalho else []
+        extras += ["--atalho-json"] if args.atalho_json else []
+        extras += ["--simular"] if args.simular else []
+        return executar("retry", extras, fila, perfil=args.perfil)
     if args.acao == "remover":
         return executar("remover", [args.NUMERO], fila)
     return executar(args.acao, (), fila)

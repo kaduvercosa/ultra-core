@@ -24,6 +24,7 @@ from ultra_core.orquestrador.consumo import baixar_fila
 from ultra_core.orquestrador.exceptions import ErroUltra, ErroUso, ProgramaAusente
 from ultra_core.orquestrador.home import apresentacao, home_texto
 from ultra_core.orquestrador.referencia import PROGRAMAS, Referencia, agrupar, rotear
+from ultra_core.orquestrador.retry import retry_fila
 from ultra_core.plataforma import (
     estado_terminal,
     exemplos_hooks,
@@ -36,14 +37,16 @@ from ultra_core.plataforma import (
 _ALIASES_PROGRAMA = {"qobuz": "qobuz", "qdl": "qobuz", "tidal": "tidal", "tdl": "tidal"}
 
 # Modos que existem nos dois programas: com URL roteia sozinho; sem
-# URL pede --em (ou programa_padrao), nunca chuta.
+# URL pede --em (ou programa_padrao), nunca chuta. O retry NÃO está
+# aqui: `udl retry` é o modo da fila compartilhada (baixa de novo só
+# o que faltou/falhou, desenho aprovado); o modo antigo do programa
+# continua acessível pelo repasse direto (`udl qobuz retry`).
 _COMPARTILHADOS = {
     "sync-playlist",
     "import-playlist",
     "export-playlist",
     "artists",
     "watch",
-    "retry",
     "tags",
     "lyrics",
     "duplicates",
@@ -74,6 +77,7 @@ _COMANDOS = (
     "perfil",
     "perfis",
     "fila",
+    "retry",
     "completion",
     "hooks",
     "update",
@@ -239,6 +243,43 @@ def _baixar(config: Config, args: list[str]) -> int:
         if resultado and not codigo:
             codigo = resultado
     return codigo
+
+
+def _retry(config: Config, args: list[str], *, fila: FilaCompartilhada | None = None) -> int:
+    """``udl retry [N] [--atalho] [--simular]``: só o que faltou/falhou.
+
+    Sem ``N``, tenta todos os falhos na ordem original; com ``N``, só
+    o N-ésimo falho. ``--atalho`` é o Long Command (texto puro no
+    resultado); ``--atalho-json`` é o canal interno do programa pai.
+    """
+    em, simular, resto = _extrair_orquestrador(args)
+    if em:
+        raise ErroUso(
+            "`udl retry` é da fila compartilhada (sem --em): baixa de novo só o que "
+            "faltou/falhou; o modo do programa é `udl qobuz retry` / `udl tidal retry`"
+        )
+    atalho = "--atalho" in resto
+    atalho_json = "--atalho-json" in resto
+    sobra = [arg for arg in resto if arg not in ("--atalho", "--atalho-json")]
+    somente: int | None = None
+    if len(sobra) == 1 and sobra[0].isdigit():
+        somente = int(sobra[0])
+    elif sobra:
+        raise ErroUso("uso: udl retry [N] [--atalho] [--simular] (N = só o N-ésimo falho)")
+    try:
+        return retry_fila(
+            config,
+            fila=fila,
+            somente=somente,
+            atalho=atalho,
+            atalho_json=atalho_json,
+            simular=simular,
+        )
+    except FilaOcupada as erro:
+        print(str(erro))
+        return 0
+    except ValueError as erro:
+        raise ErroUso(str(erro)) from None
 
 
 def _perguntar_plataforma_busca(config: Config, termo: str) -> list[str]:
@@ -701,6 +742,8 @@ def _fila(config: Config, args: list[str]) -> int:
             raise ErroUso("uso: udl fila repetir (sem argumentos)")
         print(f"{fila.repetir()} link(s) voltaram para a fila.")
         return 0
+    if acao == "retry":
+        return _retry(config, resto, fila=fila)
     if acao in ("baixar", "rodar", "run"):
         # rodar é o apelido antigo de baixar (mesmo consumidor).
         _em, simular, sobra = _extrair_orquestrador(resto)
@@ -767,7 +810,8 @@ def _fila(config: Config, args: list[str]) -> int:
         print(f"Fila limpa ({total} item(ns) removidos).")
         return 0
     raise ErroUso(
-        f"ação de fila desconhecida: {acao!r} (adicionar, listar, nome, repetir, limpar, baixar, remover)"
+        f"ação de fila desconhecida: {acao!r} "
+        "(adicionar, listar, nome, repetir, retry, limpar, baixar, remover)"
     )
 
 
@@ -892,6 +936,7 @@ _PROPRIOS = {
     "perfis",
     "fila",
     "queue",
+    "retry",
     "completion",
     "hooks",
     "update",
@@ -988,6 +1033,8 @@ def main(argv: list[str] | None = None) -> int:
             return _config(config, ["perfis", *resto])
         if comando in ("fila", "queue"):
             return _fila(config, resto)
+        if comando == "retry":
+            return _retry(config, resto)
         if comando == "completion":
             if len(resto) != 1:
                 raise ErroUso("uso: udl completion bash|zsh|fish|powershell")

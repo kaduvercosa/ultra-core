@@ -459,12 +459,14 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   delegando o outro programa, perfil gravado no item, anel por link
   `Fila i/N`). Módulo leve (stdlib + `plataforma` + roteamento, sem
   login/rede/pesado): `python3 -m ultra_core.fila
-  adicionar|listar|nome|repetir|limpar|baixar|remover` aceita link
-  Qobuz ou Tidal roteando pelo host; `FilaCompartilhada`/`Fila` é a
-  porta que os irmãos adotam (`adicionar_varios`, `reivindicar`,
-  `concluir`/`devolver`/`falhar`, `repetir`, `limpar`, `remover`,
-  `nomes`/`guardar_nomes`, andamento, marca `ativo` de 30 s) e
-  `consumir` (async, p/ os irmãos) / `consumir_sincrono` esvaziam na
+  adicionar|listar|nome|repetir|retry|limpar|baixar|remover` aceita
+  link Qobuz ou Tidal roteando pelo host; `FilaCompartilhada`/`Fila`
+  é a porta que os irmãos adotam (`adicionar_varios`, `reivindicar`,
+  `reivindicar_falho`, `concluir`/`devolver`/`devolver_falho`/
+  `falhar`, `repetir`, `limpar`, `remover`, `nomes`/`guardar_nomes`,
+  `nome_do_item`/`guardar_detalhe`, andamento com `modo`, marca
+  `ativo` de 30 s) e `consumir` (async, p/ os irmãos) /
+  `consumir_sincrono` esvaziam na
   ordem global, com link adicionado durante a rodada entrando na
   mesma rodada, falho com motivo, Ctrl+C devolvendo o atual e um
   consumidor só. Armazenamento em `<config ultra-dl>/fila`
@@ -491,16 +493,45 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   (programa em cada item, bloco `[ LINKS QUE FALHARAM ]`; no Atalho
   o JSON é canal interno capturado sempre e lido mesmo com código
   1 -- parcial X/Y com nome/faixa/motivo curto, item `.falhou` p/
-  `repetir` baixar só o que faltou, nome JSON > `nomes.json` >
+  `udl retry` baixar só o que faltou, nome JSON > `nomes.json` >
   nome gravado no item > ID+motivo, resultado só texto puro);
   dono ausente/quebrado vira `.falhou`
   com a instrução de instalação/reparo e a rodada segue. No udl:
-  `udl fila adicionar|listar|nome|repetir|limpar|baixar|remover`
+  `udl fila adicionar|listar|nome|repetir|retry|limpar|baixar|remover`
   (`rodar` = apelido de `baixar`), `udl dl --atalho @fila` e
   `udl dl LINK @fila`; `ultra_core/orquestrador/consumo.py` é o
   consumidor/delegação do udl e `orquestrador/fila.py` preserva a
   API antiga sobre a compartilhada (caminho `.json` explícito segue
-  no formato antigo).
+  no formato antigo). **Retry** (desenho aprovado por Eduardo em
+  2026-12-23): `udl retry [N] [--atalho] [--simular]` baixa de novo
+  só o que faltou/falhou -- só `.falhou` (parcial e falha total) na
+  ordem original, um por vez, delegando ao dono com o perfil do
+  item, pendentes intocados, prontas puladas pela verificação
+  já-existe do dono; completou sai da fila, faltou de novo continua
+  falho atualizado com falta/motivo real pt-BR e tentativas
+  incrementadas, uma passada por comando sem loop, sem falha =
+  `Nenhuma falha para repetir.` código 0, login expirado/dono
+  ausente fica falho com instrução e os outros seguem, outro
+  consumidor ativo avisa e sai sem mexer, Ctrl+C devolve o atual a
+  falho. Contrato p/ os irmãos (`qobuz-dl retry`/`tidal-dl retry`
+  mesma fila, nativo no próprio e delegando o outro):
+  `consumir_falhos` (async) / `consumir_falhos_sincrono` em
+  `ultra_core.fila`, ambiente `ULTRA_DL_FILA_MODO=retry` +
+  `ULTRA_DL_FILA_POSICAO=i/N` (posição entre os falhos), banner
+  `Retry i/N · nome` / `Retry · falta 1 faixa` em telas ≤ 32
+  (`titulo_retry`/`titulo_falta`/`encurtar_nome`, nome nunca
+  cortado só no fim), JSON parcial do dono lido mesmo com código 1
+  (`detalhe_do_resultado`/`motivo_do_detalhe`: nome, novas, já
+  estavam, prontas/total, faltaram com motivo, login expirado;
+  nome aprendido + parcial gravados no item via `guardar_detalhe`,
+  vazio nunca apaga), resumo final só texto puro
+  (`✓ Retry · 13/13 faixas`, bloco `[ TIDAL · ÁLBUM ] ✓ nome · 1
+  nova · 12 já estavam`; parcial indica rodar `udl retry` de novo
+  depois) e resumo de parcial/falha do baixar indicando retry, não
+  repetir (`repetir` continua existindo, só devolve p/ pendente).
+  `orquestrador/retry.py` é o retry do udl; home ganha `retry:
+  baixa de novo só o que faltou/falhou na fila` (rótulo accent,
+  explicação cor padrão).
 
 Ficou de fora da Fase 2a (fatia seguinte, de propósito): a montagem dos
 dicionários a partir das APIs (`_get_tags_to_add`/`retro_tags` do qobuz,
@@ -613,3 +644,4 @@ de release são as do changelog automático, sem descrição manual.
 | 2026-12-23 | **Fila única compartilhada no núcleo (sem bump, sem publicar):** desenho aprovado por Eduardo (uma fila só udl/Qobuz/Tidal, consumidor esvazia tudo delegando o outro programa, perfil gravado no item, anel por link `Fila i/N`) -- novo `ultra_core/fila.py` leve (dono canônico: armazenamento `<config ultra-dl>/fila` com `ULTRA_DL_FILA_DIR`, 1 arquivo/item `.link`/`.andamento`/`.falhou` JSON link/programa/perfil/flags/tentativas/erro/criado_em, `ativo` 30 s compartilhado, `nomes.json` com chave `programa:tipo:id`, `python3 -m ultra_core.fila adicionar|listar|nome|repetir|limpar|baixar|remover` roteando pelo host, consumidor sync/async na ordem global com adição durante a rodada, falho+motivo+repetir, Ctrl+C devolve o atual, posse da marca `ativo` por token (aquisição atômica, só o dono renova/limpa), ID/ISRC legado sem `--em` migra sem dono e resolve no download pelo perfil da rodada (leitura não fixa catálogo; dedup da rodada por destino efetivo catálogo+referência+perfil+flags), dono ausente `.falhou` com instrução e segue; migração das três filas antigas sem importar os irmãos, ordem de chegada, dedup posição/estado mais antigos, órfão volta pendente, backup marcado, idempotente com importação posterior, só sem consumidor ativo); `orquestrador/consumo.py` delega em sessão externa do Atalho (contrato `ULTRA_DL_FILA_SESSAO=1`/`ULTRA_DL_FILA_POSICAO=i/N`/`--atalho-json`, prefixo `Fila i/N ·`, resumo do link suprimido, JSON agregado, resumo final único) e a CLI ganha `udl fila ...|baixar` (`rodar` apelido), `dl --atalho @fila` e `dl LINK @fila`; API antiga `orquestrador.fila` preservada (caminho `.json` explícito no formato antigo); `programas.executar/executar_capturado` ganham ambiente extra e batimento sem thread; 44 testes novos; sem tag/release/PyPI | `ultra_core/fila.py`, `ultra_core/orquestrador/consumo.py`, `ultra_core/orquestrador/cli.py`, `ultra_core/orquestrador/fila.py`, `ultra_core/orquestrador/programas.py`, `ultra_core/orquestrador/config.py`, `ultra_core/orquestrador/home.py`, `tests/test_fila_compartilhada.py`, `docs/ORQUESTRADOR.md`, `docs/wiki/Fila compartilhada.md`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-23 | **Testes do Atalho em texto puro (sem mudar produção, sem bump, sem publicar):** pedido do Eduardo (tudo que volta como resultado pro Atalho tem que vir em texto; testar antes de mudar) -- novo `tests/test_atalho_texto.py` com 44 testes (35 passando + 9 xfail strict de vazamento conhecido) caracterizando porta leve `python3 -m ultra_core.fila adicionar|listar|nome|repetir|limpar|baixar|remover`, `udl fila ...`, `udl dl --atalho @fila`, `udl dl LINK @fila`, sessão externa `ULTRA_DL_FILA_SESSAO`/`POSICAO`, `--atalho-json` interno só p/ o pai capturar (`--atalho` sozinho nem pede JSON ao dono; resumo final em texto), banner/andamento, erros (inválido/ausente/vazia/ocupada/falhou), stdout x stderr e códigos -- sem JSON cru, ANSI, traceback ou token/query no resultado; os 9 xfail nomeiam query/link cru e stderr do dono que ainda vazam, evidência p/ a correção que o Eduardo decidir; produção intacta; sem tag/release/PyPI | `tests/test_atalho_texto.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-23 | **Atalho em 32 caracteres no núcleo (desenho aprovado, sem bump, sem publicar):** resultado só texto puro; novo `ultra_core/atalho.py` puro (telas ≤32, rotação 2,5 s progresso-casa, sem `Fila 1/1`/`Álbum 1/1`, nome corte no meio, etapa mapa curto, sequencial faixa+% , paralelo agregado/em voo/última pronta rotulada/falhas, `motivo_curto`); consumidor da fila pede o JSON do dono sempre no Atalho como canal interno e lê mesmo com código 1 (parcial X/Y nome/faixa/motivo, `.falhou` p/ repetir só o que faltou, nome JSON > nomes.json > gravado no item > ID+motivo, nome aprendido gravado no item e no cache, andamento ≤32 sem prefixo inútil, listar/remover sem link cru -- 2 xfail viraram passando); testes de propriedade ≤32 Unicode/longos, seq/paralelo, parcial, ordem do nome, texto puro; sem tag/release/PyPI, irmãos adotam nas fatias deles | `ultra_core/atalho.py`, `ultra_core/fila.py`, `ultra_core/orquestrador/consumo.py`, `ultra_core/orquestrador/cli.py`, `tests/test_atalho_32.py`, `tests/test_atalho_texto.py`, `docs/ORQUESTRADOR.md`, `docs/wiki/Fila compartilhada.md`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
+| 2026-12-23 | **Modo retry da fila no núcleo (sem bump, sem publicar):** desenho aprovado por Eduardo (`udl retry` terminal, `udl retry --atalho` Long Command texto puro, `udl retry 2` só o 2º falho, `udl retry --simular` lista sem baixar; também `udl fila retry` e `python3 -m ultra_core.fila retry`) -- só `.falhou` (parcial e falha total) na ordem original, um por vez, delegando ao dono com perfil do item (`ULTRA_DL_FILA_MODO=retry` + posição entre os falhos, banner `Retry i/N · nome`/`Retry · falta 1 faixa` ≤ 32), pendentes intocados, prontas puladas pela verificação já-existe do dono; completou sai da fila, faltou de novo continua falho com falta/motivo real pt-BR e tentativas incrementadas (JSON parcial lido mesmo com código 1, nome aprendido+parcial gravados no item, vazio nunca apaga, nunca só ID nem "saiu com código 1"); uma passada por comando sem loop, sem falha = `Nenhuma falha para repetir.` código 0, login expirado/dono ausente fica falho com instrução e os outros seguem, outro consumidor ativo avisa e sai sem mexer, Ctrl+C devolve o atual a falho; resumo texto puro `✓ Retry · 13/13 faixas` + bloco por item (novas/já estavam), parcial indica rodar `udl retry` de novo depois e resumo de parcial/falha do baixar passa a indicar retry, não repetir (repetir continua existindo); home ganha linha retry; consumidor de falhos sync/async + títulos/detalhe em `ultra_core.fila` p/ os irmãos adotarem (`qobuz-dl retry`/`tidal-dl retry`); 40 testes novos; sem tag/release/PyPI | `ultra_core/fila.py`, `ultra_core/orquestrador/retry.py`, `ultra_core/orquestrador/consumo.py`, `ultra_core/orquestrador/cli.py`, `ultra_core/orquestrador/home.py`, `ultra_core/orquestrador/programas.py`, `tests/test_retry.py`, `docs/ORQUESTRADOR.md`, `docs/wiki/Fila compartilhada.md`, `README.md`, `CHANGELOG.md`, `SKILL.md` |

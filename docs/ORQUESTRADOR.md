@@ -95,7 +95,11 @@ qual programa é dono do link e com qual perfil foi adicionado
 udl fila adicionar <url> [url...] [flags]
 udl fila listar
 udl fila nome <url>
-udl fila repetir      # devolve os que falharam
+udl fila repetir      # devolve os que falharam (não baixa)
+udl retry             # baixa de novo só o que faltou/falhou
+udl retry 2           # só o 2º falho da lista
+udl retry --simular   # lista o que tentaria, sem baixar
+udl retry --atalho    # retry no Atalho do iOS (Long Command, texto puro)
 udl fila limpar [tudo|pendentes|falhos]
 udl fila baixar       # esvazia a fila (rodar é apelido antigo)
 udl fila remover 2
@@ -121,7 +125,7 @@ mesmo com código de saída 1: parcial aparece como
 `⚠ Parcial · 12/13 faixas` com nome, faixa que faltou e motivo
 curto -- nunca `saiu com código 1` nem só o ID (nome: JSON do dono
 > `nomes.json` > nome aprendido gravado no item > ID com motivo).
-Item parcial vai para `.falhou`: `repetir` baixa só o que faltou e
+Item parcial vai para `.falhou`: `udl retry` baixa só o que faltou e
 as prontas são puladas. As telas do banner (≤ 32 caracteres,
 rotação de 2,5 s com progresso como tela-casa, nome com corte no
 meio, etapa de mapa curto, sequencial com faixa atual + %,
@@ -130,10 +134,38 @@ moram em `ultra_core/atalho.py` para os três programas. Um consumidor só por v
 compartilhada, válida por 30 s): se outro já está rodando, o comando
 avisa `Outro download da fila já está rodando` e sai; link
 adicionado durante a rodada entra na mesma rodada. Item que falha
-vai para `.falhou` com o motivo e a rodada segue (`repetir` devolve);
-Ctrl+C devolve o link atual à fila. Programa dono não instalado: o
-item falha com a instrução de instalação e os demais seguem;
-`repetir` depois de instalar resolve.
+vai para `.falhou` com o motivo e a rodada segue; Ctrl+C devolve o
+link atual à fila. Programa dono não instalado: o item falha com a
+instrução de instalação e os demais seguem.
+
+**Retry** (`udl retry`, desenho aprovado em 2026-12-23) é o passo
+seguinte do parcial/falha: pega só os `.falhou` (parcial e falha
+total) na ordem original, um por vez, delegando ao dono com o
+perfil do item e ambiente `ULTRA_DL_FILA_MODO=retry` +
+`ULTRA_DL_FILA_POSICAO=i/N` (posição entre os falhos; o dono
+prefixa o banner com `Retry i/N ·`, telas de no máximo 32
+caracteres, e pula as prontas pela verificação já-existe dele --
+arquivo apagado depois volta a baixar). Pendentes não são tocados.
+Completou, o item sai da fila; faltou/falhou de novo, continua
+`.falhou` atualizado com a falta e o motivo real em pt-BR e
+tentativas incrementadas: o JSON parcial do dono (`--atalho-json`,
+canal interno capturado) é lido mesmo com código 1, o nome
+aprendido e o parcial ficam gravados no item (vazio nunca apaga) e
+o resumo mostra nome, nunca só ID nem "saiu com código 1". Uma
+passada por item/comando, sem loop infinito; se ainda faltar, o
+resumo diz para rodar `udl retry` de novo depois. Sem falha
+nenhuma: `Nenhuma falha para repetir.` e código 0. Login expirado
+ou programa dono ausente: o item fica falho com a instrução e os
+outros seguem; outro consumidor ativo: avisa e sai sem mexer;
+Ctrl+C devolve o item atual a falho, sem perder os demais. Resumo
+final só texto puro (`✓ Retry · 13/13 faixas` e um bloco por item,
+ex.: `[ TIDAL · ÁLBUM ] ✓ KATSEYE — WILD · 1 nova · 12 já
+estavam`), no terminal e no Atalho; o resumo de parcial/falha do
+baixar indica o retry. `repetir` continua existindo (só devolve
+para pendente, sem baixar), mas o resumo parou de indicá-lo. Nas
+portas dos irmãos, `qobuz-dl retry`/`tidal-dl retry` fazem o mesmo
+sobre a mesma fila (nativo no próprio, delegando o do outro), com
+o consumidor de falhos sync/async de `ultra_core.fila`.
 
 A fila mora em `<config ultra-dl>/fila`, um arquivo por item
 (`.link`/`.andamento`/`.falhou`, JSON com link, programa, perfil,
