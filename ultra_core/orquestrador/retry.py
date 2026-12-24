@@ -54,12 +54,14 @@ from ultra_core.fila import (
     Item,
     Resultado,
     chave_do_link,
+    chave_instrucao,
     consumir_falhos_sincrono,
     detalhe_incompleto,
     eh_tipo_colecao,
     etiqueta_do_tipo,
     motivo_do_detalhe,
     rotulo_com_nome,
+    separar_instrucao,
     titulo_falta,
     titulo_retry,
 )
@@ -162,30 +164,49 @@ def _linha_item(
             partes.append(f"{total}/{total} faixas")
     else:
         if total and (prontas or detalhe_incompleto(detalhe)):
-            # Soma parcial de prontas não é fração do total.
+            # Limite inferior de prontas não é fração do total.
             if detalhe.get("contagem_completa") is False and prontas:
-                partes.append(f"{prontas} pronta" if prontas == 1 else f"{prontas} prontas")
+                partes.append(
+                    f"pelo menos {prontas} pronta" if prontas == 1 else f"pelo menos {prontas} prontas"
+                )
             else:
                 partes.append(f"{prontas}/{total} faixas")
         # Incompleto só com contagens também diz quantas faltam,
-        # mesmo sem a lista de faixas que faltaram.
-        falta_contagem = len(faltaram) or (
-            total - prontas if detalhe_incompleto(detalhe) and total > prontas else 0
-        )
+        # mesmo sem a lista de faixas que faltaram. Contagem
+        # parcial: a falta certa é a provada/informada (``falhas``),
+        # não total menos soma parcial (playlist de 20 com álbum
+        # 9/10 e outro sem contagem falta pelo menos 1, não 11).
+        if detalhe.get("contagem_completa") is False:
+            falta_contagem = len(faltaram) or _inteiro(detalhe, "falhas")
+        else:
+            falta_contagem = len(faltaram) or (
+                total - prontas if detalhe_incompleto(detalhe) and total > prontas else 0
+            )
         if falta_contagem:
+            pelo_menos = "pelo menos " if detalhe.get("contagem_completa") is False else ""
             partes.append(
-                f"falta {falta_contagem} faixa" if falta_contagem == 1 else f"faltam {falta_contagem} faixas"
+                f"falta {pelo_menos}{falta_contagem} faixa"
+                if falta_contagem == 1
+                else f"faltam {pelo_menos}{falta_contagem} faixas"
             )
         if novas:
             partes.append(f"{novas} nova" if novas == 1 else f"{novas} novas")
         if ja_estavam:
             partes.append(f"{ja_estavam} já estava" if ja_estavam == 1 else f"{ja_estavam} já estavam")
         if not faltaram and item.erro:
-            # Erro que já é a instrução inteira vai só na linha
-            # indentada dela, sem duplicar no cabeçalho do bloco.
-            primeira = item.erro.splitlines()[0]
-            if primeira not in instrucoes:
-                partes.append(primeira)
+            # Cabeçalho leva só o diagnóstico da 1ª linha do erro:
+            # comando embutido nela já vai na linha indentada da
+            # instrução, sem duplicar -- inclusive cópia legada sem
+            # as aspas do perfil com espaços, que é a mesma
+            # instrução da linha com aspas (vale a colável).
+            diagnostico, instrucao_primeira = separar_instrucao(item.erro.splitlines()[0])
+            if instrucao_primeira and chave_instrucao(instrucao_primeira) in {
+                chave_instrucao(separar_instrucao(linha)[1] or linha) for linha in instrucoes
+            }:
+                if diagnostico:
+                    partes.append(diagnostico)
+            elif diagnostico or instrucao_primeira:
+                partes.append(item.erro.splitlines()[0])
     tempo = _duracao(duracao)
     if tempo:
         partes.append(tempo)
@@ -298,23 +319,32 @@ def resumo_retry_texto(
 
 
 def _falta_conhecida(item: Item) -> int:
-    """Quantas faixas faltavam no parcial gravado (0 = desconhecido)."""
+    """Quantas faixas faltavam no parcial gravado (0 = desconhecido).
+
+    Vale a maior falta certa conhecida: lista ``faltaram``, falhas
+    provadas/informadas gravadas (álbum 9/10 dentro da playlist
+    grava ``falhas`` 1 mesmo com contagem parcial) e, só com
+    contagem completa, total menos prontas -- soma parcial de
+    prontas não prova quantas faltam.
+    """
     parcial = item.dados.get("parcial")
-    if isinstance(parcial, dict):
-        faltaram = parcial.get("faltaram")
-        if isinstance(faltaram, list) and faltaram:
-            return len(faltaram)
-        total = parcial.get("total")
-        prontas = parcial.get("prontas")
-        # Soma parcial de prontas não prova quantas faltam.
-        if (
-            parcial.get("contagem_completa") is not False
-            and isinstance(total, int)
-            and isinstance(prontas, int)
-            and total > prontas
-        ):
-            return total - prontas
-    return 0
+    if not isinstance(parcial, dict):
+        return 0
+    faltaram = parcial.get("faltaram")
+    conhecidas = [len(faltaram) if isinstance(faltaram, list) else 0]
+    falhas = parcial.get("falhas")
+    if isinstance(falhas, int) and not isinstance(falhas, bool):
+        conhecidas.append(falhas)
+    total = parcial.get("total")
+    prontas = parcial.get("prontas")
+    if (
+        parcial.get("contagem_completa") is not False
+        and isinstance(total, int)
+        and isinstance(prontas, int)
+        and total > prontas
+    ):
+        conhecidas.append(total - prontas)
+    return max(conhecidas)
 
 
 def retry_fila(

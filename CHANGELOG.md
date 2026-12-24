@@ -25,9 +25,16 @@
   (`ULTRA_DL_FILA_MODO=direto`); código 0 com JSON dizendo que
   faltou (inclusive só contagens conhecidas `prontas < total`)
   conta como parcial/falha registrável (regra única
-  `detalhe_incompleto` no baixar, direto e retry); só contagem
+  `detalhe_incompleto` no baixar, direto e retry); contagem
   completa de prontas (raiz ou todos os itens informando) prova
-  falta -- soma parcial de playlist concluída não vira falha.
+  falta, e falta comprovada dentro de um álbum da playlist
+  também, mesmo com outro item sem contagem -- soma parcial de
+  playlist concluída não vira falha, e prontas sem contagem
+  completa são limite inferior ("pelo menos X prontas", nunca
+  fração falsa nem falha total ao lado das novas). Erro gravado
+  separa diagnóstico curto (sem comando embutido) da instrução
+  acionável em linha própria com as aspas do perfil/caminho com
+  espaços, sem duplicar comando inválido sem aspas no retry.
   Item sem perfil numa rodada `--perfil <nome>` delega com o
   perfil da rodada (dedup pelo destino efetivo, nenhum pedido
   some sem executar no perfil dele).

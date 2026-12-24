@@ -79,6 +79,7 @@ from ultra_core.fila import (
     Resultado,
     chave_com_dono,
     chave_do_link,
+    chave_instrucao,
     consumir_sincrono,
     detalhe_do_resultado,
     detalhe_incompleto,
@@ -86,6 +87,7 @@ from ultra_core.fila import (
     etiqueta_do_tipo,
     nome_do_slug,
     rotulo_com_nome,
+    separar_instrucao,
 )
 from ultra_core.orquestrador import programas
 from ultra_core.orquestrador.config import Config, ler_config
@@ -284,22 +286,37 @@ def linhas_instrucao(*motivos: object) -> list[str]:
     ``login expirado`` curto do JSON não pode descartar o
     ``udl login --em tidal`` guardado no ``.falhou``), sem duplicar
     linha repetida entre fontes, com login antes de retry solto.
-    Só as linhas com marca acionável voltam, sanitizadas sem
-    truncar o comando.
+    Cópia legada do mesmo comando sem as aspas do perfil com
+    espaços (``--perfil Casa Principal``, inválida no Windows) é a
+    mesma instrução da cópia com aspas: vale só a com aspas. Só as
+    linhas com marca acionável voltam, sanitizadas sem truncar o
+    comando.
     """
     linhas: list[str] = []
     for motivo in motivos:
         for linha in str(motivo or "").splitlines():
             limpa = _texto_final_seguro(linha.strip())
-            if (
-                limpa
-                and limpa not in linhas
-                and any(
-                    marca in limpa
-                    for marca in ("pip install", "udl login", "login --em", "udl retry", "udl config set")
-                )
+            if not limpa or not any(
+                marca in limpa
+                for marca in ("pip install", "udl login", "login --em", "udl retry", "udl config set")
             ):
+                continue
+            # Dedup pela parte do comando: cabeça legada com
+            # diagnóstico + comando sem aspas é a mesma instrução
+            # da linha separada com aspas.
+            chave = chave_instrucao(separar_instrucao(limpa)[1] or limpa)
+            posicao = next(
+                (
+                    i
+                    for i, outra in enumerate(linhas)
+                    if chave_instrucao(separar_instrucao(outra)[1] or outra) == chave
+                ),
+                None,
+            )
+            if posicao is None:
                 linhas.append(limpa[:400])
+            elif '"' in limpa and '"' not in linhas[posicao]:
+                linhas[posicao] = limpa[:400]  # a cópia com aspas é a colável
 
     def prioridade(linha: str) -> int:
         if "login --em" in linha:
@@ -392,7 +409,10 @@ def eh_parcial(detalhe: dict[str, object]) -> bool:
 
     A falta é a regra única de ``detalhe_incompleto``: contagens
     conhecidas ``prontas < total`` contam mesmo sem ``falhas``/
-    ``faltaram``; prontas derivada só de novas não prova parcial.
+    ``faltaram``, inclusive falta comprovada dentro de um álbum da
+    playlist; prontas como limite inferior (só novas informadas)
+    com falha conhecida é parcial, não falha total -- mas limite
+    inferior sozinho, sem falta conhecida, não prova parcial.
     """
     prontas = _inteiro_json(detalhe.get("prontas"))
     total = _inteiro_json(detalhe.get("total"))
@@ -489,6 +509,11 @@ def _partes_contagem(detalhe: dict[str, object]) -> list[str]:
         # Soma parcial (item sem contagem) não é fração do total:
         # mostra o total conhecido, sem fingir prontas exatas.
         partes.append(f"{total} {'faixa' if total == 1 else 'faixas'}")
+    elif detalhe.get("contagem_completa") is False and prontas:
+        # Prontas é limite inferior (só novas informadas, ou item
+        # sem contagem): "pelo menos X prontas", nunca fração falsa
+        # do total (9/20 quando o outro álbum pode ter as 10 dele).
+        partes.append(f"pelo menos {prontas} {'pronta' if prontas == 1 else 'prontas'}")
     elif total:
         partes.append(f"{prontas}/{total} prontas")
     elif prontas:
@@ -544,7 +569,13 @@ def resumo_texto(
     elif parciais and len(parciais) == falhas and not ok:
         prontas = sum(_inteiro_json(_detalhe_do_item(item, detalhes).get("prontas")) for item in parciais)
         total_faixas = sum(_inteiro_json(_detalhe_do_item(item, detalhes).get("total")) for item in parciais)
-        primeira = f"⚠ Parcial · {prontas}/{total_faixas} faixas"
+        if any(_detalhe_do_item(item, detalhes).get("contagem_completa") is False for item in parciais):
+            # Prontas de algum parcial é limite inferior: sem fração
+            # falsa na primeira linha (o bloco diz "pelo menos X").
+            rotulo_prontas = "faixa pronta" if prontas == 1 else "faixas prontas"
+            primeira = f"⚠ Parcial · pelo menos {prontas} {rotulo_prontas}"
+        else:
+            primeira = f"⚠ Parcial · {prontas}/{total_faixas} faixas"
     elif falhas:
         primeira = f"⚠ {rotulo_rodada}: {ok} de {total} link(s) baixados, {falhas} falharam"
     elif total:
@@ -1009,16 +1040,26 @@ def _baixar_fila_impl(
                 motivo = motivo_curto(detalhe.get("motivo") or motivo_faixa)
                 prontas = _inteiro_json(detalhe.get("prontas"))
                 total_faixas = _inteiro_json(detalhe.get("total"))
-                # Soma parcial de prontas não vira fração do total.
+                # Limite inferior de prontas não vira fração do total.
                 conta = (
-                    f"{prontas} faixa(s) pronta(s)"
+                    f"pelo menos {prontas} faixa(s) pronta(s)"
                     if detalhe.get("contagem_completa") is False
                     else f"{prontas}/{total_faixas} faixas prontas"
                 )
-                motivos[id(item)] = (
-                    f"parcial: {conta}"
-                    + (f"; faltou {', '.join(nomes_faltaram[:5])}" if nomes_faltaram else "")
-                    + f" ({motivo})"
+                falta_texto = ""
+                if nomes_faltaram:
+                    falta_texto = f"; faltou {', '.join(nomes_faltaram[:5])}"
+                elif falhas_detalhe := _inteiro_json(detalhe.get("falhas")):
+                    # Falta provada/informada sem lista: diz quantas
+                    # (pelo menos, se a contagem é parcial), em vez
+                    # de só "(motivo não informado)".
+                    pelo_menos = "pelo menos " if detalhe.get("contagem_completa") is False else ""
+                    falta_texto = (
+                        f"; {'falta' if falhas_detalhe == 1 else 'faltam'} {pelo_menos}"
+                        f"{falhas_detalhe} {'faixa' if falhas_detalhe == 1 else 'faixas'}"
+                    )
+                motivos[id(item)] = f"parcial: {conta}{falta_texto}" + (
+                    f" ({motivo})" if detalhe.get("motivo") or motivo_faixa or not falta_texto else ""
                 )
             elif detalhe.get("motivo"):
                 motivos[id(item)] = motivo_curto(detalhe.get("motivo"), codigo=codigo)

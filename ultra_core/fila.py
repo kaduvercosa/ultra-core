@@ -121,6 +121,7 @@ __all__ = [
     "Resultado",
     "chave_com_dono",
     "chave_do_link",
+    "chave_instrucao",
     "consumir",
     "consumir_falhos",
     "consumir_falhos_sincrono",
@@ -142,6 +143,7 @@ __all__ = [
     "publicar_andamento",
     "rotulo_com_nome",
     "rotulo_do_link",
+    "separar_instrucao",
     "titulo_direto",
     "titulo_falta",
     "titulo_retry",
@@ -401,26 +403,103 @@ def _texto_puro(valor: object, limite: int = 200) -> str:
     return texto[:limite].rstrip() if limite > 0 else ""
 
 
+_MARCAS_ACIONAVEIS = ("pip install", "udl login", "login --em", "udl retry", "udl config set")
+_COMANDO_ENTRE_CRASES = re.compile(r"`[^`]+`")
+
+
+def chave_instrucao(texto: str) -> str:
+    """Chave de dedup de instrução: aspas/crases não criam outra cópia.
+
+    Erro legado gravado com o comando duas vezes -- cabeça sem as
+    aspas do perfil com espaços (``--perfil Casa Principal``,
+    inválido no Windows) e linha de instrução com aspas -- é a
+    MESMA instrução: vale a cópia com aspas, a única colável.
+    """
+    chave = " ".join(re.sub(r"[\"'`]", "", texto).lower().split())
+    return re.sub(r"^(rode|execute|use)\s+", "", chave)
+
+
+def separar_instrucao(linha: str) -> tuple[str, str]:
+    """``(diagnóstico, instrução)`` de uma linha com comando acionável.
+
+    O diagnóstico sai SEM o comando embutido e a instrução vai em
+    linha própria, com as aspas preservadas: gravar os dois juntos
+    duplicava o comando no ``.falhou`` (a cabeça perdia as aspas do
+    perfil/caminho com espaços e o retry imprimia as duas cópias).
+    Linha sem marca acionável volta inteira como diagnóstico.
+    """
+    if not any(marca in linha for marca in _MARCAS_ACIONAVEIS):
+        return linha, ""
+    inicio: int | None = None
+    for achado in _COMANDO_ENTRE_CRASES.finditer(linha):
+        if any(marca in achado.group(0) for marca in _MARCAS_ACIONAVEIS):
+            inicio = achado.start()
+            break
+    if inicio is None:
+        # Comando solto (sem crases): a instrução começa no verbo
+        # ("rode udl login...") ou depois do ":" do diagnóstico
+        # ("login expirado: udl --perfil \"Casa Principal\" login...").
+        # Sem nenhum dos dois a linha é o comando inteiro (ex.:
+        # caminho do Python citado + "-m pip install ..."): fica
+        # inteira como instrução, sem cortar o prefixo do comando.
+        marca_inicio = min(linha.index(marca) for marca in _MARCAS_ACIONAVEIS if marca in linha)
+        verbo = re.search(r"\b(rode|execute|use)\s+", linha[:marca_inicio])
+        if verbo:
+            inicio = verbo.start()
+        elif ": " in linha[:marca_inicio]:
+            inicio = linha.rindex(": ", 0, marca_inicio) + 2
+        else:
+            return "", linha
+    prefixo = linha[:inicio].rstrip()
+    if ": " in prefixo:
+        # "login expirado no Tidal: rode `...`": diagnóstico antes
+        # do ":", instrução do verbo em diante.
+        diagnostico, _, resto = prefixo.rpartition(": ")
+        if resto.strip().lower() in ("rode", "execute", "use", "confira com", "reinstale com"):
+            return diagnostico.strip(), f"{resto.strip()} {linha[inicio:]}".strip()
+        return prefixo, linha[inicio:].strip()
+    # Sem ":": o verbo no fim do prefixo ("falhou ao importar,
+    # rode `pip install ...`", ou a linha começando "rode `...`")
+    # é da instrução, não do diagnóstico -- incluí-lo nela faz a
+    # mesma instrução com/sem diagnóstico ter a mesma chave.
+    verbo = re.search(r"(?:^|[\s,;])(rode|execute|use)\s*$", prefixo, flags=re.IGNORECASE)
+    if verbo:
+        diagnostico = prefixo[: verbo.start()].strip(" :;,")
+        return diagnostico, f"{verbo.group(1).lower()} {linha[inicio:]}".strip()
+    diagnostico = re.sub(r"[\s,;]*com\s*$", "", prefixo, flags=re.IGNORECASE)
+    return diagnostico.strip(" :"), linha[inicio:].strip()
+
+
 def _motivo_curto(valor: object, limite: int = 140) -> str:
     """Motivo de falha curto e seguro: sem query/token/JSON/ANSI.
 
-    Linha acionável (comando de reparo/instalação, login, retry) é
-    preservada inteira depois do resumo curto, com as aspas do
-    caminho: cortar em 300 caracteres fazia o comando sumir do
-    resumo do Atalho quando a mensagem de importação era longa.
+    Diagnóstico curto SEM comando embutido + instrução acionável
+    (reparo/instalação, login, retry) em linha separada, inteira e
+    com as aspas do perfil/caminho: cortar em 300 caracteres fazia
+    o comando sumir do resumo do Atalho quando a mensagem de
+    importação era longa, e repetir o comando na cabeça -- sem as
+    aspas -- gravava uma cópia inválida ao lado da colável.
     """
     bruto = _ANSI.sub("", str(valor or ""))[:4000]
+    diagnosticos: list[str] = []
     instrucoes: list[str] = []
     for linha in bruto.splitlines():
         limpa = " ".join(linha.split())
         limpa = _URL.sub(lambda achado: link_curto(achado.group(0), 80), limpa)
         limpa = _SEGREDO.sub(r"\1=…", limpa)
-        if limpa and any(
-            marca in limpa
-            for marca in ("pip install", "udl login", "login --em", "udl retry", "udl config set")
-        ):
-            instrucoes.append(limpa[:400])
-    texto = _texto_puro(valor, max(500, limite))
+        if not limpa:
+            continue
+        diagnostico, instrucao = separar_instrucao(limpa)
+        if diagnostico:
+            diagnosticos.append(diagnostico)
+        if instrucao:
+            chave = chave_instrucao(instrucao)
+            posicao = next((i for i, outra in enumerate(instrucoes) if chave_instrucao(outra) == chave), None)
+            if posicao is None:
+                instrucoes.append(instrucao[:400])
+            elif '"' in instrucao and '"' not in instrucoes[posicao]:
+                instrucoes[posicao] = instrucao[:400]  # a cópia com aspas é a colável
+    texto = _texto_puro(" ".join(diagnosticos), max(500, limite))
     texto = _URL.sub(lambda achado: link_curto(achado.group(0), 80), texto)
     texto = _SEGREDO.sub(r"\1=…", texto)
     texto = " ".join(texto.replace("{", " ").replace("}", " ").replace('"', " ").split())
@@ -428,7 +507,8 @@ def _motivo_curto(valor: object, limite: int = 140) -> str:
     if not instrucoes:
         return curto
     cabeca = curto[:180].rstrip(" …")
-    return (cabeca + "\n" + "\n".join(instrucoes[:4]))[:1200]
+    partes = ([cabeca] if cabeca else []) + instrucoes[:4]
+    return "\n".join(partes)[:1200]
 
 
 def _rede_ligada() -> bool:
@@ -1089,20 +1169,40 @@ def _contagem_presente(fontes: Iterable[Mapping[str, Any]], chaves: Iterable[str
 
 
 def _prontas_da_fonte(fonte: Mapping[str, Any]) -> tuple[int, bool]:
-    """``(prontas, informada)`` de UMA fonte (raiz ou um item).
+    """``(prontas, exata)`` de UMA fonte (raiz ou um item).
 
-    Informada é ``prontas`` explícita ou ``novas`` + ``ja_estavam``
-    as duas na mesma fonte. Só ``novas`` não informa as prontas: o
-    resto pode já estar no disco (``ja_estavam`` desconhecido).
+    Exata é ``prontas`` explícita ou ``novas`` + ``ja_estavam`` as
+    duas na mesma fonte. Só uma das duas (ex.: ``novas`` sem
+    ``ja_estavam``) não fecha as prontas -- o resto pode já estar
+    no disco -- mas o que foi informado é LIMITE INFERIOR delas:
+    12 novas de 13 são pelo menos 12 prontas, nunca zero (zerar
+    fazia download parcial com falha aparecer como falha total).
+    Limite inferior distingue parcial de falha total, mas sozinho
+    não prova falta: quem prova é contagem exata abaixo do total.
     """
     if _contagem_presente([fonte], _CHAVES_PRONTAS):
         return _primeiro_inteiro(fonte, _CHAVES_PRONTAS), True
-    if _contagem_presente([fonte], _CHAVES_NOVAS) and _contagem_presente([fonte], _CHAVES_JA_ESTAVAM):
-        return (
-            _primeiro_inteiro(fonte, _CHAVES_NOVAS) + _primeiro_inteiro(fonte, _CHAVES_JA_ESTAVAM),
-            True,
-        )
-    return 0, False
+    novas_informada = _contagem_presente([fonte], _CHAVES_NOVAS)
+    ja_informada = _contagem_presente([fonte], _CHAVES_JA_ESTAVAM)
+    limite = (_primeiro_inteiro(fonte, _CHAVES_NOVAS) if novas_informada else 0) + (
+        _primeiro_inteiro(fonte, _CHAVES_JA_ESTAVAM) if ja_informada else 0
+    )
+    return limite, novas_informada and ja_informada
+
+
+def _falta_provada_da_fonte(fonte: Mapping[str, Any]) -> int:
+    """Faixas comprovadamente faltando numa fonte (0 = não prova).
+
+    Só contagem EXATA de prontas (explícita ou novas+ja_estavam)
+    abaixo de um total informado na MESMA fonte prova falta --
+    inclusive dentro de um álbum da playlist, mesmo quando outro
+    álbum não informou contagem e a soma parcial não prova nada
+    contra o total da raiz.
+    """
+    prontas, exata = _prontas_da_fonte(fonte)
+    if exata and _contagem_presente([fonte], _CHAVES_TOTAL):
+        return max(_primeiro_inteiro(fonte, _CHAVES_TOTAL) - prontas, 0)
+    return 0
 
 
 def detalhe_incompleto(detalhe: Mapping[str, Any] | None) -> bool:
@@ -1112,14 +1212,23 @@ def detalhe_incompleto(detalhe: Mapping[str, Any] | None) -> bool:
     contagens CONHECIDAS com ``prontas < total`` também -- mesmo com
     código de saída 0 e sem nenhum dos outros sinais (ex.:
     ``{"novas": 12, "prontas": 12, "total": 13}`` é parcial, nunca
-    sucesso). Quem normaliza marca ``incompleto`` sabendo o que foi
+    sucesso), inclusive dentro de um item/álbum da playlist quando
+    outro item não informou contagem (a soma parcial contra o
+    total da raiz não prova, mas a falta certa do álbum prova).
+    Quem normaliza marca ``incompleto`` sabendo o que foi
     informado; detalhe legado/manual sem a marca vale pelas chaves
-    ``prontas``/``total`` presentes. Baixar da fila, download direto
-    e retry decidem por aqui, sem cada um ter a sua regra.
+    ``prontas``/``total`` presentes e pelos ``itens`` crus. Baixar
+    da fila, download direto e retry decidem por aqui, sem cada um
+    ter a sua regra.
     """
     if not isinstance(detalhe, Mapping) or not detalhe:
         return False
     if detalhe.get("ok") is False or _inteiro(detalhe.get("falhas")) or detalhe.get("faltaram"):
+        return True
+    itens = detalhe.get("itens")
+    if isinstance(itens, list) and any(
+        _falta_provada_da_fonte(item) for item in itens if isinstance(item, Mapping)
+    ):
         return True
     if "incompleto" in detalhe:
         return bool(detalhe["incompleto"])
@@ -1156,11 +1265,17 @@ def detalhe_do_resultado(dados: Mapping[str, Any] | None, *, tipo_link: str = ""
       :func:`detalhe_incompleto`) -- contagem de prontas COMPLETA
       (raiz informando, ou todos os itens informando) abaixo de um
       total informado conta mesmo sem ``ok: false``/``falhas``/
-      ``faltaram``, e ``ok``/``falhas`` acompanham a verdade; soma
-      parcial (item sem contagem valendo zero) nunca prova falta --
-      playlist concluída com um item sem contagem não vira falha;
+      ``faltaram``, e ``ok``/``falhas`` acompanham a verdade; falta
+      COMPROVADA dentro de um item (prontas exatas dele abaixo do
+      total dele) também conta, mesmo com outro item sem contagem;
+      soma parcial (item sem contagem valendo zero) nunca prova
+      falta -- playlist concluída com um item sem contagem não vira
+      falha. ``prontas`` sem contagem completa é limite inferior
+      (novas/ja_estavam informadas somam o que se sabe), nunca zero
+      fingido, p/ parcial não aparecer como falha total;
     - ``contagem_completa``: as prontas são leitura completa (não
-      soma parcial), p/ resumo/motivo não mostrarem fração falsa;
+      limite inferior/soma parcial), p/ resumo/motivo não mostrarem
+      fração falsa;
     - ``motivo`` sanitizado (instrução acionável preservada),
       ``login_expirado`` e ``ok`` (``True``/``False``/``None`` =
       dono não informou; ``False`` em qualquer item vale).
@@ -1233,15 +1348,30 @@ def detalhe_do_resultado(dados: Mapping[str, Any] | None, *, tipo_link: str = ""
             _primeiro_inteiro(dados, sinonimos),
             sum(_primeiro_inteiro(item, sinonimos) for item in com_itens),
         )
-    # Prontas por fonte: item informa prontas OU novas+ja_estavam;
-    # item sem contagem nenhuma entra zero na soma, mas marca a
-    # leitura como PARCIAL -- ela é piso conhecido, não o total de
-    # prontas, e não pode provar falta contra o total da playlist.
-    prontas_raiz, raiz_informou = _prontas_da_fonte(dados)
+    # Prontas por fonte: exatas são prontas explícitas OU
+    # novas+ja_estavam; só novas (ou só ja_estavam) informadas são
+    # limite inferior da fonte, mesmo com itens -- 12 novas de 13
+    # com falha são pelo menos 12 prontas (parcial), não zero
+    # (falha total). Item sem contagem nenhuma entra zero na soma,
+    # mas marca a leitura como PARCIAL -- ela é piso conhecido, não
+    # o total de prontas, e não pode provar falta contra o total
+    # da playlist; falta certa dentro de um item prova (abaixo).
+    prontas_raiz, raiz_exata = _prontas_da_fonte(dados)
     prontas_itens = [_prontas_da_fonte(item) for item in com_itens]
-    detalhe["prontas"] = max(prontas_raiz, sum(valor for valor, _informada in prontas_itens))
-    detalhe["contagem_completa"] = raiz_informou or (
-        bool(prontas_itens) and all(informada for _valor, informada in prontas_itens)
+    detalhe["prontas"] = max(prontas_raiz, sum(valor for valor, _exata in prontas_itens))
+    detalhe["contagem_completa"] = raiz_exata or (
+        bool(prontas_itens) and all(exata for _valor, exata in prontas_itens)
+    )
+    # Total também é piso por item: item com prontas conhecidas e
+    # sem total próprio tem pelo menos essas faixas -- sem isto
+    # álbum 9/10 + álbum 10 prontas sem total somava total 10 e as
+    # 19 prontas "passavam" do total, escondendo a falta certa.
+    detalhe["total"] = max(
+        detalhe["total"],
+        sum(
+            max(_primeiro_inteiro(item, _CHAVES_TOTAL), valor)
+            for item, (valor, _exata) in zip(com_itens, prontas_itens, strict=True)
+        ),
     )
     faltaram: list[dict[str, str]] = []
     vistos: set[tuple[str, str]] = set()
@@ -1265,27 +1395,42 @@ def detalhe_do_resultado(dados: Mapping[str, Any] | None, *, tipo_link: str = ""
     detalhe["duracao_s"] = _primeiro_numero(dados, _CHAVES_DURACAO) or sum(
         _primeiro_numero(item, _CHAVES_DURACAO) for item in com_itens
     )
-    if not com_itens and not detalhe["prontas"] and (detalhe["novas"] or detalhe["ja_estavam"]):
-        # Dono legado sem itens nem prontas: novas+ja_estavam da raiz
-        # são as prontas conhecidas (contagem_completa segue False
-        # se ja_estavam não foi informada -- não prova falta).
-        detalhe["prontas"] = detalhe["novas"] + detalhe["ja_estavam"]
+    # Falta comprovada por fonte: prontas EXATAS abaixo do total
+    # informado na mesma fonte -- na raiz, ou dentro de cada
+    # item/álbum (soma dos itens; raiz x itens vale a maior
+    # leitura, sem dobrar). Playlist código 0/total 20 com um
+    # álbum 9/10 e outro só com total 10 tem falta certa de 1:
+    # registrável p/ baixar e retry, mesmo com a soma parcial de
+    # prontas (9) não provando nada contra os 20. Soma parcial
+    # sozinha continua NÃO provando: playlist concluída (ok, sem
+    # falhas) com item sem contagem não vira falha.
+    falta_provada = max(
+        _falta_provada_da_fonte(dados),
+        sum(_falta_provada_da_fonte(item) for item in com_itens),
+    )
+    if falta_provada:
+        detalhe["falhas"] = max(detalhe["falhas"], falta_provada)
+        detalhe["ok"] = False
     if detalhe["total"] and detalhe["prontas"] > detalhe["total"]:
         # Prontas não passam do total: a leitura maior é a verdade
         # conhecida (total da raiz pode ser de links, não de faixas).
         detalhe["total"] = detalhe["prontas"]
+    # Total cobre prontas + falta certa (provada ou listada em
+    # faltaram): são faixas distintas, e sem isto total subestimado
+    # igualava prontas e o parcial com prontas virava falha total.
+    falta_certa = max(falta_provada, len(faltaram))
+    if falta_certa and detalhe["prontas"]:
+        detalhe["total"] = max(detalhe["total"], detalhe["prontas"] + falta_certa)
     if not detalhe["total"] and (detalhe["prontas"] or detalhe["falhas"]):
         detalhe["total"] = detalhe["prontas"] + detalhe["falhas"]
-    # Incompleto só com contagens: prontas COMPLETAS (raiz
-    # informando, ou todos os itens informando prontas ou
+    # Incompleto só com contagens completas: prontas COMPLETAS
+    # (raiz informando, ou todos os itens informando prontas ou
     # novas+ja_estavam) abaixo de um total informado é falta
     # registrável mesmo sem ok:false/falhas/faltaram e mesmo com
     # saída 0 -- sem isto o parcial sumia e o retry removia o item.
-    # Soma parcial NÃO prova falta: item sem contagem vale zero na
-    # soma, e playlist concluída (ok, sem falhas) com um item assim
-    # ficava marcada falha. Total informado pode ser piso (soma de
-    # parte dos itens): prontas completas abaixo dele provam falta
-    # do mesmo jeito, com falhas pelo menos a diferença.
+    # Total informado pode ser piso (soma de parte dos itens):
+    # prontas completas abaixo dele provam falta do mesmo jeito,
+    # com falhas pelo menos a diferença.
     total_conhecido = _contagem_presente([dados, *com_itens], _CHAVES_TOTAL)
     if detalhe["contagem_completa"] and total_conhecido and detalhe["prontas"] < detalhe["total"]:
         detalhe["falhas"] = max(detalhe["falhas"], detalhe["total"] - detalhe["prontas"])
@@ -1321,7 +1466,8 @@ def motivo_do_detalhe(detalhe: Mapping[str, Any], programa_nome: str = "") -> st
         if total and prontas and detalhe.get("contagem_completa") is not False:
             partes.append(f"parcial: {prontas}/{total} faixas prontas")
         elif prontas:
-            partes.append(f"parcial: {prontas} faixa(s) pronta(s)")
+            # Prontas é limite inferior: "pelo menos", sem fração.
+            partes.append(f"parcial: pelo menos {prontas} faixa(s) pronta(s)")
         primeira = faltaram[0] if isinstance(faltaram[0], dict) else {}
         rotulo = _texto(primeira.get("rotulo") or primeira.get("nome"))
         motivo_faixa = _texto(primeira.get("motivo")) or motivo
@@ -1335,13 +1481,31 @@ def motivo_do_detalhe(detalhe: Mapping[str, Any], programa_nome: str = "") -> st
     if detalhe_incompleto(detalhe) and total > prontas:
         # Incompleto só com contagens (sem lista do que faltou): o
         # motivo diz a conta real, nunca "não informou o motivo".
-        falta_qtd = total - prontas
-        texto = (
-            f"parcial: {prontas}/{total} faixas prontas; "
-            f"{'falta' if falta_qtd == 1 else 'faltam'} {falta_qtd} "
-            f"{'faixa' if falta_qtd == 1 else 'faixas'}"
-        )
-        return f"{texto}: {motivo}" if motivo else texto
+        # Contagem incompleta: prontas é limite inferior e a falta
+        # certa é a provada/informada (``falhas``), não total menos
+        # soma parcial -- álbum 9/10 + outro sem contagem de uma
+        # playlist de 20 falta pelo menos 1, não 11.
+        if detalhe.get("contagem_completa") is False:
+            falta_qtd = _inteiro(detalhe.get("falhas"))
+            partes = []
+            if prontas:
+                partes.append(f"parcial: pelo menos {prontas} faixa(s) pronta(s)")
+            if falta_qtd:
+                partes.append(
+                    f"{'falta' if falta_qtd == 1 else 'faltam'} pelo menos {falta_qtd} "
+                    f"{'faixa' if falta_qtd == 1 else 'faixas'}"
+                )
+            if partes:
+                texto = "; ".join(partes)
+                return f"{texto}: {motivo}" if motivo else texto
+        else:
+            falta_qtd = total - prontas
+            texto = (
+                f"parcial: {prontas}/{total} faixas prontas; "
+                f"{'falta' if falta_qtd == 1 else 'faltam'} {falta_qtd} "
+                f"{'faixa' if falta_qtd == 1 else 'faixas'}"
+            )
+            return f"{texto}: {motivo}" if motivo else texto
     if motivo:
         return motivo
     dono = programa_nome.strip()

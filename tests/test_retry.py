@@ -50,6 +50,7 @@ T_SEM_JSON = "https://tidal.com/album/444/u"  # falha sem JSON, motivo no stderr
 Q_OK = "https://www.qobuz.com/br-pt/album/x/555"
 T_ZERO_FALHA = "https://tidal.com/album/666/u"  # sai 0, JSON diz que faltou
 T_CONTAGENS = "https://tidal.com/album/888/u"  # sai 0, só contagens 12/13
+T_PLAYLIST_FALTA = "https://tidal.com/playlist/777/u"  # sai 0, álbum 9/10 + outro só total
 Q_PENDENTE = "https://www.qobuz.com/br-pt/album/x/999"
 MARCADOR = "marcador-interno-do-filho"
 
@@ -133,6 +134,12 @@ if '888' in args:
     sair(0, {'novas': 12, 'prontas': 12, 'total': 13,
              'itens': [{'nome': 'Artista — Contagens', 'novas': 12,
                         'prontas': 12, 'total': 13}]})
+if '777' in args:
+    # Playlist código 0/total 20: álbum 9/10 + outro só total 10.
+    sair(0, {'ok': True, 'tipo': 'Playlist', 'nome': 'Dona Playlist — Mix',
+             'total': 20,
+             'itens': [{'nome': 'Artista Um — Disco Um', 'prontas': 9, 'total': 10},
+                       {'nome': 'Artista Dois — Disco Dois', 'total': 10}]})
 if '555' in args:
     sair(0, {'ok': True, 'novas': 2, 'ja_estavam': 0, 'prontas': 2, 'total': 2,
              'itens': [{'nome': 'Artista Qobuz — Disco', 'novas': 2, 'prontas': 2, 'total': 2}]})
@@ -877,6 +884,30 @@ def test_retry_incompleto_so_com_contagens_continua_falho(ambiente, capsys):
     assert len(falhos) == 1 and "parcial: 12/13" in falhos[0].erro
 
 
+def test_retry_playlist_falta_provada_num_album_continua_falho(ambiente, capsys):
+    # Devin PR #65 rodada 3 (1) no retry: playlist código 0/total
+    # 20, álbum 9/10 + outro só com total 10 não completa nem sai
+    # da fila; resumo diz pelo menos 9 prontas/falta pelo menos 1,
+    # sem fração falsa 9/20 nem "faltam 11".
+    fila = FilaCompartilhada()
+    falho(fila, T_PLAYLIST_FALTA)
+    assert main(["retry", "--atalho"]) == 1
+    saida = capsys.readouterr()
+    assert_texto_puro(saida.out)
+    assert "Dona Playlist — Mix" in saida.out
+    assert "pelo menos 9 prontas" in saida.out
+    assert "falta pelo menos 1 faixa" in saida.out
+    assert "9/20" not in saida.out and "faltam 11" not in saida.out
+    falhos = fila.falhos()
+    assert len(falhos) == 1
+    assert "pelo menos 9" in falhos[0].erro and "falta pelo menos 1 faixa" in falhos[0].erro
+    parcial = falhos[0].dados.get("parcial") or {}
+    assert parcial.get("falhas") == 1 and parcial.get("contagem_completa") is False
+    # Banner/simulação seguinte já sabe que falta pelo menos 1.
+    assert main(["retry", "--simular"]) == 0
+    assert "falta 1 faixa" in capsys.readouterr().out
+
+
 def test_retry_sem_perfil_usa_config_do_perfil_gravado(ambiente, capsys):
     # Direto --perfil casa falhou; udl retry sem --perfil delega com
     # executável/flags de casa (não os do padrão), na simulação e no
@@ -948,3 +979,44 @@ def test_retry_login_expirado_item_com_perfil_comando_do_perfil(ambiente, capsys
     falhos = fila.falhos()
     assert len(falhos) == 1 and falhos[0].perfil == "casa"
     assert "udl --perfil casa login --em tidal" in falhos[0].erro
+
+
+def test_erro_persistido_perfil_com_espacos_windows_sem_duplicar(tmp_path, monkeypatch):
+    # Devin PR #65 rodada 3 (3): perfil "Casa Principal" no
+    # Windows -- o erro salvo duplicava o comando, a primeira
+    # cópia sem aspas (inválida) e o retry imprimia as duas.
+    # Salva diagnóstico curto sem comando embutido + instrução em
+    # linha separada com aspas; resumo do retry mostra uma só.
+    from ultra_core.fila import Resultado
+    from ultra_core.plataforma import citar_argumento
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    comando = f"udl --perfil {citar_argumento('Casa Principal', windows=True)} login --em tidal"
+    assert comando == 'udl --perfil "Casa Principal" login --em tidal'
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    fila.adicionar(T_LOGIN, perfil="Casa Principal")
+    item = fila.pendentes()[0]
+    fila.falhar(item, f"login expirado no Tidal: rode `{comando}` e depois `udl retry`", codigo=1)
+    # Erro persistido relido do disco: diagnóstico + instrução.
+    relido = fila.falhos()[0]
+    assert relido.perfil == "Casa Principal"
+    assert relido.erro.splitlines() == [
+        "login expirado no Tidal",
+        f"rode `{comando}` e depois `udl retry`",
+    ]
+    assert relido.erro.count("login --em tidal") == 1
+    assert "--perfil Casa Principal login" not in relido.erro
+    detalhe = {"nome": "Artista — Login", "motivo": "login expirado", "login_expirado": True}
+    texto = resumo_retry_texto(Resultado(links=1, falharam=[relido], codigo=1), fila, {id(relido): detalhe})
+    assert texto.count(comando) == 1
+    assert "--perfil Casa Principal login" not in texto
+    assert "login expirado no Tidal" in texto
+    # Erro legado já gravado com as duas cópias (cabeça sem aspas +
+    # instrução com aspas) também imprime só a colável no retry.
+    relido.erro = (
+        "login expirado no Tidal: rode `udl --perfil Casa Principal login --em tidal` "
+        f"e depois `udl retry`\nrode `{comando}` e depois `udl retry`"
+    )
+    legado = resumo_retry_texto(Resultado(links=1, falharam=[relido], codigo=1), fila, {id(relido): detalhe})
+    assert legado.count(comando) == 1
+    assert "--perfil Casa Principal login" not in legado

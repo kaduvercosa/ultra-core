@@ -144,6 +144,20 @@ def ambiente(tmp_path, monkeypatch):
             "        dados = {'novas': 12, 'prontas': 12, 'total': 13, 'itens': ["
             "{'artista': artista, 'titulo': 'Disco', 'tipo': 'Álbum', 'novas': 12, "
             f"'prontas': 12, 'total': 13}}], 'marcador': '{MARCADOR_FILHO}'}}\n"
+            # Playlist código 0/total 20: álbum 9/10 + outro só com
+            # total 10 (falta provada num álbum, soma parcial).
+            "    elif '--playlist-falta-provada' in sys.argv:\n"
+            "        dados = {'ok': True, 'tipo': 'Playlist', 'nome': 'Dona Playlist — Mix', "
+            "'total': 20, 'itens': ["
+            "{'artista': 'Artista Um', 'titulo': 'Disco Um', 'prontas': 9, 'total': 10}, "
+            "{'artista': 'Artista Dois', 'titulo': 'Disco Dois', 'total': 10}], "
+            f"'marcador': '{MARCADOR_FILHO}'}}\n"
+            # Falha com item só novas 12/total 13, sem prontas nem
+            # ja_estavam (limite inferior de prontas).
+            "    elif '--novas-sem-prontas' in sys.argv:\n"
+            "        dados = {'ok': False, 'falhas': 1, 'itens': ["
+            "{'artista': artista, 'titulo': 'Disco', 'tipo': 'Álbum', 'novas': 12, "
+            f"'total': 13}}], 'marcador': '{MARCADOR_FILHO}'}}\n"
             "    elif '--login-expirado' in sys.argv:\n"
             "        dados = {'ok': False, 'login_expirado': True, 'motivo': 'login expirado', "
             "'itens': [{'artista': artista, 'titulo': 'Disco', 'tipo': 'Álbum', "
@@ -176,6 +190,7 @@ def ambiente(tmp_path, monkeypatch):
             f"'marcador': '{MARCADOR_FILHO}'}}\n"
             "    print(json.dumps(dados))\n"
             "sys.exit(1 if '--falha-total' in sys.argv or '--login-expirado' in sys.argv "
+            "or '--novas-sem-prontas' in sys.argv "
             "else 3 if '--falhar' in sys.argv else 0)\n",
         )
     monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(config_dir))
@@ -657,9 +672,11 @@ def test_udl_dl_atalho_fila_falha_resumo_texto_codigo_do_filho(ambiente, capsys)
     assert_texto_puro(saida.out, sem_url=True)
     assert "⚠ Fila: 1 de 2 link(s) baixados, 1 falharam" in saida.out
     # O JSON do dono (2 novas, 1 falha, código 3) é parcial: bloco
-    # próprio com X/Y, nunca "saiu com código" nem falha total.
+    # próprio, nunca "saiu com código" nem falha total. Sem
+    # prontas/ja_estavam/total, as 2 novas são limite inferior de
+    # prontas -- "pelo menos 2", sem fração inventada 2/3.
     assert "[ TIDAL · ÁLBUM ]" in saida.out
-    assert "2/3 prontas" in saida.out
+    assert "pelo menos 2 prontas" in saida.out and "2/3" not in saida.out
     assert "código 3" not in saida.out
     assert [item.estado for item in fila.todos()] == ["falhou"]
 
@@ -1327,6 +1344,40 @@ def test_direto_incompleto_so_contagens_registra_falho_proprio(ambiente, capsys)
         ("", "falhou"),
     ]
     assert "parcial: 12/13" in fila.falhos()[0].erro
+
+
+def test_direto_playlist_falta_provada_num_album_registra_falho(ambiente, capsys):
+    # Devin PR #65 rodada 3 (1): playlist código 0/total 20, álbum
+    # 9/10 + outro só com total 10 -- falta certa registrável no
+    # baixar (não sucesso, não removida), parcial sem fração falsa.
+    fila = FilaCompartilhada()
+    assert main(["dl", "--atalho", "https://tidal.com/playlist/111/u", "--playlist-falta-provada"]) == 1
+    saida = capsys.readouterr()
+    assert_texto_puro(saida.out)
+    assert saida.out.splitlines()[0] == "⚠ Parcial · pelo menos 9 faixas prontas"
+    assert "Dona Playlist — Mix" in saida.out
+    assert "pelo menos 9 prontas" in saida.out and "9/20" not in saida.out
+    assert "[ LINKS QUE FALHARAM ]" not in saida.out
+    falhos = fila.falhos()
+    assert len(falhos) == 1
+    assert "pelo menos 9" in falhos[0].erro and "falta pelo menos 1 faixa" in falhos[0].erro
+    parcial = falhos[0].dados.get("parcial") or {}
+    assert parcial.get("falhas") == 1 and parcial.get("contagem_completa") is False
+
+
+def test_direto_parcial_so_novas_nao_vira_falha_total(ambiente, capsys):
+    # Devin PR #65 rodada 3 (2): falha + item novas 12/total 13
+    # sem prontas/ja_estavam é parcial (pelo menos 12 prontas),
+    # não falha total ao lado de 12 novas.
+    fila = FilaCompartilhada()
+    assert main(["dl", "--atalho", T1, "--novas-sem-prontas"]) == 1
+    saida = capsys.readouterr()
+    assert_texto_puro(saida.out)
+    assert saida.out.splitlines()[0] == "⚠ Parcial · pelo menos 12 faixas prontas"
+    assert "pelo menos 12 prontas · 12 novas · 1 falha" in saida.out
+    assert "[ LINKS QUE FALHARAM ]" not in saida.out
+    falhos = fila.falhos()
+    assert len(falhos) == 1 and "pelo menos 12" in falhos[0].erro
 
 
 def test_direto_login_expirado_instrucao_antes_do_retry(ambiente, capsys):

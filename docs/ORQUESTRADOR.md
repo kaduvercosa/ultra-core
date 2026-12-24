@@ -181,11 +181,14 @@ duplicar instrução entre motivo do dono e erro gravado; com perfil
 efetivo o comando é `udl --perfil <nome> login --em <programa>`
 (executável e sessão do perfil, igual ao retry que volta a ele). Banner `Download i/N ·` só com mais de 1
 link (`ULTRA_DL_FILA_MODO=direto` p/ o dono); código 0 com JSON
-dizendo que faltou -- inclusive só contagem completa de prontas
-(raiz ou todos os itens informando) abaixo do total, sem
-`ok: false`/`falhas`/`faltaram` -- conta como parcial/falha
-registrável p/ retry, não sucesso; soma parcial (item de playlist
-sem contagem) não marca concluída como falha. Item sem perfil
+dizendo que faltou -- inclusive só contagens conhecidas de
+prontas abaixo do total (contagem completa, ou falta comprovada
+dentro de um álbum da playlist mesmo com outro item sem
+contagem), sem `ok: false`/`falhas`/`faltaram` -- conta como
+parcial/falha registrável p/ retry, não sucesso; soma parcial
+(item de playlist sem contagem) não marca concluída como falha,
+e prontas sem contagem completa são limite inferior ("pelo
+menos X prontas", nunca fração falsa nem falha total). Item sem perfil
 baixado numa rodada `--perfil <nome>` delega com esse perfil
 (mesmo destino efetivo do pedido com o perfil gravado: executa
 uma vez no perfil, nenhum pedido some sem executar). No
