@@ -465,15 +465,24 @@ def _nome_pelo_executavel(
                 break
     if not base:
         return None, f"módulo do {_NOME_PROGRAMA[programa]} indisponível"
+    # Lançador configurado pelo nome (qdl.cmd no PATH) resolve antes
+    # de virar caminho; caminho explícito fica como está.
+    resolvido = resolver_executavel(base[0])
+    if resolvido:
+        base = [resolvido, *base[1:]]
+    # Link de terceiro nunca vai cru p/ o CMD: query/fragmento saem
+    # (o nome só precisa do caminho/id) e aspa/% viram código, p/ o
+    # CMD não interpretar pedaço do link como comando/expansão.
+    link_limpo = link.split("?")[0].split("#")[0].replace("%", "%25").replace('"', "%22")
     ambiente = dict(os.environ)
     ambiente[ENV_NOME_DELEGADO] = "1"
     ambiente["PYTHONIOENCODING"] = "utf-8"
     if diretorio:
         ambiente[ENV_FILA_DIR] = diretorio
-    argv: list[str] | str = [*base, "fila", "nome", link]
+    argv: list[str] | str = [*base, "fila", "nome", link_limpo]
     if eh_windows() and base[0].lower().endswith((".bat", ".cmd")):
         # CreateProcess não executa batch direto: via cmd, linha única.
-        comando_batch = [os.path.abspath(base[0]), "fila", "nome", link]
+        comando_batch = [os.path.abspath(base[0]), *base[1:], "fila", "nome", link_limpo]
         interpretador = os.environ.get("COMSPEC", "cmd.exe")
         argv = f'{interpretador} /d /s /c "{juntar_comando(comando_batch, windows=True)}"'
     try:
@@ -530,14 +539,18 @@ def _buscar_nome_do_dono(
         _registrar_erro("tempo esgotado ao consultar o nome")
         return None
     prazo = min(float(timeout), BUSCA_TIMEOUT_S)
+    fim = time.monotonic() + prazo
     chave = chave_do_link(link)
     ident = chave[2] if chave else ""
     programa = chave[0] if chave else ""
 
+    def restante() -> float:
+        return max(0.0, fim - time.monotonic())
+
     def consultar() -> tuple[str | None, str]:
         try:
             if buscar is not None:
-                achado = buscar(link, prazo)
+                achado = buscar(link, restante())
             elif programa in _MODULOS_DONO:
                 achado = None
                 for nome_modulo in _MODULOS_DONO[programa]:
@@ -549,11 +562,17 @@ def _buscar_nome_do_dono(
                     modulo = importlib.import_module(nome_modulo)
                     funcao = getattr(modulo, "buscar_nome", None)
                     if callable(funcao):
-                        achado = funcao(link, prazo)
+                        achado = funcao(link, restante())
                         break
                 else:
                     if reserva:
-                        return _nome_pelo_executavel(programa, link, prazo, diretorio)
+                        # Margem p/ o subprocesso ser morto e recolhido
+                        # dentro do prazo absoluto (nada órfão após a CLI).
+                        sobra = restante()
+                        limite = sobra - 0.25 if sobra > 0.5 else sobra / 2
+                        if limite <= 0:
+                            return None, "tempo esgotado ao consultar o nome"
+                        return _nome_pelo_executavel(programa, link, limite, diretorio)
                     return None, f"módulo do {_NOME_PROGRAMA[programa]} indisponível"
                 if not achado:
                     # O dono registra o motivo dele (rede/API/timeout).

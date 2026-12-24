@@ -293,3 +293,27 @@ def test_udl_remover_mostra_motivo_sem_nome(tmp_path, monkeypatch, capsys):
     saida = capsys.readouterr().out
     assert "Removido da fila: [ QOBUZ · ÁLBUM ] abc123" in saida
     assert "Sem o nome:" in saida
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="pid/órfão é observação POSIX")
+def test_reserva_timeout_nao_deixa_filho_orfao(tmp_path, monkeypatch):
+    # Devin PR #54: prazo absoluto; filho morto e recolhido no prazo.
+    import os as _os
+
+    pid_arquivo = tmp_path / "pid.txt"
+    monkeypatch.setitem(fila_core._MODULOS_DONO, "qobuz", ("modulo_que_nao_existe_xyz.fila",))
+    monkeypatch.setenv(
+        "ULTRA_DL_QOBUZ_CMD",
+        _executavel_falso(
+            tmp_path,
+            f"import os, time\nopen({str(pid_arquivo)!r}, 'w').write(str(os.getpid()))\ntime.sleep(30)\n",
+        ),
+    )
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    inicio = time.monotonic()
+    assert fila.nome_do_link(Q_SEM_SLUG, timeout=0.8, reserva=True) == ""
+    assert time.monotonic() - inicio < 2.0
+    assert "tempo esgotado" in ultimo_erro()
+    pid = int(pid_arquivo.read_text())
+    with pytest.raises(ProcessLookupError):
+        _os.kill(pid, 0)
