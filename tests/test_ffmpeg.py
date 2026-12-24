@@ -501,14 +501,68 @@ def test_executar_ffmpeg_timeout_encerra_arvore(tmp_path):
     assert time.monotonic() - inicio < 10
 
 
-def test_encerrar_arvore_windows_usa_taskkill(monkeypatch):
+def test_encerrar_arvore_windows_usa_taskkill_absoluto(monkeypatch):
     from ultra_core import ffmpeg as modulo
 
     chamadas = []
-    monkeypatch.setattr(
-        modulo.subprocess,
-        "run",
-        lambda comando, **kwargs: chamadas.append(comando),
-    )
+
+    def run_falso(comando, **kwargs):
+        chamadas.append(comando)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(modulo.subprocess, "run", run_falso)
+    monkeypatch.setenv("SystemRoot", r"C:\Windows")
     modulo._encerrar_arvore(SimpleNamespace(pid=1234), windows=True)
-    assert chamadas == [["taskkill", "/PID", "1234", "/T", "/F"]]
+    # Caminho absoluto do sistema: nunca "taskkill" pelo PATH/cwd.
+    assert chamadas[0][0].endswith("System32" + os.sep + "taskkill.exe") or chamadas[0][0].endswith(
+        r"System32\taskkill.exe"
+    )
+    assert chamadas[0][1:] == ["/PID", "1234", "/T", "/F"]
+    assert modulo._caminho_taskkill({"SystemRoot": r"D:\Win"}).endswith("taskkill.exe")
+
+
+def test_encerrar_arvore_windows_fallback_pelo_handle(monkeypatch):
+    from ultra_core import ffmpeg as modulo
+
+    mortos = []
+    processo = SimpleNamespace(pid=1234, kill=lambda: mortos.append(True))
+
+    # taskkill bloqueado (rc != 0) e taskkill que nem inicia (OSError):
+    # nos dois casos mata pelo handle, sem propagar erro de limpeza.
+    monkeypatch.setattr(modulo.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=1))
+    modulo._encerrar_arvore(processo, windows=True)
+    assert mortos == [True]
+
+    def run_quebrado(*a, **k):
+        raise OSError("bloqueado por política")
+
+    monkeypatch.setattr(modulo.subprocess, "run", run_quebrado)
+    modulo._encerrar_arvore(processo, windows=True)
+    assert mortos == [True, True]
+
+
+def test_executar_ffmpeg_ctrl_c_encerra_filho(tmp_path):
+    import os as _os
+    import signal
+    import sys
+    import threading
+    import time
+
+    from ultra_core.ffmpeg import executar_ffmpeg
+
+    if _os.name == "nt":
+        pytest.skip("SIGINT de terminal é o caminho POSIX")
+    pid_arquivo = tmp_path / "filho.pid"
+    filho = tmp_path / "filho.py"
+    filho.write_text(
+        f"import os, time\nopen({str(pid_arquivo)!r}, 'w').write(str(os.getpid()))\ntime.sleep(30)\n",
+        encoding="utf-8",
+    )
+    threading.Timer(1.0, lambda: _os.kill(_os.getpid(), signal.SIGINT)).start()
+    inicio = time.monotonic()
+    with pytest.raises(KeyboardInterrupt):
+        executar_ffmpeg([sys.executable, str(filho)], timeout=30)
+    assert time.monotonic() - inicio < 10
+    pid_filho = int(pid_arquivo.read_text(encoding="utf-8"))
+    with pytest.raises(ProcessLookupError):
+        _os.kill(pid_filho, 0)

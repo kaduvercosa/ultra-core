@@ -41,6 +41,7 @@ Só biblioteca padrão (a-Shell/Termux sem compilar nada); parâmetros
 
 from __future__ import annotations
 
+import contextlib
 import ntpath
 import os
 import re
@@ -469,27 +470,64 @@ def limpar_cache_sonda() -> None:
         _CACHE_SONDA.clear()
 
 
+def _caminho_taskkill(env: Mapping[str, str] | None = None) -> str:
+    """``taskkill.exe`` do sistema, caminho absoluto (nunca pelo PATH/cwd).
+
+    Procurar ``taskkill`` pelo nome no Windows pode selecionar um
+    executável plantado na pasta de trabalho; o utilitário mora em
+    ``%SystemRoot%\\System32``.
+    """
+    ambiente = os.environ if env is None else env
+    raiz = ambiente.get("SystemRoot") or ambiente.get("windir") or r"C:\Windows"
+    return os.path.join(raiz, "System32", "taskkill.exe")
+
+
 def _encerrar_arvore(processo: subprocess.Popen[str], *, windows: bool) -> None:
     """Encerra o processo e os descendentes (batch não deixa órfão).
 
     No Windows, matar só o ``cmd.exe`` do lançador ``.bat``/``.cmd``
     deixa o ffmpeg filho segurando stdout/stderr e a captura espera
-    além do prazo: ``taskkill /T`` derruba a árvore. No POSIX o
-    filho nasce em sessão nova e o grupo inteiro recebe SIGKILL.
+    além do prazo: ``taskkill /T`` (caminho absoluto do sistema)
+    derruba a árvore; se ele falhar/for bloqueado, cai para matar
+    pelo handle do ``Popen`` -- nunca propaga erro de limpeza. No
+    POSIX o filho nasce em sessão nova e o grupo inteiro recebe
+    SIGKILL, com o mesmo fallback pelo handle.
     """
     if windows:
-        subprocess.run(
-            ["taskkill", "/PID", str(processo.pid), "/T", "/F"],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=10,
-            check=False,
-        )
+        try:
+            resultado = subprocess.run(
+                [_caminho_taskkill(), "/PID", str(processo.pid), "/T", "/F"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+            if resultado.returncode == 0:
+                return
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        with contextlib.suppress(OSError):
+            processo.kill()
         return
     try:
         os.killpg(os.getpgid(processo.pid), signal.SIGKILL)
     except (ProcessLookupError, PermissionError, OSError):
-        processo.kill()
+        with contextlib.suppress(OSError):
+            processo.kill()
+
+
+def _coletar_apos_encerrar(processo: subprocess.Popen[str]) -> tuple[str, str]:
+    """Fecha a captura com teto: descendente teimoso não bloqueia."""
+    try:
+        return processo.communicate(timeout=5)
+    except subprocess.TimeoutExpired:
+        for fluxo in (processo.stdout, processo.stderr):
+            if fluxo is not None:
+                with contextlib.suppress(OSError):
+                    fluxo.close()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            processo.wait(timeout=5)
+        return "", ""
 
 
 def executar_ffmpeg(comando: list[str] | str, *, timeout: float) -> subprocess.CompletedProcess[str]:
@@ -500,7 +538,10 @@ def executar_ffmpeg(comando: list[str] | str, *, timeout: float) -> subprocess.C
     captura -- com lançador batch no Windows, o ``subprocess.run``
     matava só o ``cmd.exe`` e esperava o ffmpeg filho até ele
     sair, furando o prazo. Levanta ``subprocess.TimeoutExpired``
-    com a saída parcial, como o ``run``.
+    com a saída parcial, como o ``run``. ``Ctrl+C``
+    (``KeyboardInterrupt``) também encerra a árvore antes de
+    relançar: o filho em sessão/grupo próprio não recebe o sinal
+    do terminal e ficaria rodando em segundo plano.
     """
     windows = sys.platform.startswith("win")
     opcoes: dict[str, Any] = {}
@@ -522,8 +563,12 @@ def executar_ffmpeg(comando: list[str] | str, *, timeout: float) -> subprocess.C
         stdout, stderr = processo.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         _encerrar_arvore(processo, windows=windows)
-        stdout, stderr = processo.communicate()
+        stdout, stderr = _coletar_apos_encerrar(processo)
         raise subprocess.TimeoutExpired(comando, timeout, output=stdout, stderr=stderr) from None
+    except BaseException:
+        _encerrar_arvore(processo, windows=windows)
+        _coletar_apos_encerrar(processo)
+        raise
     return subprocess.CompletedProcess(comando, processo.returncode, stdout, stderr)
 
 
