@@ -806,6 +806,8 @@ def test_parcial_so_novas_sem_prontas_nao_vira_falha_total(tmp_path):
     # falha são parcial (total pelo menos 13), não falha total.
     sem_total = detalhe_do_json({"ok": False, "itens": [{"prontas": 12, "falhas": 1}]})
     assert sem_total["prontas"] == 12 and sem_total["total"] == 13
+    # Total estimado é mínimo, não exato: sem fração falsa 12/13.
+    assert sem_total["contagem_completa"] is False
     assert detalhe_incompleto(sem_total) and eh_parcial(sem_total)
     # Falha total sem prontas continua falha total, e sucesso sem
     # falha continua sucesso (sem total inventado além das prontas).

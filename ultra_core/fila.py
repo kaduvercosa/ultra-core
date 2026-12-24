@@ -1433,6 +1433,12 @@ def detalhe_do_resultado(dados: Mapping[str, Any] | None, *, tipo_link: str = ""
     )
     if falta_certa and detalhe["prontas"]:
         detalhe["total"] = max(detalhe["total"], detalhe["prontas"] + falta_certa)
+        if not total_informado:
+            # Total estimado (prontas + falhas) é mínimo, não
+            # denominador exato: a falha pode ser de um álbum
+            # inteiro. Contagem incompleta faz resumo/motivo
+            # dizerem "pelo menos", sem fração falsa 12/13.
+            detalhe["contagem_completa"] = False
     if not detalhe["total"] and (detalhe["prontas"] or detalhe["falhas"]):
         detalhe["total"] = detalhe["prontas"] + detalhe["falhas"]
     # Incompleto só com contagens completas: prontas COMPLETAS
