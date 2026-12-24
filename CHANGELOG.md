@@ -2,6 +2,15 @@
 
 ## Em desenvolvimento
 
+- **Artifact do changelog automático (sem bump, sem publicar):** o
+  `changelog.yml` fixou o reutilizável do qobuz-dl-ultra no commit
+  `12f0d995` (pin SHA, nunca `@master`), que publica o resultado como
+  artifact `changelog-<tag>` com um único arquivo `changelog.md`
+  integral na execução daqui, antes do passo da release; na próxima
+  versão, release com corpo vazio, esperar o workflow terminar e
+  colar o `changelog.md` do artifact inteiro, sem descrição manual.
+  Sem tag/release/PyPI nesta fatia; prova real só na próxima tag.
+
 - **Thread nova sem herdar contexto no free-threaded (sem bump, sem
   publicar):** achado do canário Python -- no build 3.15t a thread
   nova herda uma cópia do `contextvars` de quem a criou
