@@ -185,6 +185,28 @@ def test_workflow_ruff_unificado_modelo_e_ativo():
     assert "run: vulture ultra_core" in qualidade
 
 
+def test_workflow_publicar_wiki_checkout_v7_modelo_e_ativo():
+    """Publicar wiki em checkout@v7, modelo idêntico ao ativo.
+
+    Era o último workflow em @v4 (major revisado em 2026-12-24:
+    sem pull_request_target/workflow_run e com token explícito,
+    nada do major quebra aqui). O sparse checkout só de
+    wiki-temp/ e as guardas antes do rsync --delete ficam.
+    """
+    modelo = (RAIZ / "docs" / "ci-colavel" / "publicar-wiki.yml").read_text(encoding="utf-8")
+    ativo = (RAIZ / ".github" / "workflows" / "publicar-wiki.yml").read_text(encoding="utf-8")
+    assert ativo == modelo
+    assert "uses: actions/checkout@v7" in modelo
+    assert "sparse-checkout: wiki-temp" in modelo
+    assert "ref: wiki-publicacao-temp" in modelo
+    assert "workflow_dispatch" in modelo
+    # Nenhum checkout antigo residual em workflow ativo ou modelo.
+    for pasta in (RAIZ / ".github" / "workflows", RAIZ / "docs" / "ci-colavel"):
+        for arquivo in sorted(pasta.glob("*.yml")):
+            texto = arquivo.read_text(encoding="utf-8")
+            assert "actions/checkout@v4" not in texto, arquivo
+
+
 def test_filtro_deprecation_cobre_submodulo_e_nao_dependencia():
     """A regex do workflow futuro reprova o pacote, não a dependência."""
     with warnings.catch_warnings():

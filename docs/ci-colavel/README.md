@@ -7,8 +7,7 @@ conector de workflows `custom.github-workflows`, restrito aos
 três repositórios ultra). Modelo e workflow ativo precisam
 ficar idênticos; divergência entre os dois é defeito de
 documentação. Os demais workflows ativos sem modelo aqui:
-`tests.yml`, `qualidade.yml`, `pypi.yml`, `publicar-wiki.yml` e
-`changelog.yml` (este fixando o reutilizável do qobuz-dl-ultra
+`tests.yml`, `qualidade.yml`, `pypi.yml` e `changelog.yml` (este fixando o reutilizável do qobuz-dl-ultra
 por SHA, com artifact `changelog-<tag>`/`changelog.md`).
 
 ## `tests-crossplatform.yml`
@@ -106,3 +105,23 @@ Para atualizar, cole o conteúdo inteiro de `ruff.yml` desta pasta
 sobre o ativo (ou grave pelo conector de workflows) e confira na
 aba **Actions** → **Ruff** → **Run workflow** sem `corrigir`: o job
 `conferir` deve ficar verde e o `corrigir` pulado.
+
+## `publicar-wiki.yml`
+
+Só botão manual (`workflow_dispatch`), nunca em push/PR: sparse
+checkout só de `wiki-temp/` da branch `wiki-publicacao-temp`
+(com `actions/checkout@v7`, paridade com os demais workflows e
+com qobuz/tidal desde 2026-12-24), guardas de `Home.md` e pelo
+menos 5 páginas antes do `rsync --delete`, clone `--depth 1` da
+wiki, publicação e apagamento da branch temporária só após o
+sucesso (se falhar, a branch fica para corrigir e tentar de
+novo). Não disparar para testar sem staging completo: a prova é
+a próxima publicação de wiki que Eduardo decidir.
+
+**Estado:** ativo (`.github/workflows/publicar-wiki.yml`),
+idêntico a este modelo; o teste
+`test_workflow_publicar_wiki_checkout_v7_modelo_e_ativo` exige
+modelo e ativo idênticos e nenhum `actions/checkout@v4` nos
+workflows/modelos. Para atualizar, cole o conteúdo inteiro de
+`publicar-wiki.yml` desta pasta sobre o ativo (ou grave pelo
+conector de workflows).

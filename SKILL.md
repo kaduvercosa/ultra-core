@@ -603,7 +603,9 @@ semanal/manual, Python 3.10 e 3.13, ativo desde 2026-12-21; modelo
 em `docs/ci-colavel/` idêntico ao ativo mínimo colado em
 2026-12-22, com a mesma instalação enxuta e JUnit só na falha nos
 3 jobs), `publicar-wiki.yml` (manual, `workflow_dispatch`: sparse
-checkout só de `wiki-temp/` da branch `wiki-publicacao-temp`,
+checkout só de `wiki-temp/` da branch `wiki-publicacao-temp`
+com `actions/checkout@v7` desde 2026-12-24, modelo idêntico em
+`docs/ci-colavel/publicar-wiki.yml` com teste de contrato,
 publica na wiki com clone `--depth 1` e apaga a branch após o
 sucesso), `pypi.yml`
 (publica no PyPI ao sair uma release, via trusted publishing,
@@ -622,7 +624,9 @@ cobertura com testes reais, nunca baixar meta para fechar
 check. `python-futuro.yml` está **ativo desde 2026-12-24**
 (terça 06:00 UTC/manual, 3.15t + 3.16-dev allow-failure),
 idêntico ao modelo em `docs/ci-colavel/`. `.github/dependabot.yml` (pip +
-github-actions, semanal agrupado, mesmo padrão dos programas)
+github-actions, semanal agrupado, mesmo padrão dos programas;
+labels `dependencies`/`github-actions`/`python` criadas nos
+três repositórios em 2026-12-24, cores/descrições consistentes)
 entrou no lote barato de 2026-12-14; **não há auto-merge do
 Dependabot** (sem `dependabot-auto-merge.yml`): PR de dependência
 passa pelos mesmos portões e merge é manual. Merge só com tudo
@@ -693,3 +697,4 @@ de release são as do changelog automático, sem descrição manual.
 | 2026-12-24 | **Atalho só resumo total no núcleo (sem bump, sem publicar):** consumidor `udl`/porta leve e retry não repassam barra/aviso/erro/log intermediários do dono ao stdout/stderr finais do Atalho, qualquer tipo de conteúdo; banner ao vivo intacto, terminal normal mantém avisos, barra nunca vira motivo, motivo sem ANSI/traceback/query/token, dedup/simulação sem link cru/comando, instrução de instalação inteira no resumo, fatal sem resumo vira texto final legível; 2 xfail do contrato viraram regressão; sem tag/release/PyPI | `ultra_core/orquestrador/consumo.py`, `ultra_core/orquestrador/retry.py`, `ultra_core/fila.py`, `tests/test_atalho_texto.py`, `tests/test_retry.py`, `README.md`, `CHANGELOG.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Fila compartilhada.md`, `SKILL.md` |
 | 2026-12-24 | **Branch padrão `master`, `main` apagada (sem bump, sem publicar):** Eduardo renomeou a padrão para `master`; conferido ao vivo: padrão `master`, `main` atrás sem commits únicos/PR/issues, badge já em `master`; referências atuais (README/SKILL/`codecov.yml`/modelos CI/fontes wiki) e triggers dos workflows só em `master`, histórico preservado; PR mirando `master`, `main` apagada só após merge e CI verde, restando só `master` | `README.md`, `SKILL.md`, `CHANGELOG.md`, `codecov.yml`, `docs/ci-colavel/`, `docs/wiki/`, `.github/workflows/` |
 | 2026-12-24 | **Ruff unificado num workflow só (sem bump, sem publicar):** Eduardo pediu um arquivo só do Ruff (`ruff format .` + `ruff check --select I --fix`); desenho sem enfraquecer portão -- novo `.github/workflows/ruff.yml` (modelo idêntico `docs/ci-colavel/ruff.yml`, teste de contrato): job `conferir` só leitura em push/PR na `master`/semanal/manual sem `corrigir` com `ruff check .` + `ruff format --check .` (gate de formato novo, baseline 121 arquivos já formatados), job `corrigir` só manual `corrigir: true` com `ruff check --select I --fix` + `ruff check . --fix` + `ruff format .` e commit automático; Ruff saiu do `qualidade.yml` (mypy/Vulture seguem bloqueantes); README/docs/CHANGELOG atualizados; sem tag/release/PyPI | `.github/workflows/ruff.yml`, `.github/workflows/qualidade.yml`, `docs/ci-colavel/`, `tests/test_encoding_e_apis.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
+| 2026-12-24 | **Checkout v7 no Publicar wiki + labels Dependabot (sem bump, sem publicar):** `publicar-wiki.yml` era o último em `actions/checkout@v4`; subiu p/ `@v7` via conector de workflows (major revisado: sem `pull_request_target`/`workflow_run`, token explícito, sparse checkout intacto), modelo novo idêntico `docs/ci-colavel/publicar-wiki.yml`, teste de contrato modelo×ativo e nenhum `@v4` em workflows/modelos; labels `dependencies`/`github-actions`/`python` criadas nos três repos (cores/descrições consistentes; qobuz já tinha `dependencies`); README/docs/CHANGELOG atualizados, wiki publicada não republicada nesta fatia; sem tag/release/PyPI | `.github/workflows/publicar-wiki.yml`, `docs/ci-colavel/`, `tests/test_encoding_e_apis.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |

@@ -2,6 +2,19 @@
 
 ## Em desenvolvimento
 
+- **Checkout v7 também no Publicar wiki + labels do
+  Dependabot (sem bump, sem publicar):** o
+  `publicar-wiki.yml` era o último workflow em
+  `actions/checkout@v4`; subiu para `@v7` (paridade com os
+  demais workflows e com qobuz/tidal, major revisado sem
+  quebra aplicável: sem `pull_request_target`/`workflow_run`,
+  token explícito), ganhou modelo idêntico em
+  `docs/ci-colavel/publicar-wiki.yml` e teste de contrato
+  modelo×ativo sem `@v4` residual. Labels
+  `dependencies`/`github-actions`/`python` do Dependabot
+  criadas nos três repositórios com cores/descrições
+  consistentes. Sem tag/release/PyPI; instalado segue 0.9.4.
+
 - **Ruff unificado num workflow só (sem bump, sem publicar):**
   novo `.github/workflows/ruff.yml` (modelo idêntico em
   `docs/ci-colavel/ruff.yml`) -- job `conferir` em push/PR na
