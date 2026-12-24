@@ -406,6 +406,7 @@ def _com_prazo(
     motivo_timeout: str,
     *,
     graca: float = 0.0,
+    iniciado: list[bool] | None = None,
 ) -> str | None:
     """Roda ``funcao`` com deadline de ponta a ponta p/ quem chama.
 
@@ -431,8 +432,12 @@ def _com_prazo(
         if erro:
             _registrar_erro(erro)
         return nome
-    fio.join(prazo + graca)
+    fio.join(prazo)
     if fio.is_alive():
+        # Graça só p/ limpar subprocesso realmente iniciado (matar/
+        # recolher); nome que chega nela é tardio e é descartado.
+        if graca and iniciado and iniciado[0]:
+            fio.join(graca)
         _registrar_erro(motivo_timeout)
         return None
     nome, erro = resultado[0]
@@ -442,7 +447,11 @@ def _com_prazo(
 
 
 def _nome_pelo_executavel(
-    programa: str, link: str, prazo: float, diretorio: str = ""
+    programa: str,
+    link: str,
+    prazo: float,
+    diretorio: str = "",
+    iniciado: list[bool] | None = None,
 ) -> tuple[str | None, str]:
     """Reserva pipx: ``<dono> fila nome LINK`` capturado, prazo curto.
 
@@ -491,6 +500,8 @@ def _nome_pelo_executavel(
         comando_batch = [os.path.abspath(base[0]), *base[1:], "fila", "nome", link_limpo]
         interpretador = os.environ.get("COMSPEC", "cmd.exe")
         argv = f'{interpretador} /d /s /c "{juntar_comando(comando_batch, windows=True)}"'
+    if iniciado is not None:
+        iniciado[0] = True
     try:
         resultado = subprocess.run(
             argv,
@@ -546,6 +557,7 @@ def _buscar_nome_do_dono(
         return None
     prazo = min(float(timeout), BUSCA_TIMEOUT_S)
     fim = time.monotonic() + prazo
+    iniciado = [False]
     chave = chave_do_link(link)
     ident = chave[2] if chave else ""
     programa = chave[0] if chave else ""
@@ -578,7 +590,7 @@ def _buscar_nome_do_dono(
                         sobra = restante()
                         if sobra <= 0:
                             return None, "tempo esgotado ao consultar o nome"
-                        return _nome_pelo_executavel(programa, link, sobra, diretorio)
+                        return _nome_pelo_executavel(programa, link, sobra, diretorio, iniciado)
                     return None, f"módulo do {_NOME_PROGRAMA[programa]} indisponível"
                 if not achado:
                     # O dono registra o motivo dele (rede/API/timeout).
@@ -594,7 +606,13 @@ def _buscar_nome_do_dono(
         limpo = _texto_puro(achado)
         return (limpo if limpo and limpo != ident else None), ""
 
-    return _com_prazo(consultar, prazo, "tempo esgotado ao consultar o nome", graca=1.0 if reserva else 0.0)
+    return _com_prazo(
+        consultar,
+        prazo,
+        "tempo esgotado ao consultar o nome",
+        graca=0.5 if reserva else 0.0,
+        iniciado=iniciado,
+    )
 
 
 # ----------------------------------------------------------------------------

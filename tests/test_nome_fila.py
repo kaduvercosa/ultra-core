@@ -331,3 +331,20 @@ def test_reserva_nome_perto_do_prazo_e_aceito(tmp_path, monkeypatch):
     )
     fila = FilaCompartilhada(str(tmp_path / "fila"))
     assert fila.nome_do_link(Q_SEM_SLUG, timeout=1.2, reserva=True) == "Artista — Título"
+
+
+def test_reserva_nome_tardio_e_descartado(tmp_path, monkeypatch):
+    # Devin PR #54: graça é só limpeza; nome após o prazo não grava.
+    monkeypatch.setitem(fila_core._MODULOS_DONO, "qobuz", ("modulo_que_nao_existe_xyz.fila",))
+    monkeypatch.setenv(
+        "ULTRA_DL_QOBUZ_CMD",
+        _executavel_falso(
+            tmp_path,
+            "import time\ntime.sleep(1.4)\nprint('[ QOBUZ · ÁLBUM ] Tarde — Demais')\n",
+        ),
+    )
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    inicio = time.monotonic()
+    assert fila.nome_do_link(Q_SEM_SLUG, timeout=1.0, reserva=True) == ""
+    assert time.monotonic() - inicio < 2.0
+    assert fila.nomes() == {}
