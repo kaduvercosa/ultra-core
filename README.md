@@ -503,8 +503,17 @@ faixas, resolve a própria configuração e entrega `OpcoesLetra` prontas
 pip install -e ".[dev]"
 pytest
 ruff check .
+ruff format --check .
 mypy ultra_core
 vulture ultra_core --min-confidence 80
 ```
+
+O Ruff mora num workflow só (`.github/workflows/ruff.yml`, modelo
+em `docs/ci-colavel/ruff.yml`): em push/PR ele confere
+`ruff check .` + `ruff format --check .`; o disparo manual com
+`corrigir: true` ordena imports (`ruff check --select I --fix`),
+aplica o autofix geral e formata (`ruff format .`), commitando na
+branch. Local, o equivalente do corrigir é rodar esses três
+comandos na ordem. mypy e Vulture seguem no `qualidade.yml`.
 
 Licença: GPL-3.0-or-later (ver `LICENSE`).

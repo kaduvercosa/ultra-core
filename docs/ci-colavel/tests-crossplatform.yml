@@ -71,7 +71,7 @@ jobs:
           cache-dependency-path: pyproject.toml
 
       # Só o necessário para testar: o extra dev também traz
-      # ruff/mypy/vulture, que são o portão do qualidade.yml e não
+      # ruff/mypy/vulture, que são o portão do ruff.yml/qualidade.yml e não
       # rodam aqui. pytest-cov é obrigatório (addopts usa --cov e o
       # piso de cobertura derruba a suíte). Pisos iguais aos do extra
       # dev; se ele ganhar dependência de teste nova, replicar aqui
@@ -126,7 +126,7 @@ jobs:
           cache-dependency-path: pyproject.toml
 
       # Só o necessário para testar: o extra dev também traz
-      # ruff/mypy/vulture, que são o portão do qualidade.yml e não
+      # ruff/mypy/vulture, que são o portão do ruff.yml/qualidade.yml e não
       # rodam aqui. pytest-cov é obrigatório (addopts usa --cov e o
       # piso de cobertura derruba a suíte). Pisos iguais aos do extra
       # dev; se ele ganhar dependência de teste nova, replicar aqui
@@ -164,7 +164,7 @@ jobs:
           cache-dependency-path: pyproject.toml
 
       # Só o necessário para testar: o extra dev também traz
-      # ruff/mypy/vulture, que são o portão do qualidade.yml e não
+      # ruff/mypy/vulture, que são o portão do ruff.yml/qualidade.yml e não
       # rodam aqui. pytest-cov é obrigatório (addopts usa --cov e o
       # piso de cobertura derruba a suíte). Pisos iguais aos do extra
       # dev; se ele ganhar dependência de teste nova, replicar aqui
