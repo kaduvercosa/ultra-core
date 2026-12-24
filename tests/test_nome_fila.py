@@ -493,3 +493,9 @@ def test_erro_roteamento_longo_trunca_sem_query(tmp_path, monkeypatch, capsys):
     assert main(["adicionar", longo]) == 2
     erro = capsys.readouterr().err
     assert "SEGREDO" not in erro and "…" in erro and len(erro) < 300
+
+
+def test_erro_isrc_invalido_sem_query(tmp_path, monkeypatch, capsys):
+    _ambiente_udl(tmp_path, monkeypatch, "isrc")
+    assert main(["adicionar", "isrc:XYZ?token=<redacted>"]) == 2
+    assert "SEGREDO" not in capsys.readouterr().err
