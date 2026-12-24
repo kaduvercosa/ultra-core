@@ -472,3 +472,24 @@ def test_completion_e_home_anunciam_adicionar(tmp_path, monkeypatch, capsys):
     assert "adicionar" in capsys.readouterr().out
     assert main(["--help"]) == 0
     assert "adicionar" in capsys.readouterr().out
+
+
+def test_adicionar_simular_nao_grava_nem_consulta(tmp_path, monkeypatch, capsys):
+    # Devin PR #56: --simular era descartado e gravava na fila.
+    pasta = _ambiente_udl(tmp_path, monkeypatch, "simular")
+    chamadas = []
+    _dono_falso(monkeypatch, "qobuz", lambda link, prazo: chamadas.append(link) or "Artista — Título")
+    for porta in (["adicionar"], ["fila", "adicionar"]):
+        assert main([*porta, "--simular", Q_SEM_SLUG]) == 0
+        saida = capsys.readouterr().out
+        assert "Simulação" in saida and "nada foi gravado" in saida
+    assert FilaCompartilhada(str(pasta)).todos() == []
+    assert chamadas == []
+
+
+def test_erro_roteamento_longo_trunca_sem_query(tmp_path, monkeypatch, capsys):
+    _ambiente_udl(tmp_path, monkeypatch, "longo")
+    longo = "https://exemplo.com/" + "a" * 200 + "?token=<redacted>"
+    assert main(["adicionar", longo]) == 2
+    erro = capsys.readouterr().err
+    assert "SEGREDO" not in erro and "…" in erro and len(erro) < 300
