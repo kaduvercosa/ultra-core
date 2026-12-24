@@ -66,8 +66,6 @@ import json
 import logging
 import os
 import re
-import shlex
-import shutil
 import subprocess
 import sys
 import threading
@@ -80,9 +78,13 @@ from typing import Any
 from ultra_core.orquestrador.referencia import PROGRAMAS, QOBUZ, TIDAL, rotear
 from ultra_core.plataforma import (
     detectar_dispositivo,
+    dividir_comando,
+    eh_windows,
     expandir_caminho,
+    juntar_comando,
     pasta_config_nativa,
     preparar_terminal,
+    resolver_executavel,
 )
 
 logger = logging.getLogger(__name__)
@@ -449,13 +451,15 @@ def _nome_pelo_executavel(
     configurado = os.environ.get(_ENV_CMD_DONO[programa], "").strip()
     if configurado:
         try:
-            base = shlex.split(configurado, posix=os.name != "nt")
+            # Regra do sistema alvo: no Windows aspa dupla agrupa e
+            # some, caminho com barra invertida sai intacto.
+            base = dividir_comando(configurado)
         except ValueError:
             base = []
     else:
         base = []
         for comando in _COMANDOS_DONO[programa]:
-            achado = shutil.which(comando)
+            achado = resolver_executavel(comando)
             if achado:
                 base = [achado]
                 break
@@ -466,9 +470,15 @@ def _nome_pelo_executavel(
     ambiente["PYTHONIOENCODING"] = "utf-8"
     if diretorio:
         ambiente[ENV_FILA_DIR] = diretorio
+    argv: list[str] | str = [*base, "fila", "nome", link]
+    if eh_windows() and base[0].lower().endswith((".bat", ".cmd")):
+        # CreateProcess não executa batch direto: via cmd, linha única.
+        comando = [os.path.abspath(base[0]), *argv[1:]]
+        interpretador = os.environ.get("COMSPEC", "cmd.exe")
+        argv = f'{interpretador} /d /s /c "{juntar_comando(comando, windows=True)}"'
     try:
         resultado = subprocess.run(
-            [*base, "fila", "nome", link],
+            argv,
             capture_output=True,
             text=True,
             encoding="utf-8",
