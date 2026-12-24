@@ -58,8 +58,13 @@ class _Budget:
 
 
 # ContextVar: vale para a thread/tarefa que abriu o ``with`` e é independente
-# entre faixas em paralelo. Em threads de pool só vale se o ``with`` for aberto
-# DENTRO da função que roda na thread (é o que lyrics_engine faz).
+# entre faixas em paralelo. Só atravessa para outra thread quando quem chama
+# propaga de propósito (task/to_thread/``executores.rodar`` copiam o contexto)
+# ou quando o ``with`` é aberto DENTRO da função que roda na thread (é o que
+# o engine de letras faz). Thread crua/de fundo e submit direto nos
+# executores do núcleo rodam com contexto vazio (``executores.isolada``):
+# no free-threaded a thread nova herdaria o orçamento do criador e ele
+# vazaria entre operações.
 _budget: contextvars.ContextVar[_Budget | None] = contextvars.ContextVar(
     "resilient_http_budget", default=None
 )
