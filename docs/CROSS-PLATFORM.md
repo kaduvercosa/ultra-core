@@ -22,11 +22,12 @@ permite testar Windows/Termux rodando no Linux.
   `cmd /c` (o `CreateProcess` não executa batch direto). PATH
   vazio no ambiente dado é "sem PATH": nunca vaza para o PATH
   real do processo nem para a pasta atual.
-## FFmpeg/ffprobe (`ultra_core.ffmpeg`, master não lançada)
+## FFmpeg/ffprobe (`ultra_core.ffmpeg`, 0.10.1 preparada na `master`)
 
-> Estado: a 0.10.0 está publicada no PyPI; esta API está na
-> `master` ainda não lançada, para o próximo patch. Na 0.10.0 o
-> ReplayGain procura o FFmpeg só no `PATH`.
+> Estado: a 0.10.1 está preparada na `master` (2026-12-24) e
+> traz esta API; o PyPI ainda serve a 0.10.0 até a tag/release
+> publicar, e na 0.10.0 o ReplayGain procura o FFmpeg só no
+> `PATH`.
 
 Descoberta única para os três programas, nesta ordem:
 `ffmpeg_location` explícito estilo yt-dlp (pasta ou arquivo,

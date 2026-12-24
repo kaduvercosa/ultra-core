@@ -17,14 +17,15 @@ a-Shell sem compilar). Quem usa o qobuz-dl-ultra ou o
 tidal-dl-ultra já recebe o núcleo como dependência deles, junto
 com o comando `udl`/`ultra-dl`.
 
-## O que tem aqui (0.10.0)
+## O que tem aqui (0.10.1)
 
-> **Estado:** a **0.10.0 está publicada no PyPI** (2026-12-24) e
-> é o que quem instala recebe. A `master` já tem trabalho **ainda
-> não lançado** para o próximo patch -- a **API compartilhada de
-> FFmpeg** (`ultra_core.ffmpeg`, descrita junto do ReplayGain
-> abaixo) -- que só chega a quem instala quando Eduardo liberar
-> a próxima versão. A 0.10.0 reúne o acumulado desde a 0.9.4:
+> **Estado:** a **0.10.1 está preparada na `master`**
+> (2026-12-24) para o lançamento autorizado por Eduardo; o
+> **PyPI ainda serve a 0.10.0** (publicada em 2026-12-24) até a
+> tag/release desta versão publicar. A 0.10.1 traz a **API
+> compartilhada de FFmpeg** (`ultra_core.ffmpeg`, descrita junto
+> do ReplayGain abaixo) e o repin do changelog automático para
+> `e83b2578`. A 0.10.0 reuniu o acumulado desde a 0.9.4:
 > fila única compartilhada com retry que baixa o que faltou,
 > download direto do Atalho com resumo total único sem consumir
 > a fila, banner do Atalho iOS em 32 caracteres com nome em
@@ -32,8 +33,9 @@ com o comando `udl`/`ultra-dl`.
 > desempenho dos outros modos, cobertura reforçada, canário de
 > Python futuro ativo, artifact do changelog automático, Ruff
 > unificado + pre-commit, modelos coláveis de todos os workflows
-> e o **aviso de demora** abaixo. Este README descreve a 0.10.0
-> publicada e, onde indicado, o não lançado da `master`.
+> e o **aviso de demora** abaixo. Quem instala do PyPI recebe
+> a 0.10.0 até o lançamento; este README descreve a 0.10.1
+> preparada na `master`.
 
 A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a **base de configuração unificada** (`ultra_core.configuracao`): o mesmo terminal nos dois programas -- caixas coloridas com `accent_color` (`R;G;B` ou nome de cor, ex.: `red`/`vermelho`; inválido degrada para o padrão com aviso, sem bloquear comando), árvore de downloads paralelos com bloco atômico, home/help/doctor em painéis -- e uma tabela única de chaves de `config.ini` com migração das chaves antigas dos dois. O específico de cada serviço (nome do programa, comandos, qualidade, métricas, env de caixa) entra como parâmetro; o núcleo não lê env de programa nem ganha dependência nova (sem colorama/prompt_toolkit: ANSI à mão, tema do seletor como dict).
 
@@ -133,8 +135,8 @@ if medicao is not None:
     pico_linear = medicao.pico
 ```
 
-Na `master` ainda não lançada (próximo patch; a 0.10.0 do PyPI
-ainda procura o FFmpeg só no `PATH`), a descoberta do executável é
+Na 0.10.1 preparada na `master` (a 0.10.0 do PyPI ainda
+procura o FFmpeg só no `PATH`), a descoberta do executável é
 a **API compartilhada** `ultra_core.ffmpeg`, a mesma para os três
 programas: `ffmpeg_location` explícito estilo yt-dlp (pasta ou
 arquivo, `~`/`$VAR`/`%VAR%` expandidos; chave comum
@@ -422,8 +424,8 @@ udl retry --atalho                    # baixa só o que faltou/falhou (Atalho iO
 python3 -m ultra_core doctor          # mesma CLI, sem entry point no PATH
 ```
 
-**Download direto no Atalho** (`udl dl --atalho LINK`, na 0.10.0
-publicada no PyPI): sem `@fila`, o `--atalho` pode vir
+**Download direto no Atalho** (`udl dl --atalho LINK`, desde a
+0.10.0 publicada no PyPI): sem `@fila`, o `--atalho` pode vir
 antes, entre ou depois dos links, misto Qobuz+Tidal inclusive, e o
 resultado é **um resumo total único** em texto puro com
 `Artista — Título` em sucesso, parcial, falha e já existia
@@ -499,7 +501,7 @@ provedor muse primeiro -- o pin anterior falhou no checkout na
 tag `v0.10.0`, cuja release nasceu com o corpo vazio e recebe as
 notas regeradas pelo botão manual).
 
-## Aviso de demora (`ultra_core.demora`, na 0.10.0 publicada no PyPI)
+## Aviso de demora (`ultra_core.demora`, desde a 0.10.0 publicada no PyPI)
 
 Nenhuma espera possível fica muda. O vigia do núcleo (sem thread
 nova: tarefa no laço principal no caminho assíncrono, fatias de
