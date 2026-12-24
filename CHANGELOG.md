@@ -2,6 +2,20 @@
 
 ## Em desenvolvimento
 
+- **Isolamento do vigia de demora nos testes (sem bump, sem
+  publicar):** novo `tests/conftest.py` com fixture autouse que
+  reinicia o vigia global de `ultra_core.demora` antes e depois de
+  cada teste e tira `ULTRA_CORE_DEMORA` do ambiente durante o teste
+  (restaurando no fim). Sem isso, um teste que configurava
+  Atalho/quiet/JSON, desligava o vigia (inclusive via `main()` do
+  orquestrador) ou vazava limiar/escrita fazia a linha de espera e o
+  postfix `sem dados há Xs` da espera do vigia padrão sumirem no
+  teste seguinte que pressupõe o padrão -- falha intermitente sob
+  `pytest-randomly`, mesma classe provada no tidal. O
+  `postfix_sem_dados` puro nunca dependeu do global; teste novo
+  determinístico exercita o isolamento sem depender da ordem.
+  Produção intacta; sem tag/release/PyPI, instalado segue 0.9.4.
+
 - **Checkout v7 também no Publicar wiki + labels do
   Dependabot (sem bump, sem publicar):** o
   `publicar-wiki.yml` era o último workflow em

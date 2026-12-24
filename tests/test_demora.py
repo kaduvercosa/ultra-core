@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+from pathlib import Path
 
 import pytest
 
@@ -203,6 +205,77 @@ def test_postfix_sem_dados_e_bytes_fluindo():
     assert postfix_sem_dados(100.0, agora=104.0) == ""
     assert postfix_sem_dados(100.0, agora=112.0) == "sem dados há 12s"
     assert postfix_sem_dados(None, agora=112.0) == ""
+
+
+def test_isolamento_demora_entre_testes_e_postfix_do_padrao(monkeypatch):
+    """Poluição quiet/Atalho/inativo/limiar/env não alcança o próximo teste.
+
+    Determinístico sem depender da ordem (pytest-randomly): exercita o
+    mesmo ``demora_isolada()`` da fixture autouse do ``tests/conftest.py``
+    (carregado pelo caminho, pois ``tests`` não é pacote). Antes da
+    fixture, a configuração herdada fazia a linha da espera conhecida
+    e o postfix da espera do vigia padrão sumirem; o
+    ``postfix_sem_dados`` puro nunca dependeu do global e segue igual.
+    """
+    import importlib.util
+
+    caminho = Path(__file__).with_name("conftest.py")
+    spec = importlib.util.spec_from_file_location("conftest_demora", caminho)
+    assert spec is not None and spec.loader is not None
+    conftest = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(conftest)
+
+    # O "teste anterior": superfície do Atalho/quiet, vigia desligado,
+    # limiar vazado, escrita presa numa lista velha e env desligando.
+    saida_velha: list[str] = []
+    monkeypatch.setenv("ULTRA_CORE_DEMORA", "off")
+    configurar_demora(
+        quiet=True,
+        atalho=True,
+        json_modo=True,
+        ativo=False,
+        escrever=saida_velha.append,
+        tty=True,
+        cor=False,
+        largura=100,
+        limiar_viva=999.0,
+        unicode=False,
+    )
+
+    with conftest.demora_isolada():
+        assert "ULTRA_CORE_DEMORA" not in os.environ
+        vigia = vigia_padrao()
+        assert vigia.config.quiet is False
+        assert vigia.config.atalho is False
+        assert vigia.config.json_modo is False
+        assert vigia.config.ativo is True
+        assert vigia.config.escrever is None
+        assert vigia.config.limiar_viva == 5.0
+
+        # No padrão, a espera conhecida avisa de imediato e o postfix
+        # da espera do vigia padrão aparece aos 12 s sem bytes.
+        relogio, saida = Relogio(), []
+        configurar_demora(escrever=saida.append, tty=True, cor=False, largura=100, relogio=relogio)
+        espera = vigia.iniciar("buscando capa", servico="Apple", espera_conhecida=60)
+        assert saida and "Apple" in saida[0]
+        espera.registrar_bytes()
+        relogio.avancar(12)
+        assert espera.postfix() == "sem dados há 12s"
+        espera.concluir()
+        assert saida_velha == []
+
+        # Poluir de novo dentro do isolamento não vaza para fora dele.
+        configurar_demora(quiet=True, atalho=True, ativo=False, limiar_viva=999.0)
+
+    # Ambiente original restaurado e vigia resetado ao sair: sem
+    # reiniciar na mão, o próximo acesso já nasce no padrão.
+    assert os.environ["ULTRA_CORE_DEMORA"] == "off"
+    monkeypatch.delenv("ULTRA_CORE_DEMORA")
+    vigia = vigia_padrao()
+    assert vigia.config.quiet is False
+    assert vigia.config.atalho is False
+    assert vigia.config.ativo is True
+    assert vigia.config.limiar_viva == 5.0
 
 
 def test_atalho_texto_puro_32():
