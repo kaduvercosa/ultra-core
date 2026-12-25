@@ -25,8 +25,9 @@ permite testar Windows/Termux rodando no Linux.
 ## FFmpeg/ffprobe (`ultra_core.ffmpeg`, desde a 0.10.1 publicada)
 
 > Estado: a 0.10.1 está publicada no PyPI (2026-12-24) com esta
-> API. Na `master`, ainda não lançado, só a restauração de
-> handler de sinal descrita abaixo.
+> API; a 0.10.2 preparada na `master` traz a restauração de
+> handler de sinal descrita abaixo (PyPI ainda serve a 0.10.1
+> até a tag/release publicar).
 
 Descoberta única para os três programas, nesta ordem:
 `ffmpeg_location` explícito estilo yt-dlp (pasta ou arquivo,
@@ -158,8 +159,8 @@ retângulo; sem cor/TTY, URL íntegra copiável.
   backoff exponencial (teto de 300s); falha registra
   `tentativas`/`ultimo_erro` no item, que continua na fila.
 - SIGTERM/SIGINT durante programa irmão: repassa `terminate` ao
-  filho e sai 143/130 — sem download órfão. Na `master` (não
-  lançado), `sinais_encerramento` restaura o handler anterior --
+  filho e sai 143/130 — sem download órfão. Na 0.10.2 preparada,
+  `sinais_encerramento` restaura o handler anterior --
   callable, `SIG_DFL` ou `SIG_IGN` -- só se ainda for o instalado
   pelo bloco; troca feita dentro do bloco (callable/`SIG_DFL`/
   `SIG_IGN`) é respeitada, sinal repetido não vaza o handler do

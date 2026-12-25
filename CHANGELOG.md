@@ -1,9 +1,8 @@
 # Changelog
 
-## Em desenvolvimento
+## 0.10.2 - 2026-12-24
 
-- **Mix do Tidal com paridade de playlist (master, não lançado;
-  PyPI segue 0.10.1 sem isto):** URL `tidal.com/mix/<id>` e
+- **Mix do Tidal com paridade de playlist:** URL `tidal.com/mix/<id>` e
   `tidal.com/browse/mix/<id>` (também `listen.tidal.com/mix/<id>/u`,
   `tidal://mix/<id>` do app normalizado p/ HTTPS ao delegar e as
   formas sem esquema) vira tipo próprio `mix` na fila única:
@@ -18,8 +17,7 @@
   dentro -- mesmo único -- não vira o nome do mix nem sobrescreve o
   nome conhecido). Quem baixa continua sendo o tidal-dl-ultra; o
   núcleo só roteia, nomeia e agrega.
-- **Restauração de handler de sinal sem atropelar troca (master,
-  não lançado):** `sinais_encerramento` restaura o handler
+- **Restauração de handler de sinal sem atropelar troca:** `sinais_encerramento` restaura o handler
   anterior de cada sinal -- callable, `SIG_DFL` ou `SIG_IGN`, como
   estava -- só se o handler instalado ainda for o do bloco; troca
   feita dentro do bloco (para callable, `SIG_DFL` ou `SIG_IGN`) é

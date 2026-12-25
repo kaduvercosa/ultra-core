@@ -45,7 +45,7 @@ de repasse/compartilhados, `--help` é do programa irmão e vai fiel.
 ```text
 udl https://www.qobuz.com/album/...        # baixa pelo qobuz-dl-ultra
 udl https://tidal.com/album/.../u          # baixa pelo tidal-dl-ultra
-udl https://tidal.com/browse/mix/...       # mix do Tidal: idem (master, não lançado)
+udl https://tidal.com/browse/mix/...       # mix do Tidal: idem (0.10.2 preparada)
 udl dl <url-qobuz> <url-tidal> --multi-tags
 udl dl @lista.txt                          # um link por linha
 udl search artista álbum                   # pergunta Qobuz/Tidal/Ambos
@@ -343,7 +343,7 @@ têm pip próprio.
   `rodar`): retry com backoff exponencial; falha registra
   tentativas/erro e o item fica como `.falhou` para o `repetir`.
 - SIGTERM/SIGINT são repassados ao programa irmão (sai 143/130).
-  Na `master` (não lançado; PyPI 0.10.1 ainda sem isto), ao sair
+  Na 0.10.2 preparada (PyPI 0.10.1 ainda sem isto), ao sair
   do bloco de sinais o handler anterior -- callable, `SIG_DFL`
   ou `SIG_IGN` -- é restaurado só se ainda for o instalado pelo
   bloco; troca feita dentro do bloco não é atropelada.
