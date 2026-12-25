@@ -2844,8 +2844,12 @@ def fontes_migracao(ambiente: Mapping[str, str] | None = None) -> list[dict[str,
                 # pelo mesmo leitor do fila.json do udl, com dono e
                 # perfil da fonte. O próprio deezer também migra e
                 # renomeia o arquivo; quem chegar depois deduplica.
+                juntar_fonte("udl", os.path.join(base, "fila.json.migrando"), programa)
                 juntar_fonte("udl", os.path.join(base, "fila.json"), programa)
                 for perfil in perfis:
+                    juntar_fonte(
+                        "udl", os.path.join(pasta_perfis, perfil, "fila.json.migrando"), programa, perfil
+                    )
                     juntar_fonte("udl", os.path.join(pasta_perfis, perfil, "fila.json"), programa, perfil)
                 continue
             juntar_fonte("pasta", os.path.join(base, "fila"), programa)
@@ -2959,20 +2963,26 @@ def _padroes_roteamento_udl(ambiente: Mapping[str, str], perfil: str = "") -> tu
 
 def _candidatos_do_udl(
     fonte: Mapping[str, Any], ambiente: Mapping[str, str] | None = None
-) -> list[dict[str, Any]]:
+) -> list[dict[str, Any]] | None:
+    """Candidatos do fila.json; ``None`` = leitura falhou.
+
+    Falha de leitura/JSON/formato NÃO é fila vazia: quem migra não
+    arquiva nem fecha a assinatura, e a próxima leitura tenta de
+    novo (corrigir permissão/arquivo volta a importar).
+    """
     caminho = str(fonte["caminho"])
     try:
         with open(caminho, encoding="utf-8") as arquivo:
             dados = json.load(arquivo)
         modificado = os.path.getmtime(caminho)
     except (OSError, ValueError):
-        return []
+        return None
     # fila.json do udl é lista; o do Deezer também aceita
     # ``{"itens": [...]}`` e item como texto solto (só o link).
     if isinstance(dados, dict) and isinstance(dados.get("itens"), list):
         dados = dados["itens"]
     if not isinstance(dados, list):
-        return []
+        return None
     programa_fonte = _texto(fonte.get("programa")).lower()
     perfil_fonte = _texto(fonte.get("perfil"))
     candidatos: list[dict[str, Any]] = []
@@ -3097,7 +3107,7 @@ def _mesclar_nomes_antigos(fila: FilaCompartilhada, fonte: Mapping[str, Any]) ->
     fila.guardar_nomes(novos)
 
 
-def _arquivar_fila_antiga_deezer(caminho: str) -> bool:
+def _arquivar_fila_antiga_deezer(caminho: str, base: str = "") -> bool:
     """Renomeia o ``fila.json`` antigo do Deezer p/ ``.migrada``.
 
     Mesmo protocolo do próprio deezer-dl-ultra: quem migrar primeiro
@@ -3108,10 +3118,10 @@ def _arquivar_fila_antiga_deezer(caminho: str) -> bool:
     bloquear pelo hash do item (a fila antiga do Deezer não tem ID
     de entrada). Backup anterior nunca é apagado: ``.migrada-2``...
     """
-    destino = caminho + ".migrada"
+    destino = (base or caminho) + ".migrada"
     numero = 2
     while os.path.exists(destino):
-        destino = f"{caminho}.migrada-{numero}"
+        destino = f"{base or caminho}.migrada-{numero}"
         numero += 1
     try:
         os.rename(caminho, destino)
@@ -3162,22 +3172,43 @@ def _migrar_para(fila: FilaCompartilhada, fontes: list[Mapping[str, Any]]) -> di
                 pass
             caminho_marca = os.path.join(caminho, ARQUIVO_MIGRACAO)
             assinatura = _assinatura_pasta(caminho)
-        else:
+        caminho_leitura = caminho
+        base_deezer = ""
+        reivindicado = False
+        eh_deezer = tipo == "udl" and str(fonte.get("programa") or "") == DEEZER
+        if tipo != "pasta":
             if not os.path.isfile(caminho):
                 continue
-            caminho_marca = caminho + ".migracao.json"
+            if eh_deezer:
+                # Isola a geração ANTES de ler: renomeia o ativo p/
+                # .migrando (atômico) e importa essa cópia estável.
+                # Pedido gravado pelo cliente antigo durante a
+                # importação nasce num fila.json novo e migra na
+                # próxima leitura -- nunca vai p/ o backup sem
+                # importar. Crash no meio deixa o .migrando, que a
+                # próxima leitura recupera (fonte própria).
+                if caminho.endswith(".migrando"):
+                    base_deezer = caminho[: -len(".migrando")]
+                    reivindicado = True
+                elif os.path.exists(caminho + ".migrando"):
+                    continue  # geração anterior isolada migra primeiro
+                else:
+                    base_deezer = caminho
+                    try:
+                        os.rename(caminho, caminho + ".migrando")
+                        caminho_leitura = caminho + ".migrando"
+                        reivindicado = True
+                    except OSError:
+                        pass  # sem renomear: lê no lugar, sem arquivar
+            caminho_marca = (base_deezer or caminho) + ".migracao.json"
             try:
-                estado_arquivo = os.stat(caminho)
+                estado_arquivo = os.stat(caminho_leitura)
                 assinatura = f"{estado_arquivo.st_mtime_ns}:{estado_arquivo.st_size}"
             except OSError:
                 continue
         marca = _ler_marca(caminho_marca)
         if marca.get("assinatura") == assinatura and marca.get("destino") == os.path.abspath(fila.dir):
-            if (
-                tipo == "udl"
-                and str(fonte.get("programa") or "") == DEEZER
-                and _arquivar_fila_antiga_deezer(caminho)
-            ):
+            if eh_deezer and reivindicado and _arquivar_fila_antiga_deezer(caminho_leitura, base_deezer):
                 # Geração encerrada: limpa as identidades da marca
                 # p/ um fila.json novo importar como geração nova.
                 marca["importados"] = []
@@ -3198,12 +3229,20 @@ def _migrar_para(fila: FilaCompartilhada, fontes: list[Mapping[str, Any]]) -> di
             "legado_chaves": legado_chaves,
             "importados": 0,
             "incompleto": False,
-            "deezer": tipo == "udl" and str(fonte.get("programa") or "") == DEEZER,
+            "deezer": eh_deezer,
+            "caminho_leitura": caminho_leitura,
+            "base_deezer": base_deezer,
+            "reivindicado": reivindicado,
         }
         pendentes_fontes.append(registro)
-        da_fonte = (
-            _candidatos_da_pasta(fonte) if tipo == "pasta" else _candidatos_do_udl(fonte, fila._ambiente)
-        )
+        if tipo == "pasta":
+            da_fonte: list[dict[str, Any]] | None = _candidatos_da_pasta(fonte)
+        else:
+            da_fonte = _candidatos_do_udl({**fonte, "caminho": caminho_leitura}, fila._ambiente)
+        if da_fonte is None:
+            # Leitura falhou: não arquiva nem fecha assinatura.
+            registro["incompleto"] = True
+            da_fonte = []
         for candidato in da_fonte:
             candidato["registro"] = registro
             candidatos.append(candidato)
@@ -3253,15 +3292,20 @@ def _migrar_para(fila: FilaCompartilhada, fontes: list[Mapping[str, Any]]) -> di
     # 3) Marca cada fonte como migrada (backup) e mescla os nomes.
     for registro in pendentes_fontes:
         _mesclar_nomes_antigos(fila, registro["fonte"])
-        if (
-            registro.get("deezer")
-            and not registro["incompleto"]
-            and _arquivar_fila_antiga_deezer(registro["caminho"])
-        ):
-            # Arquivo arquivado = geração encerrada (ver
-            # _arquivar_fila_antiga_deezer): a marca não guarda
-            # hash de item p/ bloquear pedido repetido futuro.
-            registro["ja_importados"] = set()
+        if registro.get("deezer") and registro.get("reivindicado"):
+            if not registro["incompleto"] and _arquivar_fila_antiga_deezer(
+                registro["caminho_leitura"], registro["base_deezer"]
+            ):
+                # Arquivo arquivado = geração encerrada (ver
+                # _arquivar_fila_antiga_deezer): a marca não guarda
+                # hash de item p/ bloquear pedido repetido futuro.
+                registro["ja_importados"] = set()
+            elif registro["incompleto"] and not os.path.exists(registro["base_deezer"]):
+                # Leitura falhou: devolve o arquivo ao nome ativo
+                # p/ o cliente antigo continuar vendo os pedidos e
+                # a próxima leitura tentar de novo.
+                with contextlib.suppress(OSError):
+                    os.rename(registro["caminho_leitura"], registro["base_deezer"])
         _gravar_marca(
             registro["caminho_marca"],
             {

@@ -914,7 +914,10 @@ def _baixar_fila_impl(
             itens = lista_iniciais
         else:
             orfaos = [] if f.esta_ativo() else f.em_andamento()
-            itens = lista_iniciais + orfaos + f.pendentes()
+            # Sem migrar: simular não arquiva fila antiga nem grava
+            # item/marca -- mostra a fila única como ela está.
+            pendentes = [i for i in f.todos_sem_migrar() if i.estado == "pendente"]
+            itens = lista_iniciais + orfaos + pendentes
         rotulo = "Download" if somente_iniciais else "Fila"
         if not itens:
             if atalho:

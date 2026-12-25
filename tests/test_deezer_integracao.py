@@ -382,13 +382,10 @@ def test_doctor_json_inclui_deezer(ambiente, capsys):
 def test_fontes_migracao_inclui_deezer_sem_quebrar(tmp_path):
     fontes = fontes_migracao({"HOME": str(tmp_path / "casa")})
     deezer = [f for f in fontes if f["programa"] == "deezer"]
+    base = tmp_path / "casa" / ".config" / "deezer-dl-ultra"
     assert deezer == [
-        {
-            "tipo": "udl",
-            "caminho": str(tmp_path / "casa" / ".config" / "deezer-dl-ultra" / "fila.json"),
-            "programa": "deezer",
-            "perfil": "",
-        }
+        {"tipo": "udl", "caminho": str(base / "fila.json.migrando"), "programa": "deezer", "perfil": ""},
+        {"tipo": "udl", "caminho": str(base / "fila.json"), "programa": "deezer", "perfil": ""},
     ]
     destino = str(tmp_path / "fila-deezer")
     assert diretorio_padrao({"HOME": str(tmp_path), "DEEZER_DL_FILA_DIR": destino}) == destino
@@ -495,3 +492,56 @@ def test_perfil_deezer_antes_do_subcomando_fila_e_login(ambiente, capsys):
     assert "Deezer" in saida
     feita = chamadas(ambiente)[-1]
     assert feita[1:4] == ["--perfil", "casa", "dl"]
+
+
+def _ambiente_migracao(tmp_path, monkeypatch):
+    casa = tmp_path / "casa"
+    base = casa / ".config" / "deezer-dl-ultra"
+    base.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(casa))
+    monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "config-irmaos"))
+    monkeypatch.delenv("DEEZER_DL_ULTRA_CONFIG_DIR", raising=False)
+    for variavel in ("ULTRA_DL_FILA_DIR", "QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR", "DEEZER_DL_FILA_DIR"):
+        monkeypatch.delenv(variavel, raising=False)
+    return base
+
+
+def test_migra_geracao_isolada_e_ativo_novo_depois(tmp_path, monkeypatch):
+    # Devin PR #82: geração isolada (.migrando, crash no meio) migra
+    # primeiro; pedido novo no fila.json ativo migra na próxima
+    # leitura -- nenhum vai p/ o backup sem importar.
+    base = _ambiente_migracao(tmp_path, monkeypatch)
+    (base / "fila.json.migrando").write_text(json.dumps([D_ALBUM]), encoding="utf-8")
+    (base / "fila.json").write_text(json.dumps([D_FAIXA]), encoding="utf-8")
+    itens = FilaCompartilhada().todos()
+    assert [i.link for i in itens] == [D_ALBUM]
+    assert (base / "fila.json").exists()  # ativo intocado nesta rodada
+    itens = FilaCompartilhada().todos()
+    assert [i.link for i in itens] == [D_ALBUM, D_FAIXA]
+    assert (base / "fila.json.migrada").exists()
+    assert (base / "fila.json.migrada-2").exists()
+
+
+def test_migra_fila_json_quebrado_nao_arquiva_e_tenta_de_novo(tmp_path, monkeypatch):
+    # Devin PR #82: leitura falhada não é fila vazia -- arquivo
+    # continua ativo e, corrigido, importa na próxima leitura.
+    base = _ambiente_migracao(tmp_path, monkeypatch)
+    (base / "fila.json").write_text("{quebrado", encoding="utf-8")
+    assert FilaCompartilhada().todos() == []
+    assert (base / "fila.json").exists()
+    assert not (base / "fila.json.migrada").exists()
+    (base / "fila.json").write_text(json.dumps([D_ALBUM]), encoding="utf-8")
+    assert [i.link for i in FilaCompartilhada().todos()] == [D_ALBUM]
+
+
+def test_simular_nao_migra_nem_arquiva_fila_deezer(ambiente, tmp_path, capsys):
+    # Devin PR #82: --simular é só leitura.
+    base = tmp_path / "config-deezer"
+    base.mkdir(parents=True, exist_ok=True)
+    (base / "fila.json").write_text(json.dumps([D_ALBUM]), encoding="utf-8")
+    assert main(["fila", "baixar", "--simular"]) == 0
+    capsys.readouterr()
+    assert (base / "fila.json").exists()
+    assert not (base / "fila.json.migrada").exists()
+    assert FilaCompartilhada().todos_sem_migrar() == []

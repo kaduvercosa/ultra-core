@@ -418,7 +418,9 @@ def _retry_fila_impl(
             if f.esta_ativo()
             else [item for item in f.em_andamento() if item.dados.get("origem_andamento") == MODO_RETRY]
         )
-        falhos = sorted([*f.falhos(), *orfaos], key=lambda item: item.nome)
+        # Sem migrar: simular é só leitura (não arquiva fila antiga).
+        falhos_atuais = [i for i in f.todos_sem_migrar() if i.estado == "falhou"]
+        falhos = sorted([*falhos_atuais, *orfaos], key=lambda item: item.nome)
     else:
         # Sob posse: órfão de retry encerrado pelo sistema volta a
         # .falhou antes de contar/selecionar (senão o retry diria
