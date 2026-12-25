@@ -601,12 +601,22 @@ def tela_etapa_escalonada(
     if partes and len(" ".join(partes)) + 3 + len(texto_etapa) <= limite:
         return " ".join(partes) + f" - {texto_etapa}"
     # Etapa longa sem espaço p/ nome (BetterLyrics sincronizada):
-    # número curto identifica a faixa no paralelo, etapa inteira.
-    numero_curto = _limpo(numero).strip("[]").split("/")[0].split(".")[0]
-    if numero_curto.isdigit():
-        curta = f"[{int(numero_curto):02d}]"
+    # número curto identifica a faixa no paralelo (multidisco
+    # preserva disco.faixa), etapa inteira; se nem assim couber,
+    # abrevia só a sincronia/tradução, nunca o identificador.
+    numero_curto = _limpo(numero).strip("[]").split("/")[0]
+    partes_numero = numero_curto.split(".")
+    if numero_curto and all(parte.isdigit() for parte in partes_numero):
+        curta = "[" + ".".join(f"{int(parte):02d}" for parte in partes_numero) + "]"
         if len(curta) + 1 + len(texto_etapa) <= limite:
             return f"{curta} {texto_etapa}"
+        etapa_curta = (
+            texto_etapa.replace("não sincronizada", "sem sync")
+            .replace("sincronizada", "sync")
+            .replace("+ tradução", "+ trad.")
+        )
+        if len(curta) + 1 + len(etapa_curta) <= limite:
+            return f"{curta} {etapa_curta}"
     if cabeca and len(cabeca) + 3 + len(texto_etapa) <= limite:
         return f"{cabeca} - {texto_etapa}"
     if len(texto_etapa) <= limite:

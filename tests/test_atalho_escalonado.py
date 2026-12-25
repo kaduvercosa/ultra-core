@@ -90,6 +90,15 @@ def test_etapa_letra_provedor_e_sincronia_numa_tela_so():
     fila.enfileirar("a|2", numero=2, total=10, nome="Outra", provedor="BetterLyrics", sincronizada=True)
     assert fila.tela(0.0) == "[01] BetterLyrics - sincronizada"
     assert fila.tela(2.0) == "[02] BetterLyrics - sincronizada"
+    # Multidisco: disco.faixa preservado, nunca só o disco.
+    assert (
+        tela_etapa_escalonada("02.01", 0, "Blue Moon", "BetterLyrics - sincronizada")
+        == "[02.01] BetterLyrics - sync"
+    )
+    assert (
+        tela_etapa_escalonada("02.02", 0, "Outra", "BetterLyrics - sincronizada")
+        == "[02.02] BetterLyrics - sync"
+    )
     tela_trad = tela_etapa_escalonada(
         1, 10, "Blue Moon", etapa_letra("Musixmatch", sincronizada=True, traducao=True)
     )
