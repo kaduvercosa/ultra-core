@@ -387,9 +387,8 @@ def test_fontes_migracao_inclui_deezer_sem_quebrar(tmp_path):
             "perfil": "",
         }
     ]
-    assert diretorio_padrao({"HOME": str(tmp_path), "DEEZER_DL_FILA_DIR": "/tmp/fila-deezer"}) == (
-        "/tmp/fila-deezer"
-    )
+    destino = str(tmp_path / "fila-deezer")
+    assert diretorio_padrao({"HOME": str(tmp_path), "DEEZER_DL_FILA_DIR": destino}) == destino
 
 
 def test_migra_fila_json_deezer_com_perfil_falho_e_baixado(tmp_path, monkeypatch):
@@ -410,6 +409,10 @@ def test_migra_fila_json_deezer_com_perfil_falho_e_baixado(tmp_path, monkeypatch
         json.dumps({"itens": [{"url": "https://www.deezer.com/playlist/908622995"}]}),
         encoding="utf-8",
     )
+    # Ordem de chegada determinística em qualquer sistema: o
+    # fila.json principal é mais antigo que o do perfil.
+    os.utime(base / "fila.json", (1_700_000_000, 1_700_000_000))
+    os.utime(base / "perfis" / "casa" / "fila.json", (1_700_000_100, 1_700_000_100))
     monkeypatch.setenv("HOME", str(casa))
     monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(tmp_path / "config"))
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "config-irmaos"))
