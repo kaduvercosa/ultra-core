@@ -1,5 +1,17 @@
 # Changelog
 
+## Em desenvolvimento
+
+- **Pós-release 0.10.5 (só documentação, sem nova versão):**
+  a 0.10.5 está publicada no PyPI (2026-12-25, release
+  `v0.10.5` com notas integrais do artifact do changelog
+  automático, 4281 bytes); README, docs, fontes da wiki,
+  SKILL e modelos atualizados do estado "preparada/PyPI
+  serve a anterior" para o estado publicado, e a wiki
+  completa republicada. A `master` traz o mesmo código da
+  0.10.5 — o que entra depois da tag é só documentação,
+  sem bump.
+
 ## 0.10.5 - 2026-12-25
 
 - **Buffer ordenado do Atalho no papel do núcleo:** desenho de
@@ -27,9 +39,8 @@
   zera entre links. Auditoria de warnings da suíte: o único
   `ResourceWarning` (pipe do subprocesso da trava não fechado
   no teste) corrigido na causa, sem filtro. Preparada na
-  `master`; o PyPI serve a 0.10.4 publicada até a release
-  `v0.10.5` sair (núcleo primeiro, depois qobuz 2.8.2 e
-  tidal 0.6.1).
+  no PyPI em 2026-12-25 (release `v0.10.5`, núcleo
+  primeiro, depois qobuz 2.8.2 e tidal 0.6.1).
 
 ## 0.10.4 - 2026-12-25
 
