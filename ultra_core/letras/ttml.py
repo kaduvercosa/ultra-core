@@ -953,9 +953,12 @@ def aplicar_derivados_letra(
     if estruturada is None and ttml_embutido_existente:
         # TTML embutido é fonte inequívoca (tradução xml:lang dele).
         destino_idioma = idioma.split("+")[-1] if "+" in idioma else idioma_do_campo(campo_existente or "")
-        estruturada = letra_de_ttml(
-            ttml_embutido_existente, idioma_traducao=destino_idioma, tipo_traducao=tipo
-        )
+        try:
+            estruturada = letra_de_ttml(
+                ttml_embutido_existente, idioma_traducao=destino_idioma, tipo_traducao=tipo
+            )
+        except Exception:
+            estruturada = None  # TTML embutido inválido não bloqueia a LRC
     if estruturada is None:
         return ResultadoDerivadosLetra(
             campo_traducao=campo_existente,
@@ -996,7 +999,11 @@ def aplicar_derivados_letra(
     ttml_presente = destino_ttml.is_file()
     ttml_acrescentado = False
     if quer_ttml_arquivo and not ttml_presente:
-        if ttml_embutido_existente and letra_de_ttml(ttml_embutido_existente) is not None:
+        try:
+            ttml_valido = bool(ttml_embutido_existente and letra_de_ttml(ttml_embutido_existente) is not None)
+        except Exception:
+            ttml_valido = False
+        if ttml_valido:
             # Reaproveita o TTML embutido válido byte a byte (spans
             # de palavra que a LRC principal não carrega).
             from ultra_core.auxiliares.arquivos import atomic_write_text
@@ -1022,11 +1029,26 @@ def aplicar_derivados_letra(
             cabecalho.append(f"[la:{idioma}]")
         # Campo separado confirmado: intercala no exportado; principal
         # já intercalada fica bruta (sintaxe de tempos preservada).
-        corpo = (
-            texto_principal_lrc(estruturada)
-            if (not principal or (campo_existente and "+" not in idioma))
-            else principal
-        )
+        if not principal:
+            corpo = texto_principal_lrc(estruturada)
+        elif campo_existente and "+" not in idioma:
+            # Intercala a tradução após a linha original bruta,
+            # preservando tags de palavra (<mm:ss.mmm>) existentes.
+            traducoes: dict[int, list[str]] = {}
+            for linha_traducao in estruturada.linhas:
+                if linha_traducao.traducao and linha_traducao.inicio_ms is not None:
+                    traducoes.setdefault(linha_traducao.inicio_ms, []).append(linha_traducao.traducao)
+            saida: list[str] = []
+            for bruta in principal.splitlines():
+                saida.append(bruta)
+                casamento = _TAG_LRC_RE.match(bruta.strip())
+                if casamento:
+                    tempo = _ms(casamento.group(1), casamento.group(2), casamento.group(3))
+                    for texto_traducao in traducoes.pop(tempo, []):
+                        saida.append(f"{_marca_lrc(tempo)}{texto_traducao}")
+            corpo = "\n".join(saida)
+        else:
+            corpo = principal
         if not estruturada.sincronizada:
             corpo = ""
         try:

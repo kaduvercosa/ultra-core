@@ -1132,3 +1132,61 @@ class TestDevinFormato:
         conteudo = (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
         assert "[00:01.000]Hello world" in conteudo
         assert "[00:01.000]Olá mundo" in conteudo
+
+
+class TestDevinFormato2:
+    def test_save_ttml_isolado_nao_vira_legado(self, tmp_path):
+        from ultra_core.letras.engine import LyricsEngine
+        from ultra_core.tags.escrita import gravar_tags, ler_tags
+
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        gravar_tags(arquivo, {"LYRICS": PRINCIPAL})
+        engine = LyricsEngine(
+            session=MagicMock(),
+            settings=OpcoesLetra(lyrics_format="ttml", lyrics_location="embutida"),
+        )
+        for provider in engine.PROVIDERS:
+            setattr(engine, provider, MagicMock(return_value=None))
+        engine._provider_lrclib = MagicMock(
+            return_value=LyricsCandidate(
+                PRINCIPAL, "LRCLIB", True, language="en+pt", bilingual=True, estruturada=estruturada()
+            )
+        )
+        resultado = engine.fetch_and_inject(arquivo, "Art", "Tit", "Alb", save_ttml=False, quiet=True)
+        assert resultado["embedded_ttml"] is True
+        assert resultado["saved_external"] is False
+        tags = ler_tags(arquivo)
+        assert tags["LYRICS"] == [PRINCIPAL]
+        assert "LYRICS_TTML" in tags
+        assert not (tmp_path / "faixa.lrc").exists()
+
+    def test_ttml_embutido_invalido_nao_bloqueia_sidecar(self, tmp_path):
+        from ultra_core.tags.escrita import gravar_tags, ler_tags
+
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        gravar_tags(
+            arquivo,
+            {"LYRICS": ORIGINAL, "LYRICS_TTML": "<tt><body><div><p>truncado", "LYRICS_LANG": "en"},
+        )
+        resultado = aplicar_derivados_letra(arquivo, formato="ttml", local="arquivo")
+        assert resultado.ttml_acrescentado is True
+        assert (tmp_path / "faixa.ttml").exists()
+        assert ler_tags(arquivo)["LYRICS_TTML"] == ["<tt><body><div><p>truncado"]
+
+    def test_export_lrc_preserva_word_tags(self, tmp_path):
+        from ultra_core.tags.escrita import gravar_tags
+
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        gravar_tags(
+            arquivo,
+            {
+                "LYRICS": "[00:01.000]<00:01.000>Hello <00:01.300>world",
+                "LYRICS-PT": "[00:01.000]Olá mundo",
+                "LYRICS_LANG": "en",
+            },
+        )
+        resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="arquivo")
+        assert resultado.lrc_acrescentado is True
+        conteudo = (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
+        assert "<00:01.300>world" in conteudo
+        assert "[00:01.000]Olá mundo" in conteudo

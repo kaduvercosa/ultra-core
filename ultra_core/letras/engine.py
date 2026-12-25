@@ -2078,7 +2078,7 @@ class LyricsEngine:
             _escrever(self.terminal.tagged_lines(kind, msg))
 
         destinos: DestinosLetra | None = None
-        legado_explicito = save_lrc is not None or embed_lyrics is not None or save_ttml is not None
+        legado_explicito = save_lrc is not None or embed_lyrics is not None
         if lyrics_format is None and lyrics_location is None and legado_explicito:
             # Booleano legado explícito manda sobre o padrão das
             # configurações; omitido usa o padrão legado (True/True).
@@ -2098,6 +2098,17 @@ class LyricsEngine:
             destinos = destinos_letra(
                 getattr(self.settings, "lyrics_format", None),
                 getattr(self.settings, "lyrics_location", None),
+            )
+        if destinos is not None and save_ttml is not None:
+            # save_ttml isolado só ajusta o destino .ttml arquivo,
+            # sem trocar formato/local configurados pelo legado.
+            destinos = _DestinosExatos(
+                _lrc_embutida=destinos.lrc_embutida,
+                _lrc_arquivo=destinos.lrc_arquivo,
+                _ttml_embutida=destinos.ttml_embutida,
+                _ttml_arquivo=bool(save_ttml),
+                formato=destinos.formato,
+                local=destinos.local,
             )
         if save_ttml is None:
             save_ttml = bool(getattr(self.settings, "lyrics_ttml", False))
