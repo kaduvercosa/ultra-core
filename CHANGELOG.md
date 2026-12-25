@@ -9,8 +9,12 @@
   do álbum seguinte (20000/20000 e depois 17000 nunca andava, o
   iOS dava timeout). Quem consome mantém a base cumulativa com
   reserva de denominador por link não descoberto (20 faixas/link;
-  denominador estável, fração sem recuar, álbum maior reescala),
-  passa ao delegado em `ULTRA_DL_FILA_ANEL=feito/total` e adota o
+  denominador estável, fração sem recuar sem consumir a reserva
+  dos pendentes -- numerador e denominador calculados juntos,
+  álbum maior reescala e o anel não fecha 100% com link por
+  baixar; já anunciado 100% com pendente, vencem o `done`
+  monotônico e a reserva), passa ao delegado em
+  `ULTRA_DL_FILA_ANEL=feito/total` e adota o
   total final do anel dele (JSON interno `anel.feito/total`) como
   piso do próximo, com defesa de piso/fração do já enviado;
   delegado antigo sem o campo avança pelo total de faixas ou pela

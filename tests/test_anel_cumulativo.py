@@ -90,9 +90,11 @@ def test_link_unico_sem_base_e_album_maior_que_reserva_reescala():
     anel = AnelCumulativo()
     assert anel.ambiente(1, 1) == {}  # anel só do link, fecha no real
     anel.registrar({"anel": {"feito": 45000, "total": 45000}}, {"total": 45})
-    # Rodada que cresce (link novo durante a rodada): continua
-    # acima, com a fração já exibida defendida no denominador novo.
-    assert anel.ambiente(2, 2) == {ENV_ANEL: "65000/65000"}
+    # Rodada que cresce (link novo durante a rodada) depois de já
+    # anunciado 100%: manter a fração e deixar espaço é
+    # impossível -- vencem o feito monotônico e a reserva do
+    # link novo, e a fração recua só neste caso.
+    assert anel.ambiente(2, 2) == {ENV_ANEL: "45000/65000"}
 
 
 def _config(tmp_path, monkeypatch):
@@ -251,5 +253,33 @@ def test_nova_tentativa_recebe_piso_da_anterior(tmp_path, monkeypatch, capsys):
         dormir=lambda _s: None,
     )
     assert codigo == 0
-    # 2º link expande o denominador com a fração defendida.
-    assert [a[ENV_ANEL] for a in ambientes] == ["0/40000", "12000/40000", "41600/52000"]
+    # 2º link: numerador/denominador juntos -- fração defendida
+    # (32000/40000 = 80%) sem consumir a reserva do link (sobram
+    # 20000 de espaço: 100000 - 80000).
+    assert [a[ENV_ANEL] for a in ambientes] == ["0/40000", "12000/40000", "80000/100000"]
+
+
+def test_album_grande_nao_fecha_anel_com_pendentes():
+    # 55 + 17 + 17 faixas: defender a fração do primeiro álbum
+    # não pode consumir a reserva dos pendentes nem fechar 100%
+    # no segundo, com o terceiro ainda por baixar.
+    anel = AnelCumulativo()
+    guard = _GuardAShell()
+    ambientes = []
+    fracoes = []
+    for indice, faixas in ((1, 55), (2, 17), (3, 17)):
+        ambiente = anel.ambiente(indice, 3)
+        ambientes.append(ambiente[ENV_ANEL])
+        base = tuple(int(parte) for parte in ambiente[ENV_ANEL].split("/"))
+        # Espaço livre cobre a reserva de todos os restantes.
+        assert base[1] - base[0] >= (3 - indice + 1) * 20000
+        fracoes.append(base[0] / base[1])
+        dados = _delegado_simulado(guard, base, faixas)  # type: ignore[arg-type]
+        anel.registrar(dados, {"total": faixas})
+        fracoes.append(anel.base[0] / anel.base[1])
+        if indice < 3:
+            assert anel.base[0] < anel.base[1]  # nunca 100% com pendente
+    assert ambientes == ["0/60000", "440000/480000", "457000/480000"]
+    assert guard.rejeicoes == 0
+    assert fracoes == sorted(fracoes)
+    assert all(feito < total for feito, total in guard.enviados)

@@ -62,10 +62,12 @@ e em ``docs/ORQUESTRADOR.md``.
 from __future__ import annotations
 
 import json
+import math
 import re
 import sys
 import time
 from collections.abc import Callable, Iterable
+from fractions import Fraction
 
 from ultra_core.atalho import motivo_curto, nome_curto, prefixo_download, prefixo_fila
 from ultra_core.demora import tela_espera_atalho, vigia_padrao, vigiar
@@ -150,16 +152,23 @@ class AnelCumulativo:
     anel dele (JSON interno ``anel.feito/total``) como piso do
     próximo link. Defesa: ``feito``/``total``/fração nunca recuam
     (piso do já enviado), mesmo se o delegado devolver total
-    menor ou fração menor. Delegado antigo sem ``anel`` no JSON
-    avança pelo total de faixas do detalhe (ou pela reserva do
-    link, quando nem o total é conhecido). Link único não leva
-    base: o anel é só dele e fecha no total real.
+    menor ou fração menor. Ao reservar o próximo link, numerador
+    e denominador são calculados juntos: defender a fração não
+    pode consumir a reserva dos links pendentes (senão o anel
+    fecha 100% com álbum ainda por baixar). Única exceção: já
+    anunciado 100% com link pendente -- manter a fração e deixar
+    espaço é impossível; aí vencem o ``feito`` monotônico (o
+    guard do a-Shell) e a reserva, e a fração recua só nesse
+    caso. Delegado antigo sem ``anel`` no JSON avança pelo total
+    de faixas do detalhe (ou pela reserva do link, quando nem o
+    total é conhecido). Link único não leva base: o anel é só
+    dele e fecha no total real.
     """
 
     def __init__(self) -> None:
         self._feito = 0
         self._total = 0
-        self._fracao_max = 0.0
+        self._fracao_max = Fraction(0)
         self._indices_reservados: set[int] = set()
 
     @property
@@ -182,11 +191,29 @@ class AnelCumulativo:
             self._indices_reservados.add(indice)
             restantes = max(total_links - max(indice, 1) + 1, 1)
             reserva = restantes * RESERVA_LINK_FAIXAS * ESCALA_ANEL
-            self._total = max(self._total, self._feito + reserva)
-            # Álbum anterior maior que a reserva: expandir o
-            # denominador p/ o próximo link não pode recuar a
-            # fração já exibida (25000/40000 -> 25000/45000).
-            self._defender_fracao()
+            if self._fracao_max >= 1:
+                # Já foi anunciado 100% e ainda há link pendente
+                # (ex.: link único fechou 45000/45000 e a rodada
+                # cresceu): manter a fração e deixar espaço é
+                # impossível. Preserva o feito (done monotônico,
+                # o que o guard do a-Shell cobra) e a reserva dos
+                # restantes; a fração recua só neste caso e o
+                # piso passa a ser a fração nova.
+                self._total = max(self._total, self._feito + reserva)
+                self._fracao_max = Fraction(self._feito, self._total)
+            else:
+                # Numerador e denominador juntos: o total tem de
+                # caber o feito atual + a reserva E, ao defender
+                # a fração já exibida subindo o feito, ainda
+                # sobrar a reserva inteira (total - feito >=
+                # reserva). Álbum anterior maior que a reserva
+                # (25000/40000) não recua a fração nem consome o
+                # espaço dos pendentes (55+17+17 não fecha 100%
+                # no segundo álbum).
+                minimo_fracao = math.ceil(reserva / (1 - self._fracao_max)) if self._fracao_max else 0
+                self._total = max(self._total, self._feito + reserva, minimo_fracao)
+                self._feito = max(self._feito, math.ceil(self._fracao_max * self._total))
+                self._fracao_max = max(self._fracao_max, Fraction(self._feito, self._total))
         if not self._total:
             return {}
         return {ENV_ANEL: f"{self._feito}/{self._total}"}
@@ -223,13 +250,13 @@ class AnelCumulativo:
     def _defender_fracao(self) -> None:
         """Piso do já enviado: a fração exibida nunca recua."""
         if self._total:
-            fracao = self._feito / self._total
+            fracao = Fraction(self._feito, self._total)
             if fracao < self._fracao_max:
                 # Denominador cresceu além do feito: sobe o feito
                 # até a maior fração já enviada (sem passar do
                 # total), em vez de deixar o anel andar p/ trás.
-                self._feito = min(self._total, int(self._fracao_max * self._total + 0.999999))
-                fracao = self._feito / self._total
+                self._feito = min(self._total, math.ceil(self._fracao_max * self._total))
+                fracao = Fraction(self._feito, self._total)
             self._fracao_max = max(self._fracao_max, fracao)
 
 
