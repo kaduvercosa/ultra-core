@@ -5,9 +5,8 @@
 > rodar o workflow **Publicar wiki** a partir da branch de staging.
 > Estado: implementada no núcleo em 2026-12-23, incluída na
 > **0.10.0 publicada no PyPI** (2026-12-24) e presente na
-> **0.10.1 publicada**; a **0.10.2 preparada na `master`** traz
-> o mix do Tidal abaixo (PyPI ainda serve a 0.10.1 até a
-> tag/release publicar). Os programas irmãos adotam a mesma fila
+> **0.10.1 publicada** e **0.10.2 publicada** (2026-12-24),
+> com o mix do Tidal abaixo. Os programas irmãos adotam a mesma fila
 > nas fatias deles.
 
 Uma fila só para os três programas. Não existe fila "do Qobuz" nem
@@ -121,10 +120,9 @@ backup com marca de migradas. A migração só roda sem consumidor
 ativo, é idempotente e importa itens novos gravados na fila velha
 por uma versão antiga.
 
-## Mix do Tidal (0.10.2 preparada)
+## Mix do Tidal (desde a 0.10.2)
 
-Na 0.10.2 preparada na `master` (quem instala do PyPI 0.10.1
-ainda não recebe até a tag/release publicar), URL
+Desde a 0.10.2 publicada no PyPI, URL
 de mix do Tidal -- `tidal.com/mix/<id>`,
 `tidal.com/browse/mix/<id>`, `listen.tidal.com/mix/<id>/u`,
 `tidal://mix/<id>` do app (normalizado p/ HTTPS ao delegar) e as

@@ -19,10 +19,9 @@ com o comando `udl`/`ultra-dl`.
 
 ## O que tem aqui (0.10.2)
 
-> **Estado:** a **0.10.2 está preparada na `master`**
-> (2026-12-24) para o lançamento autorizado por Eduardo; o
-> **PyPI ainda serve a 0.10.1** (publicada em 2026-12-24) até a
-> tag/release desta versão publicar. A 0.10.2 traz o **mix do Tidal**
+> **Estado:** a **0.10.2 está publicada no PyPI**
+> (2026-12-24; release `v0.10.2` com notas integrais do
+> changelog automático). A 0.10.2 traz o **mix do Tidal**
 > (`tidal.com/mix/<id>` e `tidal.com/browse/mix/<id>`) roteando
 > para o tidal-dl-ultra com paridade de playlist na fila, no
 > nome, no retry, no Atalho e no terminal (etiqueta
@@ -39,8 +38,7 @@ com o comando `udl`/`ultra-dl`.
 > Python futuro ativo, artifact do changelog automático, Ruff
 > unificado + pre-commit, modelos coláveis de todos os workflows
 > e o **aviso de demora** abaixo. Quem instala do PyPI recebe
-> a 0.10.1 até o lançamento; este README descreve a 0.10.2
-> preparada na `master`.
+> a 0.10.2; este README descreve a 0.10.2 publicada.
 
 A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a **base de configuração unificada** (`ultra_core.configuracao`): o mesmo terminal nos dois programas -- caixas coloridas com `accent_color` (`R;G;B` ou nome de cor, ex.: `red`/`vermelho`; inválido degrada para o padrão com aviso, sem bloquear comando), árvore de downloads paralelos com bloco atômico, home/help/doctor em painéis -- e uma tabela única de chaves de `config.ini` com migração das chaves antigas dos dois. O específico de cada serviço (nome do programa, comandos, qualidade, métricas, env de caixa) entra como parâmetro; o núcleo não lê env de programa nem ganha dependência nova (sem colorama/prompt_toolkit: ANSI à mão, tema do seletor como dict).
 
@@ -369,7 +367,7 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
 Entry point opcional do pacote: `udl`/`ultra-dl` reconhece pela URL
 qual programa usar e repassa comandos/flags fiéis ao qobuz-dl-ultra ou
 ao tidal-dl-ultra instalado, sem duplicar lógica de download.
-Na 0.10.2 preparada na `master` (PyPI 0.10.1 ainda sem isto), URL de
+Desde a 0.10.2 publicada no PyPI, URL de
 **mix do Tidal** -- `tidal.com/mix/<id>`,
 `tidal.com/browse/mix/<id>`, `listen.tidal.com/mix/<id>/u`,
 `tidal://mix/<id>` do app (normalizado p/ a URL HTTPS ao delegar,
@@ -429,7 +427,7 @@ TTY e legível em terminal estreito. Detalhes em
 udl                                   # home inicial (logo, início rápido, comandos)
 udl https://www.qobuz.com/album/...   # qobuz-dl-ultra
 udl https://tidal.com/album/.../u     # tidal-dl-ultra
-udl https://tidal.com/browse/mix/...  # mix do Tidal: idem (0.10.2 preparada)
+udl https://tidal.com/browse/mix/...  # mix do Tidal: idem (desde a 0.10.2)
 udl dl <url-qobuz> <url-tidal>        # lote misto agrupado
 udl comparar artista álbum            # busca nos dois catálogos
 udl fila adicionar <url>              # fila única udl/Qobuz/Tidal
@@ -492,7 +490,7 @@ extensão só casa via `PATHEXT`, arquivo pelado não sombreia o
 config/cache (Windows `%APPDATA%`, macOS Application Support, Linux
 XDG, Termux, iOS Documents) com migração sem perda, UTF-8/VT,
 permissão privada 0600/ACL, notificação opt-in e SIGTERM repassado
-ao filho (na 0.10.2 preparada: ao sair do bloco de
+ao filho (desde a 0.10.2: ao sair do bloco de
 sinais, o handler anterior -- callable, `SIG_DFL` ou `SIG_IGN` --
 é restaurado só se ainda for o instalado pelo bloco; troca feita
 dentro do bloco não é atropelada). Escrita atômica em todos os escritores do núcleo, OSC 8 só
