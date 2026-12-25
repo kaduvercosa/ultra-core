@@ -460,7 +460,17 @@ def _migrar_formato_local(cfg: configparser.ConfigParser, secao: str, nome: str)
     if ttml:
         return "ambos", "lyrics_ttml"
     embutir = _bool_opcao(cfg, secao, "lyrics")
+    if embutir is None:
+        fetch = _bool_opcao(cfg, secao, "fetch_lyrics")
+        embed = _bool_opcao(cfg, secao, "embed_lyrics")
+        if fetch is not None and embed is not None:
+            embutir = fetch and embed
+        elif embed is not None:
+            embutir = embed
     arquivo = _bool_opcao(cfg, secao, "save_lrc")
+    if arquivo is None:
+        sem_lrc = _bool_opcao(cfg, secao, "no_lrc_files")
+        arquivo = None if sem_lrc is None else not sem_lrc
     if embutir is None and arquivo is None:
         return None
     # Defaults antigos: embutir e .lrc ligados; explícito só desliga.

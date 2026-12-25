@@ -1017,3 +1017,118 @@ class TestFormatoLocal:
         tags = ler_tags(arquivo)
         assert tags["LYRICS"] == [PRINCIPAL]
         assert tags["LYRICS-PT"] == [TRADUCAO]
+
+
+class TestDevinFormato:
+    def test_legado_explicito_manda_sobre_padrao(self, tmp_path):
+        from ultra_core.letras.engine import LyricsEngine
+
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        engine = LyricsEngine(session=MagicMock(), settings=OpcoesLetra())
+        engine._inject_metadata = MagicMock(return_value=True)
+        engine._save_lrc_file = MagicMock(return_value=True)
+        for provider in engine.PROVIDERS:
+            setattr(engine, provider, MagicMock(return_value=None))
+        engine._provider_lrclib = MagicMock(
+            return_value=LyricsCandidate(ORIGINAL, "LRCLIB", True, language="en")
+        )
+        resultado = engine.fetch_and_inject(
+            arquivo, "Art", "Tit", "Alb", embed_lyrics=False, save_lrc=True, quiet=True
+        )
+        assert resultado["saved_external"] is True
+        assert resultado["embedded"] is False
+        engine._inject_metadata.assert_not_called()
+
+    def test_migracao_chaves_antigas_so_arquivo(self, tmp_path):
+        from ultra_core.configuracao import ler_config, ler_valores
+
+        caminho = tmp_path / "config.ini"
+        caminho.write_text(
+            "[teste]\nfetch_lyrics = true\nembed_lyrics = false\nno_lrc_files = false\n",
+            encoding="utf-8",
+        )
+        valores = ler_valores(ler_config(str(caminho)), "teste")
+        assert valores["lyrics"] is False
+        assert valores["save_lrc"] is True
+        assert valores["lyrics_location"] == "arquivo"
+
+    def test_ttml_so_nao_rotula_lrc_antiga(self, tmp_path):
+        from ultra_core.letras import destinos_letra
+        from ultra_core.tags.escrita import gravar_tags, ler_tags
+
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        gravar_tags(
+            arquivo,
+            {"LYRICS": PRINCIPAL, "LYRICS_LANG": "en+pt", "LYRICS_SOURCE": "Qobuz"},
+        )
+        engine = TestFormatoLocal()._engine_matriz(tmp_path, "ttml", "embutida")
+        espanhola = letra_de_lrcs(
+            ORIGINAL,
+            "[00:01.000]Hola mundo\n[00:03.000]Otra vez",
+            idioma_original="en",
+            idioma_traducao="es",
+            tipo_traducao="humana",
+        )
+        candidata = LyricsCandidate(
+            ORIGINAL, "Outra", True, language="en+es", bilingual=True, estruturada=espanhola
+        )
+        result = {"success": False, "embedded": False, "saved_external": False, "saved_ttml": False}
+        assert engine._deliver(arquivo, candidata, result, destinos=destinos_letra("ttml", "embutida"))
+        tags = ler_tags(arquivo)
+        assert tags["LYRICS_LANG"] == ["en+pt"]
+        assert tags["LYRICS_SOURCE"] == ["Qobuz"]
+        # Retroativo do campo usa o idioma da LRC, não o do TTML novo.
+        resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida")
+        assert resultado.campo_traducao == "LYRICS-PT"
+
+    def test_retroativo_sidecar_reaproveita_ttml_embutido(self, tmp_path):
+        from ultra_core.tags.escrita import gravar_tags
+
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        com_spans = LetraEstruturada(
+            linhas=(
+                LinhaLetra(
+                    texto="Hello world",
+                    inicio_ms=1000,
+                    palavras=(PalavraLetra(texto="Hello", inicio_ms=1000, fim_ms=1500),),
+                ),
+            ),
+            idioma_original="en",
+        )
+        xml = renderizar_ttml(com_spans)
+        gravar_tags(arquivo, {"LYRICS": ORIGINAL, "LYRICS_TTML": xml, "LYRICS_LANG": "en"})
+        resultado = aplicar_derivados_letra(arquivo, formato="ttml", local="arquivo")
+        assert resultado.ttml_acrescentado is True
+        assert (tmp_path / "faixa.ttml").read_text(encoding="utf-8").strip() == xml.strip()
+
+    def test_retroativo_unica_traducao_ttml_e_sem_sync(self, tmp_path):
+        from ultra_core.tags.escrita import gravar_tags, ler_tags
+
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        gravar_tags(arquivo, {"LYRICS_TTML": renderizar_ttml(estruturada())})
+        resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida")
+        assert resultado.campo_traducao == "LYRICS-PT"
+        assert ler_tags(arquivo)["LYRICS"] == [PRINCIPAL]
+
+        plana = flac_minimo(tmp_path / "plana.flac")
+        sem_tempo = LetraEstruturada(linhas=(LinhaLetra(texto="one"),), idioma_original="en")
+        gravar_tags(plana, {"LYRICS_TTML": renderizar_ttml(sem_tempo)})
+        resultado = aplicar_derivados_letra(plana, formato="lrc", local="ambos")
+        assert resultado.principal_acrescentada is False
+        assert resultado.lrc is None
+        assert "sem fonte sincronizada" in resultado.motivo
+        assert "LYRICS" not in ler_tags(plana)
+
+    def test_retroativo_lrc_intercala_campo_separado(self, tmp_path):
+        from ultra_core.tags.escrita import gravar_tags
+
+        arquivo = mp3_minimo(tmp_path / "faixa.mp3")
+        gravar_tags(
+            arquivo,
+            {"LYRICS": ORIGINAL, "LYRICS-PT": TRADUCAO, "LYRICS_LANG": "en"},
+        )
+        resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="arquivo")
+        assert resultado.lrc_acrescentado is True
+        conteudo = (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
+        assert "[00:01.000]Hello world" in conteudo
+        assert "[00:01.000]Olá mundo" in conteudo

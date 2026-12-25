@@ -486,6 +486,9 @@ def letra_de_ttml(
     doc = documento if isinstance(documento, binilyrics.TTMLDocument) else binilyrics.parse_ttml(documento)
     escolhido = str(idioma_traducao or "")
     textos = doc.translations.get(escolhido, {}) if escolhido else {}
+    if not escolhido and len(doc.translations) == 1:
+        # Única tradução presente é inequívoca mesmo sem indicação.
+        escolhido, textos = next(iter(doc.translations.items()))
     if escolhido and not textos:
         # pt casa pt-BR (e vice-versa) pela base; outra língua, nunca.
         base = normalizar_idioma(escolhido).split("-")[0]
@@ -973,7 +976,7 @@ def aplicar_derivados_letra(
     principal_acrescentada = False
     if quer_principal:
         texto_principal = texto_principal_lrc(estruturada)
-        if texto_principal:
+        if texto_principal and estruturada.sincronizada:
             novas_tags["LYRICS"] = texto_principal
             principal_acrescentada = True
     ttml_embutido = bool(ttml_embutido_existente)
@@ -993,7 +996,18 @@ def aplicar_derivados_letra(
     ttml_presente = destino_ttml.is_file()
     ttml_acrescentado = False
     if quer_ttml_arquivo and not ttml_presente:
-        ttml_acrescentado = gravar_sidecar_ttml(caminho, estruturada, substituir=False)
+        if ttml_embutido_existente and letra_de_ttml(ttml_embutido_existente) is not None:
+            # Reaproveita o TTML embutido válido byte a byte (spans
+            # de palavra que a LRC principal não carrega).
+            from ultra_core.auxiliares.arquivos import atomic_write_text
+
+            try:
+                atomic_write_text(str(destino_ttml), ttml_embutido_existente)
+                ttml_acrescentado = True
+            except OSError:
+                ttml_acrescentado = False
+        else:
+            ttml_acrescentado = gravar_sidecar_ttml(caminho, estruturada, substituir=False)
         ttml_presente = ttml_presente or ttml_acrescentado
     lrc_presente = destino_lrc.is_file()
     lrc_acrescentado = False
@@ -1006,8 +1020,18 @@ def aplicar_derivados_letra(
             cabecalho.append(f"[by:{fonte_lrc}]")
         if idioma:
             cabecalho.append(f"[la:{idioma}]")
-        corpo = principal or texto_principal_lrc(estruturada)
+        # Campo separado confirmado: intercala no exportado; principal
+        # já intercalada fica bruta (sintaxe de tempos preservada).
+        corpo = (
+            texto_principal_lrc(estruturada)
+            if (not principal or (campo_existente and "+" not in idioma))
+            else principal
+        )
+        if not estruturada.sincronizada:
+            corpo = ""
         try:
+            if not corpo:
+                raise OSError("sem fonte sincronizada para .lrc")
             atomic_write_text(str(destino_lrc), "\n".join([*cabecalho, corpo]) + "\n")
             lrc_presente = True
             lrc_acrescentado = True
@@ -1054,7 +1078,13 @@ def aplicar_derivados_letra(
     if quer_ttml_arquivo and not ttml_presente:
         motivos.append("sidecar .ttml não gravado (falha de disco)")
     if quer_lrc_arquivo and not lrc_presente:
-        motivos.append("sidecar .lrc não gravado (falha de disco)")
+        motivos.append(
+            "sidecar .lrc não gravado (sem fonte sincronizada)"
+            if not estruturada.sincronizada
+            else "sidecar .lrc não gravado (falha de disco)"
+        )
+    if quer_principal and not principal_acrescentada and not estruturada.sincronizada:
+        motivos.append("principal LRC não acrescentada (sem fonte sincronizada)")
     return ResultadoDerivadosLetra(
         campo_traducao=campo,
         campo_acrescentado=campo_acrescentado,

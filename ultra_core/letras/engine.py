@@ -1474,8 +1474,8 @@ class LyricsEngine:
         artist: Any,
         track: Any,
         album: Any,
-        save_lrc: bool = True,
-        embed_lyrics: bool = True,
+        save_lrc: bool | None = None,
+        embed_lyrics: bool | None = None,
         save_ttml: bool | None = None,
         lyrics_format: str | None = None,
         lyrics_location: str | None = None,
@@ -2043,8 +2043,8 @@ class LyricsEngine:
         artist: Any,
         track: Any,
         album: Any,
-        save_lrc: bool = True,
-        embed_lyrics: bool = True,
+        save_lrc: bool | None = None,
+        embed_lyrics: bool | None = None,
         save_ttml: bool | None = None,
         lyrics_format: str | None = None,
         lyrics_location: str | None = None,
@@ -2078,7 +2078,13 @@ class LyricsEngine:
             _escrever(self.terminal.tagged_lines(kind, msg))
 
         destinos: DestinosLetra | None = None
-        if lyrics_format is not None or lyrics_location is not None:
+        legado_explicito = save_lrc is not None or embed_lyrics is not None or save_ttml is not None
+        if lyrics_format is None and lyrics_location is None and legado_explicito:
+            # Booleano legado explícito manda sobre o padrão das
+            # configurações; omitido usa o padrão legado (True/True).
+            embed_lyrics = True if embed_lyrics is None else embed_lyrics
+            save_lrc = True if save_lrc is None else save_lrc
+        elif lyrics_format is not None or lyrics_location is not None:
             destinos = destinos_letra(
                 lyrics_format if lyrics_format is not None else getattr(self.settings, "lyrics_format", None),
                 lyrics_location
@@ -2095,6 +2101,8 @@ class LyricsEngine:
             )
         if save_ttml is None:
             save_ttml = bool(getattr(self.settings, "lyrics_ttml", False))
+        embed_lyrics = True if embed_lyrics is None else embed_lyrics
+        save_lrc = True if save_lrc is None else save_lrc
         result: LyricsResult = {
             "success": False,
             "source": None,
@@ -2165,6 +2173,15 @@ class LyricsEngine:
             # com o tipo real (automática assumida que não entrou): nada é
             # gravado e a busca pode continuar nas fontes seguintes.
             candidate = self._com_traducao_automatica(candidate, network_budget)
+            # Só TTML: candidata sem estruturada derivável não entrega
+            # nada -- cascata continua p/ fonte compatível.
+            if (
+                destinos is not None
+                and (destinos.ttml_embutida or destinos.ttml_arquivo)
+                and not (destinos.lrc_embutida or destinos.lrc_arquivo)
+                and self._estruturada_da_candidata(candidate) is None
+            ):
+                return None
             if not self._candidata_final_melhor(candidate, better_than, tipo_atual):
                 logger.debug("retroativo: candidata não supera a gravada sem a tradução assumida")
                 return None
@@ -2342,12 +2359,16 @@ class LyricsEngine:
                         audio[campo] = texto_traducao
                 if tem_ttml:
                     audio["LYRICS_TTML"] = texto_ttml
-                if source:
-                    audio["LYRICS_SOURCE"] = source
-                if language:
-                    audio["LYRICS_LANG"] = language
-                audio["LYRICS_BILINGUAL"] = "1" if bilingual else "0"
-                if source:
+                # Só TTML sobre LRC existente: fonte/idioma/COMMENT da
+                # LRC ficam (não rotular tradução antiga no idioma novo).
+                preservar_meta = not tem_lrc and bool(audio.get("LYRICS"))
+                if not preservar_meta:
+                    if source:
+                        audio["LYRICS_SOURCE"] = source
+                    if language:
+                        audio["LYRICS_LANG"] = language
+                    audio["LYRICS_BILINGUAL"] = "1" if bilingual else "0"
+                if source and not preservar_meta:
                     # Origem tambem no COMMENT (junto do Trk ID e da capa).
                     audio["COMMENT"] = lyrics_comment.merge_flac(
                         audio.get("COMMENT"),
@@ -2391,18 +2412,22 @@ class LyricsEngine:
                 if tem_ttml:
                     audio_id3.delall("TXXX:LYRICS_TTML")
                     audio_id3.add(TXXX(encoding=3, desc="LYRICS_TTML", text=texto_ttml))
-                if language:
-                    audio_id3.delall("TXXX:LYRICS_LANG")
-                    audio_id3.add(TXXX(encoding=3, desc="LYRICS_LANG", text=language))
-                audio_id3.delall("TXXX:LYRICS_BILINGUAL")
-                audio_id3.add(
-                    TXXX(
-                        encoding=3,
-                        desc="LYRICS_BILINGUAL",
-                        text="1" if bilingual else "0",
-                    )
+                preservar_meta = not tem_lrc and any(
+                    f.desc != "UNSYNCEDLYRICS" for f in audio_id3.getall("USLT")
                 )
-                if source:
+                if not preservar_meta:
+                    if language:
+                        audio_id3.delall("TXXX:LYRICS_LANG")
+                        audio_id3.add(TXXX(encoding=3, desc="LYRICS_LANG", text=language))
+                    audio_id3.delall("TXXX:LYRICS_BILINGUAL")
+                    audio_id3.add(
+                        TXXX(
+                            encoding=3,
+                            desc="LYRICS_BILINGUAL",
+                            text="1" if bilingual else "0",
+                        )
+                    )
+                if source and not preservar_meta:
                     linha_letra = lyrics_comment.build_line(
                         source,
                         bilingual=bilingual,
@@ -2441,12 +2466,14 @@ class LyricsEngine:
                         _freeform(campo, texto_traducao)
                 if tem_ttml:
                     _freeform("LYRICS_TTML", texto_ttml)
-                if source:
-                    _freeform("LYRICS_SOURCE", source)
-                if language:
-                    _freeform("LYRICS_LANG", language)
-                _freeform("LYRICS_BILINGUAL", "1" if bilingual else "0")
-                if source:
+                preservar_meta = not tem_lrc and bool(audio_mp4.get("\xa9lyr"))
+                if not preservar_meta:
+                    if source:
+                        _freeform("LYRICS_SOURCE", source)
+                    if language:
+                        _freeform("LYRICS_LANG", language)
+                    _freeform("LYRICS_BILINGUAL", "1" if bilingual else "0")
+                if source and not preservar_meta:
                     # Origem tambem no (c)cmt, trocada no slot 07.1 do
                     # registro unico (nota do usuario segue em 08).
                     audio_mp4["\xa9cmt"] = [

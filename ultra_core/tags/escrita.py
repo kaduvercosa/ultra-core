@@ -1162,12 +1162,14 @@ class SessaoArquivo:
                 audio[campo] = texto_traducao
         if (letra.texto_ttml or "").strip():
             audio["LYRICS_TTML"] = letra.texto_ttml
-        if letra.fonte:
-            audio["LYRICS_SOURCE"] = letra.fonte
-        if letra.idioma:
-            audio["LYRICS_LANG"] = letra.idioma
-        audio["LYRICS_BILINGUAL"] = "1" if letra.bilingue else "0"
-        if letra.fonte:
+        preservar_meta = not letra.texto.strip() and bool(audio.get("LYRICS"))
+        if not preservar_meta:
+            if letra.fonte:
+                audio["LYRICS_SOURCE"] = letra.fonte
+            if letra.idioma:
+                audio["LYRICS_LANG"] = letra.idioma
+            audio["LYRICS_BILINGUAL"] = "1" if letra.bilingue else "0"
+        if letra.fonte and not preservar_meta:
             audio["COMMENT"] = _letra_comentario.merge_flac(
                 audio.get("COMMENT"),
                 _letra_comentario.build_line(
