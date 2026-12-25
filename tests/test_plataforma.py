@@ -483,6 +483,99 @@ def test_sinais_encerramento_e_hooks():
     assert "PowerShell" in exemplos and "Termux" in exemplos and "ULTRA_CAMINHO" in exemplos
 
 
+@pytest.mark.parametrize("anterior", [signal.SIG_DFL, signal.SIG_IGN])
+def test_sinais_encerramento_restaura_anterior_dfl_ign(anterior):
+    original = signal.getsignal(signal.SIGTERM)
+    recebidos = []
+    try:
+        signal.signal(signal.SIGTERM, anterior)
+        with sinais_encerramento(recebidos.append, sinais=[signal.SIGTERM]):
+            instalado = signal.getsignal(signal.SIGTERM)
+            assert instalado not in (signal.SIG_DFL, signal.SIG_IGN)
+            instalado(signal.SIGTERM, None)  # dispara sem matar o processo
+        assert recebidos == [signal.SIGTERM]
+        assert signal.getsignal(signal.SIGTERM) == anterior
+    finally:
+        signal.signal(signal.SIGTERM, original)
+
+
+def test_sinais_encerramento_restaura_callable_e_com_excecao():
+    original = signal.getsignal(signal.SIGTERM)
+
+    def anterior(numero, frame):
+        pass
+
+    try:
+        signal.signal(signal.SIGTERM, anterior)
+        with (
+            pytest.raises(RuntimeError, match="boom"),
+            sinais_encerramento(lambda numero: None, sinais=[signal.SIGTERM, signal.SIGTERM]),
+        ):
+            assert signal.getsignal(signal.SIGTERM) is not anterior
+            raise RuntimeError("boom")
+        # Duplicata na lista não vaza o handler do bloco como anterior.
+        assert signal.getsignal(signal.SIGTERM) is anterior
+    finally:
+        signal.signal(signal.SIGTERM, original)
+
+
+@pytest.mark.parametrize("troca", ["callable", signal.SIG_DFL, signal.SIG_IGN])
+def test_sinais_encerramento_nao_atropela_troca_feita_dentro(troca):
+    original = signal.getsignal(signal.SIGTERM)
+
+    def trocado(numero, frame):
+        pass
+
+    novo = trocado if troca == "callable" else troca
+    try:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        with sinais_encerramento(lambda numero: None, sinais=[signal.SIGTERM]):
+            signal.signal(signal.SIGTERM, novo)
+        # A troca de dentro vence: restauração não volta ao anterior.
+        assert signal.getsignal(signal.SIGTERM) == novo
+    finally:
+        signal.signal(signal.SIGTERM, original)
+
+
+def test_sinais_encerramento_aninhado_restaura_em_cascata():
+    original = signal.getsignal(signal.SIGTERM)
+    try:
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        with sinais_encerramento(lambda numero: None, sinais=[signal.SIGTERM]):
+            externo = signal.getsignal(signal.SIGTERM)
+            with sinais_encerramento(lambda numero: None, sinais=[signal.SIGTERM]):
+                assert signal.getsignal(signal.SIGTERM) is not externo
+            assert signal.getsignal(signal.SIGTERM) is externo
+        assert signal.getsignal(signal.SIGTERM) == signal.SIG_DFL
+    finally:
+        signal.signal(signal.SIGTERM, original)
+
+
+def test_sinais_encerramento_anterior_none_nao_vaza_handler(monkeypatch):
+    # Handler posto fora do Python (C): signal() devolve None como
+    # anterior e não há como repô-lo; a saída cai para SIG_DFL em
+    # vez de deixar o handler do bloco engolindo o sinal depois.
+    class SinalFalso:
+        SIG_DFL = signal.SIG_DFL
+        SIG_IGN = signal.SIG_IGN
+
+        def __init__(self):
+            self.atual = None
+
+        def signal(self, numero, handler):
+            anterior, self.atual = self.atual, handler
+            return anterior
+
+        def getsignal(self, numero):
+            return self.atual
+
+    falso = SinalFalso()
+    monkeypatch.setattr(plataforma, "signal", falso)
+    with sinais_encerramento(lambda numero: None, sinais=[15]):
+        assert falso.atual is not None
+    assert falso.atual == signal.SIG_DFL
+
+
 # --- OSC 8 completo ---------------------------------------------------------
 
 

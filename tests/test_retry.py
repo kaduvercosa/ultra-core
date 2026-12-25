@@ -414,6 +414,29 @@ def test_retry_completa_parcial_e_sai_da_fila(ambiente, capsys):
     assert andamento["titulo"] == "Retry 1/1 · 111" or len(andamento["titulo"]) <= 32
 
 
+def test_retry_mix_tidal_delega_e_resumo_mostra_mix_com_nome(ambiente, capsys):
+    # Paridade playlist no retry: mix falho delega ao tidal com a URL
+    # fiel, simulação lista MIX com nome e o resumo do Atalho mostra
+    # o nome conhecido do mix (álbum de dentro vira linha seguinte).
+    fila = FilaCompartilhada()
+    mix = "https://tidal.com/browse/mix/111-uuid"
+    fila.guardar_nome("tidal:mix:111-uuid", "Meu Mix Diário")
+    falho(fila, mix)
+    assert main(["retry", "--simular"]) == 0
+    saida = capsys.readouterr().out
+    assert "Meu Mix Diário" in saida and "browse/mix/111-uuid" in saida
+    assert chamadas(ambiente) == []  # simular não delega
+    assert main(["retry", "--atalho"]) == 0
+    saida = capsys.readouterr()
+    assert_texto_puro(saida.out)
+    assert "[ TIDAL · MIX ] ✓ Meu Mix Diário" in saida.out
+    assert "    KATSEYE — WILD" in saida.out
+    assert fila.todos() == []
+    feita = chamadas(ambiente)
+    assert len(feita) == 1 and feita[0]["modo"] == "retry"
+    assert mix in feita[0]["argv"]
+
+
 def test_retry_parcial_de_novo_atualiza_falta_e_motivo(ambiente, capsys):
     fila = FilaCompartilhada()
     falho(fila, T_PARCIAL)

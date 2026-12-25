@@ -80,6 +80,31 @@ def test_nome_tidal_sem_slug_pergunta_ao_dono(tmp_path, monkeypatch, capsys):
     assert fila.nomes() == {"tidal:album:111": "Outro — Álbum"}
 
 
+def test_nome_mix_tidal_pergunta_ao_dono_e_grava_cache_proprio(tmp_path, monkeypatch, capsys):
+    # Mix (/mix/ e /browse/mix/): nome vem do dono tidal, etiqueta
+    # MIX e cache tidal:mix:<id> -- adicionar/listar/nome iguais à
+    # playlist, sem cair para só o ID.
+    chamadas = []
+
+    def buscar(link, prazo):
+        chamadas.append(link)
+        return "Meu Mix Diário"
+
+    _dono_falso(monkeypatch, "tidal", buscar)
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    assert executar("adicionar", ["https://tidal.com/browse/mix/uuid-333"], fila) == 0
+    saida = capsys.readouterr().out
+    assert "[ TIDAL · MIX ] Meu Mix Diário" in saida
+    assert "Sem o nome" not in saida
+    assert fila.nomes() == {"tidal:mix:uuid-333": "Meu Mix Diário"}
+    # Outra grafia do mesmo mix reusa o cache, sem consultar de novo.
+    assert executar("nome", ["https://tidal.com/mix/uuid-333"], fila) == 0
+    assert "[ TIDAL · MIX ] Meu Mix Diário" in capsys.readouterr().out
+    assert executar("listar", (), fila) == 0
+    assert "[ TIDAL · MIX ] Meu Mix Diário" in capsys.readouterr().out
+    assert len(chamadas) == 1
+
+
 def test_dono_ausente_degrada_com_motivo_curto_sem_travar(tmp_path, monkeypatch, capsys):
     monkeypatch.setitem(fila_core._MODULOS_DONO, "qobuz", ("modulo_que_nao_existe_xyz.fila",))
     fila = FilaCompartilhada(str(tmp_path / "fila"))

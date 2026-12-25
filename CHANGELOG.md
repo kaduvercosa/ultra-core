@@ -1,5 +1,33 @@
 # Changelog
 
+## Em desenvolvimento
+
+- **Mix do Tidal com paridade de playlist (master, não lançado;
+  PyPI segue 0.10.1 sem isto):** URL `tidal.com/mix/<id>` e
+  `tidal.com/browse/mix/<id>` (também `listen.tidal.com/mix/<id>/u`,
+  `tidal://mix/<id>` do app normalizado p/ HTTPS ao delegar e as
+  formas sem esquema) vira tipo próprio `mix` na fila única:
+  roteamento delegando ao tidal-dl-ultra no terminal, no direto e
+  no consumo da fila, nome perguntado ao módulo leve do dono e
+  gravado em `nomes.json` como `tidal:mix:<id>` (identidade/cache
+  próprios, sem mesclar com playlist de mesmo id; grafias `/mix/` e
+  `/browse/mix/` deduplicam como o mesmo pedido), etiqueta
+  `[ TIDAL · MIX ]` em adicionar/listar/nome e nos resumos do
+  Atalho e do retry, e comportamento de coleção igual ao da
+  playlist (todos os nomes no resumo; sem nome na raiz, o álbum de
+  dentro -- mesmo único -- não vira o nome do mix nem sobrescreve o
+  nome conhecido). Quem baixa continua sendo o tidal-dl-ultra; o
+  núcleo só roteia, nomeia e agrega.
+- **Restauração de handler de sinal sem atropelar troca (master,
+  não lançado):** `sinais_encerramento` restaura o handler
+  anterior de cada sinal -- callable, `SIG_DFL` ou `SIG_IGN`, como
+  estava -- só se o handler instalado ainda for o do bloco; troca
+  feita dentro do bloco (para callable, `SIG_DFL` ou `SIG_IGN`) é
+  respeitada. Sinal repetido na lista não vaza o handler do bloco
+  como "anterior", bloco aninhado restaura em cascata e anterior
+  `None` (handler posto fora do Python) cai para `SIG_DFL` em vez
+  de deixar o handler do bloco engolindo o sinal depois.
+
 ## 0.10.1 - 2026-12-24
 
 - **Pós-release 0.10.0: repin do changelog automático:** a

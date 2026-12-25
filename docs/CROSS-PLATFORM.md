@@ -22,12 +22,11 @@ permite testar Windows/Termux rodando no Linux.
   `cmd /c` (o `CreateProcess` não executa batch direto). PATH
   vazio no ambiente dado é "sem PATH": nunca vaza para o PATH
   real do processo nem para a pasta atual.
-## FFmpeg/ffprobe (`ultra_core.ffmpeg`, 0.10.1 preparada na `master`)
+## FFmpeg/ffprobe (`ultra_core.ffmpeg`, desde a 0.10.1 publicada)
 
-> Estado: a 0.10.1 está preparada na `master` (2026-12-24) e
-> traz esta API; o PyPI ainda serve a 0.10.0 até a tag/release
-> publicar, e na 0.10.0 o ReplayGain procura o FFmpeg só no
-> `PATH`.
+> Estado: a 0.10.1 está publicada no PyPI (2026-12-24) com esta
+> API. Na `master`, ainda não lançado, só a restauração de
+> handler de sinal descrita abaixo.
 
 Descoberta única para os três programas, nesta ordem:
 `ffmpeg_location` explícito estilo yt-dlp (pasta ou arquivo,
@@ -159,7 +158,13 @@ retângulo; sem cor/TTY, URL íntegra copiável.
   backoff exponencial (teto de 300s); falha registra
   `tentativas`/`ultimo_erro` no item, que continua na fila.
 - SIGTERM/SIGINT durante programa irmão: repassa `terminate` ao
-  filho e sai 143/130 — sem download órfão. Filho morto por sinal
+  filho e sai 143/130 — sem download órfão. Na `master` (não
+  lançado), `sinais_encerramento` restaura o handler anterior --
+  callable, `SIG_DFL` ou `SIG_IGN` -- só se ainda for o instalado
+  pelo bloco; troca feita dentro do bloco (callable/`SIG_DFL`/
+  `SIG_IGN`) é respeitada, sinal repetido não vaza o handler do
+  bloco e anterior `None` (posto fora do Python) cai para
+  `SIG_DFL`. Filho morto por sinal
   entrega `128 + sinal` (143 no SIGTERM, 137 no SIGKILL), nunca
   código de saída negativo (`-15`/`-9`); sinal só no filho não
   cancela o lote nem a fila (PR #36).

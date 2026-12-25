@@ -10,15 +10,12 @@
 > rodar o workflow **Publicar wiki**, que publica a partir da
 > branch temporária e a apaga após o sucesso.
 
-> Estado: a **0.10.1 está preparada na `master`** (2026-12-24)
-> para o lançamento autorizado, com a API compartilhada de
-> FFmpeg descrita abaixo e o repin do changelog automático; o
-> **PyPI ainda serve a 0.10.0** (publicada em 2026-12-24, com o
-> cross-platform da 0.9.3, a correção da raiz do caminho
-> multibyte e o contrato de backup sem segredos da 0.9.4 e o
-> acumulado desde então: fila única/retry, Atalho 32, canário de
-> Python futuro, artifact do changelog e aviso de demora) até a
-> tag/release da 0.10.1 publicar.
+> Estado: a **0.10.1 está publicada no PyPI** (2026-12-24),
+> com a API compartilhada de FFmpeg descrita abaixo. Na
+> `master`, ainda **não lançado**: a restauração de handler de
+> sinal sem atropelar troca feita dentro do bloco (callable,
+> `SIG_DFL` ou `SIG_IGN` anterior restaurado só se o handler do
+> bloco ainda estiver instalado).
 
 O núcleo trata todo sistema do mesmo jeito, divergindo só onde a
 plataforma impõe:
@@ -34,9 +31,8 @@ plataforma impõe:
   case-insensitive/NFC-NFD resolvida com sufixo.
 - **Linux**: XDG (`~/.config`, `~/.cache`) respeitado.
 - **iOS/a-Shell**: `Documents/.ultra-dl`, como sempre.
-- **FFmpeg/ffprobe** (API `ultra_core.ffmpeg` na 0.10.1
-  preparada na `master`; a 0.10.0 do PyPI ainda procura só no
-  PATH):
+- **FFmpeg/ffprobe** (API `ultra_core.ffmpeg` desde a 0.10.1
+  publicada no PyPI):
   `ffmpeg_location` explícito (pasta/arquivo, chave comum do
   `config.ini`) > `ULTRA_CORE_FFMPEG_LOCATION` > `$APPDIR/bin` >
   PATH seguro sem cwd implícito do Windows, PATHEXT seguro e

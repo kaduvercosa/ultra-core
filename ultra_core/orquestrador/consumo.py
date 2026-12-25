@@ -398,7 +398,7 @@ def detalhe_do_json(dados: dict[str, object] | None, *, tipo_link: str = "") -> 
     da raiz e dos itens combinam sem dobrar, faltaram sai com
     ``nome``/``rotulo``/motivo sanitizados e contagem não informada
     fica 0 (desconhecida), nunca inventada. ``tipo_link`` é o tipo
-    do link baixado: playlist/artista sem nome na raiz não elege o
+    do link baixado: playlist/mix/artista sem nome na raiz não elege o
     álbum de dentro como ``nome_link``.
     """
     return detalhe_do_resultado(dados, tipo_link=tipo_link)
@@ -422,7 +422,7 @@ def eh_parcial(detalhe: dict[str, object]) -> bool:
 def _nome_resolvido(item: Item, fila: FilaCompartilhada, detalhe: dict[str, object] | None) -> str:
     """Nome na ordem aprovada: JSON > nomes.json > item > slug > ID.
 
-    Com vários itens e sem nome do link na raiz (playlist/artista),
+    Com vários itens e sem nome do link na raiz (playlist/mix/artista),
     o nome do link conhecido (cache/item/slug) manda no bloco e os
     nomes dos itens entram como linhas seguintes -- o 1º álbum não
     finge ser o nome da playlist.
@@ -437,7 +437,7 @@ def _nome_resolvido(item: Item, fila: FilaCompartilhada, detalhe: dict[str, obje
     chave = chave_do_link(item.link)
     colecao = (chave is not None and eh_tipo_colecao(chave[1])) or eh_tipo_colecao(dados.get("tipo"))
     if conhecido and (varios or colecao):
-        # Playlist/artista sem nome próprio no JSON (mesmo com um
+        # Playlist/mix/artista sem nome próprio no JSON (mesmo com um
         # item só): o nome conhecido manda no bloco e o álbum de
         # dentro entra como linha seguinte, sem sobrescrever.
         return conhecido
