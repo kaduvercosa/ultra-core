@@ -24,9 +24,9 @@ permite testar Windows/Termux rodando no Linux.
   real do processo nem para a pasta atual.
 ## FFmpeg/ffprobe (`ultra_core.ffmpeg`, desde a 0.10.1 publicada)
 
-> Estado: a 0.10.6 está preparada na `master` (TTML
-> opcional das letras no núcleo; PyPI ainda serve a 0.10.5
-> publicada em 2026-12-25, release `v0.10.5`, buffer
+> Estado: a 0.10.6 está publicada (formato/local das
+> letras no núcleo; PyPI serve a 0.10.6 em 2026-12-25,
+> release `v0.10.6`; a 0.10.5 trouxe o buffer
 > ordenado do Atalho; a 0.10.3, também de 2026-12-25,
 > trouxe o anel do Atalho cumulativo); a API abaixo veio
 > na 0.10.1 e a

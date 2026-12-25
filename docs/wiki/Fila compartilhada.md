@@ -21,9 +21,8 @@
 > sem descarte; quem
 > emite é o dono delegado e o núcleo não sobrescreve o
 > andamento nem zera o anel) e **0.10.5 publicada**
-> (2026-12-25, release `v0.10.5`; a `master` traz a 0.10.6
-> preparada com TTML opcional das letras, ainda não
-> lançada):
+> (2026-12-25, release `v0.10.5`) e **0.10.6 publicada**
+> (2026-12-25, release `v0.10.6`, formato/local das letras):
 > buffer
 > ordenado do Atalho -- etapas completas de um item antes
 > das do próximo, na ordem total (numeração geral no
