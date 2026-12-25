@@ -6,12 +6,13 @@
 
 ## 1. O que é
 
-Pacote `ultra-core` (versão `0.10.6` no código, **publicada
-no PyPI em 2026-12-25**, release `v0.10.5` com notas
-integrais do artifact do changelog automático, núcleo
-primeiro, com o buffer ordenado do Atalho no papel do
-núcleo; a `master` traz o mesmo código da 0.10.5, só com
-documentação pós-release depois da tag, sem nova versão; a
+Pacote `ultra-core` (versão `0.10.6` no código, **publicada**
+em 2026-12-25 núcleo primeiro -- depois qobuz 2.8.3 e tidal
+0.6.1 com TTML antes da tag --, com formato/local das letras
+e o campo `LYRICS-<LANG>` só da tradução no papel do núcleo;
+quem instala do PyPI recebe a **0.10.6 publicada**, release
+`v0.10.6` com notas integrais do artifact do changelog
+automático; a 0.10.5 trouxe o buffer ordenado do Atalho; a
 0.10.3, também publicada em
 2026-12-25, trouxe o anel do Atalho cumulativo na rodada contra
 o timeout do álbum; a
@@ -32,7 +33,7 @@ automático, Ruff unificado + pre-commit, modelos coláveis de
 todos os workflows e aviso de demora -- README/docs/wiki
 distinguem sempre a versão publicada no PyPI da `master`
 quando ela tiver código não lançado -- hoje as duas são a
-0.10.5 publicada, com só documentação pós-release depois da tag),
+0.10.6 publicada e a `master` com o mesmo código, só docs pós-release),
 núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra. Nasceu na
 Fase 1 do plano do núcleo compartilhado (2026-12-13), com a pilha de
 letras extraída do qobuz-dl-ultra; a Fase 2a (2026-12-13) acrescentou o
@@ -207,6 +208,27 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   Gravar a letra no MP3 apaga só os frames USLT alvo (letra antiga de
   outra fonte); o frame `UNSYNCEDLYRICS` é preservado (mesma
   semântica de `ultra_core.tags`).
+- Formato/local das letras independentes (`lyrics_format=lrc|ttml|ambos`,
+  `lyrics_location=embutida|arquivo|ambos`, padrão `lrc`+`embutida`;
+  `lyrics_word_sync` independente; `lyrics_ttml=true` legado migra
+  para ambos/ambos sem apagar): TTML embutido no campo `LYRICS_TTML`,
+  arquivo é sidecar `.lrc`/`.ttml`, destino fora da matriz nunca apaga
+  o existente; TTML a partir do modelo
+  estruturado (`ultra_core.letras.ttml`, candidata carrega
+  `estruturada`), raiz `xml:lang` original, tradução no `<head>`
+  `ttm:translation type="subtitle"` com `automaticallyCreated` só na
+  automática (humana vence), `xml:id`/`for`, `end` só conhecido ou da
+  próxima linha/palavra, spans de palavra da fonte mesmo com LRC só
+  por linha. A principal continua o LRC intercalado duplicado
+  (Neutron intocável); o campo `LYRICS-<LANG>` só da tradução é o
+  padrão com tradução estruturada inequívoca (FLAC Vorbis, MP3 TXXX
+  com principal único USLT, M4A freeform; vários USLT de outro
+  programa leem sem colapsar e remoção do campo não toca a
+  principal; vazio nunca apaga). COMMENT slot 07 nomeia só o gravado
+  (`campo LYRICS-PT, TTML embutido, TTML arquivo`). Retroativo `aplicar_derivados_letra`
+  sem rede/Google só acrescenta derivável inequívoco, sem apagar/
+  substituir existente, idempotente; `.ttml` é relacionado no
+  `organize` (`relacionados_letra`/`destino_relacionado`).
 - Tradução automática das letras é opt-in e vem desligada
   (`lyrics_auto_translation = false` na tabela comum e em
   `OpcoesLetra`): ligada pelo usuário (assistente dos programas pergunta
@@ -393,6 +415,9 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
 - `ultra_core/letras/provedores_extra.py`: LrcRed, BetterLyrics, Unison,
   LyricsPlus, SimpMusic, KuGou, Megalobiz.
 - `ultra_core/letras/binilyrics.py`: parser TTML com traduções por linha.
+- `ultra_core/letras/ttml.py`: modelo estruturado, render TTML
+  opt-in, campo `LYRICS-<LANG>`, derivação/retroativo sem rede e
+  primitivas de sidecar relacionado (`.lrc`/`.ttml`).
 - `ultra_core/letras/mxm_traducao.py`: checagens da tradução do Musixmatch.
 - `ultra_core/letras/traducao_automatica.py`: tradução automática opt-in
   pelo Google Tradutor web não oficial (lotes ~3000 caracteres com
@@ -820,3 +845,5 @@ de release são as do changelog automático, sem descrição manual.
 | 2026-12-25 | **Lançamento da 0.10.4 + pós-release completo (sem nova versão):** PR #76 mergeado na `master` (7028963), release `v0.10.4` publicada com corpo integral do artifact do changelog automático (4542 bytes) e 0.10.4 confirmada no PyPI; estados atuais de README/CHANGELOG (seção Em desenvolvimento só de documentação)/SKILL/`docs/CROSS-PLATFORM.md`/`docs/ORQUESTRADOR.md`/fontes `docs/wiki/` atualizados de "preparada/PyPI serve a 0.10.3" para 0.10.4 publicada, distinguindo PyPI da `master` (mesmo código, só documentação pós-release depois da tag, sem bump); modelos `docs/ci-colavel/` conferidos byte a byte iguais aos 8 workflows ativos, pin do changelog segue `e83b2578`; wiki completa republicada (staging `wiki-publicacao-temp` recriado com as 10 páginas atualizadas da 0.9.4 vencida para a 0.10.4 publicada, workflow Publicar wiki verde e branch temporária apagada por ele após o sucesso, páginas live conferidas iguais ao staging; links de âncora da sidebar/páginas corrigidos de `[[Página#âncora|rótulo]]` (vermelho no GitHub wiki) para `[rótulo](/kaduvercosa/ultra-core/wiki/Página#âncora)`, 27 links de âncora + 64 wikilinks validados contra páginas/títulos e republicados); branches: só `master` (padrão) e `main` antiga (0 únicos/76 atrás, sem PR) mantida sem prova específica de referências/default para apagar; validação no iPhone/a-Shell/Atalho real segue pendente com Eduardo | `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Cross-platform.md`, `docs/wiki/Fila compartilhada.md`, wiki (10 páginas) |
 | 2026-12-25 | **Buffer ordenado do Atalho + fechamento da 0.10.5 (preparada para release):** Eduardo autorizou entregar ultra-core 0.10.5 primeiro (depois qobuz 2.8.2 e tidal 0.6.1) com exibição do Atalho ordenada por item na ordem total -- etapas completas antes do próximo item, numeração geral no misto, 1 s por tela, sem intercalar/descartar/coalescer, letra provedor+sincronia, Pronta/Falha na ordem do item, heartbeat só no Atalho, anel cumulativo sem reset; `FilaTelasEtapa` virou buffer ordenado (ordem lançamento/posição geral/disco.faixa/aparição + `ordem` explícita, `registrar_item(s)` antes do pool, barreira do incompleto, `limpar_link`/`liberar_itens` sem descarte, duplicata consecutiva enriquece e repetida volta), andamento/orquestrador sem intercalar por cima do buffer do dono; auditoria de warnings executando a suíte: baseline 1231 testes/1 `ResourceWarning` (pipe do subprocesso da trava não fechado no teste) corrigido na causa sem filtro; bump `0.10.4` -> `0.10.5` sincronizado (código/README/CHANGELOG/SKILL/docs/wiki-fonte distinguindo PyPI 0.10.4 publicada x `master` 0.10.5 preparada, modelos `docs/ci-colavel/` byte a byte iguais aos 8 workflows); validação local completa: suíte 1244 testes, 0 warnings, cobertura 85,02% (piso 74%), Ruff check + format (126 arquivos), mypy (72 arquivos) e Vulture verdes, build sdist/wheel 0.10.5 e clean install da wheel com `udl --version` = 0.10.5; lançamento nesta fatia: PR único implementação+bump, merge só com CI/devin/codecov verdes, release `v0.10.5` com corpo totalmente vazio e notas integrais do artifact do changelog automático, núcleo primeiro; validação no iPhone/a-Shell/Atalho real pendente com Eduardo | `ultra_core/atalho.py`, `ultra_core/fila.py`, `ultra_core/orquestrador/consumo.py`, `tests/test_atalho_escalonado.py`, `tests/test_utilidades.py`, `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Cross-platform.md`, `docs/wiki/Fila compartilhada.md` |
 | 2026-12-25 | **Lançamento da 0.10.5 + pós-release (sem nova versão):** PR #78 mergeado na `master` (32d9994, CI/devin/codecov verdes no head final 3d6b20e, 7 threads do devin-ai corrigidas/resolvidas), branch da fatia apagada após prova de 0 únicos, CI pós-merge verde; release `v0.10.5` criada com corpo totalmente vazio sobre a `master`, workflows Publish to PyPI e Changelog automático verdes, corpo preenchido com o artifact integral `changelog.md` (4281 bytes, sha256 `052f0d98...`), 0.10.5 confirmada no PyPI e clean install do PyPI com `udl --version` = 0.10.5; estados atuais de README/CHANGELOG (seção Em desenvolvimento só de documentação)/SKILL/`docs/CROSS-PLATFORM.md`/`docs/ORQUESTRADOR.md`/fontes `docs/wiki/` atualizados de "preparada/PyPI serve a 0.10.4" para 0.10.5 publicada, distinguindo PyPI da `master` (mesmo código, só documentação pós-release depois da tag, sem bump); modelos `docs/ci-colavel/` byte a byte iguais aos 8 workflows; wiki completa republicada após o PyPI (staging `wiki-publicacao-temp`, workflow Publicar wiki verde e branch temporária apagada por ele após o sucesso, páginas live conferidas); branches: só `master` (padrão) e `main` antiga (0 únicos/84 atrás, sem PR) mantida sem prova específica para apagar; validação no iPhone/a-Shell/Atalho real segue pendente com Eduardo; dependentes liberados: qobuz 2.8.2 e tidal 0.6.1 | `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Cross-platform.md`, `docs/wiki/Fila compartilhada.md`, wiki |
+| 2026-12-25 | **TTML opcional das letras + fechamento da 0.10.6 (preparada para release):** Eduardo aprovou TTML opcional `lyrics_ttml=false` padrão sidecar, principal LRC intercalada duplicada/Neutron intocável, campo `LYRICS-<LANG>` só da tradução padrão e retroativo/organize sem apagar; depois mandou lançar todos atualizados núcleo primeiro (ultra 0.10.6, qobuz 2.8.3, tidal 0.6.1 com TTML antes da tag; ultra 0.10.5/qobuz 2.8.2 já lançados); novo `ultra_core/letras/ttml.py` (modelo estruturado original/tradução/tempos/palavras, render `xml:lang` original + `ttm:translation type="subtitle"` no head com `automaticallyCreated` humana/automática, `xml:id`/`for`, `end` só conhecido/próxima, escape/roundtrip pelo parser da fonte, derivação inequívoca sem rede/Google e `aplicar_derivados_letra` só-acrescenta idempotente, relacionados `.lrc`/`.ttml` p/ organize); candidata carrega `estruturada` (Qobuz com fim conhecido, TTML/Bini/LrcRed/BetterLyrics/Unison com spans/agente/seção, Musixmatch/Google pareados, LyricsPlus/QRC spans, LRC puro original), motor grava sidecar opt-in antes do embed e resultado ganha `saved_ttml`/`translation_field`; campo padrão FLAC Vorbis/MP3 TXXX (principal único USLT, vários USLT leem sem colapsar pela descrição/idioma, remoção sem tocar principal, vazio nunca apaga)/M4A freeform, COMMENT 07 sufixo `campo LYRICS-PT, TTML` só do gravado; bump `0.10.5` -> `0.10.6` sincronizado distinguindo PyPI 0.10.5 publicada x `master` 0.10.6 preparada; lançamento nesta fatia: PR único implementação+bump, merge só CI/devin/codecov verdes, release `v0.10.6` corpo vazio + artifact integral, PyPI/clean e pós docs/wiki; validação Neutron/iPhone/a-Shell pendente com Eduardo | `ultra_core/letras/ttml.py`, `ultra_core/letras/engine.py`, `ultra_core/letras/provedores_extra.py`, `ultra_core/letras/comentario.py`, `ultra_core/letras/provedores.py`, `ultra_core/letras/idiomas.py`, `ultra_core/letras/__init__.py`, `ultra_core/configuracao.py`, `ultra_core/tags/escrita.py`, `tests/test_lyrics_ttml.py`, `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Cross-platform.md`, `docs/wiki/Fila compartilhada.md` |
+| 2026-12-25 | **Lançamento da 0.10.6 + pós-release (sem nova versão):** Eduardo aprovou formato/local independentes (`lyrics_format=lrc\|ttml\|ambos`, `lyrics_location=embutida\|arquivo\|ambos`, padrão `lrc`+`embutida`, `lyrics_word_sync` independente, `lyrics_ttml=true` legado migra para ambos/ambos, TTML embutido em `LYRICS_TTML`, arquivo sidecar, destino fora da matriz nunca apaga); PR #80 mergeado na `master` (f16c010, CI/devin/codecov verdes no head final 3c7650e, 24 threads do devin-ai corrigidas/resolvidas, suíte 1333 testes, cobertura 85,63%), branch da fatia apagada após prova de 0 únicos, CI pós-merge verde; release `v0.10.6` criada com corpo totalmente vazio sobre a `master`, workflows Publish to PyPI e Changelog automático verdes, corpo preenchido com o artifact integral `changelog.md` (7773 bytes, sha256 `cf925d81...`), 0.10.6 confirmada no PyPI e clean install do PyPI com `udl --version` = 0.10.6; estados atuais de README/CHANGELOG/SKILL/`docs/CROSS-PLATFORM.md`/`docs/ORQUESTRADOR.md`/fontes `docs/wiki/` atualizados para 0.10.6 publicada, distinguindo PyPI da `master` (mesmo código, só documentação pós-release depois da tag, sem bump); wiki completa republicada após o PyPI; branches: só `master` (padrão) e `main` antiga (0 únicos/95 atrás, sem PR) mantida sem prova específica para apagar; validação Neutron/iPhone/a-Shell segue pendente com Eduardo; dependentes liberados: qobuz 2.8.3 e tidal 0.6.1 com formato/local antes da tag | `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Cross-platform.md`, `docs/wiki/Fila compartilhada.md`, wiki |

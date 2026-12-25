@@ -103,6 +103,7 @@ class SessaoMista(SessaoGoogle):
 def _engine(sessao, **opcoes):
     opcoes.setdefault("lyrics_translation_lang", "pt")
     opcoes.setdefault("lyrics_auto_translation", True)
+    opcoes.setdefault("lyrics_location", "ambos")  # testes leem o .lrc gravado
     eng = LyricsEngine(session=sessao, settings=OpcoesLetra(**opcoes))
     eng._inject_metadata = MagicMock(return_value=True)
     eng._save_lrc_file = MagicMock(return_value=True)
@@ -663,7 +664,7 @@ def test_comment_automatica_exato_flac_e_mp3(tmp_path, monkeypatch):
     sessao = SessaoGoogle()
     eng = _engine(sessao)
     texto = "[00:01.00]I know\n[00:01.00]Eu sei"
-    esperado = "Letra: LrcRed (sincronizada, bilíngue EN+PT, tradução automática)"
+    esperado = "Letra: LrcRed (sincronizada, bilíngue EN+PT, tradução automática, campo LYRICS-PT)"
 
     class FakeFLAC(dict):
         def save(self):

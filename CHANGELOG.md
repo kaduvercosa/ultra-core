@@ -4,31 +4,40 @@
 
 ## 0.10.6 - 2026-12-25
 
-- Integração inicial do Deezer-DL-Ultra como terceiro cliente do
-  orquestrador; suporte de roteamento, configuração e diagnóstico.
-- Novo módulo opcional `ultra_core.criptografia` para criptografia
-  autenticada de dados locais do usuário com AES-256-GCM e scrypt.
-- O recurso criptográfico fica no extra `security`; a instalação básica
-  do núcleo permanece sem dependência criptográfica adicional.
-
-
-- **Preparação da 0.10.6:** integração inicial do Deezer-DL-Ultra ao
-  roteador `udl`: reconhecimento de hosts e prefixos Deezer, resolução
-  de `dzdl`/`deezer-dl`/`python -m deezer_dl`, configuração do executável
-  e das flags, diagnóstico, busca e atualização. A fila/Atalho compartilhada
-  continua temporariamente limitada a Qobuz e Tidal até a migração do
-  contrato de sessão JSON do Deezer.
-
-
-- **Pós-release 0.10.5 (só documentação, sem nova versão):**
-  a 0.10.5 está publicada no PyPI (2026-12-25, release
-  `v0.10.5` com notas integrais do artifact do changelog
-  automático, 4281 bytes); README, docs, fontes da wiki,
-  SKILL e modelos atualizados do estado "preparada/PyPI
-  serve a anterior" para o estado publicado, e a wiki
-  completa republicada. A `master` traz o mesmo código da
-  0.10.5 — o que entra depois da tag é só documentação,
-  sem bump.
+- **TTML opcional das letras + campo só da tradução (núcleo):**
+  desenho aprovado por Eduardo -- a principal continua duplicada
+  como sempre (LRC intercalado, original e tradução no mesmo
+  timestamp, Neutron intocável) e o modelo estruturado novo
+  (`ultra_core.letras.ttml`: linhas original/tradução/tempos,
+  palavras da fonte) alimenta dois acréscimos. O campo
+  `LYRICS-<LANG>` só da tradução (ex.: `LYRICS-PT`) acompanha o
+  embed por padrão quando a tradução é estruturada inequívoca:
+  FLAC campo Vorbis, MP3 TXXX com a principal como único USLT
+  (sem segundo USLT para player nenhum trocar pela principal),
+  M4A freeform; leitura de MP3 com vários USLT não colapsa
+  (principal pela descrição/idioma, tradução volta como
+  `LYRICS-<LANG>`), remoção do campo não toca a principal e
+  vazio nunca apaga. Formato e local são independentes
+  (`lyrics_format=lrc|ttml|ambos`,
+  `lyrics_location=embutida|arquivo|ambos`, padrão
+  `lrc`+`embutida`; `lyrics_word_sync` independente;
+  `lyrics_ttml=true` legado migra para ambos/ambos, superset
+  sem apagar): TTML embutido no campo `LYRICS_TTML`, arquivo
+  é sidecar `.lrc`/`.ttml`, destino fora da matriz nunca apaga
+  o existente. TTML com `xml:lang` original
+  na raiz, tradução no `<head>` como `ttm:translation
+  type="subtitle"` com `automaticallyCreated` só na automática
+  (humana vence), `xml:id`/`for`, `end` só conhecido ou da
+  próxima linha/palavra, spans de palavra da fonte mesmo com o
+  LRC só por linha. COMMENT slot 07 ganha o sufixo do que foi
+  gravado de fato (`campo LYRICS-PT, TTML embutido, TTML arquivo`). Retroativo sem
+  rede/Google (`aplicar_derivados_letra`) só acrescenta o
+  derivável inequívoco da principal/campo já gravados, sem
+  apagar nem substituir existente e idempotente; `.ttml` entra
+  nos relacionados da faixa (`relacionados_letra`/
+  `destino_relacionado`) para o `organize` dos programas.
+  Publicada núcleo primeiro (depois qobuz 2.8.3 e tidal
+  0.6.1 com TTML antes da tag); PyPI serve a 0.10.6.
 
 ## 0.10.5 - 2026-12-25
 

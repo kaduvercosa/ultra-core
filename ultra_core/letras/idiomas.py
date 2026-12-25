@@ -44,3 +44,21 @@ def uslt_lang(language: object = None, bilingual: bool = False) -> str:
     if len(base) == 3 and base.isascii() and base.isalpha() and base not in _INDEFINIDOS:
         return base
     return DESCONHECIDO
+
+
+_ISO_639_2_PARA_1 = {v: k for k, v in _ISO_639_1_PARA_2.items() if k != "iw"}
+
+
+def base_do_uslt(codigo: object) -> str:
+    """``por`` -> ``pt``, ``eng`` -> ``en``; desconhecido/inválido -> ``""``.
+
+    Inverso de :func:`uslt_lang` para ler o segundo USLT (tradução) de
+    um MP3 sem colapsar os frames: o idioma do frame nomeia o campo
+    ``LYRICS-<LANG>`` correspondente.
+    """
+    texto = str(codigo or "").strip().lower()
+    if texto in _ISO_639_2_PARA_1:
+        return _ISO_639_2_PARA_1[texto]
+    if len(texto) == 2 and texto.isascii() and texto.isalpha():
+        return texto
+    return ""

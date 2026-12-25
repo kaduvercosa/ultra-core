@@ -19,27 +19,68 @@ com o comando `udl`/`ultra-dl`.
 
 ## O que tem aqui (0.10.6)
 
-> **Estado:** a **0.10.5 é a última versão publicada no PyPI**
-> (2026-12-25). A linha **0.10.6 está em desenvolvimento** e
-> acrescenta o roteamento inicial do Deezer ao `udl`: hosts e prefixos,
-> resolução de executável/módulo, configuração, diagnóstico e busca.
-> O contrato compartilhado de fila/Atalho continua limitado a Qobuz e
-> Tidal até a migração do protocolo de sessão JSON do Deezer. O histórico
-> abaixo descreve os recursos já publicados nas versões anteriores.
-
-A 0.10.5 traz o **buffer ordenado do Atalho** no papel do núcleo: etapas
-completas de um item antes das do próximo, na ordem total (numeração
-geral no misto), 1 s por tela, sem intercalar e sem descartar/coalescer
-etapa (`FilaTelasEtapa` com `registrar_item`, barreira do item
-incompleto e liberação sem descarte na troca de link; `Pronta ✓`/`Falha`
-na ordem do item, letra como provedor + sincronia, nome + etapa ≤ 32,
-heartbeat só no Atalho e anel cumulativo sem reset). A 0.10.4 traz o
-**progresso escalonado do Atalho no papel do núcleo**; a 0.10.3 traz o
-**anel cumulativo**; a 0.10.2 traz o **mix do Tidal**; a 0.10.1 traz a
-**API compartilhada de FFmpeg**; e a 0.10.0 reuniu a fila compartilhada
-Qobuz/Tidal, o download direto do Atalho, melhorias de terminal, tags,
-desempenho, cobertura e CI. Quem instala do PyPI recebe a 0.10.5; a
-0.10.6 exige instalar este repositório em desenvolvimento.
+> **Estado:** a **0.10.6 está publicada** (2026-12-25,
+> release `v0.10.6` com notas integrais do changelog
+> automático; núcleo primeiro, depois qobuz 2.8.3 e tidal
+> 0.6.1). A 0.10.6 traz o
+> **formato/local das letras** no papel do núcleo: a
+> principal continua o LRC intercalado de sempre (original
+> e tradução no mesmo timestamp, como o Neutron mostra),
+> o campo `LYRICS-<LANG>` só da tradução acompanha o embed
+> por padrão sem deslocar a principal (FLAC campo Vorbis,
+> MP3 TXXX com a principal como único USLT, M4A freeform)
+> e formato/local são independentes
+> (`lyrics_format=lrc|ttml|ambos`,
+> `lyrics_location=embutida|arquivo|ambos`; padrão
+> `lrc`+`embutida`; TTML embutido no campo `LYRICS_TTML`,
+> arquivo é sidecar; `lyrics_ttml=true` legado migra para
+> ambos/ambos), com tradução no
+> `<head>` (`ttm:translation type="subtitle"`,
+> `automaticallyCreated` só na automática), spans de
+> palavra da fonte e retroativo sem rede que só acrescenta
+> o derivável inequívoco, sem apagar nada. A 0.10.5 traz
+> o **buffer ordenado do Atalho** no papel do núcleo: etapas
+> completas de um item antes das do próximo, na ordem total
+> (numeração geral no misto), 1 s por tela, sem intercalar e
+> sem descartar/coalescer etapa (`FilaTelasEtapa` com
+> `registrar_item`, barreira do item incompleto e liberação
+> sem descarte na troca de link; `Pronta ✓`/`Falha` na ordem
+> do item, letra como provedor + sincronia, nome + etapa
+> ≤ 32, heartbeat só no Atalho e anel cumulativo sem reset).
+> A 0.10.4 traz o **progresso escalonado do Atalho
+> no papel do núcleo** (`[01/10] Blue Moon - Download/Capa/
+> Letra/LRCRED - sincronizada/Tags/Pronta ✓` (provedor +
+> sincronia numa tela só), nome cortado com
+> `…`, etapa inteira, ≤ 32, um evento real por vez sem
+> descartar Pronta/Falha; quem emite é o programa dono,
+> inclusive delegado, e o núcleo não sobrescreve o andamento
+> nem zera o anel -- primitivas em `ultra_core.atalho` e
+> andamento compartilhado preservando a etapa). A 0.10.3 traz
+> o **anel do Atalho cumulativo na rodada**
+> (fila/direto/retry não zeram o anel entre links -- era o
+> timeout do álbum pelo Atalho; base ao delegado em
+> `ULTRA_DL_FILA_ANEL`, reserva de denominador estável, fração
+> sem recuar sem consumir a reserva dos pendentes e piso do
+> já enviado). A 0.10.2 traz o
+> **mix do Tidal**
+> (`tidal.com/mix/<id>` e `tidal.com/browse/mix/<id>`) roteando
+> para o tidal-dl-ultra com paridade de playlist na fila, no
+> nome, no retry, no Atalho e no terminal (etiqueta
+> `[ TIDAL · MIX ]`), e a restauração de handler de sinal sem
+> atropelar troca feita dentro do bloco. A 0.10.1 traz a **API
+> compartilhada de FFmpeg** (`ultra_core.ffmpeg`, descrita junto
+> do ReplayGain abaixo) e o repin do changelog automático para
+> `e83b2578`. A 0.10.0 reuniu o acumulado desde a 0.9.4:
+> fila única compartilhada com retry que baixa o que faltou,
+> download direto do Atalho com resumo total único sem consumir
+> a fila, banner do Atalho iOS em 32 caracteres com nome em
+> qualquer porta, COMMENT com categorias e endereço fixo,
+> desempenho dos outros modos, cobertura reforçada, canário de
+> Python futuro ativo, artifact do changelog automático, Ruff
+> unificado + pre-commit, modelos coláveis de todos os workflows
+> e o **aviso de demora** abaixo. Quem instala do PyPI recebe
+> a 0.10.6 publicada; a `master` traz o mesmo código, só
+> documentação pós-release depois da tag.
 
 A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a **base de configuração unificada** (`ultra_core.configuracao`): o mesmo terminal nos dois programas -- caixas coloridas com `accent_color` (`R;G;B` ou nome de cor, ex.: `red`/`vermelho`; inválido degrada para o padrão com aviso, sem bloquear comando), árvore de downloads paralelos com bloco atômico, home/help/doctor em painéis -- e uma tabela única de chaves de `config.ini` com migração das chaves antigas dos dois. O específico de cada serviço (nome do programa, comandos, qualidade, métricas, env de caixa) entra como parâmetro; o núcleo não lê env de programa nem ganha dependência nova (sem colorama/prompt_toolkit: ANSI à mão, tema do seletor como dict).
 
@@ -360,7 +401,27 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
   trocá-la por uma humana depois).
 - Gravação no metadata (FLAC/MP3/M4A, idioma correto no frame USLT,
   preservando o frame `UNSYNCEDLYRICS` de outro programa) e em
-  arquivo `.lrc`, com pausas instrumentais `♪ ♪ ♪`.
+  arquivo `.lrc`, com pausas instrumentais `♪ ♪ ♪`. A principal é
+  sempre o LRC intercalado; com tradução estruturada inequívoca, o
+  campo `LYRICS-<LANG>` (ex.: `LYRICS-PT`) só da tradução acompanha
+  por padrão e o COMMENT (slot 07) nomeia `campo LYRICS-PT`.
+- **Formato x local independentes** (`lyrics_format=lrc|ttml|ambos`,
+  `lyrics_location=embutida|arquivo|ambos`, padrão `lrc`+`embutida`;
+  `lyrics_word_sync` independente; `lyrics_ttml=true` legado migra
+  para ambos/ambos sem apagar nada): LRC embutida é a principal
+  intercalada + campo `LYRICS-<LANG>`, TTML embutido vai no campo
+  `LYRICS_TTML` (FLAC Vorbis, MP3 TXXX, M4A freeform), arquivo é
+  sidecar `.lrc`/`.ttml`; destino fora da matriz nunca apaga o
+  existente. TTML com
+  `xml:lang` original na raiz, tradução no `<head>` como
+  `ttm:translation type="subtitle"` (`automaticallyCreated` só na
+  automática, humana vence), `xml:id`/`for` por linha, `end` só
+  conhecido ou da próxima linha e spans de palavra da fonte mesmo
+  com o LRC só por linha. Retroativo sem rede/Google
+  (`aplicar_derivados_letra`) só acrescenta campo/TTML derivável
+  inequívoco, sem apagar nem substituir existente, idempotente;
+  `.ttml` é relacionado da faixa no `organize`
+  (`relacionados_letra`/`destino_relacionado`).
 - HTTP resiliente (cooldown de 429, orçamento de espera por fonte).
 
 ## Orquestrador `udl` (comando único)
@@ -577,6 +638,8 @@ from ultra_core.letras import LyricsEngine, OpcoesLetra
 engine = LyricsEngine(
     # lyrics_auto_translation=True liga a tradução automática opt-in
     # (Google Tradutor web não oficial; padrão é desligado).
+    # lyrics_format/lyrics_location: lrc|ttml|ambos x embutida|arquivo|ambos
+    # (padrão lrc+embutida; lyrics_ttml=True legado migra para ambos/ambos).
     settings=OpcoesLetra(lyrics_translation_lang="pt"),
     user_agent="meu-programa/1.0 (https://exemplo.invalid)",
     # terminal=meu_modulo_de_ui,  # opcional; padrão é um terminal neutro
