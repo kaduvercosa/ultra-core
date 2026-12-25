@@ -558,3 +558,22 @@ def test_simular_nao_migra_nem_arquiva_fila_deezer(ambiente, tmp_path, capsys):
     assert (base / "fila.json").exists()
     assert not (base / "fila.json.migrada").exists()
     assert FilaCompartilhada().todos_sem_migrar() == []
+
+
+def test_migra_arquiva_sem_hard_link(tmp_path, monkeypatch):
+    # Devin PR #82: volume sem hard link arquiva por rename único e
+    # pedido novo idêntico migra de novo (marca não bloqueia).
+    base = _ambiente_migracao(tmp_path, monkeypatch)
+    (base / "fila.json").write_text(json.dumps([D_ALBUM]), encoding="utf-8")
+
+    def sem_hard_link(origem, destino):
+        raise OSError("sem hard link")
+
+    monkeypatch.setattr(os, "link", sem_hard_link)
+    itens = FilaCompartilhada().todos()
+    assert [i.link for i in itens] == [D_ALBUM]
+    assert list(base.glob("fila.json.migrada-*"))
+    for item in itens:
+        os.remove(item.caminho)
+    (base / "fila.json").write_text(json.dumps([D_ALBUM]), encoding="utf-8")
+    assert [i.link for i in FilaCompartilhada().todos()] == [D_ALBUM]

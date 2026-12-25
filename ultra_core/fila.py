@@ -3135,7 +3135,15 @@ def _arquivar_fila_antiga_deezer(caminho: str, base: str = "") -> bool:
         except FileExistsError:
             numero += 1
         except OSError:
-            return False
+            # Volume sem hard link (exFAT etc.): renomeia p/ destino
+            # único, que nunca existe -- também sem sobrescrever.
+            # Sem arquivar, a marca guardaria as identidades e um
+            # pedido novo idêntico (sem ID) seria ignorado.
+            try:
+                os.rename(caminho, f"{base or caminho}.migrada-{uuid.uuid4().hex[:8]}")
+            except OSError:
+                return False
+            return True
     with contextlib.suppress(OSError):
         os.unlink(caminho)
     return True
