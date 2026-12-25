@@ -90,8 +90,9 @@ def test_link_unico_sem_base_e_album_maior_que_reserva_reescala():
     anel = AnelCumulativo()
     assert anel.ambiente(1, 1) == {}  # anel só do link, fecha no real
     anel.registrar({"anel": {"feito": 45000, "total": 45000}}, {"total": 45})
-    # Rodada que cresce (link novo durante a rodada): continua acima.
-    assert anel.ambiente(2, 2) == {ENV_ANEL: "45000/65000"}
+    # Rodada que cresce (link novo durante a rodada): continua
+    # acima, com a fração já exibida defendida no denominador novo.
+    assert anel.ambiente(2, 2) == {ENV_ANEL: "65000/65000"}
 
 
 def _config(tmp_path, monkeypatch):
@@ -186,3 +187,69 @@ def test_terminal_sem_heartbeat_processando(tmp_path, monkeypatch, capsys):
     saida = capsys.readouterr()
     assert "processando" not in (saida.out + saida.err).lower()
     assert "heartbeat" not in (saida.out + saida.err).lower()
+
+
+def test_album_maior_que_reserva_fracao_nao_recua_no_proximo():
+    # 25 + 17 faixas: o primeiro fecha 25000/40000 (62,5%); a base
+    # do segundo não pode entregar fração menor.
+    anel = AnelCumulativo()
+    guard = _GuardAShell()
+    fracoes = []
+    for indice, faixas in ((1, 25), (2, 17)):
+        ambiente = anel.ambiente(indice, 2)
+        base = tuple(int(parte) for parte in ambiente[ENV_ANEL].split("/"))
+        fracoes.append(base[0] / base[1])
+        dados = _delegado_simulado(guard, base, faixas)  # type: ignore[arg-type]
+        anel.registrar(dados, {"total": faixas})
+        fracoes.append(anel.base[0] / anel.base[1])
+    assert guard.rejeicoes == 0
+    assert fracoes == sorted(fracoes)
+
+
+def test_nova_tentativa_recebe_piso_da_anterior(tmp_path, monkeypatch, capsys):
+    # --tentativas: a 1ª falha após progresso; a 2ª recebe a base
+    # atualizada (piso), não a antiga que o a-Shell rejeitaria.
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    fila.adicionar("https://tidal.com/album/111")
+    fila.adicionar("https://tidal.com/album/222")
+    ambientes: list[dict] = []
+    chamadas = {"n": 0}
+
+    def executar_capturado(comando, **kwargs):
+        ambientes.append(dict(kwargs["ambiente"]))
+        chamadas["n"] += 1
+        if chamadas["n"] == 1:
+            dados = {
+                "ok": False,
+                "nome": "Álbum",
+                "total": 20,
+                "prontas": 12,
+                "anel": {"feito": 12000, "total": 40000},
+            }
+            return 1, json.dumps(dados), ""
+        dados = {
+            "ok": True,
+            "nome": "Álbum",
+            "total": 20,
+            "prontas": 20,
+            "anel": {"feito": 32000, "total": 40000},
+        }
+        return 0, json.dumps(dados), ""
+
+    monkeypatch.setattr(consumo.programas, "executar_capturado", executar_capturado)
+    monkeypatch.setattr(
+        consumo,
+        "comando_do_item",
+        lambda config, item, **kw: (["tdl", "dl", item.link], ["tdl"]),
+    )
+    codigo = baixar_fila(
+        _config(tmp_path, monkeypatch),
+        fila=fila,
+        atalho=True,
+        tentativas_max=2,
+        espera=0,
+        dormir=lambda _s: None,
+    )
+    assert codigo == 0
+    # 2º link expande o denominador com a fração defendida.
+    assert [a[ENV_ANEL] for a in ambientes] == ["0/40000", "12000/40000", "41600/52000"]

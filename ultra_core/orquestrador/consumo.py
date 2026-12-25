@@ -160,6 +160,7 @@ class AnelCumulativo:
         self._feito = 0
         self._total = 0
         self._fracao_max = 0.0
+        self._indices_reservados: set[int] = set()
 
     @property
     def base(self) -> tuple[int, int]:
@@ -173,10 +174,19 @@ class AnelCumulativo:
         a rodada inteira. Link único sem base acumulada não leva
         a variável.
         """
-        if total_links > 1:
+        if total_links > 1 and indice not in self._indices_reservados:
+            # Reserva uma vez por link: nova tentativa do mesmo
+            # link recebe o piso atualizado sem recompor a reserva
+            # (senão o denominador crescia e a base antiga fazia o
+            # a-Shell rejeitar o progresso da tentativa seguinte).
+            self._indices_reservados.add(indice)
             restantes = max(total_links - max(indice, 1) + 1, 1)
             reserva = restantes * RESERVA_LINK_FAIXAS * ESCALA_ANEL
             self._total = max(self._total, self._feito + reserva)
+            # Álbum anterior maior que a reserva: expandir o
+            # denominador p/ o próximo link não pode recuar a
+            # fração já exibida (25000/40000 -> 25000/45000).
+            self._defender_fracao()
         if not self._total:
             return {}
         return {ENV_ANEL: f"{self._feito}/{self._total}"}
@@ -1010,6 +1020,10 @@ def _baixar_fila_impl(
         codigo = 1
         motivo_stderr = ""
         for tentativa in range(1, max(1, tentativas_max) + 1):
+            # Base atualizada a cada tentativa: o piso da anterior
+            # (progresso já exibido) vai ao delegado, nunca a base
+            # antiga que o a-Shell rejeitaria.
+            ambiente.update(anel.ambiente(indice, total))
             try:
                 if atalho or atalho_json:
                     # Captura para agregar o JSON e suprimir o resumo
