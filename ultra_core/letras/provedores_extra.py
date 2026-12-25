@@ -282,9 +282,16 @@ class ExtraLyricsProviders:
             chunks = list(chunk_re.finditer(rest))
             palavras = []
             visivel = ""
+            # Duas variantes QRC: marca antes do fragmento
+            # ("(1000,500)Hello") ou depois ("Hello(1000,500)").
+            marca_depois = bool(chunks) and chunks[0].start() > 0
             for indice, chunk in enumerate(chunks):
-                fim_texto = chunks[indice + 1].start() if indice + 1 < len(chunks) else len(rest)
-                fragmento = rest[chunk.end() : fim_texto]
+                if marca_depois:
+                    inicio_texto = chunks[indice - 1].end() if indice else 0
+                    fragmento = rest[inicio_texto : chunk.start()]
+                else:
+                    fim_texto = chunks[indice + 1].start() if indice + 1 < len(chunks) else len(rest)
+                    fragmento = rest[chunk.end() : fim_texto]
                 visivel += fragmento
                 if fragmento.strip():
                     inicio = int(chunk.group(1))
@@ -296,6 +303,8 @@ class ExtraLyricsProviders:
                             espaco_apos=fragmento.endswith((" ", "\t")),
                         )
                     )
+            if marca_depois and chunks:
+                visivel += rest[chunks[-1].end() :]
             if not chunks:
                 visivel = rest
             visible = " ".join(visivel.split())

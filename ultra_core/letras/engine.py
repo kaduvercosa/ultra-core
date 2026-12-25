@@ -44,6 +44,7 @@ from ultra_core.letras.traducao_automatica import (
 )
 from ultra_core.letras.ttml import (
     LetraEstruturada,
+    com_traducao,
     derivar_de_principal,
     eh_campo_traducao,
     gravar_sidecar_ttml,
@@ -1825,7 +1826,17 @@ class LyricsEngine:
             language=f"{traducao.idioma_origem}+{traducao.idioma_destino}",
             bilingual=True,
             translation_kind="automatica",
-            estruturada=letra_de_lrcs(
+            estruturada=(
+                com_traducao(
+                    candidate.estruturada,
+                    traducao.lrc,
+                    idioma_traducao=traducao.idioma_destino,
+                    tipo_traducao="automatica",
+                )
+                if getattr(candidate, "estruturada", None) is not None
+                else None
+            )
+            or letra_de_lrcs(
                 candidate.text,
                 traducao.lrc,
                 idioma_original=traducao.idioma_origem,

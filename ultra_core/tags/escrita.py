@@ -304,6 +304,9 @@ def _principal_uslt(audio: id3.ID3) -> Any:
     if not candidatos:
         return None
     for frame in candidatos:
+        if str(frame.desc or "").strip().upper() == "LYRICS":
+            return frame
+    for frame in candidatos:
         if str(frame.desc or "").strip():
             return frame
     idioma = ""
@@ -406,7 +409,10 @@ def _remover_chave_id3(audio: id3.ID3, chave: str, vocabulario: VocabularioServi
                 continue
             desc = str(frame.desc or "").strip().upper()
             base = base_do_uslt(getattr(frame, "lang", ""))
-            if desc == chave or (base and f"LYRICS-{base.upper()}" == chave):
+            # Descrição de campo explícita é identidade exata:
+            # remover LYRICS-ZH não apaga LYRICS-ZH-HANT.
+            campo_frame = desc if eh_campo_traducao(desc) else (f"LYRICS-{base.upper()}" if base else None)
+            if campo_frame == chave:
                 del audio[frame.HashKey]
     elif chave == "UNSYNCEDLYRICS":
         for frame in list(audio.getall("USLT")):
@@ -482,12 +488,14 @@ def _gravar_id3(
             # no dicionário do mutagen. Colidindo, a principal vai com
             # idioma neutro (xxx) e, se ainda colidir, descrição LYRICS.
             lang = opcoes.idioma_uslt
-            desc = ""
+            # Com tradução USLT preservada (descrição livre inclusive),
+            # a principal se identifica de forma explícita e estável:
+            # sem isso, a leitura seguinte tomaria a tradução descrita
+            # como principal.
+            desc = "LYRICS" if outros_uslt else ""
             chaves_outros = {(str(f.desc or ""), str(getattr(f, "lang", ""))) for f in outros_uslt}
             if (desc, lang) in chaves_outros:
                 lang = "xxx"
-            if (desc, lang) in chaves_outros:
-                desc = "LYRICS"
             audio.add(id3.USLT(encoding=3, lang=lang, desc=desc, text=valores[0]))
             for frame in outros_uslt:
                 del audio[frame.HashKey]
@@ -530,7 +538,9 @@ def _gravar_id3(
     if capa:
         audio.delall("APIC")
         audio.add(id3.APIC(encoding=3, mime=image_mime(capa), type=3, desc="cover", data=capa))
-    tem_multi = any(len(v) > 1 for v in novas.values())
+    # Valor separado já existente também exige v2.4: salvar em v2.3
+    # achataria artistas/valores múltiplos que esta escrita nem tocou.
+    tem_multi = any(len(v) > 1 for v in novas.values()) or any(len(v) > 1 for v in existentes.values())
     versao = opcoes.id3_v2_version or (4 if tem_multi else 3)
     if salvar:
         audio.save(caminho, v2_version=versao)

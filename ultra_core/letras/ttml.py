@@ -200,7 +200,12 @@ def _marca_lrc(ms: int) -> str:
 
 
 def _tempo_ttml(ms: int) -> str:
-    return f"{max(0, int(ms)) / 1000:.3f}"
+    """Tempo de relógio TTML válido (``00:00:01.500``), não número solto."""
+    ms = max(0, int(ms))
+    horas, resto = divmod(ms, 3600000)
+    minutos, resto = divmod(resto, 60000)
+    segundos, milis = divmod(resto, 1000)
+    return f"{horas:02d}:{minutos:02d}:{segundos:02d}.{milis:03d}"
 
 
 def _ms(minutos: str, segundos: str, fracao: str | None) -> int:
@@ -319,6 +324,8 @@ def _parear_traducao(
     traducao_por_tempo: dict[int, list[str]] = {}
     completa = True
     for traducao in traducoes:
+        if traducao.texto == _PAUSA:
+            continue  # pausa comum (Qobuz marca nos dois lados) não é verso
         if traducao.inicio_ms is None or not traducao.texto:
             completa = False
             continue
@@ -381,6 +388,72 @@ def letra_de_lrcs(
         idioma_traducao=str(idioma_traducao or ""),
         tipo_traducao=tipo_traducao,
         traducao_completa=completa,
+    )
+
+
+def com_traducao(
+    letra: LetraEstruturada,
+    traducao: str,
+    *,
+    idioma_traducao: object = "",
+    tipo_traducao: str = "",
+) -> LetraEstruturada | None:
+    """Mesma estruturada + tradução pareada, sem perder spans/fins/agentes.
+
+    Usado pela tradução automática: a candidata da fonte já traz tempos
+    por palavra e fins conhecidos que o LRC principal (por linha) não
+    carrega. ``None`` se a tradução não casa de forma inequívoca.
+    """
+    traducoes, offset = _analisar_lrc(traducao)
+    if offset or not traducoes:
+        return None
+    sincronizada = any(linha.inicio_ms is not None for linha in letra.linhas)
+    casadas: dict[int, str] = {}
+    if sincronizada:
+        por_tempo: dict[int, list[str]] = {}
+        for item in traducoes:
+            if item.texto == _PAUSA:
+                continue
+            if item.inicio_ms is None or not item.texto:
+                return None
+            por_tempo.setdefault(item.inicio_ms, []).append(item.texto)
+        uteis_por_tempo: dict[int, list[int]] = {}
+        for indice, linha in enumerate(letra.linhas):
+            if linha.inicio_ms is not None and linha.texto and linha.texto != _PAUSA:
+                uteis_por_tempo.setdefault(linha.inicio_ms, []).append(indice)
+        for tempo, textos in por_tempo.items():
+            indices = uteis_por_tempo.get(tempo, [])
+            if len(textos) != len(indices):
+                return None
+            for indice, texto in zip(indices, textos, strict=True):
+                casadas[indice] = texto
+    else:
+        textos = [item.texto for item in traducoes if item.texto]
+        uteis = [i for i, linha in enumerate(letra.linhas) if linha.texto]
+        if len(textos) != len(uteis):
+            return None
+        casadas = dict(zip(uteis, textos, strict=True))
+    if not casadas:
+        return None
+    linhas = tuple(
+        LinhaLetra(
+            texto=linha.texto,
+            inicio_ms=linha.inicio_ms,
+            fim_ms=linha.fim_ms,
+            traducao=casadas.get(indice, linha.traducao),
+            palavras=linha.palavras,
+            agente=linha.agente,
+            secao=linha.secao,
+        )
+        for indice, linha in enumerate(letra.linhas)
+    )
+    return LetraEstruturada(
+        linhas=linhas,
+        idioma_original=letra.idioma_original,
+        idioma_traducao=str(idioma_traducao or ""),
+        tipo_traducao=tipo_traducao,
+        traducao_completa=True,
+        agentes=dict(letra.agentes),
     )
 
 
@@ -793,13 +866,15 @@ def aplicar_derivados_letra(
     from ultra_core.tags.escrita import gravar_tags, ler_tags
 
     caminho = str(caminho_audio)
+    destino_ttml = caminho_sidecar(caminho)
+    ttml_existente = str(destino_ttml) if destino_ttml.is_file() else None
     try:
         tags = ler_tags(caminho)
     except Exception as erro:  # arquivo ilegível: retroativo não derruba o lote
-        return ResultadoDerivadosLetra(motivo=f"tags ilegíveis: {erro}")
+        return ResultadoDerivadosLetra(ttml=ttml_existente, motivo=f"tags ilegíveis: {erro}")
     principal = next((v for v in tags.get("LYRICS", []) if v.strip()), "")
     if not principal:
-        return ResultadoDerivadosLetra(motivo="sem letra principal gravada")
+        return ResultadoDerivadosLetra(ttml=ttml_existente, motivo="sem letra principal gravada")
     idioma = next((v for v in tags.get("LYRICS_LANG", []) if v.strip()), "")
     comentario = tags.get("COMMENT", [])
     tipo = letra_comentario.tipo_traducao_da_linha(comentario)
@@ -820,6 +895,7 @@ def aplicar_derivados_letra(
     if estruturada is None:
         return ResultadoDerivadosLetra(
             campo_traducao=campo_existente,
+            ttml=ttml_existente,
             motivo="derivação ambígua: principal/campo não casam de forma inequívoca",
         )
 
@@ -834,7 +910,6 @@ def aplicar_derivados_letra(
             campo = campo_novo
             campo_acrescentado = True
 
-    destino_ttml = caminho_sidecar(caminho)
     ttml_presente = destino_ttml.is_file()
     ttml_acrescentado = False
     if gravar_ttml and not ttml_presente:

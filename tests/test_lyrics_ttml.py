@@ -145,10 +145,10 @@ class TestModelo:
         ]
         ttml = renderizar_ttml(letra)
         assert 'itunes:timing="Word"' in ttml
-        assert '<span begin="1.000" end="1.500">Hello</span> ' in ttml
+        assert '<span begin="00:00:01.000" end="00:00:01.500">Hello</span> ' in ttml
         # Última palavra fecha na próxima linha; última linha sem end inventado.
-        assert '<span begin="1.500" end="3.000">world</span>' in ttml
-        assert '<p xml:id="L2" itunes:key="L2" begin="3.000">Again</p>' in ttml
+        assert '<span begin="00:00:01.500" end="00:00:03.000">world</span>' in ttml
+        assert '<p xml:id="L2" itunes:key="L2" begin="00:00:03.000">Again</p>' in ttml
 
 
 # ------------------------------------------------------------------ render
@@ -202,7 +202,7 @@ class TestRender:
             ),
             idioma_original="pt",
         )
-        assert 'begin="1.000" end="2.000"' in renderizar_ttml(letra)
+        assert 'begin="00:00:01.000" end="00:00:02.000"' in renderizar_ttml(letra)
 
     def test_ttml_da_fonte_preserva_agente_secao_e_spans(self):
         fonte = """<tt xmlns="http://www.w3.org/ns/ttml"
@@ -693,3 +693,120 @@ class TestBordasCobertura:
         assert resultado.ttml is None
         assert resultado.alterou is False
         assert "ambígua" in resultado.motivo
+
+
+class TestDevin80:
+    def test_tempos_ttml_relogio_valido(self):
+        xml = renderizar_ttml(estruturada())
+        assert 'begin="00:00:01.000"' in xml
+        assert 'begin="1.000"' not in xml
+
+    def test_pausa_comum_nao_descarta_traducao(self):
+        letra = letra_de_lrcs(
+            "[00:01.000]one\n[00:02.000]♪ ♪ ♪\n[00:08.000]two\n",
+            "[00:01.000]um\n[00:02.000]♪ ♪ ♪\n[00:08.000]dois\n",
+            idioma_original="en",
+            idioma_traducao="pt",
+            tipo_traducao="humana",
+        )
+        assert letra.bilingue is True
+        assert [linha.traducao for linha in letra.linhas] == ["um", None, "dois"]
+
+    def test_qrc_marca_depois_do_fragmento(self):
+        from ultra_core.letras.provedores_extra import ExtraLyricsProviders
+
+        lrc, est = ExtraLyricsProviders._qrc_estruturada("[1000,1000]Hello(1000,500) world(1500,500)")
+        assert lrc == "[00:01.000]Hello world"
+        assert [(p.texto, p.inicio_ms, p.fim_ms) for p in est.linhas[0].palavras] == [
+            ("Hello", 1000, 1500),
+            ("world", 1500, 2000),
+        ]
+        lrc1, est1 = ExtraLyricsProviders._qrc_estruturada("[1000,500]Solo(1000,500)")
+        assert lrc1 == "[00:01.000]Solo"
+        assert est1.linhas[0].palavras[0].texto == "Solo"
+
+    def test_com_traducao_preserva_spans_e_fins(self):
+        from ultra_core.letras.ttml import com_traducao
+
+        base = LetraEstruturada(
+            linhas=(
+                LinhaLetra(
+                    texto="Hello world",
+                    inicio_ms=1000,
+                    fim_ms=2000,
+                    palavras=(PalavraLetra(texto="Hello", inicio_ms=1000, fim_ms=1500),),
+                    agente="v1",
+                    secao="verse",
+                ),
+            ),
+            idioma_original="en",
+            agentes={"v1": "person"},
+        )
+        nova = com_traducao(base, "[00:01.000]Olá mundo", idioma_traducao="pt", tipo_traducao="automatica")
+        assert nova.linhas[0].traducao == "Olá mundo"
+        assert nova.linhas[0].fim_ms == 2000
+        assert nova.linhas[0].palavras[0].fim_ms == 1500
+        assert nova.linhas[0].agente == "v1" and nova.linhas[0].secao == "verse"
+        assert nova.tipo_traducao == "automatica"
+        assert com_traducao(base, "[00:09.000]órfã", idioma_traducao="pt") is None
+
+    def test_retroativo_ambiguo_informa_ttml_existente(self, tmp_path):
+        from ultra_core.tags.escrita import gravar_tags
+
+        audio = flac_minimo(tmp_path / "faixa.flac")
+        gravar_tags(
+            audio,
+            {"LYRICS": PRINCIPAL, "LYRICS_LANG": "en+unknown", "LYRICS_BILINGUAL": "1"},
+        )
+        (tmp_path / "faixa.ttml").write_text("<tt/>", encoding="utf-8")
+        resultado = aplicar_derivados_letra(audio, gravar_ttml=True)
+        assert resultado.ttml == str(tmp_path / "faixa.ttml")
+        assert resultado.alterou is False
+        assert (tmp_path / "faixa.ttml").read_text(encoding="utf-8") == "<tt/>"
+
+    def test_mp3_retroativo_preserva_valores_separados(self, tmp_path):
+        from ultra_core.tags.escrita import gravar_tags, ler_tags
+
+        audio = mp3_minimo(tmp_path / "faixa.mp3")
+        gravar_tags(
+            audio,
+            {
+                "ARTIST": ["Ana", "Bia"],
+                "LYRICS": PRINCIPAL,
+                "LYRICS_LANG": "en+pt",
+                "LYRICS_BILINGUAL": "1",
+            },
+        )
+        resultado = aplicar_derivados_letra(audio)
+        assert resultado.campo_acrescentado is True
+        tags = ler_tags(audio)
+        assert tags["ARTIST"] == ["Ana", "Bia"]
+        assert tags["LYRICS-PT"] == [TRADUCAO]
+
+    def test_mp3_principal_estavel_com_traducao_descrita(self, tmp_path):
+        from ultra_core.tags.escrita import gravar_tags, ler_tags
+
+        audio = mp3_minimo(tmp_path / "faixa.mp3")
+        tag = id3.ID3(audio)
+        tag.add(id3.USLT(encoding=3, lang="eng", desc="Qobuz", text="[00:01.000]old"))
+        tag.add(id3.USLT(encoding=3, lang="por", desc="Português", text="[00:01.000]tradução"))
+        tag.save(audio, v2_version=4)
+        gravar_tags(audio, {"LYRICS": "[00:01.000]new original"})
+        tags = ler_tags(audio)
+        assert tags["LYRICS"] == ["[00:01.000]new original"]
+        assert tags["LYRICS-PT"] == ["[00:01.000]tradução"]
+
+    def test_mp3_remover_campo_nao_apaga_variante(self, tmp_path):
+        from ultra_core.tags.escrita import OpcoesTags, gravar_tags, ler_tags
+
+        audio = mp3_minimo(tmp_path / "faixa.mp3")
+        tag = id3.ID3(audio)
+        tag.add(id3.USLT(encoding=3, lang="eng", desc="Qobuz", text="[00:01.000]main"))
+        tag.add(id3.USLT(encoding=3, lang="zho", desc="LYRICS-ZH", text="simplificado"))
+        tag.add(id3.USLT(encoding=3, lang="zho", desc="LYRICS-ZH-HANT", text="tradicional"))
+        tag.save(audio, v2_version=4)
+        gravar_tags(audio, {}, opcoes=OpcoesTags(remover_chaves={"LYRICS-ZH"}))
+        tags = ler_tags(audio)
+        assert "LYRICS-ZH" not in tags
+        assert tags["LYRICS-ZH-HANT"] == ["tradicional"]
+        assert tags["LYRICS"] == ["[00:01.000]main"]
