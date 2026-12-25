@@ -17,11 +17,12 @@ nada por conta própria, delega em sessão externa do Atalho:
   config do udl continuam anexadas como em toda chamada);
 - o dono é quem emite o banner, inclusive o progresso escalonado
   (``[01/10] Nome - Download/Capa/Letra/LRCRED - sincronizada/Tags/
-  Pronta ✓``, nome cortado com ``…``, etapa inteira, ≤ 32, um
-  evento real por vez na ordem em que acontece): o núcleo não
-  emite banner por cima, não sobrescreve o andamento durante a
-  delegação (o batimento só renova a marca ``ativo``), não
-  coalesce nem reordena telas e não zera o anel cumulativo --
+  Pronta ✓``, nome cortado com ``…``, etapa inteira, ≤ 32,
+  buffer ordenado por item na ordem total, 1 s por tela, sem
+  intercalar nem descartar etapa): o núcleo não emite banner
+  por cima, não sobrescreve o andamento durante a delegação (o
+  batimento só renova a marca ``ativo``), não intercala telas
+  por cima do buffer do dono e não zera o anel cumulativo --
   só grava o andamento inicial do link e, entre tentativas, a
   tela de espera do Atalho. Heartbeat/"processando a fila" é só
   do Atalho, nunca do terminal (sem ``--atalho`` o delegado nem

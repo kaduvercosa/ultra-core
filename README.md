@@ -17,14 +17,21 @@ a-Shell sem compilar). Quem usa o qobuz-dl-ultra ou o
 tidal-dl-ultra já recebe o núcleo como dependência deles, junto
 com o comando `udl`/`ultra-dl`.
 
-## O que tem aqui (0.10.4)
+## O que tem aqui (0.10.5)
 
-> **Estado:** a **0.10.4 está publicada no PyPI**
-> (2026-12-25, release `v0.10.4` com notas integrais do
-> changelog automático, núcleo primeiro). A `master` traz o
-> mesmo código da 0.10.4 — commits posteriores à tag são só
-> documentação pós-release, sem nova versão nem código não
-> lançado. A 0.10.4 traz o **progresso escalonado do Atalho
+> **Estado:** a **0.10.5 está preparada na `master`** e o
+> **PyPI serve a 0.10.4 publicada** (2026-12-25, release
+> `v0.10.4` com notas integrais do changelog automático,
+> núcleo primeiro) até a release `v0.10.5` sair. A 0.10.5 traz
+> o **buffer ordenado do Atalho** no papel do núcleo: etapas
+> completas de um item antes das do próximo, na ordem total
+> (numeração geral no misto), 1 s por tela, sem intercalar e
+> sem descartar/coalescer etapa (`FilaTelasEtapa` com
+> `registrar_item`, barreira do item incompleto e liberação
+> sem descarte na troca de link; `Pronta ✓`/`Falha` na ordem
+> do item, letra como provedor + sincronia, nome + etapa
+> ≤ 32, heartbeat só no Atalho e anel cumulativo sem reset).
+> A 0.10.4 traz o **progresso escalonado do Atalho
 > no papel do núcleo** (`[01/10] Blue Moon - Download/Capa/
 > Letra/LRCRED - sincronizada/Tags/Pronta ✓` (provedor +
 > sincronia numa tela só), nome cortado com
@@ -56,8 +63,8 @@ com o comando `udl`/`ultra-dl`.
 > Python futuro ativo, artifact do changelog automático, Ruff
 > unificado + pre-commit, modelos coláveis de todos os workflows
 > e o **aviso de demora** abaixo. Quem instala do PyPI recebe
-> a 0.10.4 publicada; este README descreve essa mesma versão,
-> que é também o código da `master`.
+> a 0.10.4 publicada; este README descreve a 0.10.5 preparada
+> na `master`, que quem instala do PyPI só recebe na release.
 
 A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a **base de configuração unificada** (`ultra_core.configuracao`): o mesmo terminal nos dois programas -- caixas coloridas com `accent_color` (`R;G;B` ou nome de cor, ex.: `red`/`vermelho`; inválido degrada para o padrão com aviso, sem bloquear comando), árvore de downloads paralelos com bloco atômico, home/help/doctor em painéis -- e uma tabela única de chaves de `config.ini` com migração das chaves antigas dos dois. O específico de cada serviço (nome do programa, comandos, qualidade, métricas, env de caixa) entra como parâmetro; o núcleo não lê env de programa nem ganha dependência nova (sem colorama/prompt_toolkit: ANSI à mão, tema do seletor como dict).
 

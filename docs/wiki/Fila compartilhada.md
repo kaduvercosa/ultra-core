@@ -13,15 +13,19 @@
 > entre links da fila/direto/retry, base ao delegado em
 > `ULTRA_DL_FILA_ANEL=feito/total` com reserva de denominador
 > estável -- era o timeout do álbum pelo Atalho) e **0.10.4
-> publicada** (2026-12-25, release `v0.10.4`; a `master` traz
-> o mesmo código, só com documentação pós-release depois da
-> tag) trazendo o progresso
+> publicada** (2026-12-25, release `v0.10.4`) trazendo o
+> progresso
 > escalonado do Atalho no papel do núcleo (`[01/10] Nome -
 > Etapa`, letra como provedor + sincronia numa tela só
 > (`LRCRED - sincronizada`), etapa inteira, ≤ 32, Pronta/Falha
 > sem descarte; quem
 > emite é o dono delegado e o núcleo não sobrescreve o
-> andamento nem zera o anel). Os programas
+> andamento nem zera o anel) e **0.10.5 preparada na
+> `master`** (PyPI ainda na 0.10.4 até a release): buffer
+> ordenado do Atalho -- etapas completas de um item antes
+> das do próximo, na ordem total (numeração geral no
+> misto), 1 s por tela, sem intercalar e sem descartar/
+> coalescer etapa, Pronta/Falha na ordem do item. Os programas
 > irmãos adotam a mesma fila
 > nas fatias deles.
 

@@ -129,6 +129,8 @@ def test_trava_de_processo_morto_libera(tmp_path):
     finally:
         filho.kill()
         filho.wait(timeout=10)
+        if filho.stdout is not None:
+            filho.stdout.close()  # pipe aberto vazava ResourceWarning
     # Processo morto: a trava do SO cai junto, sem limpar arquivo.
     with utilidades.trava_de_arquivo(str(alvo), timeout=5):
         pass

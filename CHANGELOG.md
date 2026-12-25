@@ -1,15 +1,35 @@
 # Changelog
 
-## Em desenvolvimento
+## 0.10.5 - 2026-12-25
 
-- **Pós-release 0.10.4 (só documentação, sem nova versão):**
-  a 0.10.4 está publicada no PyPI (2026-12-25, release
-  `v0.10.4` com notas integrais do artifact do changelog
-  automático); README, docs, fontes da wiki, SKILL e modelos
-  atualizados do estado "preparada/PyPI serve a anterior" para
-  o estado publicado, e a wiki completa republicada. A
-  `master` traz o mesmo código da 0.10.4 — o que entra depois
-  da tag é só documentação, sem bump.
+- **Buffer ordenado do Atalho no papel do núcleo:** desenho de
+  Eduardo (2026-12-25, substitui intercalar/coalescer da
+  0.10.4) -- no paralelo, as etapas completas de uma faixa/
+  vídeo antes das do próximo, na ordem total do álbum/
+  playlist/fila (numeração geral no misto: faixa 22 e vídeo
+  26 de 27), 1 s por tela, sem intercalar e sem descartar/
+  coalescer etapa nenhuma; `Pronta ✓`/`Falha` na ordem do
+  item, letra como provedor + sincronia numa tela só, nome +
+  etapa inteira em até 32 caracteres. `FilaTelasEtapa` ganha
+  ordem total por item (lançamento, posição geral/disco.faixa,
+  aparição; `ordem` explícita desempata), `registrar_item(s)`
+  antes do pool (item anterior preparando já segura o banner),
+  barreira do item incompleto (posterior espera no buffer, o
+  download não espera o banner) e `limpar_link`/
+  `liberar_itens` soltando a barreira sem descartar tela na
+  troca de link/lançamento concluído. Repetição consecutiva da
+  mesma etapa enriquece a tela enfileirada; etapa repetida
+  depois de outra volta a aparecer. Quem emite o banner segue
+  sendo o programa dono (qobuz/tidal, inclusive delegado): o
+  núcleo não emite por cima, não sobrescreve o andamento
+  durante a delegação, heartbeat/"processando a fila" continua
+  só no Atalho (nunca no terminal) e o anel cumulativo não
+  zera entre links. Auditoria de warnings da suíte: o único
+  `ResourceWarning` (pipe do subprocesso da trava não fechado
+  no teste) corrigido na causa, sem filtro. Preparada na
+  `master`; o PyPI serve a 0.10.4 publicada até a release
+  `v0.10.5` sair (núcleo primeiro, depois qobuz 2.8.2 e
+  tidal 0.6.1).
 
 ## 0.10.4 - 2026-12-25
 

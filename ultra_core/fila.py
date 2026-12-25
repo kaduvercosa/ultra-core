@@ -2628,8 +2628,9 @@ def publicar_andamento(
 
     Texto novo grava na hora: cada tela escalonada do dono
     (``[01/10] Nome - Etapa``) é um evento real e nenhuma é
-    coalescida aqui -- quem coalesce intermediária velha é a fila
-    de telas de quem emite, sem descartar Pronta/Falha.
+    descartada aqui -- quem ordena é o buffer por item de quem
+    emite (etapas completas na ordem total, sem intercalar nem
+    descartar Pronta/Falha).
     """
     try:
         instante = time.monotonic() if agora is None else agora
