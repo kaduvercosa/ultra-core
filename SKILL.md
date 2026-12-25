@@ -6,12 +6,12 @@
 
 ## 1. O que é
 
-Pacote `ultra-core` (versão `0.10.4` no código, **publicada no
-PyPI em 2026-12-25**, release `v0.10.4` com notas integrais do
-artifact do changelog automático, núcleo primeiro, com o
-progresso escalonado do Atalho no papel do núcleo; a `master`
-traz o mesmo código da 0.10.4, só com documentação pós-release
-depois da tag, sem nova versão; a 0.10.3, também publicada em
+Pacote `ultra-core` (versão `0.10.5` no código, **preparada
+na `master`** com o buffer ordenado do Atalho no papel do
+núcleo; o **PyPI serve a 0.10.4 publicada em 2026-12-25**,
+release `v0.10.4` com notas integrais do artifact do
+changelog automático, núcleo primeiro, até a release
+`v0.10.5` sair; a 0.10.3, também publicada em
 2026-12-25, trouxe o anel do Atalho cumulativo na rodada contra
 o timeout do álbum; a
 0.10.2 traz o mix do Tidal com paridade de
@@ -31,7 +31,7 @@ automático, Ruff unificado + pre-commit, modelos coláveis de
 todos os workflows e aviso de demora -- README/docs/wiki
 distinguem sempre a versão publicada no PyPI da `master`
 quando ela tiver código não lançado -- hoje as duas são a
-0.10.4, com só documentação pós-release depois da tag),
+0.10.5 preparada, PyPI ainda na 0.10.4 publicada),
 núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra. Nasceu na
 Fase 1 do plano do núcleo compartilhado (2026-12-13), com a pilha de
 letras extraída do qobuz-dl-ultra; a Fase 2a (2026-12-13) acrescentou o
@@ -527,16 +527,19 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   falhas na tela, `EstadoBanner`/`telas_banner` (1 em voo =
   sequencial; nomes ativos ciclam em ordem estável) e
   `motivo_curto` pt-BR (nunca `saiu com código N`). Progresso
-  escalonado (aprovado 2026-12-25, desde a 0.10.4 publicada):
+  escalonado (aprovado 2026-12-25, desde a 0.10.4 publicada;
+  buffer ordenado na 0.10.5 preparada):
   `tela_etapa_escalonada`/`FilaTelasEtapa`/`titulo_andamento`/
   `etapa_letra` (provedor + sincronia numa tela só:
   `LRCRED - sincronizada`, `não sincronizada`, `Sem letra`,
   tradução sem mutilar a etapa) --
   `[01/10] Nome - Download/Capa/Letra/LRCRED - sincronizada/Tags/
-  Pronta ✓`, nome cortado com `…`, etapa inteira, ≤ 32, um evento
-  real por vez na ordem real intercalando faixas, coalescência só
-  da intermediária velha (8 s), Pronta/Falha nunca descartadas,
-  `%` só no anel; quem emite o banner é o dono (inclusive
+  Pronta ✓`, nome cortado com `…`, etapa inteira, ≤ 32, buffer
+  ordenado por item na ordem total (numeração geral no misto,
+  `registrar_item(s)` antes do pool, barreira do incompleto,
+  `limpar_link`/`liberar_itens` sem descarte), 1 s por tela, sem
+  intercalar e sem descartar/coalescer etapa, Pronta/Falha na
+  ordem do item, `%` só no anel; quem emite o banner é o dono (inclusive
   delegado), o núcleo não sobrescreve o andamento durante a
   delegação nem zera o anel cumulativo, e o andamento
   compartilhado preserva a etapa ao caber em 32.
@@ -814,3 +817,4 @@ de release são as do changelog automático, sem descrição manual.
 | 2026-12-25 | **Fechamento da 0.10.3 (preparada para release):** Eduardo autorizou retomar o timeout e lançar a 0.10.3 depois; PR #74 do anel cumulativo mergeado na `master` com CI/devin/codecov verdes (apontamentos do devin corrigidos: piso na nova tentativa, fração sem recuar e sem consumir a reserva dos pendentes, caso já-100% explícito) e branch apagada com 0 únicos (`main` antiga mantida); bump `0.10.2` -> `0.10.3` em `ultra_core/__init__.py` (o `pyproject.toml` lê a versão de lá, dinâmica), título do README, primeira seção datada do CHANGELOG e §1 deste SKILL.md (teste de sincronia de versão); seção Em desenvolvimento fechada como `0.10.3 - 2026-12-25` com o anel cumulativo do PR #74, frases de não lançado removidas só da seção nova e dos estados atuais (histórico intacto); README/SKILL/`docs/CROSS-PLATFORM.md`/`docs/ORQUESTRADOR.md`/fontes `docs/wiki/` dizendo 0.10.3 preparada na `master`, PyPI ainda serve a 0.10.2 até a tag/release publicar; modelos `docs/ci-colavel/` conferidos byte a byte idênticos aos 8 workflows ativos, sem versão neles; validação local completa: suíte 1217 testes, cobertura 84,83% (piso 74%), Ruff check + format (125 arquivos), mypy (72 arquivos) e Vulture verdes, build sdist/wheel 0.10.3 e clean install da wheel em venv temporária com smoke de import/`udl --version`/`udl --help`; sem tag, sem release e sem PyPI nesta fatia -- lançamento posterior autorizado, núcleo primeiro, release com corpo vazio e notas integrais do artifact do changelog automático; validação no iPhone/a-Shell/Atalho real pendente com Eduardo | `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Cross-platform.md`, `docs/wiki/Fila compartilhada.md` |
 | 2026-12-25 | **Progresso escalonado do Atalho + fechamento da 0.10.4 (preparada para release):** Eduardo aprovou progresso escalonado no Atalho igual ao terminal (`[01/10] Nome - Download/Capa/Letra/LRCRED - sincronizada/Tags/Pronta ✓` (provedor + sincronia numa tela só), nome cortado com `…`, etapa inteira, ≤ 32, paralelo um evento real por vez na ordem real intercalando faixas, coalescência só da intermediária velha, Pronta/Falha nunca descartadas, `%` só no anel) e lançar ultra-core 0.10.4 primeiro, depois qobuz 2.8.1 e tidal 0.6.1; qobuz PR #126 e tidal PR #171 já emitem o banner escalonado como donos (inclusive delegados), então o núcleo ganhou as primitivas compartilhadas em `ultra_core.atalho` (`tela_etapa_escalonada`/`FilaTelasEtapa`/`titulo_andamento`), o andamento compartilhado passou a preservar a etapa ao caber em 32 (corte no meio genérico mutilava o fim) e o orquestrador provou por teste não sobrescrever o andamento durante a delegação, não coalescer/reordenar telas, não zerar o anel cumulativo da 0.10.3, não vazar heartbeat/progresso no terminal e fechar fila/direto misto/retry com resumo final único `Artista — Título` contando uma vez; bump `0.10.3` -> `0.10.4` em `ultra_core/__init__.py` (pyproject dinâmico), título do README, primeira seção datada do CHANGELOG e §1 deste SKILL.md, estados atuais de README/SKILL/docs/wiki-fonte distinguindo PyPI 0.10.3 publicada x `master` 0.10.4 preparada, modelos `docs/ci-colavel/` byte a byte iguais aos 8 workflows; validação local completa: suíte 1231 testes, cobertura 84,91% (piso 74%), Ruff check + format (126 arquivos), mypy (72 arquivos) e Vulture verdes, build sdist/wheel 0.10.4 e clean install da wheel com `udl --version`; lançamento nesta fatia: PR único implementação+bump, merge só com CI/devin/codecov verdes, release `v0.10.4` com corpo totalmente vazio e notas integrais do artifact do changelog automático, núcleo primeiro; validação no iPhone/a-Shell/Atalho real pendente com Eduardo | `ultra_core/atalho.py`, `ultra_core/fila.py`, `ultra_core/orquestrador/consumo.py`, `ultra_core/orquestrador/retry.py`, `tests/test_atalho_escalonado.py`, `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Cross-platform.md`, `docs/wiki/Fila compartilhada.md` |
 | 2026-12-25 | **Lançamento da 0.10.4 + pós-release completo (sem nova versão):** PR #76 mergeado na `master` (7028963), release `v0.10.4` publicada com corpo integral do artifact do changelog automático (4542 bytes) e 0.10.4 confirmada no PyPI; estados atuais de README/CHANGELOG (seção Em desenvolvimento só de documentação)/SKILL/`docs/CROSS-PLATFORM.md`/`docs/ORQUESTRADOR.md`/fontes `docs/wiki/` atualizados de "preparada/PyPI serve a 0.10.3" para 0.10.4 publicada, distinguindo PyPI da `master` (mesmo código, só documentação pós-release depois da tag, sem bump); modelos `docs/ci-colavel/` conferidos byte a byte iguais aos 8 workflows ativos, pin do changelog segue `e83b2578`; wiki completa republicada (staging `wiki-publicacao-temp` recriado com as 10 páginas atualizadas da 0.9.4 vencida para a 0.10.4 publicada, workflow Publicar wiki verde e branch temporária apagada por ele após o sucesso, páginas live conferidas iguais ao staging; links de âncora da sidebar/páginas corrigidos de `[[Página#âncora|rótulo]]` (vermelho no GitHub wiki) para `[rótulo](/kaduvercosa/ultra-core/wiki/Página#âncora)`, 27 links de âncora + 64 wikilinks validados contra páginas/títulos e republicados); branches: só `master` (padrão) e `main` antiga (0 únicos/76 atrás, sem PR) mantida sem prova específica de referências/default para apagar; validação no iPhone/a-Shell/Atalho real segue pendente com Eduardo | `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Cross-platform.md`, `docs/wiki/Fila compartilhada.md`, wiki (10 páginas) |
+| 2026-12-25 | **Buffer ordenado do Atalho + fechamento da 0.10.5 (preparada para release):** Eduardo autorizou entregar ultra-core 0.10.5 primeiro (depois qobuz 2.8.2 e tidal 0.6.1) com exibição do Atalho ordenada por item na ordem total -- etapas completas antes do próximo item, numeração geral no misto, 1 s por tela, sem intercalar/descartar/coalescer, letra provedor+sincronia, Pronta/Falha na ordem do item, heartbeat só no Atalho, anel cumulativo sem reset; `FilaTelasEtapa` virou buffer ordenado (ordem lançamento/posição geral/disco.faixa/aparição + `ordem` explícita, `registrar_item(s)` antes do pool, barreira do incompleto, `limpar_link`/`liberar_itens` sem descarte, duplicata consecutiva enriquece e repetida volta), andamento/orquestrador sem intercalar por cima do buffer do dono; auditoria de warnings executando a suíte: baseline 1231 testes/1 `ResourceWarning` (pipe do subprocesso da trava não fechado no teste) corrigido na causa sem filtro; bump `0.10.4` -> `0.10.5` sincronizado (código/README/CHANGELOG/SKILL/docs/wiki-fonte distinguindo PyPI 0.10.4 publicada x `master` 0.10.5 preparada, modelos `docs/ci-colavel/` byte a byte iguais aos 8 workflows); validação local completa: suíte 1244 testes, 0 warnings, cobertura 85,02% (piso 74%), Ruff check + format (126 arquivos), mypy (72 arquivos) e Vulture verdes, build sdist/wheel 0.10.5 e clean install da wheel com `udl --version` = 0.10.5; lançamento nesta fatia: PR único implementação+bump, merge só com CI/devin/codecov verdes, release `v0.10.5` com corpo totalmente vazio e notas integrais do artifact do changelog automático, núcleo primeiro; validação no iPhone/a-Shell/Atalho real pendente com Eduardo | `ultra_core/atalho.py`, `ultra_core/fila.py`, `ultra_core/orquestrador/consumo.py`, `tests/test_atalho_escalonado.py`, `tests/test_utilidades.py`, `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Cross-platform.md`, `docs/wiki/Fila compartilhada.md` |

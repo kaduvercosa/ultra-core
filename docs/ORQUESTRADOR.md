@@ -163,14 +163,17 @@ moram em `ultra_core/atalho.py` para os três programas: com
 evento real de etapa, o progresso é escalonado igual ao terminal
 (`[01/10] Blue Moon - Download/Capa/Letra/LRCRED - sincronizada/
 Tags/Pronta ✓`, nome cortado com `…`, etapa inteira, um evento
-por vez na ordem em que acontece intercalando faixas no paralelo,
-coalescendo só a intermediária velha e nunca descartando
-Pronta/Falha; `%` só no anel) e quem emite é o programa dono,
-inclusive delegado -- o núcleo não emite banner por cima, não
-sobrescreve o andamento durante a delegação, não coalesce nem
-reordena telas e não zera o anel cumulativo (desde a 0.10.4
-publicada no PyPI em 2026-12-25; a `master` traz o mesmo
-código, só com documentação pós-release depois da tag). Sem evento de etapa, vale a rotação de 2,5 s com
+com buffer ordenado por item na ordem total no paralelo --
+etapas completas de um item antes das do próximo, numeração
+geral no misto, 1 s por tela, sem intercalar e sem descartar/
+coalescer etapa, Pronta/Falha na ordem do item; `%` só no
+anel) e quem emite é o programa dono, inclusive delegado --
+o núcleo não emite banner por cima, não sobrescreve o
+andamento durante a delegação, não intercala telas por cima
+do buffer do dono e não zera o anel cumulativo (progresso
+escalonado desde a 0.10.4 publicada no PyPI em 2026-12-25;
+buffer ordenado na 0.10.5 preparada na `master`, PyPI ainda
+na 0.10.4 até a release). Sem evento de etapa, vale a rotação de 2,5 s com
 progresso como tela-casa, nome com corte no meio, etapa de mapa
 curto, sequencial com faixa atual + % e paralelo com agregado/em
 voo por fase/última pronta rotulada. Heartbeat/"processando a

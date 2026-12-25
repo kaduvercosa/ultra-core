@@ -15,11 +15,12 @@ aprovado em 2026-12-25):
   separadas), ``Tags``, ``Pronta ✓`` -- nome da música no lugar
   de ``Faixa 01``, nome longo cortado com ``…`` e etapa sempre
   inteira, tudo em até 32
-  caracteres. Paralelo mostra um evento real por vez, na ordem em
-  que acontece, intercalando faixas: sem rotação por relógio nem
-  agregado confuso; evento rápido demais coalesce a transição
-  intermediária velha da mesma faixa, mas ``Pronta ✓``/``Falha``
-  nunca são descartadas. O ``%`` mora só no anel (a tela de
+  caracteres. Paralelo usa buffer ordenado por item: as etapas
+  completas de uma faixa/vídeo antes das do próximo, na ordem
+  total do álbum/playlist/fila (numeração geral no misto), 1 s
+  por tela, sem intercalar e sem descartar/coalescer etapa --
+  ``Pronta ✓``/``Falha`` na ordem do item, e o download não
+  espera o banner. O ``%`` mora só no anel (a tela de
   Download da faixa ativa pode levá-lo quando quem emite sabe);
   nome do álbum só no início/resumo, quando aplicável;
 - sem evento de etapa, vale o desenho anterior: prioridade fixa
@@ -51,7 +52,8 @@ o banner escalonado no ``atalho.py`` deles -- inclusive delegados,
 em sessão externa -- e o núcleo, como orquestrador, não emite
 banner por cima: passa sessão/posição/modo/base do anel ao dono,
 preserva a tela escalonada no andamento compartilhado sem cortar
-a etapa e agrega só o resumo final (ver
+a etapa (sem intercalar por cima do buffer ordenado do dono) e
+agrega só o resumo final (ver
 ``ultra_core.orquestrador.consumo``). As primitivas escalonadas
 daqui (``tela_etapa_escalonada``/``FilaTelasEtapa``) são o desenho
 compartilhado desse formato.
@@ -103,9 +105,6 @@ ETAPA_MAX = 32
 ROTACAO_S = 2.5  # tempo de cada tela da rotação (antes 3 s)
 AVISO_S = 8.0  # quanto tempo uma falha fica parada no banner
 TELA_ETAPA_S = 1.0  # tempo mínimo de cada tela da fila escalonada
-# Intermediária mais velha que isto, com outra mais nova da mesma
-# faixa atrás, coalesce (some); terminal nunca coalesce.
-ATRASO_COALESCER_S = 8.0
 
 _SEPARADOR = " — "
 
@@ -626,36 +625,204 @@ def tela_etapa_escalonada(
 
 @dataclass
 class TelaEtapa:
-    """Uma tela da fila escalonada: nome da música + etapa inteira."""
+    """Uma tela do buffer ordenado: nome da música + etapa inteira."""
 
-    chave: str  # faixa (pasta+id/número) p/ coalescer e deduplicar
+    chave: str  # item (lançamento|id/posição) p/ ordenar e deduplicar
     numero: str = ""
     total: int = 0
     nome: str = ""
     etapa: str = ""
     fase: str = ""
-    terminal: bool = False  # Pronta/Falha/Já existia: nunca descartar
+    terminal: bool = False  # Pronta/Falha/Já existia: fecha o item
     criada_em: float = 0.0
+    ordem: tuple[int, int, int, int] = (0, 0, 0, 0)  # ordem total do item
+    seq: int = 0  # ordem do evento dentro do item
+
+
+def _posicao_numero(numero: object) -> int:
+    """Posição numérica do item: ``26/27``→26, ``01.01``→1001, ``7``→7."""
+    texto = _limpo(numero).strip("[]")
+    atual = texto.partition("/")[0]
+    if atual.isdigit():
+        return int(atual)
+    disco, ponto, faixa = atual.partition(".")
+    if ponto and disco.isdigit() and faixa.isdigit():
+        return int(disco) * 1000 + int(faixa)
+    return 0
 
 
 @dataclass
 class FilaTelasEtapa:
-    """Fila escalonada de telas de etapa, na ordem real dos eventos.
+    """Buffer de telas escalonadas ordenado por item, na ordem total.
 
-    Um evento real por vez (paralelo intercala faixas na ordem em
-    que acontecem, sem rotação por relógio): cada tela fica no
-    mínimo ``TELA_ETAPA_S`` e o avanço é de uma tela por chamada,
-    então ``Pronta ✓``/``Falha`` nunca pulam a exibição mesmo se o
-    relógio saltar. Evento rápido demais coalesce a intermediária
-    velha da mesma faixa (fica a recente); terminal nunca é
-    descartada, nem na troca de link (``limpar_link``). Duplicata
-    da mesma faixa/etapa enriquece a tela que já estava na fila em
-    vez de repetir.
+    Desenho de Eduardo (2026-12-25, substitui intercalar/coalescer):
+    no paralelo os eventos chegam intercalados, mas o banner mostra
+    as etapas completas de um item antes das do próximo, na ordem
+    total do álbum/playlist/fila (numeração geral no misto, ex.:
+    faixa 22 e vídeo 26 de 27), 1 s por tela, sem intercalar e sem
+    descartar/coalescer etapa nenhuma -- o download não espera o
+    banner, o buffer segura as telas do item posterior enquanto o
+    anterior não termina e drena (``Pronta ✓``/``Falha`` na ordem
+    do item). Repetição consecutiva da mesma etapa no mesmo item
+    não duplica (enriquece a tela já enfileirada com nome/número);
+    etapa repetida depois de outra volta a aparecer. Item que
+    começou (ou foi registrado com ``registrar_item`` antes do
+    pool, ainda preparando) e não tem terminal segura o banner na
+    última etapa dele; ``limpar_link``/``liberar_itens`` solta essa
+    barreira sem descartar tela (lançamento concluído/cancelado:
+    o que já está no buffer drena na ordem). O avanço é de uma
+    tela por chamada, então relógio que salta não pula etapa.
     """
 
     _telas: list[TelaEtapa] = field(default_factory=list)
     _atual: TelaEtapa | None = None
     _desde: float = 0.0
+    _seq: int = 0
+    _seq_lanc: int = 0
+    _ordem_lancs: dict[str, int] = field(default_factory=dict)
+    _ordem_itens: dict[str, tuple[int, int, int, int]] = field(default_factory=dict)
+    _incompletos: dict[str, tuple[int, int, int, int]] = field(default_factory=dict)
+    _seq_itens: dict[str, int] = field(default_factory=dict)
+    _instancia_link: int = 0  # avança na troca de link (limpar_link)
+    _encerrados: set[str] = field(default_factory=set)
+    _ultima_etapa: dict[str, str] = field(default_factory=dict)
+    _apelidos: dict[str, str] = field(default_factory=dict)
+
+    # -- identidade e ordem -------------------------------------------------
+    def _canonica(self, chave: str) -> str:
+        """Chave canônica do item: ``1`` e ``album|1`` são o mesmo.
+
+        Faixa avulsa anuncia sem pasta e depois com pasta (ou o
+        contrário): sem unificar, o mesmo item viraria dois blocos
+        e a barreira do incompleto travaria no fantasma.
+        """
+        if chave in self._apelidos:
+            return self._apelidos[chave]
+        if chave in self._ordem_itens:
+            return chave
+        id_item = chave.rsplit("|", 1)[-1]
+        candidatas = [
+            conhecida
+            for conhecida in self._ordem_itens
+            if conhecida.rsplit("|", 1)[-1] == id_item and ("|" not in chave or "|" not in conhecida)
+        ]
+        if len(candidatas) == 1:
+            canonica = candidatas[0] if "|" in candidatas[0] else chave
+            self._apelidos[chave] = canonica
+            self._apelidos[candidatas[0]] = canonica
+            if canonica != candidatas[0]:
+                self._migrar(candidatas[0], canonica)
+            return canonica
+        return chave
+
+    def _migrar(self, antiga: str, nova: str) -> None:
+        """Move ordem/barreira/telas da chave sem pasta p/ a com pasta."""
+        if antiga in self._ordem_itens:
+            self._ordem_itens[nova] = self._ordem_itens.pop(antiga)
+        if antiga in self._seq_itens:
+            # Desempate estável acompanha a chave que ganhou pasta.
+            self._seq_itens[nova] = self._seq_itens.pop(antiga)
+        if antiga in self._incompletos:
+            self._incompletos[nova] = self._incompletos.pop(antiga)
+        if antiga in self._ultima_etapa:
+            self._ultima_etapa[nova] = self._ultima_etapa.pop(antiga)
+        if antiga in self._encerrados:
+            self._encerrados.discard(antiga)
+            self._encerrados.add(nova)
+        # Instância registrada do item (não a global): fechar outro
+        # lançamento por prefixo avança a global sem aposentar este.
+        instancia_item = self._ordem_itens.get(nova, (self._instancia_link,))[0]
+        for tela in [self._atual, *self._telas]:
+            if tela is not None and tela.chave == antiga and tela.ordem[0] == instancia_item:
+                tela.chave = nova
+
+    def _ordem_item(
+        self, chave: str, numero: object = "", ordem: int | str | tuple[int, ...] | list[int] | None = None
+    ) -> tuple[int, int, int, int]:
+        """Ordem total do item: instância do link, lançamento, posição.
+
+        A instância do link vem primeiro: faixa do link seguinte
+        (mesmo álbum, número menor) nunca passa na frente das
+        telas pendentes do link anterior. ``ordem`` explícita
+        (int = posição geral, ou tupla lançamento/posição) manda
+        sobre a derivada do número; posição conhecida depois
+        (número que chega tarde) corrige a ordem do item e das
+        telas dele já no buffer. O último elemento é a sequência
+        estável de registro do item: empate de ordem explícita
+        entre itens diferentes não intercala as etapas deles.
+        """
+        if chave not in self._seq_itens:
+            self._seq_itens[chave] = self._proximo_seq()
+        seq_item = self._seq_itens[chave]
+        conhecida = self._ordem_itens.get(chave)
+        if ordem is not None:
+            # Item já conhecido mantém a instância dele: fechar
+            # outro lançamento (limpar_link com prefixo) não move
+            # as telas pendentes deste p/ a instância nova.
+            instancia = conhecida[0] if conhecida is not None else self._instancia_link
+            if isinstance(ordem, (tuple, list)):
+                partes = [int(parte) for parte in ordem[:2]]
+                partes += [0] * (2 - len(partes))
+                nova = (instancia, partes[0], partes[1], seq_item)
+            else:
+                nova = (instancia, 0, int(ordem), seq_item)
+        elif conhecida is not None:
+            posicao = _posicao_numero(numero)
+            if posicao and conhecida[2] >= 10**9:
+                nova = (conhecida[0], conhecida[1], posicao, seq_item)
+            else:
+                return conhecida
+        else:
+            lancamento = chave.rsplit("|", 1)[0] if "|" in chave else ""
+            if lancamento not in self._ordem_lancs:
+                self._seq_lanc += 1
+                self._ordem_lancs[lancamento] = self._seq_lanc
+            posicao = _posicao_numero(numero)
+            nova = (self._instancia_link, self._ordem_lancs[lancamento], posicao or 10**9, seq_item)
+        if conhecida is not None and nova != conhecida:
+            for tela in [self._atual, *self._telas]:
+                # Mesma chave em link anterior é outro item: a
+                # correção não reordena as telas pendentes dele.
+                if tela is not None and tela.chave == chave and tela.ordem[0] == conhecida[0]:
+                    tela.ordem = nova
+            if chave in self._incompletos:
+                self._incompletos[chave] = nova
+            self._telas.sort(key=lambda tela: (tela.ordem, tela.seq))
+        self._ordem_itens[chave] = nova
+        return nova
+
+    def _proximo_seq(self) -> int:
+        self._seq += 1
+        return self._seq
+
+    # -- entrada -------------------------------------------------------------
+    def registrar_item(
+        self, chave: str, *, numero: object = "", ordem: int | str | tuple[int, ...] | list[int] | None = None
+    ) -> None:
+        """Registra o item antes da 1ª etapa (pool/preparação).
+
+        Item anterior ainda sem etapa já segura o banner: vídeo
+        seguinte não aparece antes da faixa anterior terminar.
+        Item já encerrado não volta a segurar (registro tardio).
+        """
+        canonica = self._canonica(str(chave or ""))
+        ordem_item = self._ordem_item(canonica, numero, ordem)
+        if canonica not in self._encerrados:
+            self._incompletos.setdefault(canonica, ordem_item)
+
+    def registrar_itens(self, itens: Iterable[object]) -> None:
+        """Registra vários itens: tuplas ``(chave, numero)`` ou dicts."""
+        for item in itens:
+            if isinstance(item, Mapping):
+                self.registrar_item(
+                    str(item.get("chave") or item.get("id") or ""),
+                    numero=item.get("numero") or item.get("posicao_geral") or "",
+                    ordem=item.get("ordem"),
+                )
+            elif isinstance(item, (tuple, list)) and item:
+                self.registrar_item(str(item[0]), numero=item[1] if len(item) > 1 else "")
+            elif item:
+                self.registrar_item(str(item))
 
     def enfileirar(
         self,
@@ -672,12 +839,15 @@ class FilaTelasEtapa:
         sincronizada: bool | None = None,
         traducao: bool = False,
         sem_letra: bool = False,
+        ordem: int | str | tuple[int, ...] | list[int] | None = None,
     ) -> bool:
-        """Entra na fila na ordem real; ``False`` se não virou tela.
+        """Entra uma etapa no buffer ordenado; ``False`` se não virou tela.
 
         Letra com provedor/sincronia vira uma tela só
         (``LRCRED - sincronizada`` via ``etapa_letra``), nunca
-        fonte e sync separados.
+        fonte e sync separados. ``numero`` é a numeração geral
+        quando ela existe (``26/27`` no misto); ``ordem`` explícita
+        desempata o que o número não diz.
         """
         if provedor or sincronizada is not None or traducao or sem_letra:
             texto_etapa = etapa_letra(
@@ -687,71 +857,134 @@ class FilaTelasEtapa:
             texto_etapa = etapa_escalonada(fase, etapa)
         if not texto_etapa:
             return False
-        tela = TelaEtapa(
-            chave=str(chave or ""),
-            numero=_limpo(numero),
-            total=max(0, int(total or 0)),
-            nome=_limpo(nome),
-            etapa=texto_etapa,
-            fase=_sem_acento(_limpo(fase)).replace(" ", "_").replace("-", "_"),
-            terminal=bool(terminal),
-            criada_em=float(agora),
+        canonica = self._canonica(str(chave or ""))
+        ordem_item = self._ordem_item(canonica, numero, ordem)
+        if terminal:
+            self._incompletos.pop(canonica, None)
+            self._encerrados.add(canonica)
+        else:
+            self._encerrados.discard(canonica)
+            self._incompletos.setdefault(canonica, ordem_item)
+        # Repetição consecutiva da mesma etapa: enriquece a tela que
+        # já está no buffer/atual em vez de repetir a exibição.
+        if self._ultima_etapa.get(canonica) == texto_etapa:
+            for outra in reversed([self._atual, *self._telas]):
+                if (
+                    outra is not None
+                    and outra.chave == canonica
+                    and outra.etapa == texto_etapa
+                    and outra.ordem[0] == ordem_item[0]
+                ):
+                    outra.numero = _limpo(numero) or outra.numero
+                    outra.total = max(outra.total, max(0, int(total or 0)))
+                    outra.nome = _limpo(nome) or outra.nome
+                    outra.terminal = outra.terminal or bool(terminal)
+                    return True
+        self._ultima_etapa[canonica] = texto_etapa
+        self._telas.append(
+            TelaEtapa(
+                chave=canonica,
+                numero=_limpo(numero),
+                total=max(0, int(total or 0)),
+                nome=_limpo(nome),
+                etapa=texto_etapa,
+                fase=_sem_acento(_limpo(fase)).replace(" ", "_").replace("-", "_"),
+                terminal=bool(terminal),
+                criada_em=float(agora),
+                ordem=ordem_item,
+                seq=self._proximo_seq(),
+            )
         )
-        id_tela = tela.chave.rsplit("|", 1)[-1]
-        for outra in [self._atual, *self._telas]:
-            if outra is None or outra.etapa != tela.etapa:
-                continue
-            # Mesma faixa/etapa: chave igual ou mesmo id com/sem
-            # pasta (faixa avulsa anuncia Download antes e depois).
-            if (
-                outra.chave == tela.chave and (not tela.nome or not outra.nome or outra.nome == tela.nome)
-            ) or (tela.numero and outra.numero and id_tela and outra.chave.rsplit("|", 1)[-1] == id_tela):
-                outra.numero = tela.numero or outra.numero
-                outra.total = max(outra.total, tela.total)
-                outra.nome = tela.nome or outra.nome
-                outra.terminal = outra.terminal or tela.terminal
-                return True
-        self._telas.append(tela)
-        self._coalescer(agora)
+        # Buffer ordenado: item anterior (e, dentro dele, evento
+        # anterior) sempre na frente, tenha chegado quando for.
+        self._telas.sort(key=lambda tela: (tela.ordem, tela.seq))
         return True
 
-    def _coalescer(self, agora: float) -> None:
-        """Intermediária velha da mesma faixa sai; terminal fica."""
-        ultimas: dict[str, int] = {}
-        for indice, tela in enumerate(self._telas):
-            if not tela.terminal:
-                ultimas[tela.chave] = indice
-        self._telas = [
-            tela
-            for indice, tela in enumerate(self._telas)
-            if tela.terminal
-            or ultimas.get(tela.chave) == indice
-            or agora - tela.criada_em <= ATRASO_COALESCER_S
-        ]
+    def liberar_itens(self, prefixo: str = "") -> None:
+        """Solta a barreira dos incompletos sem descartar tela.
 
-    def limpar_link(self) -> None:
-        """Troca de link: intermediária velha sai, terminal fica."""
-        self._telas = [tela for tela in self._telas if tela.terminal]
-        if self._atual is not None and not self._atual.terminal:
-            self._atual = None
-            self._desde = 0.0
+        Lançamento concluído (ou troca de link/cancelamento)
+        encerra os itens dele que nunca tiveram terminal: as
+        telas que já estão no buffer drenam na ordem e o item
+        seguinte entra. ``prefixo`` limita ao lançamento dele.
+        """
+        if prefixo:
+            self._incompletos = {
+                chave: ordem
+                for chave, ordem in self._incompletos.items()
+                if chave != prefixo and not chave.startswith(prefixo + "|")
+            }
+        else:
+            self._incompletos = {}
+
+    def limpar_link(self, prefixo: str = "") -> None:
+        """Troca de link: libera a barreira, telas drenam na ordem.
+
+        As identidades do link que acabou são aposentadas (sem
+        retirar as telas já enfileiradas): a próxima faixa avulsa
+        com a mesma chave inicial sem pasta é item novo, não
+        reabre o anterior, e a instância do link avança p/ tela
+        do link seguinte nunca passar na frente das pendentes
+        deste, mesmo sendo do mesmo álbum com número menor.
+        """
+        self.liberar_itens(prefixo)
+        aposentadas = {
+            chave
+            for chave in self._ordem_itens
+            if not prefixo or chave == prefixo or chave.startswith(prefixo + "|")
+        }
+        for chave in aposentadas:
+            self._ordem_itens.pop(chave, None)
+            self._seq_itens.pop(chave, None)
+            self._encerrados.discard(chave)
+            self._ultima_etapa.pop(chave, None)
+        self._apelidos = {
+            apelido: canonica
+            for apelido, canonica in self._apelidos.items()
+            if apelido not in aposentadas and canonica not in aposentadas
+        }
+        if prefixo:
+            self._ordem_lancs.pop(prefixo, None)
+        else:
+            self._ordem_lancs = {}
+        self._instancia_link += 1
 
     @property
     def pendentes(self) -> int:
         return len(self._telas) + (1 if self._atual is not None else 0)
 
+    @property
+    def bloqueada(self) -> bool:
+        """Há tela de item posterior esperando o anterior terminar."""
+        if not self._telas or not self._incompletos:
+            return False
+        return self._telas[0].ordem > min(self._incompletos.values())
+
     def tela(self, agora: float, *, limite: int = TITULO_MAX, prefixo: str = "") -> str:
-        """Tela escalonada atual (avança pelo tempo mínimo), ou ``""``."""
-        self._coalescer(agora)
-        if self._atual is None and self._telas:
-            self._atual = self._telas.pop(0)
-            self._desde = agora
-        if self._telas and agora - self._desde >= TELA_ETAPA_S:
-            # Uma tela por chamada: terminal nunca pula a exibição.
+        """Tela atual do buffer ordenado (1 s por tela), ou ``""``.
+
+        A próxima tela só sai se for do item incompleto mais antigo
+        (ou de item anterior já encerrado, drenando); tela de item
+        posterior fica no buffer e o banner fica na última etapa do
+        item atual -- sem tela liberada, ``""`` (quem chama cai no
+        desenho de espera, sem anunciar item posterior).
+        """
+        if self._atual is not None and agora - self._desde < TELA_ETAPA_S:
+            return self._formatar(limite, prefixo)
+        if self.bloqueada:
+            mais_antigo = min(self._incompletos.values())
+            if self._atual is not None and self._atual.ordem <= mais_antigo:
+                return self._formatar(limite, prefixo)
+            return ""
+        if self._telas:
             self._atual = self._telas.pop(0)
             self._desde = agora
         if self._atual is None:
             return ""
+        return self._formatar(limite, prefixo)
+
+    def _formatar(self, limite: int, prefixo: str) -> str:
+        assert self._atual is not None
         return tela_etapa_escalonada(
             self._atual.numero,
             self._atual.total,
