@@ -942,6 +942,7 @@ def aplicar_derivados_letra(
     campo_existente = next(iter(campos_existentes), None)
     traducao_existente = campos_existentes.get(campo_existente or "", "") or None
     estruturada = None
+    estruturada_da_principal = False
     if principal:
         estruturada = derivar_de_principal(
             principal,
@@ -950,6 +951,7 @@ def aplicar_derivados_letra(
             traducao=traducao_existente,
             idioma_traducao=idioma_do_campo(campo_existente or ""),
         )
+        estruturada_da_principal = estruturada is not None
     if estruturada is None and ttml_embutido_existente:
         # TTML embutido é fonte inequívoca (tradução xml:lang dele).
         destino_idioma = idioma.split("+")[-1] if "+" in idioma else idioma_do_campo(campo_existente or "")
@@ -1029,23 +1031,28 @@ def aplicar_derivados_letra(
             cabecalho.append(f"[la:{idioma}]")
         # Campo separado confirmado: intercala no exportado; principal
         # já intercalada fica bruta (sintaxe de tempos preservada).
-        if not principal:
+        if not principal or not estruturada_da_principal:
             corpo = texto_principal_lrc(estruturada)
         elif campo_existente and "+" not in idioma:
-            # Intercala a tradução após a linha original bruta,
-            # preservando tags de palavra (<mm:ss.mmm>) existentes.
+            # Intercala cada tradução na sua ocorrência, expandindo
+            # linhas com vários timestamps e preservando word tags.
             traducoes: dict[int, list[str]] = {}
             for linha_traducao in estruturada.linhas:
                 if linha_traducao.traducao and linha_traducao.inicio_ms is not None:
                     traducoes.setdefault(linha_traducao.inicio_ms, []).append(linha_traducao.traducao)
             saida: list[str] = []
             for bruta in principal.splitlines():
-                saida.append(bruta)
-                casamento = _TAG_LRC_RE.match(bruta.strip())
-                if casamento:
-                    tempo = _ms(casamento.group(1), casamento.group(2), casamento.group(3))
-                    for texto_traducao in traducoes.pop(tempo, []):
-                        saida.append(f"{_marca_lrc(tempo)}{texto_traducao}")
+                marcas = list(_TAG_LRC_RE.finditer(bruta.strip()))
+                if not marcas or not bruta.strip().startswith("["):
+                    saida.append(bruta)
+                    continue
+                resto = _TAG_LRC_RE.sub("", bruta.strip()).strip()
+                for tag in marcas:
+                    tempo = _ms(tag.group(1), tag.group(2), tag.group(3))
+                    saida.append(f"{_marca_lrc(tempo)}{resto}" if resto else _marca_lrc(tempo))
+                    fila = traducoes.get(tempo, [])
+                    if fila and resto and resto != _PAUSA:
+                        saida.append(f"{_marca_lrc(tempo)}{fila.pop(0)}")
             corpo = "\n".join(saida)
         else:
             corpo = principal

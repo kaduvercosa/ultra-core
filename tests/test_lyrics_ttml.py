@@ -1190,3 +1190,46 @@ class TestDevinFormato2:
         conteudo = (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
         assert "<00:01.300>world" in conteudo
         assert "[00:01.000]Olá mundo" in conteudo
+
+
+class TestDevinFormato3:
+    def test_export_lrc_ocorrencias(self, tmp_path):
+        from ultra_core.tags.escrita import gravar_tags
+
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        gravar_tags(
+            arquivo,
+            {
+                "LYRICS": "[00:01.000][00:04.000]Hello\n[00:02.000]World",
+                "LYRICS-PT": "[00:01.000]Olá\n[00:02.000]Mundo\n[00:04.000]Olá",
+                "LYRICS_LANG": "en",
+            },
+        )
+        assert aplicar_derivados_letra(arquivo, formato="lrc", local="arquivo").lrc_acrescentado
+        linhas = (tmp_path / "faixa.lrc").read_text(encoding="utf-8").splitlines()
+        assert "[00:01.000]Olá" in linhas and "[00:04.000]Olá" in linhas
+        assert linhas.index("[00:02.000]World") < linhas.index("[00:02.000]Mundo")
+
+    def test_export_lrc_fonte_ttml_offset(self, tmp_path):
+        from ultra_core.tags.escrita import gravar_tags
+
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        estruturada_ttml = LetraEstruturada(
+            linhas=(LinhaLetra(texto="Hello", inicio_ms=1500, traducao="Olá"),),
+            idioma_original="en",
+            idioma_traducao="pt",
+            tipo_traducao="humana",
+        )
+        gravar_tags(
+            arquivo,
+            {
+                "LYRICS": "[offset:+500]\n[00:01.000]Hello",
+                "LYRICS-PT": "[00:01.500]Olá",
+                "LYRICS_TTML": renderizar_ttml(estruturada_ttml),
+                "LYRICS_LANG": "en",
+            },
+        )
+        assert aplicar_derivados_letra(arquivo, formato="lrc", local="arquivo").lrc_acrescentado
+        conteudo = (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
+        assert "[00:01.500]Hello" in conteudo
+        assert "[00:01.500]Olá" in conteudo
