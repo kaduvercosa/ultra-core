@@ -677,6 +677,8 @@ def derivar_de_principal(
         if candidata is not None and candidata.bilingue:
             return candidata
         return None
+    if "+" in str(idioma or "") and not traducao_idioma:
+        return None  # bilíngue declarada sem idioma da tradução: não separar
     if traducao_idioma and sincronizada:
         return _derivar_intercalada(linhas, original_idioma, traducao_idioma, tipo_traducao)
     if traducao_idioma and not sincronizada:
@@ -873,7 +875,7 @@ def aplicar_derivados_letra(
     if novas_tags:
         gravar_tags(caminho, novas_tags)
     motivos = []
-    if campo_traducao_padrao and campo is None and estruturada.bilingue:
+    if campo_traducao_padrao and campo is None and any(linha.traducao for linha in estruturada.linhas):
         motivos.append("tradução sem campo aplicável (idioma/plana parcial)")
     if gravar_ttml and not ttml_presente:
         motivos.append("sidecar .ttml não gravado (falha de disco)")

@@ -584,3 +584,112 @@ class TestProvedoresEstruturados:
             ("Hello", 1500),
             ("world", 2000),
         ]
+
+
+class TestBordasCobertura:
+    def test_idioma_xml_variantes(self):
+        from ultra_core.letras.ttml import idioma_para_xml
+
+        assert idioma_para_xml("pt-br") == "pt-BR"
+        assert idioma_para_xml("zh-hans") == "zh-Hans"
+        assert idioma_para_xml("es-419") == "es-419"
+        assert idioma_para_xml("de-CH-1901") == "de-CH-1901"
+        assert idioma_para_xml("unknown") == ""
+        assert idioma_para_xml(None) == ""
+
+    def test_texto_traducao_plana_parcial_e_sem_campo(self):
+        parcial = LetraEstruturada(
+            linhas=(
+                LinhaLetra(texto="one", traducao="um"),
+                LinhaLetra(texto="two"),
+            ),
+            idioma_traducao="pt",
+            traducao_completa=True,
+        )
+        assert parcial.texto_traducao() is None
+        sem_idioma = LetraEstruturada(
+            linhas=(LinhaLetra(texto="one", inicio_ms=0, traducao="um"),),
+        )
+        assert sem_idioma.texto_traducao() is None
+
+    def test_palavra_sem_tempo_e_fragmento_vazio(self):
+        letra = letra_de_lrcs("[00:01.000]antes <00:01.500>meio <00:02.000>\n")
+        assert letra is not None
+        palavras = letra.linhas[0].palavras
+        assert palavras[0].texto == "antes"
+        assert palavras[0].inicio_ms is None
+        xml = renderizar_ttml(letra)
+        assert "antes" in xml and "meio" in xml
+
+    def test_traducao_offset_e_letra_vazia(self):
+        assert letra_de_lrcs("[offset:+500]\n[00:01.000]one\n") is None
+        letra = letra_de_lrcs(
+            "[00:01.000]one\n",
+            "[offset:+500]\n[00:01.000]um\n",
+            idioma_traducao="pt",
+        )
+        assert letra is not None
+        assert letra.bilingue is False
+        assert letra.traducao_completa is False
+
+    def test_ttml_fonte_vazio_e_bytes(self):
+        assert letra_de_ttml("<tt><body><div></div></body></tt>") is None
+        xml = renderizar_ttml(letra_de_lrcs("[00:01.000]one\n"))
+        assert letra_de_ttml(xml.encode("utf-8")) is not None
+
+    def test_derivar_ambiguidades(self):
+        assert derivar_de_principal("") is None
+        assert derivar_de_principal("[00:01.000]one\n[00:01.000]one\n", idioma="en+pt") is None
+        assert derivar_de_principal("[00:01.000]♪ ♪ ♪\n[00:01.000]um\n", idioma="en+pt") is None
+        assert derivar_de_principal("one\num\n", idioma="en+pt") is None
+        assert (
+            derivar_de_principal(
+                "[00:01.000]one\n[00:01.000]um\n",
+                idioma="en+pt",
+                traducao="[offset:+100]\n[00:01.000]um\n",
+            )
+            is None
+        )
+        assert (
+            derivar_de_principal(
+                "[00:01.000]one\n",
+                idioma="en",
+                traducao="[00:02.000]um\n",
+                idioma_traducao="pt",
+            )
+            is None
+        )
+
+    def test_sidecar_falha_de_disco_e_relacionados_ausentes(self, tmp_path):
+        from ultra_core.letras.ttml import gravar_sidecar_ttml, relacionados_letra
+
+        letra = letra_de_lrcs("[00:01.000]one\n")
+        bloqueio = tmp_path / "bloqueio"
+        bloqueio.write_text("arquivo, não pasta", encoding="utf-8")
+        assert gravar_sidecar_ttml(bloqueio / "a.flac", letra) is False
+        assert relacionados_letra(tmp_path / "a.flac") == ()
+
+    def test_retroativo_ilegivel_e_motivos(self, tmp_path):
+        ruim = tmp_path / "ruim.flac"
+        ruim.write_bytes(b"nao e audio")
+        resultado = aplicar_derivados_letra(ruim)
+        assert resultado.alterou is False
+        assert "ilegíveis" in resultado.motivo
+
+    def test_retroativo_bilingue_sem_idioma_traducao_nao_toca(self, tmp_path):
+        from ultra_core.tags.escrita import gravar_tags
+
+        audio = flac_minimo(tmp_path / "faixa.flac")
+        gravar_tags(
+            str(audio),
+            {
+                "LYRICS": "[00:01.000]one\n[00:01.000]um\n[00:03.000]two\n",
+                "LYRICS_LANG": "en+unknown",
+                "LYRICS_BILINGUAL": "true",
+            },
+        )
+        resultado = aplicar_derivados_letra(audio, gravar_ttml=True)
+        assert resultado.campo_traducao is None
+        assert resultado.ttml is None
+        assert resultado.alterou is False
+        assert "ambígua" in resultado.motivo
