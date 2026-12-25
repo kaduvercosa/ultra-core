@@ -125,11 +125,23 @@ curto>` em texto puro, sem travar a fila nem inventar nome
 (`ULTRA_DL_FILA_REDE=0` desliga a consulta).
 
 Quem consome esvazia a fila inteira na ordem global de chegada, um
-link por vez (anel por link; `Fila i/N` no título do banner só
+link por vez (anel cumulativo na rodada, nunca zerando entre
+links -- ver abaixo; `Fila i/N` no título do banner só
 quando a rodada tem mais de 1 link -- desenho de 32 caracteres),
 baixando os próprios e delegando os do outro programa ao dono em
-sessão externa do Atalho: ambiente `ULTRA_DL_FILA_SESSAO=1` e
-`ULTRA_DL_FILA_POSICAO=i/N`, comando `<programa> dl LINK [flags do
+sessão externa do Atalho: ambiente `ULTRA_DL_FILA_SESSAO=1`,
+`ULTRA_DL_FILA_POSICAO=i/N` e, com mais de 1 link na rodada,
+`ULTRA_DL_FILA_ANEL=feito/total` -- a base cumulativa do anel do
+Atalho (na `master`, não lançado; PyPI 0.10.2 ainda sem isto):
+o anel nunca zera entre links da fila/direto/retry, porque o
+a-Shell guarda o maior `done` do `progress` e rejeita menor
+(era o timeout do álbum pelo Atalho). O denominador nasce com
+reserva de 20 faixas por link não descoberto (estável, fração
+sem recuar) e quem consome adota o total final do anel do
+delegado (JSON interno `anel.feito/total`) como piso do próximo
+link, com defesa de piso/fração do já enviado. Heartbeat/
+"processando a fila" é só do Atalho (banner), nunca do terminal.
+Comando `<programa> dl LINK [flags do
 item] [--perfil NOME] --atalho --atalho-json`. O dono prefixa o
 banner com `Fila i/N ·` (só com mais de 1 link), suprime o resumo
 do link e devolve a linha JSON para quem consumiu agregar no

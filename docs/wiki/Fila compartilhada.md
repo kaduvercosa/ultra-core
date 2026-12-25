@@ -6,7 +6,12 @@
 > Estado: implementada no núcleo em 2026-12-23, incluída na
 > **0.10.0 publicada no PyPI** (2026-12-24) e presente na
 > **0.10.1 publicada** e **0.10.2 publicada** (2026-12-24),
-> com o mix do Tidal abaixo. Os programas irmãos adotam a mesma fila
+> com o mix do Tidal abaixo; na `master`, ainda **não lançado**,
+> o anel do Atalho cumulativo na rodada (nunca zera entre links
+> da fila/direto/retry, base ao delegado em
+> `ULTRA_DL_FILA_ANEL=feito/total` com reserva de denominador
+> estável -- era o timeout do álbum pelo Atalho). Os programas
+> irmãos adotam a mesma fila
 > nas fatias deles.
 
 Uma fila só para os três programas. Não existe fila "do Qobuz" nem
@@ -53,7 +58,8 @@ udl dl --atalho "LINK"       # direto: resumo total único, fila intocada
 ## Como o consumidor trata link do outro programa
 
 - A rodada segue a **ordem global** de chegada, Qobuz e Tidal
-  intercalados, um link por vez, com anel por link e `Fila i/N` no
+  intercalados, um link por vez, com anel cumulativo na rodada
+  (nunca zera entre links) e `Fila i/N` no
   título do banner só quando a rodada tem mais de 1 link
   (`Fila 1/1 ·` não informa e sai -- desenho de 32 caracteres).
 - Link do próprio programa: baixa nativamente. Link do outro: o

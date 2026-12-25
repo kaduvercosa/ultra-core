@@ -1,13 +1,15 @@
 """Consumidor da fila compartilhada no udl: delega cada link ao dono.
 
 Quem consome esvazia a fila inteira na ordem global, um link por vez
-(anel por link; ``Fila i/N`` no título só quando a rodada tem mais
-de 1 link -- desenho de 32 caracteres aprovado). Link do Qobuz vai ao
+(anel CUMULATIVO na rodada -- nunca zera entre links, ver
+``AnelCumulativo``; ``Fila i/N`` no título só quando a rodada tem
+mais de 1 link -- desenho de 32 caracteres aprovado). Link do Qobuz vai ao
 qobuz-dl-ultra, link do Tidal ao tidal-dl-ultra -- o udl não baixa
 nada por conta própria, delega em sessão externa do Atalho:
 
-- ambiente do filho: ``ULTRA_DL_FILA_SESSAO=1`` e
-  ``ULTRA_DL_FILA_POSICAO=i/N``;
+- ambiente do filho: ``ULTRA_DL_FILA_SESSAO=1``,
+  ``ULTRA_DL_FILA_POSICAO=i/N`` e, com mais de 1 link na rodada,
+  ``ULTRA_DL_FILA_ANEL=feito/total`` (base cumulativa do anel);
 - linha de comando: ``<programa> dl LINK [flags do item] [--perfil
   NOME] [--atalho --atalho-json]`` (perfil efetivo: o gravado no
   item, ou o da rodada p/ item sem perfil -- o mesmo que executável/
@@ -60,15 +62,18 @@ e em ``docs/ORQUESTRADOR.md``.
 from __future__ import annotations
 
 import json
+import math
 import re
 import sys
 import time
 from collections.abc import Callable, Iterable
+from fractions import Fraction
 
 from ultra_core.atalho import motivo_curto, nome_curto, prefixo_download, prefixo_fila
 from ultra_core.demora import tela_espera_atalho, vigia_padrao, vigiar
 from ultra_core.fila import (
     ATIVO_VALIDADE_S,
+    ENV_ANEL,
     ENV_MODO,
     ENV_POSICAO,
     ENV_SESSAO,
@@ -96,6 +101,7 @@ from ultra_core.orquestrador.referencia import rotear
 from ultra_core.plataforma import citar_argumento, juntar_comando, notificar
 
 __all__ = [
+    "AnelCumulativo",
     "agregar_json",
     "baixar_fila",
     "comando_do_item",
@@ -122,6 +128,136 @@ def perfil_efetivo(config: Config, item: Item) -> str:
     nunca executar no perfil dele.
     """
     return item.perfil or config.perfil
+
+
+# Unidades finas do anel por faixa (a escala padrão dos donos) e
+# reserva de denominador por link ainda não descoberto: o total da
+# rodada nasce contando a reserva dos links que faltam, p/ o
+# denominador ficar estável e a fração não recuar quando o próximo
+# álbum aparece. Álbum maior que a reserva reescala no dono e o
+# total final dele é adotado aqui.
+ESCALA_ANEL = 1000
+RESERVA_LINK_FAIXAS = 20
+
+
+class AnelCumulativo:
+    """Base cumulativa do anel do Atalho ao longo da rodada.
+
+    O a-Shell guarda o maior ``done`` enviado ao ``progress`` e
+    rejeita menor: zerar o anel entre links (20000/20000 e depois
+    um álbum de 17 faixas mandando 17000) fazia o anel nunca mais
+    andar e o iOS dava timeout no álbum pelo Atalho. Quem consome
+    (fila/direto/retry) mantém esta base, passa ao delegado em
+    ``ULTRA_DL_FILA_ANEL=feito/total`` e adota o total final do
+    anel dele (JSON interno ``anel.feito/total``) como piso do
+    próximo link. Defesa: ``feito``/``total``/fração nunca recuam
+    (piso do já enviado), mesmo se o delegado devolver total
+    menor ou fração menor. Ao reservar o próximo link, numerador
+    e denominador são calculados juntos: defender a fração não
+    pode consumir a reserva dos links pendentes (senão o anel
+    fecha 100% com álbum ainda por baixar). Única exceção: já
+    anunciado 100% com link pendente -- manter a fração e deixar
+    espaço é impossível; aí vencem o ``feito`` monotônico (o
+    guard do a-Shell) e a reserva, e a fração recua só nesse
+    caso. Delegado antigo sem ``anel`` no JSON avança pelo total
+    de faixas do detalhe (ou pela reserva do link, quando nem o
+    total é conhecido). Link único não leva base: o anel é só
+    dele e fecha no total real.
+    """
+
+    def __init__(self) -> None:
+        self._feito = 0
+        self._total = 0
+        self._fracao_max = Fraction(0)
+        self._indices_reservados: set[int] = set()
+
+    @property
+    def base(self) -> tuple[int, int]:
+        return self._feito, self._total
+
+    def ambiente(self, indice: int, total_links: int) -> dict[str, str]:
+        """Ambiente do delegado do link ``indice`` de ``total_links``.
+
+        Com mais de 1 link, o denominador conta a reserva dos
+        links restantes (atual incluso) e nunca encolhe: estável
+        a rodada inteira. Link único sem base acumulada não leva
+        a variável.
+        """
+        if total_links > 1 and indice not in self._indices_reservados:
+            # Reserva uma vez por link: nova tentativa do mesmo
+            # link recebe o piso atualizado sem recompor a reserva
+            # (senão o denominador crescia e a base antiga fazia o
+            # a-Shell rejeitar o progresso da tentativa seguinte).
+            self._indices_reservados.add(indice)
+            restantes = max(total_links - max(indice, 1) + 1, 1)
+            reserva = restantes * RESERVA_LINK_FAIXAS * ESCALA_ANEL
+            if self._fracao_max >= 1:
+                # Já foi anunciado 100% e ainda há link pendente
+                # (ex.: link único fechou 45000/45000 e a rodada
+                # cresceu): manter a fração e deixar espaço é
+                # impossível. Preserva o feito (done monotônico,
+                # o que o guard do a-Shell cobra) e a reserva dos
+                # restantes; a fração recua só neste caso e o
+                # piso passa a ser a fração nova.
+                self._total = max(self._total, self._feito + reserva)
+                self._fracao_max = Fraction(self._feito, self._total)
+            else:
+                # Numerador e denominador juntos: o total tem de
+                # caber o feito atual + a reserva E, ao defender
+                # a fração já exibida subindo o feito, ainda
+                # sobrar a reserva inteira (total - feito >=
+                # reserva). Álbum anterior maior que a reserva
+                # (25000/40000) não recua a fração nem consome o
+                # espaço dos pendentes (55+17+17 não fecha 100%
+                # no segundo álbum).
+                minimo_fracao = math.ceil(reserva / (1 - self._fracao_max)) if self._fracao_max else 0
+                self._total = max(self._total, self._feito + reserva, minimo_fracao)
+                self._feito = max(self._feito, math.ceil(self._fracao_max * self._total))
+                self._fracao_max = max(self._fracao_max, Fraction(self._feito, self._total))
+        if not self._total:
+            return {}
+        return {ENV_ANEL: f"{self._feito}/{self._total}"}
+
+    def registrar(
+        self,
+        dados_dono: dict[str, object] | None,
+        detalhe: dict[str, object] | None = None,
+    ) -> None:
+        """Adota o fim do link como piso do próximo (nunca recua)."""
+        anel = (dados_dono or {}).get("anel")
+        if isinstance(anel, dict):
+            try:
+                final_n = int(anel.get("feito") or 0)
+                final_m = int(anel.get("total") or 0)
+            except (TypeError, ValueError):
+                final_n = final_m = 0
+            if final_m > 0 and final_n >= 0:
+                self._total = max(self._total, final_m)
+                self._feito = max(self._feito, min(final_n, final_m))
+                self._defender_fracao()
+                return
+        # Delegado antigo (sem anel no JSON) ou sem JSON: avança
+        # pelo total de faixas conhecido; desconhecido consome a
+        # reserva do link, p/ o próximo continuar acima do que o
+        # delegado pode ter enviado.
+        total_faixas = _inteiro_json((detalhe or {}).get("total"))
+        avanco = total_faixas * ESCALA_ANEL if total_faixas > 0 else RESERVA_LINK_FAIXAS * ESCALA_ANEL
+        if self._total or total_faixas > 0:
+            self._feito += avanco
+            self._total = max(self._total, self._feito)
+            self._defender_fracao()
+
+    def _defender_fracao(self) -> None:
+        """Piso do já enviado: a fração exibida nunca recua."""
+        if self._total:
+            fracao = Fraction(self._feito, self._total)
+            if fracao < self._fracao_max:
+                # Denominador cresceu além do feito: sobe o feito
+                # até a maior fração já enviada (sem passar do
+                # total), em vez de deixar o anel andar p/ trás.
+                self._feito = min(self._total, math.ceil(self._fracao_max * self._total))
+                fracao = Fraction(self._feito, self._total)
+            self._fracao_max = max(self._fracao_max, fracao)
 
 
 def comando_login(dono: str, perfil: str = "") -> str:
@@ -822,6 +958,9 @@ def _baixar_fila_impl(
     motivos: dict[int, str] = {}
     detalhes: dict[int, dict[str, object]] = {}
     concluidas: set[tuple[str, str, tuple[str, ...]]] = set()
+    # Anel cumulativo da rodada: nunca zera entre links (timeout
+    # do Atalho); a base vai ao delegado e o fim dele vira piso.
+    anel = AnelCumulativo()
 
     def baixar(item: Item, indice: int, total: int) -> int:
         # Perfil efetivo vira parte do pedido executado: item sem
@@ -902,12 +1041,16 @@ def _baixar_fila_impl(
             )
             return 1
         comando, base = montado
-        ambiente = {ENV_SESSAO: "1", ENV_POSICAO: posicao}
+        ambiente = {ENV_SESSAO: "1", ENV_POSICAO: posicao, **anel.ambiente(indice, total)}
         if somente_iniciais:
             ambiente[ENV_MODO] = MODO_DIRETO
         codigo = 1
         motivo_stderr = ""
         for tentativa in range(1, max(1, tentativas_max) + 1):
+            # Base atualizada a cada tentativa: o piso da anterior
+            # (progresso já exibido) vai ao delegado, nunca a base
+            # antiga que o a-Shell rejeitaria.
+            ambiente.update(anel.ambiente(indice, total))
             try:
                 if atalho or atalho_json:
                     # Captura para agregar o JSON e suprimir o resumo
@@ -926,6 +1069,8 @@ def _baixar_fila_impl(
                     avisar_antes_resumo(erro_texto, atalho=atalho)
                     dados_dono = _json_da_saida(saida)
                     agregar_json(agregado, dados_dono)
+                    # Fim do anel do delegado vira piso do próximo
+                    # link (registrado abaixo, com o detalhe).
                     motivo_stderr = motivo_do_stderr(erro_texto)
                     chave_link = chave_do_link(item.link)
                     detalhe = detalhe_do_json(dados_dono, tipo_link=chave_link[1] if chave_link else "")
@@ -948,6 +1093,7 @@ def _baixar_fila_impl(
                             f.guardar_nome(f"{chave[0]}:{chave[1]}:{chave[2]}", nome_aprendido)
                         elif dono:
                             f.guardar_nome(f"{dono}:id:{item.link.strip().lower()}", nome_aprendido)
+                    anel.registrar(dados_dono, detalhe)
                     if dados_dono:
                         # Parcial gravado no item: o retry/simular
                         # seguinte sabe o que falta sem baixar nada.
@@ -967,6 +1113,9 @@ def _baixar_fila_impl(
                         ambiente=ambiente,
                         batimento=f.marcar_ativo,
                     )
+                    # Terminal sem JSON capturado: o link consome a
+                    # reserva do anel p/ o próximo continuar acima.
+                    anel.registrar(None, None)
             except ProgramaAusente as erro:
                 # Quebrado (dessincronia) ou sumiu no meio: o item
                 # falha com o aviso completo e a rodada segue.

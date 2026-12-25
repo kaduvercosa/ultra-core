@@ -21,7 +21,13 @@ com o comando `udl`/`ultra-dl`.
 
 > **Estado:** a **0.10.2 está publicada no PyPI**
 > (2026-12-24; release `v0.10.2` com notas integrais do
-> changelog automático). A 0.10.2 traz o **mix do Tidal**
+> changelog automático). Na `master`, ainda **não lançado**
+> (quem instala do PyPI não recebe até a próxima versão): o
+> **anel do Atalho cumulativo na rodada** (fila/direto/retry não
+> zeram o anel entre links -- era o timeout do álbum pelo
+> Atalho; base ao delegado em `ULTRA_DL_FILA_ANEL`, reserva de
+> denominador estável e piso do já enviado). A 0.10.2 traz o
+> **mix do Tidal**
 > (`tidal.com/mix/<id>` e `tidal.com/browse/mix/<id>`) roteando
 > para o tidal-dl-ultra com paridade de playlist na fila, no
 > nome, no retry, no Atalho e no terminal (etiqueta

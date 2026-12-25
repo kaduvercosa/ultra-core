@@ -100,6 +100,7 @@ __all__ = [
     "ATIVO_VALIDADE_S",
     "BATIMENTO_S",
     "BUSCA_TIMEOUT_S",
+    "ENV_ANEL",
     "ENV_FILA_DIR",
     "ENV_MODO",
     "ENV_POSICAO",
@@ -177,6 +178,16 @@ ENV_SEM_MIGRACAO = "ULTRA_DL_FILA_SEM_MIGRACAO"
 ENV_SESSAO = "ULTRA_DL_FILA_SESSAO"
 ENV_POSICAO = "ULTRA_DL_FILA_POSICAO"
 ENV_MODO = "ULTRA_DL_FILA_MODO"
+# Base cumulativa do anel do Atalho na rodada (``feito/total`` em
+# unidades finas): o a-Shell guarda o maior ``done`` já enviado ao
+# ``progress`` e rejeita menor, então o anel NÃO pode zerar entre
+# links -- álbum de 20 faixas (20000/20000) seguido de um de 17
+# mandava 17000, o anel nunca mais andava e o iOS dava timeout.
+# Quem consome passa a base ao delegado e adota o total final do
+# anel dele (JSON interno ``anel.feito/total``) como piso do
+# próximo link. Dono antigo ignora a variável e degrada p/ o anel
+# por link de antes.
+ENV_ANEL = "ULTRA_DL_FILA_ANEL"
 MODO_RETRY = "retry"
 MODO_DIRETO = "direto"
 
