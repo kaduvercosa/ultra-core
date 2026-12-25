@@ -94,6 +94,68 @@ def normalizar_provedores_de_letra(valor: Any) -> tuple[str, ...]:
     return tuple(n for n in PROVEDORES_DE_LETRA if n in escolhidos)
 
 
+FORMATOS_LETRA = ("lrc", "ttml", "ambos")
+LOCAIS_LETRA = ("embutida", "arquivo", "ambos")
+
+
+def normalizar_formato_letra(valor: object) -> str:
+    texto = str(valor or "lrc").strip().lower()
+    if texto not in FORMATOS_LETRA:
+        raise ValueError(f"lyrics_format inválido: {valor!r} (valores: lrc, ttml, ambos)")
+    return texto
+
+
+def normalizar_local_letra(valor: object) -> str:
+    texto = str(valor or "embutida").strip().lower()
+    if texto not in LOCAIS_LETRA:
+        raise ValueError(f"lyrics_location inválido: {valor!r} (valores: embutida, arquivo, ambos)")
+    return texto
+
+
+@dataclass(frozen=True)
+class DestinosLetra:
+    """Matriz formato x local resolvida (quatro destinos independentes)."""
+
+    formato: str = "lrc"
+    local: str = "embutida"
+
+    @property
+    def lrc_embutida(self) -> bool:
+        return self.formato in ("lrc", "ambos") and self.local in ("embutida", "ambos")
+
+    @property
+    def lrc_arquivo(self) -> bool:
+        return self.formato in ("lrc", "ambos") and self.local in ("arquivo", "ambos")
+
+    @property
+    def ttml_embutida(self) -> bool:
+        return self.formato in ("ttml", "ambos") and self.local in ("embutida", "ambos")
+
+    @property
+    def ttml_arquivo(self) -> bool:
+        return self.formato in ("ttml", "ambos") and self.local in ("arquivo", "ambos")
+
+    @property
+    def algum(self) -> bool:
+        return self.lrc_embutida or self.lrc_arquivo or self.ttml_embutida or self.ttml_arquivo
+
+
+def destinos_letra(
+    formato: object = None,
+    local: object = None,
+    *,
+    lyrics_ttml_legado: bool = False,
+) -> DestinosLetra:
+    """Resolve formato/local; legado ``lyrics_ttml=true`` vira ambos/ambos."""
+    if lyrics_ttml_legado:
+        formato = "ambos" if formato is None else formato
+        local = "ambos" if local is None else local
+    return DestinosLetra(
+        formato=normalizar_formato_letra(formato),
+        local=normalizar_local_letra(local),
+    )
+
+
 @dataclass(frozen=True)
 class OpcoesLetra:
     """Contrato de opções da pilha de letras (duck-typed).
@@ -118,3 +180,26 @@ class OpcoesLetra:
     # oficial, enviando as linhas da letra ao Google. Ver
     # ultra_core.letras.traducao_automatica.
     lyrics_auto_translation: bool = False
+    # Formato e local independentes; padrão aprovado lrc + embutida.
+    # TTML embutido vai no campo LYRICS_TTML; arquivo é sidecar.
+    # lyrics_word_sync é independente dos dois.
+    lyrics_format: str = "lrc"
+    lyrics_location: str = "embutida"
+    # Legada: True migra para formato=ambos/local=ambos quando os dois
+    # estão no padrão (superset do sidecar antigo, sem apagar nada).
+    lyrics_ttml: bool = False
+
+    def __post_init__(self) -> None:
+        formato = normalizar_formato_letra(self.lyrics_format)
+        local = normalizar_local_letra(self.lyrics_location)
+        if self.lyrics_ttml:
+            if formato == "lrc":
+                formato = "ambos"
+            if local == "embutida":
+                local = "ambos"
+        object.__setattr__(self, "lyrics_format", formato)
+        object.__setattr__(self, "lyrics_location", local)
+
+    @property
+    def destinos(self) -> DestinosLetra:
+        return DestinosLetra(formato=self.lyrics_format, local=self.lyrics_location)
