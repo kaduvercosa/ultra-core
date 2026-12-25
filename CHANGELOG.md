@@ -1,5 +1,16 @@
 # Changelog
 
+## Em desenvolvimento
+
+- **Pós-release 0.10.4 (só documentação, sem nova versão):**
+  a 0.10.4 está publicada no PyPI (2026-12-25, release
+  `v0.10.4` com notas integrais do artifact do changelog
+  automático); README, docs, fontes da wiki, SKILL e modelos
+  atualizados do estado "preparada/PyPI serve a anterior" para
+  o estado publicado, e a wiki completa republicada. A
+  `master` traz o mesmo código da 0.10.4 — o que entra depois
+  da tag é só documentação, sem bump.
+
 ## 0.10.4 - 2026-12-25
 
 - **Progresso escalonado do Atalho no papel do núcleo:** desenho
@@ -27,9 +38,8 @@
   tela escalonada sem mutilar a etapa ao caber em 32 (antes o
   corte no meio genérico comia o fim da etapa). Heartbeat/
   "processando a fila" continua só no Atalho, nunca no terminal
-  (sem `--atalho` o delegado nem recebe a flag). A 0.10.3 está
-  publicada no PyPI; esta 0.10.4 fica preparada na `master` até a
-  tag/release publicar, núcleo primeiro.
+  (sem `--atalho` o delegado nem recebe a flag). Publicada no
+  PyPI em 2026-12-25 (release `v0.10.4`, núcleo primeiro).
 
 ## 0.10.3 - 2026-12-25
 

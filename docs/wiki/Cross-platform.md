@@ -2,19 +2,18 @@
 
 > Página preparada para a wiki do ultra-core, espelhada em
 > `wiki-temp/Cross-platform.md` da branch `wiki-publicacao-temp`
-> (staging atualizado em 2026-12-22 com a 0.9.3 publicada e a
-> tradução automática opt-in, sem esta nota; a branch temporária
-> não existe no momento -- só `master` --, então este espelho na
-> `master` é a fonte até o staging ser recriado completo).
-> Publicação é manual:
-> rodar o workflow **Publicar wiki**, que publica a partir da
-> branch temporária e a apaga após o sucesso.
+> quando o staging é recriado completo (10 páginas). Publicação
+> é manual: rodar o workflow **Publicar wiki**, que publica a
+> partir da branch temporária e a apaga após o sucesso (foi o
+> caminho da republicação completa na 0.10.4, em 2026-12-25).
 
-> Estado: a **0.10.4 está preparada na `master`** (2026-12-25,
-> progresso escalonado do Atalho no papel do núcleo) e o PyPI
-> ainda serve a **0.10.3 publicada** (2026-12-25, anel do
-> Atalho cumulativo) até a tag/release publicar, com a API
-> compartilhada de FFmpeg da
+> Estado: a **0.10.4 está publicada no PyPI** (2026-12-25,
+> release `v0.10.4`, progresso escalonado do Atalho no papel
+> do núcleo; a 0.10.3, também de 2026-12-25, trouxe o anel do
+> Atalho cumulativo). A `master` traz o mesmo código da
+> 0.10.4 — commits posteriores à tag são só documentação
+> pós-release, sem nova versão. Com a API compartilhada de
+> FFmpeg da
 > 0.10.1 descrita abaixo e a restauração de handler de sinal
 > sem atropelar troca feita dentro do bloco (callable,
 > `SIG_DFL` ou `SIG_IGN` anterior restaurado só se o handler

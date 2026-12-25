@@ -168,9 +168,9 @@ coalescendo só a intermediária velha e nunca descartando
 Pronta/Falha; `%` só no anel) e quem emite é o programa dono,
 inclusive delegado -- o núcleo não emite banner por cima, não
 sobrescreve o andamento durante a delegação, não coalesce nem
-reordena telas e não zera o anel cumulativo (na 0.10.4 preparada
-na `master`; PyPI ainda serve a 0.10.3 até a tag/release
-publicar). Sem evento de etapa, vale a rotação de 2,5 s com
+reordena telas e não zera o anel cumulativo (desde a 0.10.4
+publicada no PyPI em 2026-12-25; a `master` traz o mesmo
+código, só com documentação pós-release depois da tag). Sem evento de etapa, vale a rotação de 2,5 s com
 progresso como tela-casa, nome com corte no meio, etapa de mapa
 curto, sequencial com faixa atual + % e paralelo com agregado/em
 voo por fase/última pronta rotulada. Heartbeat/"processando a
