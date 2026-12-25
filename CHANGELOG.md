@@ -2,15 +2,38 @@
 
 ## Em desenvolvimento
 
-- **Pós-release 0.10.5 (só documentação, sem nova versão):**
-  a 0.10.5 está publicada no PyPI (2026-12-25, release
-  `v0.10.5` com notas integrais do artifact do changelog
-  automático, 4281 bytes); README, docs, fontes da wiki,
-  SKILL e modelos atualizados do estado "preparada/PyPI
-  serve a anterior" para o estado publicado, e a wiki
-  completa republicada. A `master` traz o mesmo código da
-  0.10.5 — o que entra depois da tag é só documentação,
-  sem bump.
+## 0.10.6 - 2026-12-25
+
+- **TTML opcional das letras + campo só da tradução (núcleo):**
+  desenho aprovado por Eduardo -- a principal continua duplicada
+  como sempre (LRC intercalado, original e tradução no mesmo
+  timestamp, Neutron intocável) e o modelo estruturado novo
+  (`ultra_core.letras.ttml`: linhas original/tradução/tempos,
+  palavras da fonte) alimenta dois acréscimos. O campo
+  `LYRICS-<LANG>` só da tradução (ex.: `LYRICS-PT`) acompanha o
+  embed por padrão quando a tradução é estruturada inequívoca:
+  FLAC campo Vorbis, MP3 TXXX com a principal como único USLT
+  (sem segundo USLT para player nenhum trocar pela principal),
+  M4A freeform; leitura de MP3 com vários USLT não colapsa
+  (principal pela descrição/idioma, tradução volta como
+  `LYRICS-<LANG>`), remoção do campo não toca a principal e
+  vazio nunca apaga. O sidecar `.ttml` ao lado do áudio é
+  opt-in (`lyrics_ttml=false` na tabela comum e em
+  `OpcoesLetra`; `save_ttml` na chamada): `xml:lang` original
+  na raiz, tradução no `<head>` como `ttm:translation
+  type="subtitle"` com `automaticallyCreated` só na automática
+  (humana vence), `xml:id`/`for`, `end` só conhecido ou da
+  próxima linha/palavra, spans de palavra da fonte mesmo com o
+  LRC só por linha. COMMENT slot 07 ganha o sufixo do que foi
+  gravado de fato (`campo LYRICS-PT, TTML`). Retroativo sem
+  rede/Google (`aplicar_derivados_letra`) só acrescenta o
+  derivável inequívoco da principal/campo já gravados, sem
+  apagar nem substituir existente e idempotente; `.ttml` entra
+  nos relacionados da faixa (`relacionados_letra`/
+  `destino_relacionado`) para o `organize` dos programas.
+  Preparada na `master` para lançamento núcleo primeiro
+  (depois qobuz 2.8.3 e tidal 0.6.1 com TTML antes da tag);
+  PyPI ainda serve a 0.10.5 publicada.
 
 ## 0.10.5 - 2026-12-25
 

@@ -18,6 +18,13 @@ from urllib.parse import quote
 from ultra_core import __version__
 from ultra_core.http_resiliente import request_sync
 from ultra_core.letras import binilyrics
+from ultra_core.letras.ttml import (
+    LetraEstruturada,
+    LinhaLetra,
+    PalavraLetra,
+    letra_de_lrcs,
+    letra_de_ttml,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -75,11 +82,21 @@ class ExtraLyricsProviders:
         except (ValueError, TypeError, json.JSONDecodeError):
             return None
 
-    def _lrc_candidate(self, text, source, query, language="unknown"):
+    def _candidata(self, text, source, **kwargs):
+        """Factory da candidata; factory antiga sem `estruturada` continua servindo."""
+        try:
+            return self.candidate_factory(text, source, True, **kwargs)
+        except TypeError:
+            kwargs.pop("estruturada", None)
+            return self.candidate_factory(text, source, True, **kwargs)
+
+    def _lrc_candidate(self, text, source, query, language="unknown", estruturada=None):
         text = self._clean_lrc(text)
         if not _LRC_STAMP.search(text) or not self._fits_duration(text, query.duration):
             return None
-        return self.candidate_factory(text, source, True, language=language)
+        if estruturada is None:
+            estruturada = letra_de_lrcs(text, idioma_original=language)
+        return self._candidata(text, source, language=language, estruturada=estruturada)
 
     @staticmethod
     def _clean_lrc(text):
@@ -128,13 +145,17 @@ class ExtraLyricsProviders:
         # TTML marcado como automático é nomeado como tal (COMMENT e rank);
         # o resto é tradução da fonte, humana.
         automatica = bool(bilingual and trans_lang and binilyrics.translation_is_automatic(doc, trans_lang))
-        return self.candidate_factory(
+        return self._candidata(
             original,
             source,
-            True,
             language=language,
             bilingual=bilingual,
             translation_kind="automatica" if automatica else "humana" if bilingual else "",
+            estruturada=letra_de_ttml(
+                doc,
+                idioma_traducao=trans_lang if bilingual else "",
+                tipo_traducao="automatica" if automatica else "humana" if bilingual else "",
+            ),
         )
 
     @staticmethod
@@ -223,8 +244,8 @@ class ExtraLyricsProviders:
                 return candidate
             # Portato returns karaoke QRC. Convert line timestamps while keeping
             # the original textual order; unsupported/malformed QRC is ignored.
-            lrc = self._qrc_to_lrc(body)
-            candidate = self._lrc_candidate(lrc, label, query)
+            lrc, estruturada = self._qrc_estruturada(body)
+            candidate = self._lrc_candidate(lrc, label, query, estruturada=estruturada)
             if candidate:
                 return candidate
         return None
@@ -245,6 +266,44 @@ class ExtraLyricsProviders:
             if visible.strip():
                 out.append(f"{stamp}{visible.strip()}")
         return "\n".join(out)
+
+    @staticmethod
+    def _qrc_estruturada(text):
+        """(LRC por linha, estruturada com spans QRC) sem inventar tempos."""
+        out = []
+        linhas = []
+        line_re = re.compile(r"^\[(\d{1,8}),(\d{1,8})\](.*)$")
+        chunk_re = re.compile(r"\((\d{1,8}),(\d{1,8})(?:,\d+)?\)")
+        for line in str(text or "").splitlines():
+            match = line_re.match(line.strip())
+            if not match:
+                continue
+            start_ms, _duration, rest = match.groups()
+            chunks = list(chunk_re.finditer(rest))
+            palavras = []
+            visivel = ""
+            for indice, chunk in enumerate(chunks):
+                fim_texto = chunks[indice + 1].start() if indice + 1 < len(chunks) else len(rest)
+                fragmento = rest[chunk.end() : fim_texto]
+                visivel += fragmento
+                if fragmento.strip():
+                    inicio = int(chunk.group(1))
+                    palavras.append(
+                        PalavraLetra(
+                            texto=fragmento.strip(),
+                            inicio_ms=inicio,
+                            fim_ms=inicio + int(chunk.group(2)),
+                            espaco_apos=fragmento.endswith((" ", "\t")),
+                        )
+                    )
+            if not chunks:
+                visivel = rest
+            visible = " ".join(visivel.split())
+            if visible:
+                out.append(f"{ExtraLyricsProviders._ms_stamp(int(start_ms))}{visible}")
+                linhas.append(LinhaLetra(texto=visible, inicio_ms=int(start_ms), palavras=tuple(palavras)))
+        estruturada = LetraEstruturada(linhas=tuple(linhas)) if linhas else None
+        return "\n".join(out), estruturada
 
     @staticmethod
     def _ms_stamp(ms):
@@ -286,6 +345,7 @@ class ExtraLyricsProviders:
         if not isinstance(rows, list):
             return None
         lines = []
+        estruturadas = []
         for row in rows:
             if not isinstance(row, dict) or row.get("time") is None:
                 continue
@@ -318,7 +378,29 @@ class ExtraLyricsProviders:
             use_words = bool(getattr(self.settings, "lyrics_word_sync", False)) and words
             stamp = self._ms_stamp(start)
             lines.append(stamp + ("".join(words).rstrip() if use_words else line_text))
-        return self._lrc_candidate("\n".join(lines), "LyricsPlus", query)
+            # Spans da fonte ficam na estruturada (TTML) mesmo com o
+            # LRC principal só por linha.
+            palavras = []
+            for syllable in syllables:
+                if not isinstance(syllable, dict) or syllable.get("text") is None:
+                    continue
+                fragmento = str(syllable["text"])
+                if not fragmento.strip():
+                    continue
+                try:
+                    tempo = int(float(syllable.get("time", start)))
+                except (TypeError, ValueError):
+                    tempo = start
+                palavras.append(
+                    PalavraLetra(
+                        texto=fragmento.strip(),
+                        inicio_ms=tempo,
+                        espaco_apos=fragmento.endswith((" ", "\t")),
+                    )
+                )
+            estruturadas.append(LinhaLetra(texto=line_text, inicio_ms=start, palavras=tuple(palavras)))
+        estruturada = LetraEstruturada(linhas=tuple(estruturadas)) if estruturadas else None
+        return self._lrc_candidate("\n".join(lines), "LyricsPlus", query, estruturada=estruturada)
 
     def simpmusic(self, query):
         """SimpMusic só funciona se o chamador fornecer um YouTube video ID."""

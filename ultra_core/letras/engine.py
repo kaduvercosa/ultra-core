@@ -42,6 +42,14 @@ from ultra_core.letras.traducao_automatica import (
     normalizar_idioma_destino,
     traduzir_lrc_automatico,
 )
+from ultra_core.letras.ttml import (
+    LetraEstruturada,
+    derivar_de_principal,
+    eh_campo_traducao,
+    gravar_sidecar_ttml,
+    letra_de_lrcs,
+    letra_de_ttml,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -311,8 +319,17 @@ class LyricsCandidate:
     language: str = "unknown"
     bilingual: bool = False
     translation_kind: str = ""
+    # Modelo estruturado (original/tradução/tempos/palavras) para o
+    # campo LYRICS-<LANG> e o sidecar TTML opt-in. A principal `text`
+    # continua o LRC intercalado de sempre; sem estruturada, a entrega
+    # deriva do texto só quando inequívoco.
+    estruturada: LetraEstruturada | None = None
 
     def __post_init__(self) -> None:
+        if self.estruturada is not None and self.estruturada.bilingue:
+            self.bilingual = True
+            if not self.translation_kind:
+                self.translation_kind = self.estruturada.tipo_traducao
         tipo = str(self.translation_kind or "").strip().lower()
         if not self.bilingual:
             self.translation_kind = ""
@@ -333,6 +350,8 @@ class LyricsResult(TypedDict):
     translation_kind: str
     embedded: bool
     saved_external: bool
+    saved_ttml: bool
+    translation_field: str | None
     error: str | None
 
 
@@ -941,6 +960,13 @@ class LyricsEngine:
             language=f"{origem}+{base}",
             bilingual=True,
             translation_kind="humana",
+            estruturada=letra_de_lrcs(
+                candidate.text,
+                veredito.lrc or "",
+                idioma_original=origem,
+                idioma_traducao=base,
+                tipo_traducao="humana",
+            ),
         )
 
     # ------------------------------------------------------------------
@@ -978,9 +1004,36 @@ class LyricsEngine:
             lang_tag = f"{orig_lang}+{trans_lang}"
             final_sync = self._build_bilingual_lrc(original_sync, best["synced"])
         else:
+            trans_lang = ""
             lang_tag = orig_lang
             final_sync = original_sync
 
+        estruturada = letra_de_lrcs(
+            original_sync,
+            best["synced"] if best else None,
+            idioma_original=orig_lang,
+            idioma_traducao=trans_lang,
+            tipo_traducao="humana" if best else "",
+        )
+        if estruturada is not None:
+            # Fim conhecido da fonte vence o "próxima linha" do render.
+            fins: dict[int, int] = {}
+            linhas_qobuz = ((query.qobuz_lyrics_response or {}).get("original") or {}).get("lines") or []
+            for entrada in linhas_qobuz:
+                if isinstance(entrada, dict):
+                    fim = _fim_confiavel(entrada.get("start"), entrada.get("end"))
+                    if fim is not None and entrada.get("start") is not None:
+                        fins.setdefault(int(entrada["start"]), int(fim))
+            if fins:
+                from dataclasses import replace as _replace
+
+                estruturada = _replace(
+                    estruturada,
+                    linhas=tuple(
+                        _replace(linha, fim_ms=fins.get(linha.inicio_ms or -1, linha.fim_ms))
+                        for linha in estruturada.linhas
+                    ),
+                )
         return LyricsCandidate(
             final_sync,
             "Qobuz",
@@ -988,6 +1041,7 @@ class LyricsEngine:
             language=lang_tag,
             bilingual=bool(best),
             translation_kind="humana" if best else "",
+            estruturada=estruturada,
         )
 
     def _provider_binilyrics(self, query: Any) -> Any:
@@ -1073,6 +1127,13 @@ class LyricsEngine:
             language=language,
             bilingual=bilingual,
             translation_kind="automatica" if automatica else "humana" if bilingual else "",
+            # Spans de palavra da fonte entram no TTML mesmo com o LRC
+            # principal só por linha (lyrics_word_sync desligado).
+            estruturada=letra_de_ttml(
+                doc,
+                idioma_traducao=trans_lang if bilingual else "",
+                tipo_traducao="automatica" if automatica else "humana" if bilingual else "",
+            ),
         )
 
     # Provedores BitChord cuja resposta não depende do token Musixmatch.
@@ -1220,6 +1281,7 @@ class LyricsEngine:
         ok: Any,
         ident: str = "",
         terminal: Any = None,
+        save_ttml: Any = False,
     ) -> Any:
         """(tipo, mensagem) do resultado da gravação, no estilo da árvore.
 
@@ -1235,22 +1297,42 @@ class LyricsEngine:
                 terminal.join_meta("sincronizadas", f"via {candidate.source}"),
             )
         # O padrão (metadata + .lrc) não precisa ser repetido em toda linha:
-        # só avisa quando a gravação foi parcial.
+        # só avisa quando a gravação foi parcial. TTML opt-in gravado é
+        # nomeado (arquivo novo ao lado do áudio não passa em silêncio).
         if embed_lyrics and save_lrc:
             destino = ""
-        elif save_lrc:
+        elif save_lrc and not embed_lyrics:
             destino = "só em .lrc"
-        else:
+        elif embed_lyrics and not save_lrc:
             destino = "só no metadata"
+        else:
+            destino = "só em .ttml" if save_ttml else ""
         return ("ok" if embed_lyrics and save_lrc else "lyrics"), terminal.tail(
             f"{ramo}Letras:{nome}",
             terminal.join_meta(
                 "BILINGUAL" if candidate.bilingual else "",
                 "sincronizadas",
                 destino,
+                "TTML" if save_ttml and (embed_lyrics or save_lrc) else "",
                 f"via {candidate.source}",
             ),
         )
+
+    @staticmethod
+    def _estruturada_da_candidata(candidate: Any) -> LetraEstruturada | None:
+        """Estruturada da candidata ou derivada inequívoca do texto dela."""
+        estruturada = getattr(candidate, "estruturada", None)
+        if estruturada is not None:
+            return estruturada
+        derivada = derivar_de_principal(
+            candidate.text,
+            idioma=getattr(candidate, "language", "") or "",
+            tipo_traducao=getattr(candidate, "translation_kind", "") or "",
+        )
+        if derivada is not None:
+            return derivada
+        idioma = str(getattr(candidate, "language", "") or "").split("+")[0]
+        return letra_de_lrcs(candidate.text, idioma_original=idioma)
 
     def _deliver(
         self,
@@ -1260,9 +1342,15 @@ class LyricsEngine:
         embed_lyrics: Any,
         save_lrc: Any,
         dry_run: bool = False,
+        save_ttml: Any = False,
     ) -> Any:
         """Grava a letra (metadata e/ou arquivo) e preenche `result`.
 
+        A principal é sempre o LRC intercalado de sempre. O campo
+        ``LYRICS-<LANG>`` só da tradução acompanha o embed por padrão
+        quando a estruturada é inequívoca; o sidecar ``.ttml`` só sai
+        com ``save_ttml`` (opt-in ``lyrics_ttml``) e é gravado antes do
+        embed para o COMMENT (slot 07) só nomear o que existe de fato.
         `dry_run=True` só preenche `result`, como se tivesse gravado: nada vai ao
         disco (usado pelo `lyrics --dry-run`).
         """
@@ -1270,14 +1358,23 @@ class LyricsEngine:
         result["bilingual"] = candidate.bilingual
         result["translation_kind"] = getattr(candidate, "translation_kind", "") or ""
         result["language"] = candidate.language
+        estruturada = self._estruturada_da_candidata(candidate)
+        campo = estruturada.campo_traducao if estruturada is not None else None
+        texto_traducao = estruturada.texto_traducao() if estruturada is not None else None
+        if not texto_traducao:
+            campo = None
 
         if dry_run:
             result["embedded"] = bool(embed_lyrics)
             result["saved_external"] = bool(save_lrc)
+            result["saved_ttml"] = bool(save_ttml and estruturada is not None)
+            result["translation_field"] = campo if embed_lyrics else None
             result["success"] = True
             result["source"] = candidate.source
             return True
 
+        if save_ttml and estruturada is not None:
+            result["saved_ttml"] = gravar_sidecar_ttml(file_path, estruturada)
         if embed_lyrics:
             result["embedded"] = self._inject_metadata(
                 file_path,
@@ -1286,7 +1383,12 @@ class LyricsEngine:
                 language=candidate.language,
                 bilingual=candidate.bilingual,
                 translation_kind=getattr(candidate, "translation_kind", "") or "",
+                campo_traducao=campo,
+                texto_traducao=texto_traducao,
+                ttml_gravado=bool(result.get("saved_ttml")),
             )
+            if result["embedded"]:
+                result["translation_field"] = campo
         if save_lrc:
             result["saved_external"] = self._save_lrc_file(
                 file_path,
@@ -1295,7 +1397,7 @@ class LyricsEngine:
                 language=candidate.language,
             )
 
-        if result["embedded"] or result["saved_external"]:
+        if result["embedded"] or result["saved_external"] or result.get("saved_ttml"):
             result["success"] = True
             result["source"] = candidate.source
         return result["success"]
@@ -1308,6 +1410,7 @@ class LyricsEngine:
         album: Any,
         save_lrc: bool = True,
         embed_lyrics: bool = True,
+        save_ttml: bool | None = None,
         qobuz_lyrics_response: Any = None,
         qobuz_translation_response: Any = None,
         track_number: Any = None,
@@ -1342,6 +1445,9 @@ class LyricsEngine:
         `isrc`, `upc`, `duration` (segundos) e `video_id` são opcionais;
         SimpMusic só é consultado quando há um ID de vídeo do YouTube válido.
 
+        `save_ttml=None` (padrão) segue o opt-in `lyrics_ttml` das
+        configurações (desligado); True/False força nesta chamada. O
+        campo LYRICS-<LANG> só da tradução acompanha o embed por padrão.
         `quiet=True` omite as linhas de progresso/sucesso/aviso (quem chama,
         como o comando `lyrics`, monta a propria saida a partir do retorno).
         Linhas de ERRO continuam sendo impressas.
@@ -1384,6 +1490,7 @@ class LyricsEngine:
                 album,
                 save_lrc=save_lrc,
                 embed_lyrics=embed_lyrics,
+                save_ttml=save_ttml,
                 qobuz_lyrics_response=qobuz_lyrics_response,
                 qobuz_translation_response=qobuz_translation_response,
                 track_number=track_number,
@@ -1718,6 +1825,13 @@ class LyricsEngine:
             language=f"{traducao.idioma_origem}+{traducao.idioma_destino}",
             bilingual=True,
             translation_kind="automatica",
+            estruturada=letra_de_lrcs(
+                candidate.text,
+                traducao.lrc,
+                idioma_original=traducao.idioma_origem,
+                idioma_traducao=traducao.idioma_destino,
+                tipo_traducao="automatica",
+            ),
         )
 
     def _entregar_letra(
@@ -1732,9 +1846,9 @@ class LyricsEngine:
     ) -> Any:
         """Grava `candidate`, avisa o usuario e devolve `result`.
 
-        `destino` = (file_path, embed_lyrics, save_lrc, dry_run).
+        `destino` = (file_path, embed_lyrics, save_lrc, dry_run, save_ttml).
         """
-        file_path, embed_lyrics, save_lrc, dry_run = destino
+        file_path, embed_lyrics, save_lrc, dry_run, save_ttml = destino
         if limitadas:
             _tw(
                 "warn",
@@ -1747,8 +1861,20 @@ class LyricsEngine:
                 ),
             )
         try:
-            ok = self._deliver(file_path, candidate, result, embed_lyrics, save_lrc, dry_run)
-            _tw(*self._delivery_message(candidate, embed_lyrics, save_lrc, ok, _ident, self.terminal))
+            ok = self._deliver(
+                file_path, candidate, result, embed_lyrics, save_lrc, dry_run, save_ttml=save_ttml
+            )
+            _tw(
+                *self._delivery_message(
+                    candidate,
+                    embed_lyrics,
+                    save_lrc,
+                    ok,
+                    _ident,
+                    self.terminal,
+                    save_ttml=bool(result.get("saved_ttml")),
+                )
+            )
         except Exception as e:
             _tw(
                 "error",
@@ -1827,6 +1953,7 @@ class LyricsEngine:
         album: Any,
         save_lrc: bool = True,
         embed_lyrics: bool = True,
+        save_ttml: bool | None = None,
         qobuz_lyrics_response: Any = None,
         qobuz_translation_response: Any = None,
         track_number: Any = None,
@@ -1865,10 +1992,14 @@ class LyricsEngine:
             "translation_kind": "",
             "embedded": False,
             "saved_external": False,
+            "saved_ttml": False,
+            "translation_field": None,
             "error": None,
         }
 
-        if not save_lrc and not embed_lyrics:
+        if save_ttml is None:
+            save_ttml = bool(getattr(self.settings, "lyrics_ttml", False))
+        if not save_lrc and not embed_lyrics and not save_ttml:
             return result
 
         query = LyricsQuery(
@@ -1914,7 +2045,7 @@ class LyricsEngine:
                 return None
             return self._entregar_letra(
                 candidate, result, _tw, _ident, track, limitadas,
-                (file_path, embed_lyrics, save_lrc, dry_run),
+                (file_path, embed_lyrics, save_lrc, dry_run, save_ttml),
             )  # fmt: skip
 
         def _consultar(provider_name: str) -> Any:
@@ -2029,11 +2160,19 @@ class LyricsEngine:
         language: Any = None,
         bilingual: bool = False,
         translation_kind: Any = "",
+        campo_traducao: Any = None,
+        texto_traducao: Any = None,
+        ttml_gravado: bool = False,
     ) -> bool:
         """
         FLAC usa campos Vorbis; MP3 usa USLT e TXXX para idioma/bilinguismo;
         M4A usa (c)lyr, freeform para fonte/idioma/bilinguismo e (c)cmt no
         mesmo contrato de slot do COMMENT (07.1, nota em 08).
+        ``campo_traducao``/``texto_traducao`` gravam o campo só da
+        tradução (``LYRICS-PT``; MP3 em TXXX, principal continua o único
+        USLT e em primeiro) e limpam campo obsoleto de letra anterior;
+        sem eles, deriva do texto intercalado quando inequívoco.
+        ``ttml_gravado`` só nomeia o sidecar no COMMENT.
         Falhas de tagging sao REPORTADAS (tqdm.write + logger.debug com o
         traceback resumido), nao mais engolidas em silencio.
         Retorna True/False para permitir que o chamador confira o resultado real.
@@ -2042,11 +2181,30 @@ class LyricsEngine:
             logger.debug("Letra plana recusada: metadata nao alterado")
             return False
 
+        campo = str(campo_traducao or "").strip().upper() or None
+        if campo and not eh_campo_traducao(campo):
+            campo = None
+        if campo and not texto_traducao:
+            campo = None
+        if campo is None and bilingual:
+            derivada = derivar_de_principal(
+                lyrics, idioma=language or "", tipo_traducao=translation_kind or ""
+            )
+            if derivada is not None:
+                campo = derivada.campo_traducao
+                texto_traducao = derivada.texto_traducao()
+                if not texto_traducao:
+                    campo = None
         ext = os.path.splitext(file_path)[1].lower()
         try:
             if ext == ".flac":
                 audio = FLAC(file_path)
                 audio["LYRICS"] = lyrics
+                for chave in list(audio.keys()):
+                    if eh_campo_traducao(chave) and chave.upper() != campo:
+                        del audio[chave]
+                if campo and texto_traducao:
+                    audio[campo] = texto_traducao
                 if source:
                     audio["LYRICS_SOURCE"] = source
                 if language:
@@ -2061,6 +2219,8 @@ class LyricsEngine:
                             bilingual=bilingual,
                             language=language,
                             translation_kind=translation_kind,
+                            campo_traducao=campo,
+                            ttml=ttml_gravado,
                         ),
                     )
                 audio.save()
@@ -2078,9 +2238,17 @@ class LyricsEngine:
                 for frame in list(audio_id3.getall("USLT")):
                     if frame.desc != "UNSYNCEDLYRICS":
                         del audio_id3[frame.HashKey]
+                for frame in list(audio_id3.getall("TXXX")):
+                    if eh_campo_traducao(frame.desc):
+                        del audio_id3[frame.HashKey]
                 # Idioma do frame = idioma da letra (ISO 639-2); bilíngue/desconhecido = xxx.
                 lang = uslt_lang(language, bilingual)
+                # Principal é o único USLT (e o primeiro): tradução só
+                # em TXXX LYRICS-<LANG>, sem segundo USLT para player
+                # nenhum trocar pela principal do Neutron.
                 audio_id3.add(USLT(encoding=3, lang=lang, desc=desc, text=lyrics))
+                if campo and texto_traducao:
+                    audio_id3.add(TXXX(encoding=3, desc=campo, text=texto_traducao))
                 if language:
                     audio_id3.delall("TXXX:LYRICS_LANG")
                     audio_id3.add(TXXX(encoding=3, desc="LYRICS_LANG", text=language))
@@ -2098,6 +2266,8 @@ class LyricsEngine:
                         bilingual=bilingual,
                         language=language,
                         translation_kind=translation_kind,
+                        campo_traducao=campo,
+                        ttml=ttml_gravado,
                     )
                     comm = next(
                         (f for f in audio_id3.getall("COMM") if any(str(t).strip() for t in (f.text or []))),
@@ -2118,6 +2288,13 @@ class LyricsEngine:
                 def _freeform(chave: str, valor: Any) -> None:
                     audio_mp4[f"----:com.apple.iTunes:{chave}"] = [MP4FreeForm(str(valor).encode("utf-8"))]
 
+                for atomo in list((audio_mp4.tags or {}).keys()):
+                    if atomo.startswith("----:com.apple.iTunes:"):
+                        chave = atomo[len("----:com.apple.iTunes:") :]
+                        if eh_campo_traducao(chave) and chave.upper() != campo:
+                            del audio_mp4[atomo]
+                if campo and texto_traducao:
+                    _freeform(campo, texto_traducao)
                 if source:
                     _freeform("LYRICS_SOURCE", source)
                 if language:
@@ -2134,6 +2311,8 @@ class LyricsEngine:
                                 bilingual=bilingual,
                                 language=language,
                                 translation_kind=translation_kind,
+                                campo_traducao=campo,
+                                ttml=ttml_gravado,
                             ),
                         )
                     ]

@@ -35,10 +35,15 @@ Detalhes de ida-e-volta:
 - ``YEAR`` sem ``DATE`` vira TDRC/©day com o ano (e volta como ``DATE``);
   com ``DATE`` presente, ``YEAR`` é ignorado no MP3/M4A (a data completa
   já diz o ano). No FLAC os dois campos coexistem.
-- ``LYRICS`` no MP3 substitui todos os frames USLT (o motor de letras
-  grava a origem na descrição; manter o antigo duplicaria a letra), salvo
-  o de descrição ``UNSYNCEDLYRICS``, que só sai se ``UNSYNCEDLYRICS``
-  estiver no dicionário.
+- ``LYRICS`` no MP3 substitui só o USLT principal (o primeiro que não
+  é ``UNSYNCEDLYRICS``; o motor grava a origem na descrição dele). Os
+  demais USLT são tradução de outro programa e não colapsam na leitura:
+  voltam como ``LYRICS-<LANG>`` pelo idioma do frame (ou pela descrição,
+  quando ela já é o campo), e só saem se esse campo estiver no
+  dicionário/remover. O campo só da tradução que o núcleo grava é
+  ``LYRICS-<LANG>`` (FLAC: campo Vorbis; MP3: TXXX com essa descrição,
+  para nenhum player trocar a principal pelo segundo USLT; M4A:
+  freeform) e nunca desloca a principal intercalada.
 - Link derivado do COMMENT: se o COMMENT não estiver no dicionário, as
   tags de link são sincronizadas a partir do COMMENT já existente no
   arquivo; campo de link entregue explicitamente no dicionário vence a
@@ -69,7 +74,8 @@ from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
 
 from ultra_core.comentario import ordenar_comentario
 from ultra_core.letras import comentario as _letra_comentario
-from ultra_core.letras.idiomas import uslt_lang
+from ultra_core.letras.idiomas import base_do_uslt, uslt_lang
+from ultra_core.letras.ttml import eh_campo_traducao
 from ultra_core.qualidade import QualidadeReal, qualidade_de_objeto
 from ultra_core.tags.capa import image_mime
 from ultra_core.tags.links import urls_do_comentario
@@ -284,9 +290,42 @@ def _abrir_id3(caminho: str) -> id3.ID3:
         return id3.ID3()
 
 
+def _principal_uslt(audio: id3.ID3) -> Any:
+    """Frame USLT principal entre vários, sem confiar na ordem do arquivo.
+
+    O mutagen reordena frames ao salvar, então "primeiro USLT" não é
+    prova. Principal é, nesta ordem: descrição de fonte (não vazia,
+    não campo/UNSYNCEDLYRICS -- o contrato do motor), idioma original
+    declarado em ``LYRICS_LANG`` (``en+pt``), ``lang="xxx"`` (bilíngue
+    do motor) e, por fim, o primeiro restante.
+    """
+    frames = [f for f in audio.getall("USLT") if f.desc != "UNSYNCEDLYRICS"]
+    candidatos = [f for f in frames if not eh_campo_traducao(str(f.desc or "").strip().upper())]
+    if not candidatos:
+        return None
+    for frame in candidatos:
+        if str(frame.desc or "").strip():
+            return frame
+    idioma = ""
+    for frame in audio.getall("TXXX"):
+        if frame.desc.upper() == "LYRICS_LANG" and frame.text:
+            idioma = str(frame.text[0]).strip().lower()
+            break
+    if "+" in idioma:
+        original = idioma.split("+")[0].split("-")[0]
+        for frame in candidatos:
+            if base_do_uslt(getattr(frame, "lang", "")) == original:
+                return frame
+    for frame in candidatos:
+        if str(getattr(frame, "lang", "")).strip().lower() == "xxx":
+            return frame
+    return candidatos[0]
+
+
 def _ler_id3(audio: id3.ID3, vocabulario: VocabularioServico | None) -> dict[str, list[str]]:
     resultado: dict[str, list[str]] = {}
     descricoes_link = {descricao: campo for _, campo, descricao in vocabulario.links} if vocabulario else {}
+    principal_uslt = _principal_uslt(audio)
     for frame in audio.values():
         fid = frame.FrameID
         if fid == "APIC":
@@ -298,8 +337,23 @@ def _ler_id3(audio: id3.ID3, vocabulario: VocabularioServico | None) -> dict[str
             chave = descricoes_link.get(frame.desc, frame.desc.upper())
             resultado[chave] = [str(frame.url)]
         elif fid == "USLT":
-            chave = "UNSYNCEDLYRICS" if frame.desc == "UNSYNCEDLYRICS" else "LYRICS"
-            resultado[chave] = [str(frame.text)]
+            if frame.desc == "UNSYNCEDLYRICS":
+                resultado.setdefault("UNSYNCEDLYRICS", []).append(str(frame.text))
+            elif frame is principal_uslt:
+                resultado["LYRICS"] = [str(frame.text)]
+            else:
+                # Segundo USLT em diante é tradução (outro programa):
+                # não colapsa sobre a principal nem some -- volta no
+                # campo LYRICS-<LANG> do idioma/descrição do frame.
+                desc = str(frame.desc or "").strip().upper()
+                base = base_do_uslt(getattr(frame, "lang", ""))
+                if eh_campo_traducao(desc):
+                    chave = desc
+                elif base:
+                    chave = f"LYRICS-{base.upper()}"
+                else:
+                    chave = "LYRICS"
+                resultado.setdefault(chave, []).append(str(frame.text))
         elif fid == "COMM":
             # Só o comentário principal (desc vazia); outros COMM são de
             # outros programas e não viram COMMENT (mas são preservados).
@@ -333,8 +387,26 @@ def _remover_chave_id3(audio: id3.ID3, chave: str, vocabulario: VocabularioServi
         for hashkey in [k for k in audio if k.startswith("COMM:") and k.split(":")[1] == ""]:
             del audio[hashkey]
     elif chave == "LYRICS":
+        # Só o principal: tradução em USLT/TXXX de outro programa não
+        # é apagada junto.
+        principal = _principal_uslt(audio)
+        if principal is not None:
+            del audio[principal.HashKey]
+    elif eh_campo_traducao(chave):
+        # Campo só da tradução: TXXX do núcleo e/ou USLT de tradução
+        # (descrição = campo ou idioma do frame = idioma do campo),
+        # nunca o USLT principal (primeiro) nem o UNSYNCEDLYRICS.
+        audio.delall(f"TXXX:{chave}")
+        for frame in list(audio.getall("TXXX")):
+            if frame.desc.upper() == chave:
+                del audio[frame.HashKey]
+        principal = _principal_uslt(audio)
         for frame in list(audio.getall("USLT")):
-            if frame.desc != "UNSYNCEDLYRICS":
+            if frame.desc == "UNSYNCEDLYRICS" or frame is principal:
+                continue
+            desc = str(frame.desc or "").strip().upper()
+            base = base_do_uslt(getattr(frame, "lang", ""))
+            if desc == chave or (base and f"LYRICS-{base.upper()}" == chave):
                 del audio[frame.HashKey]
     elif chave == "UNSYNCEDLYRICS":
         for frame in list(audio.getall("USLT")):
@@ -387,6 +459,15 @@ def _gravar_id3(
     for chave, valores in novas.items():
         if chave in ("TRACKNUMBER", "TRACKTOTAL", "DISCNUMBER", "DISCTOTAL", "YEAR"):
             continue  # pares e YEAR tratados à parte
+        outros_uslt: list[Any] = []
+        if chave == "LYRICS" and valores:
+            # Tradução em USLT (outro programa) fica preservada; a
+            # principal nova se identifica pela descrição vazia/idioma
+            # (o mutagen reordena frames, posição não é contrato).
+            principal_antigo = _principal_uslt(audio)
+            outros_uslt = [
+                f for f in audio.getall("USLT") if f.desc != "UNSYNCEDLYRICS" and f is not principal_antigo
+            ]
         _remover_chave_id3(audio, chave, vocabulario)
         if not valores:
             continue
@@ -396,7 +477,21 @@ def _gravar_id3(
         elif chave == "COMMENT":
             audio.add(id3.COMM(encoding=3, lang="eng", desc="", text=valores))
         elif chave == "LYRICS":
-            audio.add(id3.USLT(encoding=3, lang=opcoes.idioma_uslt, desc="", text=valores[0]))
+            # USLT se identifica por (descrição, idioma): principal
+            # nova com a mesma chave da tradução existente a apagaria
+            # no dicionário do mutagen. Colidindo, a principal vai com
+            # idioma neutro (xxx) e, se ainda colidir, descrição LYRICS.
+            lang = opcoes.idioma_uslt
+            desc = ""
+            chaves_outros = {(str(f.desc or ""), str(getattr(f, "lang", ""))) for f in outros_uslt}
+            if (desc, lang) in chaves_outros:
+                lang = "xxx"
+            if (desc, lang) in chaves_outros:
+                desc = "LYRICS"
+            audio.add(id3.USLT(encoding=3, lang=lang, desc=desc, text=valores[0]))
+            for frame in outros_uslt:
+                del audio[frame.HashKey]
+                audio.add(frame)
         elif chave == "UNSYNCEDLYRICS":
             audio.add(
                 id3.USLT(
@@ -721,6 +816,15 @@ class LetraEmbutida:
 
     ``texto`` vazio nunca apaga a letra existente (vazio nunca
     apaga): a sessão simplesmente não aplica letra nenhuma.
+
+    ``campo_traducao``/``texto_traducao`` são o campo só da tradução
+    (``LYRICS-PT``) que acompanha a principal duplicada sem deslocá-la;
+    sem eles, a sessão deriva do ``texto`` intercalado + ``idioma``
+    quando inequívoco. ``ttml_gravado`` só nomeia o sidecar no
+    COMMENT (slot 07) quando ele foi gravado de fato por quem chama.
+    Trocar a principal limpa campo de tradução obsoleto de letra
+    anterior (outro idioma/sem tradução nova): campo velho ao lado de
+    principal nova seria tradução errada, não preservação.
     """
 
     texto: str
@@ -728,6 +832,9 @@ class LetraEmbutida:
     idioma: str | None = None
     bilingue: bool = False
     tipo_traducao: str = ""
+    campo_traducao: str | None = None
+    texto_traducao: str | None = None
+    ttml_gravado: bool = False
 
 
 @dataclass(frozen=True)
@@ -767,9 +874,29 @@ def _letra_de(letra: LetraEmbutida | Mapping[str, Any] | str | None) -> LetraEmb
             idioma=letra.get("idioma") or letra.get("language"),
             bilingue=bool(letra.get("bilingue") or letra.get("bilingual")),
             tipo_traducao=str(letra.get("tipo_traducao") or letra.get("translation_kind") or ""),
+            campo_traducao=letra.get("campo_traducao") or letra.get("translation_field"),
+            texto_traducao=letra.get("texto_traducao") or letra.get("translation_text"),
+            ttml_gravado=bool(letra.get("ttml_gravado") or letra.get("ttml_saved")),
         )
     # Vazio nunca apaga: sem texto, nenhuma letra é aplicada.
     return pronta if pronta.texto.strip() else None
+
+
+def _campo_traducao_efetivo(letra: LetraEmbutida) -> tuple[str | None, str | None]:
+    """(campo, texto) só da tradução: explícito ou derivado inequívoco."""
+    if letra.campo_traducao and letra.texto_traducao and eh_campo_traducao(letra.campo_traducao):
+        return str(letra.campo_traducao).strip().upper(), letra.texto_traducao
+    if letra.bilingue:
+        from ultra_core.letras.ttml import derivar_de_principal
+
+        estruturada = derivar_de_principal(
+            letra.texto,
+            idioma=letra.idioma or "",
+            tipo_traducao=letra.tipo_traducao,
+        )
+        if estruturada is not None:
+            return estruturada.campo_traducao, estruturada.texto_traducao()
+    return None, None
 
 
 class SessaoArquivo:
@@ -970,7 +1097,13 @@ class SessaoArquivo:
     # objeto já aberto e já com as tags aplicadas.
     def _aplicar_letra_flac(self, letra: LetraEmbutida) -> None:
         audio = self._audio
+        campo, texto_traducao = _campo_traducao_efetivo(letra)
         audio["LYRICS"] = letra.texto
+        for chave in list(audio.keys()):
+            if eh_campo_traducao(chave) and chave.upper() != campo:
+                del audio[chave]
+        if campo and texto_traducao:
+            audio[campo] = texto_traducao
         if letra.fonte:
             audio["LYRICS_SOURCE"] = letra.fonte
         if letra.idioma:
@@ -984,17 +1117,28 @@ class SessaoArquivo:
                     bilingual=letra.bilingue,
                     language=letra.idioma,
                     translation_kind=letra.tipo_traducao,
+                    campo_traducao=campo if texto_traducao else None,
+                    ttml=letra.ttml_gravado,
                 ),
             )
 
     def _aplicar_letra_id3(self, letra: LetraEmbutida) -> None:
         audio = self._id3
         assert audio is not None
+        campo, texto_traducao = _campo_traducao_efetivo(letra)
         for frame in list(audio.getall("USLT")):
             if frame.desc != "UNSYNCEDLYRICS":
                 del audio[frame.HashKey]
+        for frame in list(audio.getall("TXXX")):
+            if eh_campo_traducao(frame.desc):
+                del audio[frame.HashKey]
         lang = uslt_lang(letra.idioma, letra.bilingue)
+        # Principal é o único USLT e entra primeiro: o campo só da
+        # tradução vai em TXXX LYRICS-<LANG>, sem risco de player
+        # (Neutron) escolher um segundo USLT no lugar da principal.
         audio.add(id3.USLT(encoding=3, lang=lang, desc=letra.fonte or "", text=letra.texto))
+        if campo and texto_traducao:
+            audio.add(id3.TXXX(encoding=3, desc=campo, text=texto_traducao))
         if letra.idioma:
             audio.delall("TXXX:LYRICS_LANG")
             audio.add(id3.TXXX(encoding=3, desc="LYRICS_LANG", text=letra.idioma))
@@ -1006,6 +1150,8 @@ class SessaoArquivo:
                 bilingual=letra.bilingue,
                 language=letra.idioma,
                 translation_kind=letra.tipo_traducao,
+                campo_traducao=campo if texto_traducao else None,
+                ttml=letra.ttml_gravado,
             )
             comm = next(
                 (f for f in audio.getall("COMM") if any(str(t).strip() for t in (f.text or []))),
@@ -1023,7 +1169,15 @@ class SessaoArquivo:
         def _freeform(chave: str, valor: Any) -> None:
             audio[f"{_M4A_FREEFORM_PREFIXO}{chave}"] = [MP4FreeForm(str(valor).encode("utf-8"))]
 
+        campo, texto_traducao = _campo_traducao_efetivo(letra)
         audio["©lyr"] = [letra.texto]
+        for atomo in list((audio.tags or {}).keys()):
+            if atomo.startswith(_M4A_FREEFORM_PREFIXO):
+                chave = atomo[len(_M4A_FREEFORM_PREFIXO) :]
+                if eh_campo_traducao(chave) and chave.upper() != campo:
+                    del audio[atomo]
+        if campo and texto_traducao:
+            _freeform(campo, texto_traducao)
         if letra.fonte:
             _freeform("LYRICS_SOURCE", letra.fonte)
         if letra.idioma:
@@ -1038,6 +1192,8 @@ class SessaoArquivo:
                         bilingual=letra.bilingue,
                         language=letra.idioma,
                         translation_kind=letra.tipo_traducao,
+                        campo_traducao=campo if texto_traducao else None,
+                        ttml=letra.ttml_gravado,
                     ),
                 )
             ]

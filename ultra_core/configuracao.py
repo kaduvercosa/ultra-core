@@ -233,6 +233,17 @@ CHAVES_COMUNS: tuple[ChaveConfig, ...] = (
             "(linhas da letra enviadas ao Google) sem tradução humana"
         ),
     ),
+    # TTML é sidecar opt-in e vem desligado: ligada, grava também o
+    # arquivo .ttml ao lado do áudio (original + tradução estruturada,
+    # spans de palavra da fonte), sem mudar a letra principal LRC
+    # intercalada nem o .lrc. O campo LYRICS-<LANG> só da tradução é o
+    # padrão quando há tradução estruturada e não tem chave própria.
+    ChaveConfig(
+        "lyrics_ttml",
+        "bool",
+        "false",
+        descricao="gravar também o arquivo .ttml da letra ao lado do áudio",
+    ),
     # Estado/biblioteca
     ChaveConfig("no_database", "bool", "false"),
     ChaveConfig("write_sentinel", "bool", "true"),

@@ -17,14 +17,25 @@ a-Shell sem compilar). Quem usa o qobuz-dl-ultra ou o
 tidal-dl-ultra já recebe o núcleo como dependência deles, junto
 com o comando `udl`/`ultra-dl`.
 
-## O que tem aqui (0.10.5)
+## O que tem aqui (0.10.6)
 
-> **Estado:** a **0.10.5 está publicada no PyPI**
-> (2026-12-25, release `v0.10.5` com notas integrais do
-> changelog automático, núcleo primeiro). A `master` traz o
-> mesmo código da 0.10.5 — commits posteriores à tag são só
-> documentação pós-release, sem nova versão nem código não
-> lançado. A 0.10.5 traz
+> **Estado:** a **0.10.6 está preparada na `master`** para
+> lançamento (núcleo primeiro, depois qobuz 2.8.3 e tidal
+> 0.6.1); quem instala do PyPI ainda recebe a **0.10.5
+> publicada** (2026-12-25, release `v0.10.5` com notas
+> integrais do changelog automático). A 0.10.6 traz o
+> **TTML opcional das letras** no papel do núcleo: a
+> principal continua o LRC intercalado de sempre (original
+> e tradução no mesmo timestamp, como o Neutron mostra),
+> o campo `LYRICS-<LANG>` só da tradução acompanha o embed
+> por padrão sem deslocar a principal (FLAC campo Vorbis,
+> MP3 TXXX com a principal como único USLT, M4A freeform)
+> e o sidecar `.ttml` ao lado do áudio é opt-in
+> (`lyrics_ttml=false` por padrão), com tradução no
+> `<head>` (`ttm:translation type="subtitle"`,
+> `automaticallyCreated` só na automática), spans de
+> palavra da fonte e retroativo sem rede que só acrescenta
+> o derivável inequívoco, sem apagar nada. A 0.10.5 traz
 > o **buffer ordenado do Atalho** no papel do núcleo: etapas
 > completas de um item antes das do próximo, na ordem total
 > (numeração geral no misto), 1 s por tela, sem intercalar e
@@ -65,8 +76,8 @@ com o comando `udl`/`ultra-dl`.
 > Python futuro ativo, artifact do changelog automático, Ruff
 > unificado + pre-commit, modelos coláveis de todos os workflows
 > e o **aviso de demora** abaixo. Quem instala do PyPI recebe
-> a 0.10.5 publicada; este README descreve essa mesma versão,
-> que é também o código da `master`.
+> a 0.10.5 publicada; este README descreve a 0.10.6 da
+> `master`, ainda não lançada.
 
 A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a **base de configuração unificada** (`ultra_core.configuracao`): o mesmo terminal nos dois programas -- caixas coloridas com `accent_color` (`R;G;B` ou nome de cor, ex.: `red`/`vermelho`; inválido degrada para o padrão com aviso, sem bloquear comando), árvore de downloads paralelos com bloco atômico, home/help/doctor em painéis -- e uma tabela única de chaves de `config.ini` com migração das chaves antigas dos dois. O específico de cada serviço (nome do programa, comandos, qualidade, métricas, env de caixa) entra como parâmetro; o núcleo não lê env de programa nem ganha dependência nova (sem colorama/prompt_toolkit: ANSI à mão, tema do seletor como dict).
 
@@ -387,7 +398,21 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
   trocá-la por uma humana depois).
 - Gravação no metadata (FLAC/MP3/M4A, idioma correto no frame USLT,
   preservando o frame `UNSYNCEDLYRICS` de outro programa) e em
-  arquivo `.lrc`, com pausas instrumentais `♪ ♪ ♪`.
+  arquivo `.lrc`, com pausas instrumentais `♪ ♪ ♪`. A principal é
+  sempre o LRC intercalado; com tradução estruturada inequívoca, o
+  campo `LYRICS-<LANG>` (ex.: `LYRICS-PT`) só da tradução acompanha
+  por padrão e o COMMENT (slot 07) nomeia `campo LYRICS-PT`.
+- Sidecar **TTML opt-in** (`lyrics_ttml`, desligado por padrão;
+  `save_ttml` na chamada força): `.ttml` ao lado do áudio com
+  `xml:lang` original na raiz, tradução no `<head>` como
+  `ttm:translation type="subtitle"` (`automaticallyCreated` só na
+  automática, humana vence), `xml:id`/`for` por linha, `end` só
+  conhecido ou da próxima linha e spans de palavra da fonte mesmo
+  com o LRC só por linha. Retroativo sem rede/Google
+  (`aplicar_derivados_letra`) só acrescenta campo/TTML derivável
+  inequívoco, sem apagar nem substituir existente, idempotente;
+  `.ttml` é relacionado da faixa no `organize`
+  (`relacionados_letra`/`destino_relacionado`).
 - HTTP resiliente (cooldown de 429, orçamento de espera por fonte).
 
 ## Orquestrador `udl` (comando único)
@@ -604,6 +629,7 @@ from ultra_core.letras import LyricsEngine, OpcoesLetra
 engine = LyricsEngine(
     # lyrics_auto_translation=True liga a tradução automática opt-in
     # (Google Tradutor web não oficial; padrão é desligado).
+    # lyrics_ttml=True grava também o sidecar .ttml (padrão desligado).
     settings=OpcoesLetra(lyrics_translation_lang="pt"),
     user_agent="meu-programa/1.0 (https://exemplo.invalid)",
     # terminal=meu_modulo_de_ui,  # opcional; padrão é um terminal neutro

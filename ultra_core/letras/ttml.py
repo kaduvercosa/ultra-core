@@ -1,0 +1,887 @@
+"""Letra estruturada e TTML opcional (sidecar), sem tocar na letra principal.
+
+A letra principal continua sendo o LRC intercalado de sempre (original e
+tradução no mesmo timestamp, o formato que o Neutron mostra uma abaixo da
+outra). Este módulo só acrescenta, a partir de um modelo estruturado de
+linhas (original/tradução/tempos/palavras):
+
+- o arquivo ``.ttml`` ao lado do áudio (opt-in, ``lyrics_ttml=false`` por
+  padrão): ``xml:lang`` da raiz é o idioma original, a tradução vai no
+  ``<head>`` como ``ttm:translation type="subtitle"`` com
+  ``automaticallyCreated`` verdadeiro só para tradução automática, cada
+  linha tem ``xml:id`` e a tradução aponta para ela com ``for``; ``end``
+  só aparece quando a fonte o conhece ou quando a próxima linha/palavra
+  o delimita -- nenhum tempo é inventado;
+- o campo ``LYRICS-<LANG>`` só com a tradução (padrão quando há tradução
+  estruturada inequívoca), gravado pelas tags sem deslocar a principal;
+- a derivação retroativa a partir do que já está gravado, sem rede e sem
+  Google: só acrescenta o que deriva de forma inequívoca, nunca apaga
+  nem substitui campo/arquivo existente (tradução humana existente vence
+  qualquer derivação automática).
+
+Spans de palavra da fonte (TTML/LyricsPlus/LRC estendido) são preservados
+no modelo e no TTML mesmo quando o LRC principal sai só por linha
+(``lyrics_word_sync=false``): o sidecar não perde o que a fonte trouxe.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from xml.sax.saxutils import escape, quoteattr
+
+from ultra_core.letras import binilyrics
+from ultra_core.letras.idiomas import uslt_lang
+
+# Extensões de sidecar de letra que acompanham a faixa no `organize`
+# dos programas (mesmo stem do áudio). O `.ttml` entra aqui para os dois
+# programas moverem o relacionado junto, sem apagar nada.
+EXTENSOES_SIDECAR_LETRA: tuple[str, ...] = (".lrc", ".ttml")
+
+_IDIOMA_RE = re.compile(r"^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$")
+_CAMPO_TRADUCAO_RE = re.compile(r"^LYRICS-([A-Z]{2,3}(?:-[A-Z]{4})?)$")
+_TAG_LRC_RE = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
+_TAG_PALAVRA_RE = re.compile(r"<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>")
+_METADADO_LRC_RE = re.compile(r"^\[[a-zA-Z#][^]]*\]\s*$")
+_OFFSET_RE = re.compile(r"^\[offset:\s*([+-]?\d+)\s*\]\s*$", re.IGNORECASE)
+_PAUSA = "♪ ♪ ♪"
+
+
+def normalizar_idioma(valor: object) -> str:
+    """``pt-BR``/``PT_br`` -> ``pt-br``; desconhecido/inválido -> ``""``."""
+    texto = str(valor or "").strip().lower().replace("_", "-")
+    if texto in ("unknown", "translated", "und", "unk", "zxx"):
+        return ""
+    return texto if _IDIOMA_RE.fullmatch(texto) else ""
+
+
+def idioma_para_xml(valor: object) -> str:
+    """Idioma para ``xml:lang`` com caixa BCP 47 (``pt-BR``, ``zh-Hans``)."""
+    idioma = normalizar_idioma(valor)
+    if not idioma:
+        return ""
+    partes = idioma.split("-")
+    saida = [partes[0]]
+    for parte in partes[1:]:
+        if len(parte) == 4 and parte.isalpha():
+            saida.append(parte.capitalize())  # script: Hans, Latn
+        elif len(parte) == 2 or parte.isdigit():
+            saida.append(parte.upper())  # região: BR, 419
+        else:
+            saida.append(parte)
+    return "-".join(saida)
+
+
+def campo_traducao(idioma: object) -> str | None:
+    """Campo só da tradução: ``pt``/``pt-BR`` -> ``LYRICS-PT``.
+
+    A região não entra (``LYRICS-PT`` cobre pt-BR, como aprovado); o
+    script entra quando muda a escrita (``zh-Hans`` -> ``LYRICS-ZH-HANS``,
+    para não colidir com ``zh-Hant``). Idioma inválido/desconhecido não
+    tem campo: ``None`` (a principal continua valendo sozinha).
+    """
+    normalizado = normalizar_idioma(idioma)
+    if not normalizado:
+        return None
+    partes = normalizado.split("-")
+    sufixo = partes[0].upper()
+    for parte in partes[1:]:
+        if len(parte) == 4 and parte.isalpha():
+            sufixo = f"{sufixo}-{parte.upper()}"
+            break
+    return f"LYRICS-{sufixo}"
+
+
+def eh_campo_traducao(chave: object) -> bool:
+    """True para ``LYRICS-PT``/``LYRICS-ZH-HANS`` (não para LYRICS_SOURCE)."""
+    return bool(_CAMPO_TRADUCAO_RE.fullmatch(str(chave or "").strip().upper()))
+
+
+@dataclass(frozen=True)
+class PalavraLetra:
+    """Fragmento temporizado de uma linha (nem sempre uma palavra inteira)."""
+
+    texto: str
+    inicio_ms: int | None = None
+    fim_ms: int | None = None
+    espaco_apos: bool = False
+
+
+@dataclass(frozen=True)
+class LinhaLetra:
+    """Uma linha: original, tradução (quando há) e tempos conhecidos."""
+
+    texto: str
+    inicio_ms: int | None = None
+    fim_ms: int | None = None
+    traducao: str | None = None
+    palavras: tuple[PalavraLetra, ...] = ()
+    agente: str | None = None
+    secao: str | None = None
+
+
+@dataclass(frozen=True)
+class LetraEstruturada:
+    """Modelo estruturado da letra entregue (principal continua o LRC).
+
+    ``traducao_completa=False`` marca tradução da fonte que não casou
+    linha a linha de forma inequívoca (timestamp sem original, duplicata
+    ambígua): nesse caso campo e TTML saem só com o original, para não
+    publicar tradução parcial como se fosse a tradução inteira -- a
+    principal intercalada, que já tem tudo, não muda.
+    """
+
+    linhas: tuple[LinhaLetra, ...]
+    idioma_original: str = ""
+    idioma_traducao: str = ""
+    tipo_traducao: str = ""  # "" | "humana" | "automatica"
+    traducao_completa: bool = True
+    agentes: dict[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "idioma_original", normalizar_idioma(self.idioma_original))
+        object.__setattr__(self, "idioma_traducao", normalizar_idioma(self.idioma_traducao))
+        tipo = str(self.tipo_traducao or "").strip().lower()
+        if tipo in ("automatica", "automática", "automatic"):
+            tipo = "automatica"
+        elif tipo:
+            tipo = "humana"
+        if not self.tem_traducao:
+            tipo = ""
+        object.__setattr__(self, "tipo_traducao", tipo)
+
+    @property
+    def tem_traducao(self) -> bool:
+        return any(linha.traducao for linha in self.linhas)
+
+    @property
+    def bilingue(self) -> bool:
+        return self.tem_traducao and self.traducao_completa
+
+    @property
+    def sincronizada(self) -> bool:
+        return any(linha.inicio_ms is not None and linha.texto for linha in self.linhas)
+
+    @property
+    def campo_traducao(self) -> str | None:
+        """Campo ``LYRICS-<LANG>`` aplicável, ou None sem tradução segura."""
+        if not self.bilingue:
+            return None
+        return campo_traducao(self.idioma_traducao)
+
+    def texto_traducao(self) -> str | None:
+        """Só a tradução, nos mesmos timestamps (ou plana, se completa).
+
+        Sincronizada parcial mantém o alinhamento pelos timestamps.
+        Plana parcial não tem como alinhar no campo: devolve None (o
+        TTML, com ``for``, continua representando a parcial).
+        """
+        if not self.bilingue or self.campo_traducao is None:
+            return None
+        if self.sincronizada:
+            rows = [
+                f"{_marca_lrc(linha.inicio_ms or 0)}{linha.traducao}"
+                for linha in self.linhas
+                if linha.traducao and linha.inicio_ms is not None
+            ]
+            return "\n".join(rows) if rows else None
+        if any(linha.texto and not linha.traducao for linha in self.linhas):
+            return None
+        rows = [str(linha.traducao) for linha in self.linhas if linha.traducao]
+        return "\n".join(rows) if rows else None
+
+
+def _marca_lrc(ms: int) -> str:
+    ms = max(0, int(ms))
+    minutos, resto = divmod(ms, 60000)
+    return f"[{minutos:02d}:{resto / 1000:06.3f}]"
+
+
+def _tempo_ttml(ms: int) -> str:
+    return f"{max(0, int(ms)) / 1000:.3f}"
+
+
+def _ms(minutos: str, segundos: str, fracao: str | None) -> int:
+    return int(minutos) * 60000 + int(segundos) * 1000 + int((fracao or "0").ljust(3, "0")[:3])
+
+
+def _palavras_de_lrc(texto: str) -> tuple[str, tuple[PalavraLetra, ...]]:
+    """Texto visível + spans ``<mm:ss.mmm>frag`` de uma linha LRC estendida."""
+    if not _TAG_PALAVRA_RE.search(texto):
+        return texto.strip(), ()
+    partes = _TAG_PALAVRA_RE.split(texto)
+    # split com grupos: [antes, min, seg, fracao, frag, min, seg, fracao, frag...]
+    visivel = partes[0]
+    palavras: list[PalavraLetra] = []
+    if visivel.strip():
+        palavras.append(PalavraLetra(texto=visivel.strip(), espaco_apos=visivel.endswith((" ", "\t"))))
+    indice = 1
+    while indice + 3 < len(partes) + 1 and indice + 3 <= len(partes) - 1:
+        inicio = _ms(partes[indice], partes[indice + 1], partes[indice + 2])
+        fragmento = partes[indice + 3]
+        visivel += fragmento
+        if fragmento.strip() or fragmento:
+            palavras.append(
+                PalavraLetra(
+                    texto=fragmento.strip(),
+                    inicio_ms=inicio,
+                    espaco_apos=fragmento.endswith((" ", "\t")),
+                )
+            )
+        indice += 4
+    palavras = [p for p in palavras if p.texto]
+    return " ".join(visivel.split()), tuple(palavras)
+
+
+@dataclass(frozen=True)
+class _LinhaLrc:
+    inicio_ms: int | None
+    texto: str
+    palavras: tuple[PalavraLetra, ...] = ()
+
+
+def _analisar_lrc(texto: str) -> tuple[list[_LinhaLrc], bool]:
+    """Linhas de um LRC (ou texto plano) + True se há offset não zero.
+
+    Metadados ``[ti:]``/``[by:]``/``[la:]`` saem; várias tags na mesma
+    linha viram uma linha por timestamp (refrão repetido). Linha só com
+    horário é pausa e fica (texto vazio). Sem nenhum timestamp, o texto
+    é plano: uma linha por verso não vazio.
+    """
+    linhas: list[_LinhaLrc] = []
+    offset = False
+    tem_timestamp = False
+    planas: list[str] = []
+    for bruta in str(texto or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        linha = bruta.strip()
+        casamento_offset = _OFFSET_RE.match(linha)
+        if casamento_offset:
+            offset = offset or int(casamento_offset.group(1)) != 0
+            continue
+        tags = list(_TAG_LRC_RE.finditer(linha))
+        if tags and linha.startswith("["):
+            tem_timestamp = True
+            resto = _TAG_LRC_RE.sub("", linha).strip()
+            visivel, palavras = _palavras_de_lrc(resto)
+            for tag in tags:
+                linhas.append(
+                    _LinhaLrc(
+                        inicio_ms=_ms(tag.group(1), tag.group(2), tag.group(3)),
+                        texto=visivel,
+                        palavras=palavras,
+                    )
+                )
+            continue
+        if _METADADO_LRC_RE.match(linha):
+            continue
+        if linha:
+            planas.append(linha)
+    if tem_timestamp:
+        return linhas, offset
+    return [_LinhaLrc(inicio_ms=None, texto=plana) for plana in planas], offset
+
+
+def _parear_traducao(
+    originais: list[_LinhaLrc],
+    traducoes: list[_LinhaLrc],
+) -> tuple[list[LinhaLetra], bool]:
+    """Casa tradução com original pelo timestamp exato (ou posição, plana).
+
+    Completa só quando toda linha traduzida casou de forma inequívoca:
+    mesmo timestamp com contagens iguais casa em ordem; tradução a menos
+    num timestamp com vários originais é ambígua e marca incompleta.
+    """
+    if not traducoes:
+        return (
+            [LinhaLetra(texto=o.texto, inicio_ms=o.inicio_ms, palavras=o.palavras) for o in originais],
+            True,
+        )
+    sincronizada = any(o.inicio_ms is not None for o in originais)
+    if not sincronizada:
+        if len(traducoes) != len(originais):
+            return (
+                [LinhaLetra(texto=o.texto) for o in originais],
+                False,
+            )
+        return (
+            [
+                LinhaLetra(texto=o.texto, traducao=t.texto or None)
+                for o, t in zip(originais, traducoes, strict=True)
+            ],
+            True,
+        )
+    por_tempo: dict[int, list[int]] = {}
+    for indice, original in enumerate(originais):
+        if original.inicio_ms is not None:
+            por_tempo.setdefault(original.inicio_ms, []).append(indice)
+    traducao_por_tempo: dict[int, list[str]] = {}
+    completa = True
+    for traducao in traducoes:
+        if traducao.inicio_ms is None or not traducao.texto:
+            completa = False
+            continue
+        traducao_por_tempo.setdefault(traducao.inicio_ms, []).append(traducao.texto)
+    casadas: dict[int, str] = {}
+    for tempo, textos in traducao_por_tempo.items():
+        indices = por_tempo.get(tempo, [])
+        # Pausa (texto vazio/símbolo) não recebe tradução.
+        uteis = [i for i in indices if originais[i].texto and originais[i].texto != _PAUSA]
+        if len(textos) != len(uteis):
+            completa = False
+            continue
+        for indice, texto in zip(uteis, textos, strict=True):
+            casadas[indice] = texto
+    linhas = [
+        LinhaLetra(
+            texto=o.texto,
+            inicio_ms=o.inicio_ms,
+            traducao=casadas.get(indice),
+            palavras=o.palavras,
+        )
+        for indice, o in enumerate(originais)
+    ]
+    return linhas, completa
+
+
+def letra_de_lrcs(
+    original: str,
+    traducao: str | None = None,
+    *,
+    idioma_original: object = "",
+    idioma_traducao: object = "",
+    tipo_traducao: str = "",
+) -> LetraEstruturada | None:
+    """Estruturada a partir do LRC original e do LRC só da tradução.
+
+    ``None`` sem linha original aproveitável ou com ``[offset:]`` não
+    zero (o deslocamento tornaria os tempos do TTML uma adivinhação).
+    """
+    originais, offset = _analisar_lrc(original)
+    if offset or not any(o.texto for o in originais):
+        return None
+    traducoes: list[_LinhaLrc] = []
+    if traducao:
+        traducoes, offset_traducao = _analisar_lrc(traducao)
+        if offset_traducao:
+            traducoes = []
+            linhas, _ = _parear_traducao(originais, [])
+            return LetraEstruturada(
+                linhas=tuple(linhas),
+                idioma_original=str(idioma_original or ""),
+                idioma_traducao=str(idioma_traducao or ""),
+                tipo_traducao=tipo_traducao,
+                traducao_completa=False,
+            )
+    linhas, completa = _parear_traducao(originais, traducoes)
+    return LetraEstruturada(
+        linhas=tuple(linhas),
+        idioma_original=str(idioma_original or ""),
+        idioma_traducao=str(idioma_traducao or ""),
+        tipo_traducao=tipo_traducao,
+        traducao_completa=completa,
+    )
+
+
+def letra_de_ttml(
+    documento: binilyrics.TTMLDocument | str | bytes,
+    *,
+    idioma_traducao: object = "",
+    tipo_traducao: str = "",
+) -> LetraEstruturada | None:
+    """Estruturada de um TTML da fonte, preservando spans/agentes/seções.
+
+    Só entra a tradução do idioma escolhido (a mesma que foi para a
+    principal); sem escolha, nenhuma tradução entra -- outra língua não
+    substitui a pedida. O tipo (humana/automática) vem da marca do
+    próprio TTML quando quem chama não informa.
+    """
+    doc = documento if isinstance(documento, binilyrics.TTMLDocument) else binilyrics.parse_ttml(documento)
+    escolhido = str(idioma_traducao or "")
+    textos = doc.translations.get(escolhido, {}) if escolhido else {}
+    linhas: list[LinhaLetra] = []
+    for linha in doc.lines:
+        if not linha.text:
+            continue
+        palavras = tuple(
+            PalavraLetra(
+                texto=span.text,
+                inicio_ms=span.begin,
+                fim_ms=span.end,
+                espaco_apos=span.space_after,
+            )
+            for span in linha.spans
+            if span.text
+        )
+        linhas.append(
+            LinhaLetra(
+                texto=linha.text,
+                inicio_ms=linha.begin,
+                fim_ms=linha.end,
+                traducao=textos.get(linha.id) or None,
+                palavras=palavras,
+                agente=linha.agent,
+                secao=linha.section,
+            )
+        )
+    if not linhas:
+        return None
+    tipo = tipo_traducao
+    if escolhido and textos and not tipo:
+        tipo = "automatica" if binilyrics.translation_is_automatic(doc, escolhido) else "humana"
+    return LetraEstruturada(
+        linhas=tuple(linhas),
+        idioma_original=doc.language or "",
+        idioma_traducao=escolhido if textos else "",
+        tipo_traducao=tipo,
+        traducao_completa=True,
+        agentes=dict(doc.agents),
+    )
+
+
+def _texto_xml(texto: str) -> str:
+    limpo = "".join(c for c in str(texto) if c in "\t\n" or ord(c) >= 0x20)
+    return escape(" ".join(limpo.split()))
+
+
+def _fim_linha(linhas: tuple[LinhaLetra, ...], indice: int) -> int | None:
+    linha = linhas[indice]
+    if linha.inicio_ms is None:
+        return None
+    if linha.fim_ms is not None and linha.fim_ms > linha.inicio_ms:
+        return linha.fim_ms
+    for proxima in linhas[indice + 1 :]:
+        if proxima.inicio_ms is not None:
+            return proxima.inicio_ms if proxima.inicio_ms > linha.inicio_ms else None
+    return None
+
+
+def _render_linha(letra: LetraEstruturada, indice: int) -> str:
+    linha = letra.linhas[indice]
+    atributos = [f'xml:id="L{indice + 1}"', f'itunes:key="L{indice + 1}"']
+    if linha.inicio_ms is not None:
+        atributos.append(f'begin="{_tempo_ttml(linha.inicio_ms)}"')
+        fim = _fim_linha(letra.linhas, indice)
+        if fim is not None:
+            atributos.append(f'end="{_tempo_ttml(fim)}"')
+    if linha.agente:
+        atributos.append(f"ttm:agent={quoteattr(linha.agente)}")
+    abertura = f"<p {' '.join(atributos)}>"
+    palavras = [p for p in linha.palavras if p.texto]
+    if not any(p.inicio_ms is not None for p in palavras):
+        return f"{abertura}{_texto_xml(linha.texto)}</p>"
+    fim_linha = _fim_linha(letra.linhas, indice)
+    pedacos: list[str] = []
+    for posicao, palavra in enumerate(palavras):
+        if palavra.inicio_ms is None:
+            pedacos.append(f"<span>{_texto_xml(palavra.texto)}</span>")
+        else:
+            fim = (
+                palavra.fim_ms if palavra.fim_ms is not None and palavra.fim_ms > palavra.inicio_ms else None
+            )
+            if fim is None:
+                for proxima in palavras[posicao + 1 :]:
+                    if proxima.inicio_ms is not None:
+                        fim = proxima.inicio_ms if proxima.inicio_ms > palavra.inicio_ms else None
+                        break
+                else:
+                    fim = fim_linha if fim_linha is not None and fim_linha > palavra.inicio_ms else None
+            attrs = f'begin="{_tempo_ttml(palavra.inicio_ms)}"'
+            if fim is not None:
+                attrs += f' end="{_tempo_ttml(fim)}"'
+            pedacos.append(f"<span {attrs}>{_texto_xml(palavra.texto)}</span>")
+        if palavra.espaco_apos and posicao < len(palavras) - 1:
+            pedacos.append(" ")
+    return f"{abertura}{''.join(pedacos)}</p>"
+
+
+def renderizar_ttml(letra: LetraEstruturada) -> str:
+    """TTML do modelo: raiz no idioma original, tradução no ``<head>``.
+
+    Tradução incompleta/ambígua não entra (só o original); tradução
+    parcial completa entra só nas linhas que a têm (``for`` aponta a
+    linha certa). Determinístico: mesma entrada, mesmo arquivo
+    (idempotência do retroativo e do sidecar).
+    """
+    if any(p.inicio_ms is not None for linha in letra.linhas for p in linha.palavras):
+        timing = "Word"
+    elif letra.sincronizada:
+        timing = "Line"
+    else:
+        timing = "None"
+    idioma_raiz = idioma_para_xml(letra.idioma_original)
+    raiz = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" '
+        'xmlns:ttm="http://www.w3.org/ns/ttml#metadata" '
+        f'itunes:timing="{timing}"'
+    )
+    if idioma_raiz:
+        raiz += f' xml:lang="{idioma_raiz}"'
+    raiz += ">"
+    partes = ['<?xml version="1.0" encoding="UTF-8"?>', raiz, "<head><metadata>"]
+    for agente_id, tipo in sorted(letra.agentes.items()):
+        partes.append(f"<ttm:agent type={quoteattr(tipo or 'person')} xml:id={quoteattr(agente_id)}/>")
+    if letra.bilingue and letra.idioma_traducao:
+        automatica = "true" if letra.tipo_traducao == "automatica" else "false"
+        partes.append(
+            f'<ttm:translation type="subtitle" '
+            f'xml:lang="{idioma_para_xml(letra.idioma_traducao)}" '
+            f'automaticallyCreated="{automatica}">'
+        )
+        for indice, linha in enumerate(letra.linhas):
+            if linha.traducao:
+                partes.append(f'<text for="L{indice + 1}">{_texto_xml(linha.traducao)}</text>')
+        partes.append("</ttm:translation>")
+    partes.append("</metadata></head><body>")
+    secao_atual: str | None = None
+    div_aberta = False
+    for indice, linha in enumerate(letra.linhas):
+        if not div_aberta or linha.secao != secao_atual:
+            if div_aberta:
+                partes.append("</div>")
+            secao_atual = linha.secao
+            div_aberta = True
+            if secao_atual:
+                partes.append(f"<div itunes:song-part={quoteattr(secao_atual)}>")
+            else:
+                partes.append("<div>")
+        partes.append(_render_linha(letra, indice))
+    if div_aberta:
+        partes.append("</div>")
+    partes.append("</body></tt>")
+    return "\n".join(partes) + "\n"
+
+
+def caminho_sidecar(caminho_audio: str | os.PathLike[str], extensao: str = ".ttml") -> Path:
+    """``Faixa.flac`` -> ``Faixa.ttml`` (mesma pasta, mesmo stem)."""
+    ext = extensao if extensao.startswith(".") else f".{extensao}"
+    return Path(caminho_audio).with_suffix(ext.lower())
+
+
+def relacionados_letra(caminho_audio: str | os.PathLike[str]) -> tuple[Path, ...]:
+    """Sidecars de letra existentes ao lado do áudio (``.lrc``/``.ttml``).
+
+    Primitiva do ``organize`` dos programas: o que esta função devolve
+    acompanha a faixa quando ela muda de pasta/nome; nada aqui apaga ou
+    move arquivo.
+    """
+    return tuple(
+        caminho
+        for extensao in EXTENSOES_SIDECAR_LETRA
+        if (caminho := caminho_sidecar(caminho_audio, extensao)).is_file()
+    )
+
+
+def destino_relacionado(
+    relacionado: str | os.PathLike[str],
+    destino_audio: str | os.PathLike[str],
+) -> Path:
+    """Destino de um relacionado quando o áudio vai para ``destino_audio``."""
+    return caminho_sidecar(destino_audio, Path(relacionado).suffix)
+
+
+def gravar_sidecar_ttml(
+    caminho_audio: str | os.PathLike[str],
+    letra: LetraEstruturada,
+    *,
+    substituir: bool = True,
+) -> bool:
+    """Grava o ``.ttml`` ao lado do áudio (escrita atômica do núcleo).
+
+    ``substituir=False`` é o retroativo: arquivo existente nunca é
+    apagado nem sobrescrito, devolve False sem tocar nele. Conteúdo
+    idêntico também não reescreve (idempotência). Falha de disco
+    devolve False -- sidecar opcional nunca derruba a letra principal.
+    """
+    destino = caminho_sidecar(caminho_audio)
+    conteudo = renderizar_ttml(letra)
+    try:
+        if destino.is_file():
+            if not substituir:
+                return False
+            if destino.read_text(encoding="utf-8", errors="replace") == conteudo:
+                return True
+        from ultra_core.auxiliares.arquivos import atomic_write_text
+
+        atomic_write_text(str(destino), conteudo)
+        return True
+    except OSError:
+        return False
+
+
+def _idiomas_da_principal(idioma: object) -> tuple[str, str]:
+    texto = str(idioma or "").strip().lower()
+    if "+" in texto:
+        original, _, traducao = texto.partition("+")
+        return normalizar_idioma(original), normalizar_idioma(traducao)
+    return normalizar_idioma(texto), ""
+
+
+def derivar_de_principal(
+    principal: str,
+    *,
+    idioma: object = "",
+    tipo_traducao: str = "",
+    traducao: str | None = None,
+    idioma_traducao: object = "",
+) -> LetraEstruturada | None:
+    """Deriva a estruturada do que já está gravado, só se inequívoco.
+
+    Sem rede e sem Google. Casos aceitos:
+
+    - principal só original + campo de tradução: pareia pelo timestamp
+      exato (plana só com o mesmo número de linhas);
+    - principal bilíngue intercalada (``idioma="en+pt"``): em cada
+      timestamp, uma linha é original sem tradução e duas são
+      original+tradução; três ou mais, par de textos iguais ou offset
+      não zero são ambíguos e devolvem ``None``;
+    - principal só original: estruturada sem tradução (serve ao TTML).
+
+    Com campo de tradução E principal intercalada, os dois precisam
+    concordar; divergência é ambiguidade (``None``), nunca escolha
+    silenciosa -- e tradução humana gravada nunca é trocada por
+    derivação automática aqui (isto só acrescenta).
+    """
+    if not str(principal or "").strip():
+        return None
+    original_idioma, traducao_idioma = _idiomas_da_principal(idioma)
+    traducao_idioma = normalizar_idioma(idioma_traducao) or traducao_idioma
+    linhas, offset = _analisar_lrc(principal)
+    if offset or not any(linha.texto for linha in linhas):
+        return None
+    sincronizada = any(linha.inicio_ms is not None for linha in linhas)
+    if traducao:
+        # Principal declarada bilíngue (en+pt) lê-se intercalada; o
+        # campo existente precisa concordar com essa leitura.
+        if "+" in str(idioma or "") and sincronizada:
+            intercalada = _derivar_intercalada(linhas, original_idioma, traducao_idioma, tipo_traducao)
+            if intercalada is not None:
+                campo_linhas, campo_offset = _analisar_lrc(traducao)
+                if campo_offset:
+                    return None
+                esperado = [
+                    (linha.inicio_ms, linha.traducao) for linha in intercalada.linhas if linha.traducao
+                ]
+                recebido = [(linha.inicio_ms, linha.texto) for linha in campo_linhas if linha.texto]
+                return intercalada if recebido == esperado else None
+        # Principal como original puro + campo: pareamento exato.
+        candidata = letra_de_lrcs(
+            principal,
+            traducao,
+            idioma_original=original_idioma,
+            idioma_traducao=traducao_idioma,
+            tipo_traducao=tipo_traducao,
+        )
+        if candidata is not None and candidata.bilingue:
+            return candidata
+        return None
+    if traducao_idioma and sincronizada:
+        return _derivar_intercalada(linhas, original_idioma, traducao_idioma, tipo_traducao)
+    if traducao_idioma and not sincronizada:
+        return None  # plana bilíngue intercalada não se separa sem adivinhar
+    return letra_de_lrcs(principal, idioma_original=original_idioma)
+
+
+def _derivar_intercalada(
+    linhas: list[_LinhaLrc],
+    idioma_original: str,
+    idioma_traducao: str,
+    tipo_traducao: str,
+) -> LetraEstruturada | None:
+    grupos: dict[int, list[_LinhaLrc]] = {}
+    ordem: list[int] = []
+    for linha in linhas:
+        if linha.inicio_ms is None:
+            return None
+        if linha.inicio_ms not in grupos:
+            grupos[linha.inicio_ms] = []
+            ordem.append(linha.inicio_ms)
+        grupos[linha.inicio_ms].append(linha)
+    estruturadas: list[LinhaLetra] = []
+    pares = 0
+    for tempo in ordem:
+        grupo = grupos[tempo]
+        if len(grupo) == 1:
+            unica = grupo[0]
+            estruturadas.append(LinhaLetra(texto=unica.texto, inicio_ms=tempo, palavras=unica.palavras))
+        elif len(grupo) == 2:
+            original, traducao = grupo
+            if not original.texto or not traducao.texto or original.texto == traducao.texto:
+                return None
+            if original.texto == _PAUSA or traducao.texto == _PAUSA:
+                return None
+            pares += 1
+            estruturadas.append(
+                LinhaLetra(
+                    texto=original.texto,
+                    inicio_ms=tempo,
+                    traducao=traducao.texto,
+                    palavras=original.palavras,
+                )
+            )
+        else:
+            return None
+    if not pares:
+        return None
+    return LetraEstruturada(
+        linhas=tuple(estruturadas),
+        idioma_original=idioma_original,
+        idioma_traducao=idioma_traducao,
+        tipo_traducao=tipo_traducao,
+        traducao_completa=True,
+    )
+
+
+def idioma_do_campo(campo: str) -> str:
+    """``LYRICS-PT`` -> ``pt``; ``LYRICS-ZH-HANS`` -> ``zh-hans``."""
+    casamento = _CAMPO_TRADUCAO_RE.fullmatch(str(campo or "").strip().upper())
+    return casamento.group(1).lower() if casamento else ""
+
+
+def lang_uslt_traducao(idioma: object) -> str:
+    """ISO 639-2 do idioma da tradução (leitura de USLT múltiplo)."""
+    return uslt_lang(normalizar_idioma(idioma) or None)
+
+
+@dataclass(frozen=True)
+class ResultadoDerivadosLetra:
+    """O que o retroativo acrescentou (nunca o que ele apagou: nada)."""
+
+    campo_traducao: str | None = None  # campo presente ao fim (novo ou já existente)
+    campo_acrescentado: bool = False
+    ttml: str | None = None  # caminho do sidecar presente ao fim
+    ttml_acrescentado: bool = False
+    comentario_atualizado: bool = False
+    motivo: str = ""  # por que nada/parte não entrou ("" = tudo que dava)
+
+    @property
+    def alterou(self) -> bool:
+        return self.campo_acrescentado or self.ttml_acrescentado or self.comentario_atualizado
+
+
+def aplicar_derivados_letra(
+    caminho_audio: str | os.PathLike[str],
+    *,
+    gravar_ttml: bool = False,
+    campo_traducao_padrao: bool = True,
+) -> ResultadoDerivadosLetra:
+    """Retroativo sem rede: acrescenta campo de tradução e/ou ``.ttml``.
+
+    Lê a principal já gravada (``LYRICS``/USLT/``©lyr``), o idioma
+    (``LYRICS_LANG``) e o tipo da tradução (linha 07 do COMMENT) e
+    deriva a estruturada só quando inequívoca (ver
+    :func:`derivar_de_principal`). Regras de preservação:
+
+    - campo ``LYRICS-<LANG>`` existente nunca é substituído nem apagado
+      (humana existente vence derivação automática; na dúvida, fica);
+    - ``.ttml`` existente nunca é sobrescrito nem apagado;
+    - principal, COMMENT (fora o sufixo do slot 07) e demais tags
+      ficam como estão; valor vazio nunca apaga valor existente;
+    - segunda execução sobre o mesmo arquivo não altera nada
+      (idempotência), inclusive o COMMENT.
+
+    ``gravar_ttml`` segue o opt-in ``lyrics_ttml`` de quem chama; o
+    campo de tradução é o padrão aprovado e só sai com
+    ``campo_traducao_padrao=False`` explícito. Sem principal ou com
+    derivação ambígua, devolve o motivo e não toca no arquivo.
+    """
+    from ultra_core.letras import comentario as letra_comentario
+    from ultra_core.tags.escrita import gravar_tags, ler_tags
+
+    caminho = str(caminho_audio)
+    try:
+        tags = ler_tags(caminho)
+    except Exception as erro:  # arquivo ilegível: retroativo não derruba o lote
+        return ResultadoDerivadosLetra(motivo=f"tags ilegíveis: {erro}")
+    principal = next((v for v in tags.get("LYRICS", []) if v.strip()), "")
+    if not principal:
+        return ResultadoDerivadosLetra(motivo="sem letra principal gravada")
+    idioma = next((v for v in tags.get("LYRICS_LANG", []) if v.strip()), "")
+    comentario = tags.get("COMMENT", [])
+    tipo = letra_comentario.tipo_traducao_da_linha(comentario)
+    campos_existentes = {
+        chave: next((v for v in valores if v.strip()), "")
+        for chave, valores in tags.items()
+        if eh_campo_traducao(chave) and any(v.strip() for v in valores)
+    }
+    campo_existente = next(iter(campos_existentes), None)
+    traducao_existente = campos_existentes.get(campo_existente or "", "") or None
+    estruturada = derivar_de_principal(
+        principal,
+        idioma=idioma,
+        tipo_traducao=tipo,
+        traducao=traducao_existente,
+        idioma_traducao=idioma_do_campo(campo_existente or ""),
+    )
+    if estruturada is None:
+        return ResultadoDerivadosLetra(
+            campo_traducao=campo_existente,
+            motivo="derivação ambígua: principal/campo não casam de forma inequívoca",
+        )
+
+    campo = campo_existente
+    campo_acrescentado = False
+    novas_tags: dict[str, str] = {}
+    if campo_traducao_padrao and campo is None:
+        texto_traducao = estruturada.texto_traducao()
+        campo_novo = estruturada.campo_traducao
+        if campo_novo and texto_traducao:
+            novas_tags[campo_novo] = texto_traducao
+            campo = campo_novo
+            campo_acrescentado = True
+
+    destino_ttml = caminho_sidecar(caminho)
+    ttml_presente = destino_ttml.is_file()
+    ttml_acrescentado = False
+    if gravar_ttml and not ttml_presente:
+        ttml_acrescentado = gravar_sidecar_ttml(caminho, estruturada, substituir=False)
+        ttml_presente = ttml_presente or ttml_acrescentado
+
+    # Sufixo do slot 07 só nomeia o que existe de fato ao fim; sem linha
+    # de letra no COMMENT não se inventa fonte.
+    comentario_atualizado = False
+    fonte = letra_comentario.source_from_comment(comentario) or next(
+        (v for v in tags.get("LYRICS_SOURCE", []) if v.strip()), ""
+    )
+    if fonte and (campo or ttml_presente):
+        bilingue = bool(
+            estruturada.bilingue
+            or next((v for v in tags.get("LYRICS_BILINGUAL", []) if v.strip()), "") == "1"
+            or "+" in idioma
+        )
+        linha = letra_comentario.build_line(
+            fonte,
+            bilingual=bilingue,
+            language=idioma or None,
+            translation_kind=tipo,
+            campo_traducao=campo,
+            ttml=ttml_presente,
+        )
+        atual = "\n".join(comentario)
+        mesclado = (
+            letra_comentario.merge_mp3(atual, linha)
+            if Path(caminho).suffix.lower() == ".mp3"
+            else letra_comentario.merge_flac(comentario, linha)
+        )
+        # Linha já certa não reescreve o COMMENT só para reordenar:
+        # o retroativo acrescenta o sufixo, não reorganiza o resto.
+        if linha not in letra_comentario.extract_flac_lines(comentario) and mesclado != atual:
+            novas_tags["COMMENT"] = mesclado
+            comentario_atualizado = True
+    if novas_tags:
+        gravar_tags(caminho, novas_tags)
+    motivos = []
+    if campo_traducao_padrao and campo is None and estruturada.bilingue:
+        motivos.append("tradução sem campo aplicável (idioma/plana parcial)")
+    if gravar_ttml and not ttml_presente:
+        motivos.append("sidecar .ttml não gravado (falha de disco)")
+    return ResultadoDerivadosLetra(
+        campo_traducao=campo,
+        campo_acrescentado=campo_acrescentado,
+        ttml=str(destino_ttml) if ttml_presente else None,
+        ttml_acrescentado=ttml_acrescentado,
+        comentario_atualizado=comentario_atualizado,
+        motivo="; ".join(motivos),
+    )

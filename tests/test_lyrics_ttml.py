@@ -1,0 +1,586 @@
+"""TTML opcional + campo LYRICS-<LANG>: modelo, render, tags e retroativo.
+
+A principal LRC intercalada (Neutron) nunca muda: campo e sidecar são
+acréscimos derivados da estruturada, com tradução humana/automática
+nomeada e nenhum tempo inventado.
+"""
+
+import struct
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import mutagen.id3 as id3
+import pytest
+from mutagen.flac import FLAC
+from mutagen.mp4 import MP4
+
+from ultra_core.configuracao import CHAVES_COMUNS
+from ultra_core.letras import binilyrics as bl
+from ultra_core.letras import comentario as lc
+from ultra_core.letras.engine import LyricsCandidate, LyricsEngine
+from ultra_core.letras.provedores import OpcoesLetra
+from ultra_core.letras.ttml import (
+    LetraEstruturada,
+    LinhaLetra,
+    PalavraLetra,
+    aplicar_derivados_letra,
+    caminho_sidecar,
+    campo_traducao,
+    derivar_de_principal,
+    destino_relacionado,
+    gravar_sidecar_ttml,
+    letra_de_lrcs,
+    letra_de_ttml,
+    relacionados_letra,
+    renderizar_ttml,
+)
+from ultra_core.tags import LetraEmbutida, OpcoesTags, gravar_tags, gravar_tags_e_letra, ler_tags
+
+pytestmark = pytest.mark.unit
+
+PRINCIPAL = "[00:01.000]Hello world\n[00:01.000]Olá mundo\n[00:03.000]Again\n[00:03.000]De novo"
+ORIGINAL = "[00:01.000]Hello world\n[00:03.000]Again"
+TRADUCAO = "[00:01.000]Olá mundo\n[00:03.000]De novo"
+
+
+def flac_minimo(caminho):
+    info = (
+        struct.pack(">HH", 4096, 4096)
+        + (0).to_bytes(3, "big")
+        + (0).to_bytes(3, "big")
+        + ((44100 << 44) | (1 << 41) | (15 << 36)).to_bytes(8, "big")
+        + bytes(16)
+    )
+    caminho.write_bytes(b"fLaC" + bytes([0x80, 0, 0, 34]) + info)
+    return str(caminho)
+
+
+def mp3_minimo(caminho):
+    id3.ID3().save(str(caminho))
+    return str(caminho)
+
+
+def _box(tipo, payload):
+    return struct.pack(">I", 8 + len(payload)) + tipo + payload
+
+
+def m4a_minimo(caminho):
+    caminho.write_bytes(_box(b"ftyp", b"M4A \x00\x00\x00\x00M4A mp42") + _box(b"moov", b""))
+    return str(caminho)
+
+
+CRIADORES = {"flac": flac_minimo, "mp3": mp3_minimo, "m4a": m4a_minimo}
+
+
+@pytest.fixture(params=["flac", "mp3", "m4a"])
+def arquivo(request, tmp_path):
+    return CRIADORES[request.param](tmp_path / f"faixa.{request.param}")
+
+
+def estruturada(tipo="humana", traducao=TRADUCAO):
+    return letra_de_lrcs(
+        ORIGINAL,
+        traducao,
+        idioma_original="en",
+        idioma_traducao="pt-BR",
+        tipo_traducao=tipo,
+    )
+
+
+# ------------------------------------------------------------------ modelo
+class TestModelo:
+    def test_config_padrao_desligado(self):
+        chave = next(c for c in CHAVES_COMUNS if c.nome == "lyrics_ttml")
+        assert (chave.tipo, chave.padrao) == ("bool", "false")
+        assert OpcoesLetra().lyrics_ttml is False
+
+    def test_campo_traducao_nomes(self):
+        assert campo_traducao("pt") == "LYRICS-PT"
+        assert campo_traducao("pt-BR") == "LYRICS-PT"
+        assert campo_traducao("en-US") == "LYRICS-EN"
+        assert campo_traducao("zh-Hans") == "LYRICS-ZH-HANS"
+        assert campo_traducao("zh-Hant") == "LYRICS-ZH-HANT"
+        assert campo_traducao("unknown") is None
+        assert campo_traducao("") is None
+
+    def test_sincronizada_parcial_campo_e_ttml(self):
+        letra = estruturada(traducao="[00:01.000]Olá mundo")
+        assert letra.bilingue and letra.campo_traducao == "LYRICS-PT"
+        assert letra.texto_traducao() == "[00:01.000]Olá mundo"
+        ttml = renderizar_ttml(letra)
+        assert '<text for="L1">Olá mundo</text>' in ttml
+        assert 'for="L2"' not in ttml
+
+    def test_plana_completa_e_parcial(self):
+        completa = letra_de_lrcs(
+            "primeira\nsegunda", "first\nsecond", idioma_original="pt", idioma_traducao="en"
+        )
+        assert not completa.sincronizada
+        assert completa.texto_traducao() == "first\nsecond"
+        assert 'itunes:timing="None"' in renderizar_ttml(completa)
+        parcial = letra_de_lrcs("primeira\nsegunda", "first", idioma_original="pt", idioma_traducao="en")
+        assert parcial.traducao_completa is False
+        assert parcial.texto_traducao() is None
+        assert "ttm:translation" not in renderizar_ttml(parcial)
+
+    def test_traducao_sem_original_e_incompleta(self):
+        letra = estruturada(traducao="[00:09.000]órfã")
+        assert letra.traducao_completa is False
+        assert letra.campo_traducao is None
+        assert "ttm:translation" not in renderizar_ttml(letra)
+
+    def test_offset_nao_zero_recusa(self):
+        assert letra_de_lrcs("[offset:+500]\n[00:01.000]Hello") is None
+        assert derivar_de_principal("[offset:-200]\n" + PRINCIPAL, idioma="en+pt") is None
+
+    def test_word_spans_do_lrc_estendido(self):
+        letra = letra_de_lrcs(
+            "[00:01.000]<00:01.000>Hello <00:01.500>world\n[00:03.000]Again",
+            idioma_original="en",
+        )
+        palavras = letra.linhas[0].palavras
+        assert [(p.texto, p.inicio_ms, p.espaco_apos) for p in palavras] == [
+            ("Hello", 1000, True),
+            ("world", 1500, False),
+        ]
+        ttml = renderizar_ttml(letra)
+        assert 'itunes:timing="Word"' in ttml
+        assert '<span begin="1.000" end="1.500">Hello</span> ' in ttml
+        # Última palavra fecha na próxima linha; última linha sem end inventado.
+        assert '<span begin="1.500" end="3.000">world</span>' in ttml
+        assert '<p xml:id="L2" itunes:key="L2" begin="3.000">Again</p>' in ttml
+
+
+# ------------------------------------------------------------------ render
+class TestRender:
+    def test_humana_e_automatica(self):
+        humana = renderizar_ttml(estruturada("humana"))
+        assert 'xml:lang="en"' in humana
+        assert '<ttm:translation type="subtitle" xml:lang="pt-BR" automaticallyCreated="false">' in humana
+        automatica = renderizar_ttml(estruturada("automatica"))
+        assert 'automaticallyCreated="true"' in automatica
+
+    def test_escape_xml(self):
+        letra = LetraEstruturada(
+            linhas=(
+                LinhaLetra(
+                    texto='A & B <c> "d"',
+                    inicio_ms=1000,
+                    traducao="E & F <g>",
+                    palavras=(PalavraLetra(texto="A &", inicio_ms=1000, espaco_apos=True),),
+                ),
+            ),
+            idioma_original="en",
+            idioma_traducao="pt",
+            tipo_traducao="humana",
+        )
+        ttml = renderizar_ttml(letra)
+        assert "A &amp;" in ttml and "<c>" not in ttml
+        doc = bl.parse_ttml(ttml)
+        assert doc.translations == {"pt": {"L1": "E & F <g>"}}
+
+    def test_roundtrip_pelo_parser_da_fonte(self):
+        letra = estruturada("automatica")
+        doc = bl.parse_ttml(renderizar_ttml(letra))
+        assert doc.language == "en"
+        assert doc.timing == "line"
+        assert [(linha.id, linha.text, linha.begin, linha.end) for linha in doc.lines] == [
+            ("L1", "Hello world", 1000, 3000),
+            ("L2", "Again", 3000, None),
+        ]
+        assert doc.translations == {"pt-BR": {"L1": "Olá mundo", "L2": "De novo"}}
+        assert bl.translation_is_automatic(doc, "pt-BR") is True
+        volta = letra_de_ttml(doc, idioma_traducao="pt-BR")
+        assert volta.tipo_traducao == "automatica"
+        assert [linha.traducao for linha in volta.linhas] == ["Olá mundo", "De novo"]
+
+    def test_end_conhecido_vence_proxima(self):
+        letra = LetraEstruturada(
+            linhas=(
+                LinhaLetra(texto="um", inicio_ms=1000, fim_ms=2000),
+                LinhaLetra(texto="dois", inicio_ms=10000),
+            ),
+            idioma_original="pt",
+        )
+        assert 'begin="1.000" end="2.000"' in renderizar_ttml(letra)
+
+    def test_ttml_da_fonte_preserva_agente_secao_e_spans(self):
+        fonte = """<tt xmlns="http://www.w3.org/ns/ttml"
+            xmlns:itunes="http://music.apple.com/lyric-ttml-internal"
+            xmlns:ttm="http://www.w3.org/ns/ttml#metadata"
+            itunes:timing="Word" xml:lang="es"><head><metadata>
+            <ttm:agent type="group" xml:id="v2"/>
+            <iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal"><translations>
+            <translation type="subtitle" xml:lang="pt-BR"><text for="L1">olá</text></translation>
+            </translations></iTunesMetadata></metadata></head>
+            <body><div itunes:song-part="Chorus">
+            <p begin="1.000" end="2.000" ttm:agent="v2" itunes:key="L1">
+            <span begin="1.000" end="1.500">hola</span> <span begin="1.500" end="2.000">mundo</span></p>
+            </div></body></tt>"""
+        letra = letra_de_ttml(fonte, idioma_traducao="pt-BR")
+        assert letra.linhas[0].agente == "v2"
+        assert letra.linhas[0].secao == "Chorus"
+        assert [p.texto for p in letra.linhas[0].palavras] == ["hola", "mundo"]
+        ttml = renderizar_ttml(letra)
+        assert '<ttm:agent type="group" xml:id="v2"/>' in ttml
+        assert '<div itunes:song-part="Chorus">' in ttml
+        assert 'ttm:agent="v2"' in ttml
+
+
+# ------------------------------------------------------------------ COMMENT
+class TestComentario:
+    def test_sufixo_campo_e_ttml(self):
+        linha = lc.build_line(
+            "Qobuz",
+            bilingual=True,
+            language="en+pt",
+            campo_traducao="LYRICS-PT",
+            ttml=True,
+        )
+        assert linha == "Letra: Qobuz (sincronizada, bilíngue EN+PT, campo LYRICS-PT, TTML)"
+        assert lc.campo_da_linha(linha) == "LYRICS-PT"
+        assert lc.ttml_na_linha(linha) is True
+        assert lc.build_line("Qobuz", bilingual=True, language="en+pt") == (
+            "Letra: Qobuz (sincronizada, bilíngue EN+PT)"
+        )
+
+
+# ------------------------------------------------------------------ tags
+class TestTags:
+    def test_campo_nos_tres_formatos_principal_intacta(self, arquivo):
+        gravar_tags_e_letra(
+            arquivo,
+            letra=LetraEmbutida(
+                texto=PRINCIPAL,
+                fonte="Qobuz",
+                idioma="en+pt",
+                bilingue=True,
+                tipo_traducao="humana",
+                campo_traducao="LYRICS-PT",
+                texto_traducao=TRADUCAO,
+                ttml_gravado=True,
+            ),
+        )
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [PRINCIPAL]
+        assert lidas["LYRICS-PT"] == [TRADUCAO]
+        assert "campo LYRICS-PT, TTML" in lidas["COMMENT"][0]
+        if arquivo.endswith(".mp3"):
+            frames = id3.ID3(arquivo).getall("USLT")
+            assert len(frames) == 1 and str(frames[0].text) == PRINCIPAL
+            txxx = {f.desc: str(f.text[0]) for f in id3.ID3(arquivo).getall("TXXX")}
+            assert txxx["LYRICS-PT"] == TRADUCAO
+        if arquivo.endswith(".flac"):
+            assert FLAC(arquivo)["LYRICS-PT"] == [TRADUCAO]
+        if arquivo.endswith(".m4a"):
+            bruto = MP4(arquivo)["----:com.apple.iTunes:LYRICS-PT"]
+            assert bytes(bruto[0]).decode("utf-8") == TRADUCAO
+
+    def test_campo_derivado_sem_explicito(self, arquivo):
+        gravar_tags_e_letra(
+            arquivo,
+            letra=LetraEmbutida(texto=PRINCIPAL, fonte="Qobuz", idioma="en+pt", bilingue=True),
+        )
+        assert ler_tags(arquivo)["LYRICS-PT"] == [TRADUCAO]
+
+    def test_troca_sem_traducao_limpa_campo_obsoleto(self, arquivo):
+        gravar_tags(arquivo, {"LYRICS": PRINCIPAL, "LYRICS-PT": TRADUCAO})
+        gravar_tags_e_letra(
+            arquivo,
+            letra=LetraEmbutida(texto=ORIGINAL, fonte="LRCLIB", idioma="en"),
+        )
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [ORIGINAL]
+        assert "LYRICS-PT" not in lidas
+
+    def test_remocao_do_campo_e_da_principal(self, arquivo):
+        gravar_tags(arquivo, {"LYRICS": PRINCIPAL, "LYRICS-PT": TRADUCAO, "TITLE": "X"})
+        gravar_tags(arquivo, {"LYRICS-PT": ""})
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [PRINCIPAL] and "LYRICS-PT" not in lidas
+        gravar_tags(arquivo, {"LYRICS-PT": TRADUCAO})
+        gravar_tags(arquivo, {"TITLE": "Y"}, opcoes=OpcoesTags(remover_chaves={"LYRICS-PT"}))
+        assert "LYRICS-PT" not in ler_tags(arquivo)
+        # Vazio nunca apaga o que não foi entregue: TITLE fica.
+        assert ler_tags(arquivo)["TITLE"] == ["Y"]
+
+    def test_mp3_multiplos_uslt_nao_colapsam(self, tmp_path):
+        arquivo = mp3_minimo(tmp_path / "faixa.mp3")
+        audio = id3.ID3(arquivo)
+        audio.add(id3.USLT(encoding=3, lang="xxx", desc="Qobuz", text=PRINCIPAL))
+        audio.add(id3.USLT(encoding=3, lang="por", desc="", text=TRADUCAO))
+        audio.add(id3.USLT(encoding=3, lang="eng", desc="UNSYNCEDLYRICS", text="plana"))
+        audio.save(arquivo)
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [PRINCIPAL]
+        assert lidas["LYRICS-PT"] == [TRADUCAO]
+        assert lidas["UNSYNCEDLYRICS"] == ["plana"]
+        # Gravar a principal nova mantém tradução e plana (a ordem dos
+        # frames no arquivo é do mutagen; a principal se identifica
+        # pela descrição/idioma, não pela posição).
+        gravar_tags(arquivo, {"LYRICS": ORIGINAL})
+        assert ler_tags(arquivo)["LYRICS"] == [ORIGINAL]
+        assert ler_tags(arquivo)["LYRICS-PT"] == [TRADUCAO]
+        # Remover o campo tira só o USLT de tradução.
+        gravar_tags(arquivo, {"LYRICS-PT": ""})
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [ORIGINAL] and "LYRICS-PT" not in lidas
+        assert lidas["UNSYNCEDLYRICS"] == ["plana"]
+
+
+# ------------------------------------------------------------------ motor
+class TestMotor:
+    def _engine(self, tmp_path, **settings):
+        base = {"lyrics_translation_lang": "pt", "lyrics_ttml": False}
+        base.update(settings)
+        return LyricsEngine(session=MagicMock(), settings=SimpleNamespace(**base))
+
+    def _candidata(self):
+        return LyricsCandidate(
+            PRINCIPAL,
+            "Qobuz",
+            True,
+            language="en+pt",
+            bilingual=True,
+            translation_kind="humana",
+            estruturada=estruturada(),
+        )
+
+    def test_entrega_padrao_sem_ttml_com_campo(self, tmp_path):
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        engine = self._engine(tmp_path)
+        result = {"embedded": False, "saved_external": False, "saved_ttml": False}
+        assert engine._deliver(arquivo, self._candidata(), result, True, True)
+        assert result["saved_ttml"] is False
+        assert result["translation_field"] == "LYRICS-PT"
+        assert not (tmp_path / "faixa.ttml").exists()
+        assert (tmp_path / "faixa.lrc").is_file()
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [PRINCIPAL] and lidas["LYRICS-PT"] == [TRADUCAO]
+        assert "campo LYRICS-PT" in lidas["COMMENT"][0]
+        assert "TTML" not in lidas["COMMENT"][0]
+
+    def test_entrega_ttml_opt_in(self, tmp_path):
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        engine = self._engine(tmp_path, lyrics_ttml=True)
+        result = {"embedded": False, "saved_external": False, "saved_ttml": False}
+        assert engine._deliver(arquivo, self._candidata(), result, True, False, save_ttml=True)
+        assert result["saved_ttml"] is True
+        assert 'xml:lang="en"' in (tmp_path / "faixa.ttml").read_text(encoding="utf-8")
+        assert "campo LYRICS-PT, TTML" in ler_tags(arquivo)["COMMENT"][0]
+
+    def test_entrega_so_ttml_sem_embed_nem_lrc(self, tmp_path):
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        engine = self._engine(tmp_path, lyrics_ttml=True)
+        result = {"embedded": False, "saved_external": False, "saved_ttml": False}
+        assert engine._deliver(arquivo, self._candidata(), result, False, False, save_ttml=True)
+        assert result["success"] is True and result["saved_ttml"] is True
+        assert "LYRICS" not in ler_tags(arquivo)
+
+    def test_qobuz_estruturada_com_fim_conhecido(self, tmp_path):
+        engine = self._engine(tmp_path)
+        query = SimpleNamespace(
+            qobuz_lyrics_response={
+                "original": {
+                    "lang": "en",
+                    "lines": [
+                        {"line": "Hello world", "start": 1000, "end": 2000},
+                        {"line": "Again", "start": 3000, "end": 4000},
+                    ],
+                }
+            },
+            qobuz_translation_response={
+                "lang": "pt",
+                "lines": [
+                    {"line": "Olá mundo", "start": 1000, "end": 2000},
+                    {"line": "De novo", "start": 3000, "end": 4000},
+                ],
+            },
+        )
+        candidata = engine._provider_qobuz(query)
+        assert candidata.text == PRINCIPAL
+        assert [linha.fim_ms for linha in candidata.estruturada.linhas] == [2000, 4000]
+        assert candidata.estruturada.campo_traducao == "LYRICS-PT"
+
+
+# ------------------------------------------------------------------ retroativo
+class TestRetroativo:
+    def _arquivo_com_principal(self, tmp_path, nome="faixa.flac", comentario=None):
+        arquivo = CRIADORES[nome.rsplit(".", 1)[1]](tmp_path / nome)
+        gravar_tags(
+            arquivo,
+            {
+                "LYRICS": PRINCIPAL,
+                "LYRICS_LANG": "en+pt",
+                "LYRICS_BILINGUAL": "1",
+                "COMMENT": comentario or "Fonte: Qobuz\nLetra: Qobuz (sincronizada, bilíngue EN+PT)",
+            },
+        )
+        return arquivo
+
+    def test_acrescenta_campo_e_ttml_idempotente(self, arquivo):
+        gravar_tags(
+            arquivo,
+            {
+                "LYRICS": PRINCIPAL,
+                "LYRICS_LANG": "en+pt",
+                "LYRICS_BILINGUAL": "1",
+                "COMMENT": "Letra: Qobuz (sincronizada, bilíngue EN+PT)",
+            },
+        )
+        resultado = aplicar_derivados_letra(arquivo, gravar_ttml=True)
+        assert resultado.campo_acrescentado and resultado.ttml_acrescentado
+        assert resultado.campo_traducao == "LYRICS-PT"
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [PRINCIPAL] and lidas["LYRICS-PT"] == [TRADUCAO]
+        assert "campo LYRICS-PT, TTML" in lidas["COMMENT"][0]
+        assert caminho_sidecar(arquivo).is_file()
+        segunda = aplicar_derivados_letra(arquivo, gravar_ttml=True)
+        assert segunda.alterou is False
+        assert ler_tags(arquivo) == lidas
+
+    def test_sem_ttml_quando_desligado(self, tmp_path):
+        arquivo = self._arquivo_com_principal(tmp_path)
+        resultado = aplicar_derivados_letra(arquivo, gravar_ttml=False)
+        assert resultado.campo_acrescentado and resultado.ttml is None
+        assert not (tmp_path / "faixa.ttml").exists()
+
+    def test_existente_nunca_substitui_nem_apaga(self, tmp_path):
+        arquivo = self._arquivo_com_principal(tmp_path)
+        gravar_tags(arquivo, {"LYRICS-PT": "[00:01.000]tradução humana minha"})
+        (tmp_path / "faixa.ttml").write_text("meu ttml", encoding="utf-8")
+        resultado = aplicar_derivados_letra(arquivo, gravar_ttml=True)
+        # Campo diverge da principal intercalada: ambíguo, nada muda.
+        assert resultado.alterou is False
+        assert ler_tags(arquivo)["LYRICS-PT"] == ["[00:01.000]tradução humana minha"]
+        assert (tmp_path / "faixa.ttml").read_text(encoding="utf-8") == "meu ttml"
+
+    def test_campo_existente_concordante_gera_ttml(self, tmp_path):
+        arquivo = self._arquivo_com_principal(tmp_path)
+        gravar_tags(arquivo, {"LYRICS-PT": TRADUCAO})
+        resultado = aplicar_derivados_letra(arquivo, gravar_ttml=True)
+        assert resultado.campo_acrescentado is False
+        assert resultado.ttml_acrescentado is True
+        assert ler_tags(arquivo)["LYRICS-PT"] == [TRADUCAO]
+
+    def test_ambigua_nao_toca(self, tmp_path):
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        principal = PRINCIPAL + "\n[00:01.000]terceira no mesmo tempo"
+        gravar_tags(arquivo, {"LYRICS": principal, "LYRICS_LANG": "en+pt"})
+        resultado = aplicar_derivados_letra(arquivo, gravar_ttml=True)
+        assert resultado.alterou is False and "ambígua" in resultado.motivo
+        assert "LYRICS-PT" not in ler_tags(arquivo)
+        assert not (tmp_path / "faixa.ttml").exists()
+
+    def test_sem_principal_motivo(self, tmp_path):
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        resultado = aplicar_derivados_letra(arquivo, gravar_ttml=True)
+        assert resultado.alterou is False and "sem letra principal" in resultado.motivo
+
+    def test_automatica_nomeada_no_ttml(self, tmp_path):
+        arquivo = self._arquivo_com_principal(
+            tmp_path,
+            comentario="Letra: LrcRed (sincronizada, bilíngue EN+PT, tradução automática)",
+        )
+        aplicar_derivados_letra(arquivo, gravar_ttml=True)
+        ttml = (tmp_path / "faixa.ttml").read_text(encoding="utf-8")
+        assert 'automaticallyCreated="true"' in ttml
+
+    def test_sidecar_nao_substitui_no_retroativo(self, tmp_path):
+        arquivo = tmp_path / "faixa.flac"
+        arquivo.write_bytes(b"x")
+        (tmp_path / "faixa.ttml").write_text("antigo", encoding="utf-8")
+        assert gravar_sidecar_ttml(str(arquivo), estruturada(), substituir=False) is False
+        assert (tmp_path / "faixa.ttml").read_text(encoding="utf-8") == "antigo"
+        assert gravar_sidecar_ttml(str(arquivo), estruturada(), substituir=True) is True
+        assert "antigo" not in (tmp_path / "faixa.ttml").read_text(encoding="utf-8")
+
+
+# ------------------------------------------------------------------ organize
+class TestRelacionados:
+    def test_relacionados_e_destino(self, tmp_path):
+        audio = tmp_path / "01 - Faixa.flac"
+        audio.write_bytes(b"x")
+        (tmp_path / "01 - Faixa.lrc").write_text("lrc", encoding="utf-8")
+        (tmp_path / "01 - Faixa.ttml").write_text("ttml", encoding="utf-8")
+        (tmp_path / "outra.ttml").write_text("não", encoding="utf-8")
+        relacionados = relacionados_letra(str(audio))
+        assert [c.name for c in relacionados] == ["01 - Faixa.lrc", "01 - Faixa.ttml"]
+        destino = tmp_path / "Nova" / "02 - Faixa.flac"
+        assert destino_relacionado(relacionados[1], str(destino)).name == "02 - Faixa.ttml"
+        assert caminho_sidecar(str(audio)).name == "01 - Faixa.ttml"
+
+
+class TestProvedoresEstruturados:
+    def test_config_lyrics_ttml_parse(self, tmp_path):
+        from ultra_core.configuracao import ler_config, ler_valores
+
+        caminho = tmp_path / "config.ini"
+        caminho.write_text("[teste]\n", encoding="utf-8")
+        assert ler_valores(ler_config(str(caminho)), "teste")["lyrics_ttml"] is False
+        caminho.write_text("[teste]\nlyrics_ttml = true\n", encoding="utf-8")
+        assert ler_valores(ler_config(str(caminho)), "teste")["lyrics_ttml"] is True
+
+    def test_fetch_dry_run_ttml_e_campo(self, tmp_path):
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        engine = LyricsEngine(
+            session=MagicMock(),
+            settings=SimpleNamespace(
+                lyrics_translation_lang="pt", lyrics_ttml=True, lyrics_providers=("qobuz",)
+            ),
+        )
+        resultado = engine.fetch_and_inject(
+            arquivo,
+            "Artista",
+            "Faixa",
+            "Álbum",
+            dry_run=True,
+            quiet=True,
+            qobuz_lyrics_response={
+                "original": {
+                    "lang": "en",
+                    "lines": [{"line": "Hello world", "start": 1000, "end": 2000}],
+                }
+            },
+            qobuz_translation_response={
+                "lang": "pt",
+                "lines": [{"line": "Olá mundo", "start": 1000, "end": 2000}],
+            },
+        )
+        assert resultado["saved_ttml"] is True
+        assert resultado["translation_field"] == "LYRICS-PT"
+        assert not (tmp_path / "faixa.ttml").exists()
+
+    def test_lyricsplus_e_qrc_spans(self):
+        from ultra_core.letras.provedores_extra import ExtraLyricsProviders
+
+        extra = ExtraLyricsProviders(
+            MagicMock(),
+            SimpleNamespace(lyrics_translation_lang="pt", lyrics_word_sync=False),
+            LyricsCandidate,
+            lambda original, traducao: original,
+        )
+        query = SimpleNamespace(duration=200)
+        candidata = extra._lyricsplus_payload(
+            {
+                "lyrics": [
+                    {
+                        "time": 1000,
+                        "text": "Hello world",
+                        "syllabus": [
+                            {"time": 1000, "text": "Hello "},
+                            {"time": 1500, "text": "world"},
+                        ],
+                    }
+                ]
+            },
+            query,
+        )
+        assert candidata.text == "[00:01.000]Hello world"
+        assert [p.texto for p in candidata.estruturada.linhas[0].palavras] == ["Hello", "world"]
+        lrc, estruturada_qrc = extra._qrc_estruturada("[1000,2000](1000,500,0)Hello (1500,500,0)world")
+        assert lrc == "[00:01.000]Hello world"
+        assert [(p.texto, p.fim_ms) for p in estruturada_qrc.linhas[0].palavras] == [
+            ("Hello", 1500),
+            ("world", 2000),
+        ]

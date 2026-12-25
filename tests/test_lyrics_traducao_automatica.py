@@ -663,7 +663,7 @@ def test_comment_automatica_exato_flac_e_mp3(tmp_path, monkeypatch):
     sessao = SessaoGoogle()
     eng = _engine(sessao)
     texto = "[00:01.00]I know\n[00:01.00]Eu sei"
-    esperado = "Letra: LrcRed (sincronizada, bilíngue EN+PT, tradução automática)"
+    esperado = "Letra: LrcRed (sincronizada, bilíngue EN+PT, tradução automática, campo LYRICS-PT)"
 
     class FakeFLAC(dict):
         def save(self):

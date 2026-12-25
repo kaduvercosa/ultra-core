@@ -118,3 +118,8 @@ class OpcoesLetra:
     # oficial, enviando as linhas da letra ao Google. Ver
     # ultra_core.letras.traducao_automatica.
     lyrics_auto_translation: bool = False
+    # Sidecar TTML opt-in (padrão desligado): gravar também o .ttml ao
+    # lado do áudio, sem mudar a principal LRC intercalada. O campo
+    # LYRICS-<LANG> só da tradução é padrão e não depende desta chave.
+    # Ver ultra_core.letras.ttml.
+    lyrics_ttml: bool = False
