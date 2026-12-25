@@ -1,18 +1,18 @@
-"""Reconhecer Qobuz × Tidal a partir de URL, ID prefixado ou ISRC.
+"""Reconhecer Qobuz, Tidal e Deezer a partir de URL, ID prefixado ou ISRC.
 
 Regra de ouro: só roteia sozinho o que é inequívoco.
 
-- URL com host do Qobuz ou do Tidal (com ou sem esquema, subdomínios
+- URL com host do Qobuz, Tidal ou Deezer (com ou sem esquema, subdomínios
   ``play``/``open``/``www``/``listen`` e sufixo ``/u`` do Tidal) e
   link do app do Tidal (``tidal://mix/<id>`` e demais tipos),
   normalizado para a URL HTTPS equivalente ao delegar.
-- Prefixo explícito ``qobuz:<id>``, ``tidal:<id>`` (o prefixo sai e o
+- Prefixo explícito ``qobuz:<id>``, ``tidal:<id>``, ``deezer:<id>`` (o prefixo sai e o
   ID pelado é repassado ao programa).
 - ISRC (12 caracteres: 2 letras de país, 3 alfanuméricos de
   registrante, 2 dígitos de ano, 5 dígitos): existe nos dois
   catálogos, então só roteia com ``isrc_padrao`` configurado ou
   ``--em``; sem isso é erro claro pedindo a escolha, nunca chute.
-- ID pelado (número ou alfanumérico): os dois usam IDs parecidos,
+- ID pelado (número ou alfanumérico): os três podem usar IDs parecidos,
   então também exige ``--em`` ou ``id_padrao`` configurado.
 """
 
@@ -26,16 +26,20 @@ from ultra_core.orquestrador.exceptions import ErroRoteamento
 
 QOBUZ = "qobuz"
 TIDAL = "tidal"
-PROGRAMAS = (QOBUZ, TIDAL)
+DEEZER = "deezer"
+PROGRAMAS = (QOBUZ, TIDAL, DEEZER)
 
 _HOSTS = {
     "qobuz.com": QOBUZ,
     "tidal.com": TIDAL,
+    "deezer.com": DEEZER,
+    "deezer.page.link": DEEZER,
+    "dzr.page.link": DEEZER,
 }
 
 # ISRC: CCXXXYYNNNNN (ISO 3901), hífens opcionais entre os blocos.
 _ISRC = re.compile(r"^[A-Za-z]{2}-?[A-Za-z0-9]{3}-?\d{2}-?\d{5}$")
-_PREFIXO = re.compile(r"^(qobuz|tidal|isrc):(.+)$", re.IGNORECASE)
+_PREFIXO = re.compile(r"^(qobuz|tidal|deezer|isrc):(.+)$", re.IGNORECASE)
 # Link do app do Tidal: ``tidal://mix/<id>`` (e demais tipos) é URL,
 # não o prefixo ``tidal:<id>`` -- sem distinguir, o dono recebia
 # ``//mix/<id>``. Normaliza p/ a URL HTTPS equivalente ao delegar.
@@ -97,10 +101,10 @@ def rotear(
     """Decide o programa de uma referência ou levanta ``ErroRoteamento``."""
     bruto = (texto or "").strip()
     if not bruto:
-        raise ErroRoteamento("referência vazia: informe uma URL do Qobuz ou do Tidal")
+        raise ErroRoteamento("referência vazia: informe uma URL do Qobuz, Tidal ou Deezer")
     forcado = em.strip().lower()
     if forcado and forcado not in PROGRAMAS:
-        raise ErroRoteamento(f"--em inválido: {em!r} (use qobuz ou tidal)")
+        raise ErroRoteamento(f"--em inválido: {em!r} (use qobuz, tidal ou deezer)")
 
     app_tidal = _APP_TIDAL.match(bruto)
     if app_tidal:
@@ -119,8 +123,8 @@ def rotear(
             programa = forcado or isrc_padrao.strip().lower()
             if programa not in PROGRAMAS:
                 raise ErroRoteamento(
-                    f"ISRC {normalizar_isrc(resto)} existe nos dois catálogos: "
-                    "escolha com --em qobuz ou --em tidal "
+                    f"ISRC {normalizar_isrc(resto)} pode existir nos três catálogos: "
+                    "escolha com --em qobuz, --em tidal ou --em deezer "
                     "(ou grave isrc_padrao no config)"
                 )
             return Referencia(programa, normalizar_isrc(resto), "isrc", bruto)
@@ -132,7 +136,7 @@ def rotear(
         do_host = _programa_do_host(partes.hostname or "")
         if do_host is None:
             raise ErroRoteamento(
-                f"URL não é do Qobuz nem do Tidal: {_curto(bruto)!r} (o orquestrador só roteia esses dois)"
+                f"URL não é do Qobuz, Tidal nem Deezer: {_curto(bruto)!r} (o orquestrador só roteia esses dois)"
             )
         if forcado and forcado != do_host:
             raise ErroRoteamento(
@@ -144,8 +148,8 @@ def rotear(
         programa = forcado or isrc_padrao.strip().lower()
         if programa not in PROGRAMAS:
             raise ErroRoteamento(
-                f"ISRC {normalizar_isrc(bruto)} existe nos dois catálogos: "
-                "escolha com --em qobuz ou --em tidal "
+                f"ISRC {normalizar_isrc(bruto)} pode existir nos três catálogos: "
+                "escolha com --em qobuz, --em tidal ou --em deezer "
                 "(ou grave isrc_padrao no config)"
             )
         return Referencia(programa, normalizar_isrc(bruto), "isrc", bruto)
@@ -155,14 +159,14 @@ def rotear(
         if programa not in PROGRAMAS:
             raise ErroRoteamento(
                 f"ID pelado {_curto(bruto)!r} pode ser dos dois programas: "
-                "use qobuz:<id>, tidal:<id> ou --em qobuz|tidal "
+                "use qobuz:<id>, tidal:<id>, deezer:<id> ou --em qobuz|tidal|deezer "
                 "(ou grave id_padrao no config)"
             )
         return Referencia(programa, bruto, "id", bruto)
 
     raise ErroRoteamento(
         f"não reconheci a referência {_curto(bruto)!r}: "
-        "use uma URL do Qobuz/Tidal, qobuz:<id>, tidal:<id> ou um ISRC"
+        "use uma URL do Qobuz/Tidal/Deezer, qobuz:<id>, tidal:<id>, deezer:<id> ou um ISRC"
     )
 
 

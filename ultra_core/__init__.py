@@ -1,3 +1,3 @@
-"""ultra-core: núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra."""
+"""ultra-core: núcleo compartilhado dos clientes Qobuz, Tidal e Deezer."""
 
-__version__ = "0.10.5"
+__version__ = "0.10.6"

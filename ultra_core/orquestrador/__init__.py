@@ -1,11 +1,10 @@
 """Orquestrador ``udl``/``ultra-dl``: comando único dos programas ultra.
 
-Exceção estreita e documentada à regra "o núcleo não conhece Qobuz
-nem Tidal": só este subpacote conhece os hosts e os nomes de comando
-dos dois programas, e só para rotear. Ele não baixa, não lê
+Exceção estreita e documentada à regra "o núcleo não conhece os
+serviços": só este subpacote conhece os hosts e os nomes de comando
+dos clientes Qobuz, Tidal e Deezer, e só para rotear. Ele não baixa, não lê
 credencial, não fala com API nenhuma e não duplica lógica de
-download -- quem baixa continua sendo o qobuz-dl-ultra ou o
-tidal-dl-ultra instalado, chamado como subprocesso com repasse fiel
+download -- quem baixa continua sendo o cliente Qobuz, Tidal ou Deezer instalado, chamado como subprocesso com repasse fiel
 de comandos e flags.
 
 É entry point opcional do pacote: ``import ultra_core`` não importa
@@ -17,6 +16,7 @@ from ultra_core.orquestrador.referencia import (
     PROGRAMAS,
     QOBUZ,
     TIDAL,
+    DEEZER,
     Referencia,
     agrupar,
     eh_isrc,
@@ -27,6 +27,7 @@ __all__ = [
     "PROGRAMAS",
     "QOBUZ",
     "TIDAL",
+    "DEEZER",
     "Referencia",
     "agrupar",
     "eh_isrc",

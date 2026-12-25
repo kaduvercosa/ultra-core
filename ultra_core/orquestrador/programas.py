@@ -55,6 +55,13 @@ _INFO: dict[str, dict[str, str | tuple[str, ...]]] = {
         "env": "ULTRA_DL_TIDAL_CMD",
         "pacote": "tidal-dl-ultra",
     },
+    "deezer": {
+        "nome": "deezer-dl-ultra",
+        "comandos": ("dzdl", "deezer-dl"),
+        "modulo": "deezer_dl",
+        "env": "ULTRA_DL_DEEZER_CMD",
+        "pacote": "deezer-dl-ultra",
+    },
 }
 
 
@@ -317,7 +324,7 @@ def _assinatura_ambiente(comando: list[str]) -> tuple[tuple[object, ...], ...]:
                 partes.append(_assinatura_arquivo(site))
                 for pth in sorted(glob.glob(os.path.join(glob.escape(site), "*.pth"))):
                     partes.append(_assinatura_arquivo(pth))
-                for pacote in ("ultra_core", "qobuz_dl", "tidal_dl"):
+                for pacote in ("ultra_core", "qobuz_dl", "tidal_dl", "deezer_dl"):
                     inicio = os.path.join(site, pacote, "__init__.py")
                     if os.path.isfile(inicio):
                         partes.append(_assinatura_arquivo(inicio))

@@ -46,14 +46,14 @@ _GLIFOS: dict[str, tuple[str, ...]] = {
 COMANDOS: tuple[ComandoInfo, ...] = (
     ComandoInfo(
         "<url>",
-        "baixa direto: reconhece Qobuz/Tidal pela URL",
+        "baixa direto: reconhece Qobuz/Tidal/Deezer pela URL",
         "",
         "<url>",
         "https://tidal.com/album/...",
     ),
     ComandoInfo(
         "dl",
-        "baixa um lote, inclusive misto dos dois programas",
+        "baixa um lote, inclusive misto entre plataformas",
         "download, baixar",
         "dl <url> [url...]",
         "dl @lista.txt",
@@ -94,6 +94,12 @@ COMANDOS: tuple[ComandoInfo, ...] = (
         "repasse fiel ao tidal-dl-ultra (tdl)",
         "tdl",
         "tidal <comando...>",
+    ),
+    ComandoInfo(
+        "deezer",
+        "repasse fiel ao deezer-dl-ultra (dzdl)",
+        "dzdl",
+        "deezer <comando...>",
     ),
     ComandoInfo(
         "tags",
@@ -152,7 +158,7 @@ INICIO_RAPIDO: tuple[tuple[str, str, str], ...] = (
     (
         "1",
         "udl dl <url>",
-        "reconhece Qobuz/Tidal pela URL e baixa no programa certo",
+        "reconhece Qobuz/Tidal/Deezer pela URL e baixa no programa certo",
     ),
     (
         "2",

@@ -2,8 +2,8 @@
 
 [![Versão PyPI](https://img.shields.io/pypi/v/ultra-core.svg)](https://pypi.org/project/ultra-core/) [![Downloads PyPI](https://static.pepy.tech/personalized-badge/ultra-core?period=total&units=INTERNATIONAL_SYSTEM&left_color=BLACK&right_color=GREEN&left_text=downloads)](https://pepy.tech/projects/ultra-core)  [![codecov](https://codecov.io/gh/kaduvercosa/ultra-core/branch/master/graph/badge.svg)](https://codecov.io/gh/kaduvercosa/ultra-core)
 
-Núcleo compartilhado do **qobuz-dl-ultra** e do **tidal-dl-ultra**: o código
-que os dois programas têm em comum, num pacote só, para parar de portar
+Núcleo compartilhado do **qobuz-dl-ultra**, **tidal-dl-ultra** e **deezer-dl-ultra**: o código
+que os três programas têm em comum, num pacote só, para parar de portar
 melhorias à mão de um para o outro.
 
 ## Instalação
@@ -17,56 +17,29 @@ a-Shell sem compilar). Quem usa o qobuz-dl-ultra ou o
 tidal-dl-ultra já recebe o núcleo como dependência deles, junto
 com o comando `udl`/`ultra-dl`.
 
-## O que tem aqui (0.10.5)
+## O que tem aqui (0.10.6)
 
-> **Estado:** a **0.10.5 está publicada no PyPI**
-> (2026-12-25, release `v0.10.5` com notas integrais do
-> changelog automático, núcleo primeiro). A `master` traz o
-> mesmo código da 0.10.5 — commits posteriores à tag são só
-> documentação pós-release, sem nova versão nem código não
-> lançado. A 0.10.5 traz
-> o **buffer ordenado do Atalho** no papel do núcleo: etapas
-> completas de um item antes das do próximo, na ordem total
-> (numeração geral no misto), 1 s por tela, sem intercalar e
-> sem descartar/coalescer etapa (`FilaTelasEtapa` com
-> `registrar_item`, barreira do item incompleto e liberação
-> sem descarte na troca de link; `Pronta ✓`/`Falha` na ordem
-> do item, letra como provedor + sincronia, nome + etapa
-> ≤ 32, heartbeat só no Atalho e anel cumulativo sem reset).
-> A 0.10.4 traz o **progresso escalonado do Atalho
-> no papel do núcleo** (`[01/10] Blue Moon - Download/Capa/
-> Letra/LRCRED - sincronizada/Tags/Pronta ✓` (provedor +
-> sincronia numa tela só), nome cortado com
-> `…`, etapa inteira, ≤ 32, um evento real por vez sem
-> descartar Pronta/Falha; quem emite é o programa dono,
-> inclusive delegado, e o núcleo não sobrescreve o andamento
-> nem zera o anel -- primitivas em `ultra_core.atalho` e
-> andamento compartilhado preservando a etapa). A 0.10.3 traz
-> o **anel do Atalho cumulativo na rodada**
-> (fila/direto/retry não zeram o anel entre links -- era o
-> timeout do álbum pelo Atalho; base ao delegado em
-> `ULTRA_DL_FILA_ANEL`, reserva de denominador estável, fração
-> sem recuar sem consumir a reserva dos pendentes e piso do
-> já enviado). A 0.10.2 traz o
-> **mix do Tidal**
-> (`tidal.com/mix/<id>` e `tidal.com/browse/mix/<id>`) roteando
-> para o tidal-dl-ultra com paridade de playlist na fila, no
-> nome, no retry, no Atalho e no terminal (etiqueta
-> `[ TIDAL · MIX ]`), e a restauração de handler de sinal sem
-> atropelar troca feita dentro do bloco. A 0.10.1 traz a **API
-> compartilhada de FFmpeg** (`ultra_core.ffmpeg`, descrita junto
-> do ReplayGain abaixo) e o repin do changelog automático para
-> `e83b2578`. A 0.10.0 reuniu o acumulado desde a 0.9.4:
-> fila única compartilhada com retry que baixa o que faltou,
-> download direto do Atalho com resumo total único sem consumir
-> a fila, banner do Atalho iOS em 32 caracteres com nome em
-> qualquer porta, COMMENT com categorias e endereço fixo,
-> desempenho dos outros modos, cobertura reforçada, canário de
-> Python futuro ativo, artifact do changelog automático, Ruff
-> unificado + pre-commit, modelos coláveis de todos os workflows
-> e o **aviso de demora** abaixo. Quem instala do PyPI recebe
-> a 0.10.5 publicada; este README descreve essa mesma versão,
-> que é também o código da `master`.
+> **Estado:** a **0.10.5 é a última versão publicada no PyPI**
+> (2026-12-25). A linha **0.10.6 está em desenvolvimento** e
+> acrescenta o roteamento inicial do Deezer ao `udl`: hosts e prefixos,
+> resolução de executável/módulo, configuração, diagnóstico e busca.
+> O contrato compartilhado de fila/Atalho continua limitado a Qobuz e
+> Tidal até a migração do protocolo de sessão JSON do Deezer. O histórico
+> abaixo descreve os recursos já publicados nas versões anteriores.
+
+A 0.10.5 traz o **buffer ordenado do Atalho** no papel do núcleo: etapas
+completas de um item antes das do próximo, na ordem total (numeração
+geral no misto), 1 s por tela, sem intercalar e sem descartar/coalescer
+etapa (`FilaTelasEtapa` com `registrar_item`, barreira do item
+incompleto e liberação sem descarte na troca de link; `Pronta ✓`/`Falha`
+na ordem do item, letra como provedor + sincronia, nome + etapa ≤ 32,
+heartbeat só no Atalho e anel cumulativo sem reset). A 0.10.4 traz o
+**progresso escalonado do Atalho no papel do núcleo**; a 0.10.3 traz o
+**anel cumulativo**; a 0.10.2 traz o **mix do Tidal**; a 0.10.1 traz a
+**API compartilhada de FFmpeg**; e a 0.10.0 reuniu a fila compartilhada
+Qobuz/Tidal, o download direto do Atalho, melhorias de terminal, tags,
+desempenho, cobertura e CI. Quem instala do PyPI recebe a 0.10.5; a
+0.10.6 exige instalar este repositório em desenvolvimento.
 
 A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a **base de configuração unificada** (`ultra_core.configuracao`): o mesmo terminal nos dois programas -- caixas coloridas com `accent_color` (`R;G;B` ou nome de cor, ex.: `red`/`vermelho`; inválido degrada para o padrão com aviso, sem bloquear comando), árvore de downloads paralelos com bloco atômico, home/help/doctor em painéis -- e uma tabela única de chaves de `config.ini` com migração das chaves antigas dos dois. O específico de cada serviço (nome do programa, comandos, qualidade, métricas, env de caixa) entra como parâmetro; o núcleo não lê env de programa nem ganha dependência nova (sem colorama/prompt_toolkit: ANSI à mão, tema do seletor como dict).
 
@@ -459,7 +432,7 @@ udl                                   # home inicial (logo, início rápido, com
 udl https://www.qobuz.com/album/...   # qobuz-dl-ultra
 udl https://tidal.com/album/.../u     # tidal-dl-ultra
 udl https://tidal.com/browse/mix/...  # mix do Tidal: idem (desde a 0.10.2)
-udl dl <url-qobuz> <url-tidal>        # lote misto agrupado
+udl dl <url-qobuz> <url-tidal> <url-deezer>  # lote misto agrupado
 udl comparar artista álbum            # busca nos dois catálogos
 udl fila adicionar <url>              # fila única udl/Qobuz/Tidal
 udl adicionar <url>                   # atalho: mesmo fila adicionar (add idem)

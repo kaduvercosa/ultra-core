@@ -38,8 +38,10 @@ CHAVES = (
     "id_padrao",
     "executavel_qobuz",
     "executavel_tidal",
+    "executavel_deezer",
     "flags_qobuz",
     "flags_tidal",
+    "flags_deezer",
     "notificar",
 )
 
@@ -50,8 +52,10 @@ _PADROES = {
     "id_padrao": "",
     "executavel_qobuz": "",
     "executavel_tidal": "",
+    "executavel_deezer": "",
     "flags_qobuz": "",
     "flags_tidal": "",
+    "flags_deezer": "",
     # Notificação de fim de fila: opt-in explícito (true), padrão não.
     "notificar": "",
 }
@@ -182,7 +186,7 @@ def gravar(chave: str, valor: str, *, perfil: str = "", caminho: str | None = No
         raise ErroUso(f"chave desconhecida: {chave!r} (válidas: {', '.join(CHAVES)})")
     if chave in ("programa_padrao", "isrc_padrao", "id_padrao") and valor:
         if valor.strip().lower() not in PROGRAMAS:
-            raise ErroUso(f"{chave} inválido: {valor!r} (use qobuz, tidal ou vazio)")
+            raise ErroUso(f"{chave} inválido: {valor!r} (use qobuz, tidal, deezer ou vazio)")
         valor = valor.strip().lower()
     if caminho is None:
         migrar_config_legada()

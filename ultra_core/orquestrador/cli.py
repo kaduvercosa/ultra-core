@@ -40,7 +40,7 @@ from ultra_core.plataforma import (
     preparar_terminal,
 )
 
-_ALIASES_PROGRAMA = {"qobuz": "qobuz", "qdl": "qobuz", "tidal": "tidal", "tdl": "tidal"}
+_ALIASES_PROGRAMA = {"qobuz": "qobuz", "qdl": "qobuz", "tidal": "tidal", "tdl": "tidal", "deezer": "deezer", "dzdl": "deezer"}
 
 # Modos que existem nos dois programas: com URL roteia sozinho; sem
 # URL pede --em (ou programa_padrao), nunca chuta. O retry NÃO está
@@ -78,6 +78,7 @@ _COMANDOS = (
     "rotear",
     "qobuz",
     "tidal",
+    "deezer",
     "doctor",
     "config",
     "perfil",
@@ -112,7 +113,7 @@ def _extrair_orquestrador(args: list[str]) -> tuple[str, bool, list[str]]:
             resto.append(arg)
         i += 1
     if em and em.lower() not in (*PROGRAMAS, "ambos"):
-        raise ErroUso(f"--em inválido: {em!r} (use qobuz, tidal ou ambos)")
+        raise ErroUso(f"--em inválido: {em!r} (use qobuz, tidal, deezer ou ambos)")
     return em.lower(), simular, resto
 
 
@@ -197,7 +198,7 @@ def _baixar(config: Config, args: list[str]) -> int:
         expandido = [a for a in expandido if a not in ("--atalho", "--atalho-json", TOKEN_FILA)]
     refs_brutas, flags = _separar_refs_flags(expandido)
     if not refs_brutas and not tem_fila:
-        raise ErroUso("informe ao menos uma URL do Qobuz ou do Tidal (ex.: udl dl <url>)")
+        raise ErroUso("informe ao menos uma URL do Qobuz, Tidal ou Deezer (ex.: udl dl <url>)")
     if tem_fila or atalho or atalho_json:
         # Consumidor: com @fila, links diretos primeiro e depois a
         # fila inteira na ordem global; sem @fila (direto do Atalho),
@@ -208,6 +209,11 @@ def _baixar(config: Config, args: list[str]) -> int:
         iniciais = []
         for ref in refs_brutas:
             referencia = rotear(ref, em=em, isrc_padrao=config["isrc_padrao"], id_padrao=config["id_padrao"])
+            if referencia.programa == "deezer":
+                raise ErroUso(
+                    "a integração direta do Deezer está disponível; o consumo pela fila/Atalho "
+                    "será habilitado quando o Deezer implementar o contrato de sessão JSON compartilhada"
+                )
             iniciais.append(
                 Item(
                     nome="",
@@ -268,7 +274,7 @@ def _retry(config: Config, args: list[str], *, fila: FilaCompartilhada | None = 
     if em:
         raise ErroUso(
             "`udl retry` é da fila compartilhada (sem --em): baixa de novo só o que "
-            "faltou/falhou; o modo do programa é `udl qobuz retry` / `udl tidal retry`"
+            "faltou/falhou; o modo do programa é `udl qobuz retry`, `udl tidal retry` ou `udl deezer retry`"
         )
     atalho = "--atalho" in resto
     atalho_json = "--atalho-json" in resto
@@ -305,7 +311,8 @@ def _perguntar_plataforma_busca(config: Config, termo: str) -> list[str]:
                 linhas=[
                     "1: Qobuz",
                     "2: Tidal",
-                    "3: Ambos",
+                    "3: Deezer",
+                    "4: Todos",
                 ],
             )
         )
@@ -314,14 +321,16 @@ def _perguntar_plataforma_busca(config: Config, termo: str) -> list[str]:
         try:
             escolha = input("- ").strip().lower()
         except (EOFError, KeyboardInterrupt):
-            raise ErroUso("busca cancelada: escolha com --em qobuz, --em tidal ou --em ambos") from None
+            raise ErroUso("busca cancelada: escolha com --em qobuz, --em tidal, --em deezer ou --em ambos") from None
         if escolha in ("1", "qobuz", "qdl"):
             return ["qobuz"]
         if escolha in ("2", "tidal", "tdl"):
             return ["tidal"]
-        if escolha in ("3", "ambos", "os dois"):
+        if escolha in ("3", "deezer", "dzdl"):
+            return ["deezer"]
+        if escolha in ("4", "ambos", "os dois", "todos"):
             return list(PROGRAMAS)
-        print("[!] escolha 1 (Qobuz), 2 (Tidal) ou 3 (Ambos)", file=sys.stderr)
+        print("[!] escolha 1 (Qobuz), 2 (Tidal), 3 (Deezer) ou 4 (Todos)", file=sys.stderr)
 
 
 def _args_busca(programa: str, resto: list[str]) -> tuple[str, list[str]]:
@@ -464,7 +473,7 @@ def _compartilhado(config: Config, comando: str, args: list[str]) -> int:
         return _rodar(config, padrao, [comando, *resto], simular=simular)
     raise ErroUso(
         f"`udl {comando}` existe nos dois programas: escolha com "
-        f"--em qobuz, --em tidal ou --em ambos "
+        f"--em qobuz, --em tidal, --em deezer ou --em ambos "
         "(ou grave programa_padrao no config)"
     )
 
@@ -696,6 +705,11 @@ def _fila(config: Config, args: list[str]) -> int:
             rotear(ref, em=em, isrc_padrao=config["isrc_padrao"], id_padrao=config["id_padrao"])
             for ref in refs
         ]
+        if any(ref.programa == "deezer" for ref in referencias):
+            raise ErroUso(
+                "a fila compartilhada ainda aceita Qobuz e Tidal; o Deezer já pode ser "
+                "roteado e executado diretamente, mas falta portar o contrato de sessão da fila"
+            )
         if simular:
             # Simular não grava nem consulta nome na rede: só mostra
             # o que entraria (cache/slug), fila intacta.
@@ -918,6 +932,7 @@ def _update(config: Config, args: list[str]) -> int:
         ("ultra-core", __version__),
         ("qobuz-dl-ultra", ""),
         ("tidal-dl-ultra", ""),
+        ("deezer-dl-ultra", ""),
     ):
         try:
             remota = _versao_pypi(pacote)
@@ -931,7 +946,7 @@ def _update(config: Config, args: list[str]) -> int:
 def _rotear_mostrar(config: Config, args: list[str]) -> int:
     em, _simular, resto = _extrair_orquestrador(args)
     if len(resto) != 1:
-        raise ErroUso("uso: udl rotear <url|qobuz:id|tidal:id|isrc>")
+        raise ErroUso("uso: udl rotear <url|qobuz:id|tidal:id|deezer:id|isrc>")
     referencia: Referencia = rotear(
         resto[0],
         em="" if em == "ambos" else em,
@@ -1126,7 +1141,7 @@ def main(argv: list[str] | None = None) -> int:
             return _baixar(config, args)
         raise ErroUso(
             f"comando desconhecido: {args[0]!r} (rode `udl` para ver a home, "
-            "ou `udl qobuz ...` / `udl tidal ...` para repasse direto)"
+            "ou `udl qobuz ...` / `udl tidal ...` / `udl deezer ...` para repasse direto)"
         )
     except ErroUltra as erro:
         print(f"[!] {erro}", file=sys.stderr)

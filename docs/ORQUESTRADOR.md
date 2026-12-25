@@ -1,13 +1,13 @@
-# udl — orquestrador único (qobuz-dl-ultra + tidal-dl-ultra)
+# udl — orquestrador único (qobuz-dl-ultra + tidal-dl-ultra + deezer-dl-ultra)
 
-Um comando só para os dois programas. O `udl` reconhece pela URL qual
+Um comando só para os três programas. O `udl` reconhece pela URL qual
 programa usar e repassa comandos e flags fiéis ao programa instalado.
 Ele não baixa nada por conta própria: quem baixa continua sendo o
 qobuz-dl-ultra ou o tidal-dl-ultra, com login, config e biblioteca
 próprios.
 
 O comando mora no ultra-core como entry point opcional
-(`udl`/`ultra-dl`): os dois programas já dependem do núcleo, então o
+(`udl`/`ultra-dl`): os três programas já dependem do núcleo, então o
 comando chega junto, sem repositório nem pacote novo. Importar a
 biblioteca (`import ultra_core`) não carrega a CLI. Sem o entry
 point no PATH (por exemplo, no a-Shell antes de reinstalar o pacote
@@ -21,10 +21,10 @@ Sem argumentos ou com `--help`/`-h` (no `udl`, no `ultra-dl` e no
 dos programas irmãos: logo em bloco `ULTRA`/`CORE` em
 `accent_color`, a versão (`ultra-core vX.Y.Z`) em cinza logo abaixo,
 `Uso: udl [FLAGS] COMANDO [ARGUMENTOS]...`, o painel **Início
-rápido** (`udl dl <url>` reconhecendo Qobuz/Tidal pela URL,
+rápido** (`udl dl <url>` reconhecendo Qobuz/Tidal/Deezer pela URL,
 `udl doctor`, `udl rotear <url>` e `udl search <termo>`), os
 **Comandos**, as **Flags globais** e as **Dicas** — onde entra o
-estado dos dois programas (instalado/não instalado), o perfil ativo
+estado dos três programas (instalado/não instalado), o perfil ativo
 quando há um, o caminho `python3 -m ultra_core` e o repasse de flags
 depois das URLs.
 
@@ -46,27 +46,27 @@ de repasse/compartilhados, `--help` é do programa irmão e vai fiel.
 udl https://www.qobuz.com/album/...        # baixa pelo qobuz-dl-ultra
 udl https://tidal.com/album/.../u          # baixa pelo tidal-dl-ultra
 udl https://tidal.com/browse/mix/...       # mix do Tidal: idem (desde a 0.10.2)
-udl dl <url-qobuz> <url-tidal> --multi-tags
+udl dl <url-qobuz> <url-tidal> <url-deezer> --multi-tags
 udl dl @lista.txt                          # um link por linha
-udl search artista álbum                   # pergunta Qobuz/Tidal/Ambos
+udl search artista álbum                   # pergunta Qobuz/Tidal/Deezer/Todos
 udl search artista --em tidal              # busca direto no Tidal
-udl comparar artista álbum                 # mesma busca nos dois
+udl comparar artista álbum                 # busca nos três
 udl qobuz config show                      # repasse fiel ao qdl
 udl tidal doctor                           # repasse fiel ao tdl
 udl tags pasta --em tidal                  # modo compartilhado escolhido
-udl doctor                                 # diagnóstico dos dois
+udl doctor                                 # diagnóstico dos três
 udl rotear <url|id|isrc>                   # só mostra para onde iria
 ```
 
 Na busca sem `--em`, um painel pergunta **Buscar onde?**
-(1 Qobuz, 2 Tidal, 3 Ambos); `comparar` busca nos dois direto. O termo
-vai posicional ao tidal; ao qobuz não vai, porque o `search` dele é
+(1 Qobuz, 2 Tidal, 3 Deezer, 4 Todos); `comparar` busca nos três diretamente. O termo
+vai posicional ao Tidal e ao Deezer; ao Qobuz não vai, porque o `search` dele é
 interativo e não aceita termo posicional -- só as flags dele
 (`-l/-sd/-sq/--filter-label`) são repassadas, e o painel avisa para
 digitar o termo na tela do Qobuz.
 
 Flags depois das URLs são do programa do link e vão repassadas sem
-interpretação. Flags do orquestrador: `--em qobuz|tidal|ambos`,
+interpretação. Flags do orquestrador: `--em qobuz|tidal|deezer|ambos`,
 `--simular` (imprime o comando que rodaria, sem executar) e
 `--perfil NOME` antes do comando. Depois de `--`, tudo é do programa.
 
@@ -76,19 +76,20 @@ interpretação. Flags do orquestrador: `--em qobuz|tidal|ambos`,
 | :--- | :--- |
 | URL `qobuz.com`/`play.`/`open.`/`www.` | qobuz-dl-ultra |
 | URL `tidal.com`/`listen.`/`www.` (inclusive sufixo `/u`) | tidal-dl-ultra |
-| `qobuz:<id>` / `tidal:<id>` | programa do prefixo, ID repassado pelado |
-| ISRC | existe nos dois: pede `--em` ou `isrc_padrao` no config |
-| ID pelado | pode ser dos dois: pede prefixo, `--em` ou `id_padrao` |
+| URL `deezer.com`/`www.` | deezer-dl-ultra |
+| `qobuz:<id>` / `tidal:<id>` / `deezer:<id>` | programa do prefixo, ID repassado pelado |
+| ISRC | pode existir nos três: pede `--em` ou `isrc_padrao` no config |
+| ID pelado | pode existir nos três: pede prefixo, `--em` ou `id_padrao` |
 
 Nada de chute: referência ambígua é erro claro pedindo a escolha.
 
 ## Fila única compartilhada (udl + Qobuz + Tidal)
 
-Uma fila só para os três programas: adicionar, listar, nome, repetir,
+A fila compartilhada continua limitada ao Qobuz e Tidal nesta etapa: adicionar, listar, nome, repetir,
 limpar, remover e baixar enxergam exatamente os mesmos itens, não
 importa a porta (`udl fila`, `qobuz-dl fila`, `tidal-dl fila` ou o
 módulo leve `python3 -m ultra_core.fila`, sem login aqui, que
-aceita link do Qobuz ou do Tidal roteando pelo host). Cada item sabe
+aceita links do Qobuz e Tidal roteando pelo host). Cada item sabe
 qual programa é dono do link e com qual perfil foi adicionado
 (perfil não cria fila separada: fica gravado no item).
 
@@ -302,10 +303,10 @@ Chaves: `accent_color`, `programa_padrao`, `isrc_padrao`,
 
 ## Como o programa irmão é encontrado
 
-1. `executavel_qobuz`/`executavel_tidal` do config;
+1. `executavel_qobuz`/`executavel_tidal`/`executavel_deezer` do config;
 2. `ULTRA_DL_QOBUZ_CMD`/`ULTRA_DL_TIDAL_CMD` do ambiente;
-3. `qdl`/`qobuz-dl` ou `tdl`/`tidal-dl` no PATH;
-4. módulo Python instalado (`python -m qobuz_dl`/`tidal_dl`), caminho
+3. `qdl`/`qobuz-dl` ou `tdl`/`tidal-dl` ou `dzdl`/`deezer-dl` no PATH;
+4. módulo Python instalado (`python -m qobuz_dl`/`tidal_dl`/`deezer_dl`), caminho
    do a-Shell quando o script de entrada não está no PATH.
 
 No Windows, nome sem extensão só casa via `PATHEXT`: um arquivo

@@ -73,6 +73,10 @@ covers = [
 speed = [
     "rapidfuzz",
 ]
+# Criptografia autenticada opcional para arquivos/dados do próprio usuário.
+security = [
+    "cryptography>=42",
+]
 all = [
     "ultra-core[covers,speed]",
 ]

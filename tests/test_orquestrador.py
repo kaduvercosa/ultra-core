@@ -49,7 +49,7 @@ def ambiente(tmp_path, monkeypatch):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     registro = tmp_path / "chamadas.jsonl"
-    for nome in ("qdl", "tdl"):
+    for nome in ("qdl", "tdl", "dzdl"):
         _programa_falso(
             bin_dir,
             nome,
@@ -94,6 +94,9 @@ def chamadas(registro):
         ("https://tidal.com/mix/uuid-333", "tidal"),
         ("https://tidal.com/browse/mix/uuid-333", "tidal"),
         ("tidal.com/browse/mix/uuid-333", "tidal"),
+        ("https://www.deezer.com/track/3135556", "deezer"),
+        ("https://www.deezer.com/album/123", "deezer"),
+        ("deezer.com/playlist/908622995", "deezer"),
     ],
 )
 def test_url_roteia_pelo_host(url, programa):
@@ -103,9 +106,19 @@ def test_url_roteia_pelo_host(url, programa):
     assert ref.valor.startswith("https://")
 
 
+
+def test_deezer_e_reconhecido_e_delegado(ambiente, capsys):
+    ref = rotear("https://www.deezer.com/track/3135556")
+    assert ref.programa == "deezer"
+    assert main(["https://www.deezer.com/track/3135556"]) == 0
+    assert chamadas(ambiente) == [["dzdl", "dl", "https://www.deezer.com/track/3135556"]]
+    assert main(["rotear", "deezer:3135556"]) == 0
+    assert "deezer-dl-ultra" in capsys.readouterr().out
+
 def test_prefixo_explicito_tira_o_prefixo():
     assert rotear("qobuz:abc123").valor == "abc123"
     assert rotear("tidal:417186058").programa == "tidal"
+    assert rotear("deezer:3135556").programa == "deezer"
 
 
 def test_isrc_so_com_escolha():
@@ -120,7 +133,7 @@ def test_id_pelado_e_url_estranha_nao_chutam():
     with pytest.raises(ErroRoteamento, match="ID pelado"):
         rotear("417186058")
     assert rotear("417186058", id_padrao="tidal").programa == "tidal"
-    with pytest.raises(ErroRoteamento, match="não é do Qobuz nem do Tidal"):
+    with pytest.raises(ErroRoteamento, match="não é do Qobuz, Tidal nem Deezer"):
         rotear("https://open.spotify.com/track/x")
     with pytest.raises(ErroRoteamento, match="--em pediu"):
         rotear("https://tidal.com/album/1", em="qobuz")
@@ -216,7 +229,7 @@ def test_busca_nos_dois_e_comparar(ambiente, capsys):
     assert main(["search", "the", "weeknd"]) == 0
     assert main(["comparar", "artista", "--em", "qobuz"]) == 0
     feitas = chamadas(ambiente)
-    assert [c[0] for c in feitas] == ["qdl", "tdl", "qdl"]
+    assert [c[0] for c in feitas] == ["qdl", "tdl", "dzdl", "qdl"]
     assert "weeknd" not in feitas[0]
     assert feitas[1][-2:] == ["the", "weeknd"]
     assert "Comparando" in capsys.readouterr().out
@@ -231,7 +244,7 @@ def test_busca_sem_plataforma_pergunta_no_painel(ambiente, capsys, monkeypatch):
     assert main(["search", "the", "weeknd"]) == 0
     saida = capsys.readouterr().out
     assert "Buscar onde?" in saida and "1" in saida and "Qobuz" in saida
-    assert "Tidal" in saida and "Ambos" in saida
+    assert "Tidal" in saida and "Deezer" in saida and "Todos" in saida
     feitas = chamadas(ambiente)
     assert [c[0] for c in feitas] == ["tdl"]
     assert feitas[0][-2:] == ["the", "weeknd"]

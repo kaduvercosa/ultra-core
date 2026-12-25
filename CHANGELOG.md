@@ -2,6 +2,24 @@
 
 ## Em desenvolvimento
 
+## 0.10.6 - 2026-12-25
+
+- Integração inicial do Deezer-DL-Ultra como terceiro cliente do
+  orquestrador; suporte de roteamento, configuração e diagnóstico.
+- Novo módulo opcional `ultra_core.criptografia` para criptografia
+  autenticada de dados locais do usuário com AES-256-GCM e scrypt.
+- O recurso criptográfico fica no extra `security`; a instalação básica
+  do núcleo permanece sem dependência criptográfica adicional.
+
+
+- **Preparação da 0.10.6:** integração inicial do Deezer-DL-Ultra ao
+  roteador `udl`: reconhecimento de hosts e prefixos Deezer, resolução
+  de `dzdl`/`deezer-dl`/`python -m deezer_dl`, configuração do executável
+  e das flags, diagnóstico, busca e atualização. A fila/Atalho compartilhada
+  continua temporariamente limitada a Qobuz e Tidal até a migração do
+  contrato de sessão JSON do Deezer.
+
+
 - **Pós-release 0.10.5 (só documentação, sem nova versão):**
   a 0.10.5 está publicada no PyPI (2026-12-25, release
   `v0.10.5` com notas integrais do artifact do changelog

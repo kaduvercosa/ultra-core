@@ -6,7 +6,7 @@
 
 ## 1. O que é
 
-Pacote `ultra-core` (versão `0.10.5` no código, **publicada
+Pacote `ultra-core` (versão `0.10.6` no código, **publicada
 no PyPI em 2026-12-25**, release `v0.10.5` com notas
 integrais do artifact do changelog automático, núcleo
 primeiro, com o buffer ordenado do Atalho no papel do
