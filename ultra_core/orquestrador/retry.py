@@ -68,6 +68,7 @@ from ultra_core.fila import (
 from ultra_core.orquestrador import programas
 from ultra_core.orquestrador.config import Config
 from ultra_core.orquestrador.consumo import (
+    AnelCumulativo,
     agregar_json,
     avisar_antes_resumo,
     comando_do_item,
@@ -463,6 +464,9 @@ def _retry_fila_impl(
     motivos: dict[int, str] = {}
     detalhes: dict[int, dict[str, object]] = {}
     duracoes: dict[int, float] = {}
+    # Anel cumulativo do retry: nunca zera entre falhos (timeout
+    # do Atalho); base ao delegado, fim dele como piso do próximo.
+    anel = AnelCumulativo()
 
     def baixar(item: Item, posicao: int, total_falhos: int) -> int:
         # Perfil efetivo vira parte do pedido: falho sem perfil num
@@ -536,6 +540,8 @@ def _retry_fila_impl(
             ENV_SESSAO: "1",
             ENV_POSICAO: f"{posicao}/{total_falhos}",
             ENV_MODO: MODO_RETRY,
+            # Reserva conta os falhos selecionados da rodada.
+            **anel.ambiente(posicao if somente is None else 1, len(selecionados)),
         }
         try:
             # Captura sempre: o resumo do retry precisa do JSON do
@@ -563,6 +569,7 @@ def _retry_fila_impl(
         agregar_json(agregado, dados_dono)
         chave_link = chave_do_link(item.link)
         detalhe = detalhe_do_json(dados_dono, tipo_link=chave_link[1] if chave_link else "")
+        anel.registrar(dados_dono, detalhe)
         detalhes[id(item)] = detalhe
         if detalhe.get("nome") or detalhe.get("faltaram") or detalhe.get("total"):
             f.guardar_detalhe(item, detalhe)

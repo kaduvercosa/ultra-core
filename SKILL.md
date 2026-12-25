@@ -7,7 +7,10 @@
 ## 1. O que é
 
 Pacote `ultra-core` (versão `0.10.2` no código, **publicada no
-PyPI em 2026-12-24**, com o mix do Tidal com paridade de
+PyPI em 2026-12-24**; na `master`, ainda não lançado, o anel do
+Atalho cumulativo na rodada contra o timeout do álbum -- quem
+instala do PyPI segue na 0.10.2 sem isto até a próxima versão;
+a 0.10.2 traz o mix do Tidal com paridade de
 playlist e a restauração de handler de sinal sem atropelar
 troca; release `v0.10.2` com corpo vazio na criação e notas
 integrais do artifact do changelog automático; a 0.10.1
@@ -521,7 +524,7 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
 - `ultra_core/fila.py`: dono canônico da **fila única compartilhada**
   do udl, do qobuz-dl-ultra e do tidal-dl-ultra (desenho aprovado por
   Eduardo em 2026-12-23: uma fila só, consumidor esvazia tudo
-  delegando o outro programa, perfil gravado no item, anel por link
+  delegando o outro programa, perfil gravado no item, anel cumulativo na rodada
   `Fila i/N`). Módulo leve (stdlib + `plataforma` + roteamento, sem
   login/rede/pesado): `python3 -m ultra_core.fila
   adicionar|listar|nome|repetir|retry|limpar|baixar|remover` aceita
@@ -567,7 +570,7 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   comando `<programa> dl LINK [flags do item] [--perfil NOME]
   [--atalho --atalho-json]`; o dono prefixa o banner com
   `Fila i/N ·` só com mais de 1 link (32 caracteres), suprime o
-  resumo do link, mantém o anel por link e devolve a linha JSON do
+  resumo do link, mantém o anel cumulativo da rodada (base `ULTRA_DL_FILA_ANEL=feito/total`, reserva de denominador 20 faixas/link, piso/fração do já enviado, fim do delegado adotado do JSON `anel.feito/total`) e devolve a linha JSON do
   `--atalho-json` p/ quem consumiu agregar no resumo final único
   (programa em cada item, bloco `[ LINKS QUE FALHARAM ]`; no Atalho
   o JSON é canal interno capturado sempre e lido mesmo com código
@@ -788,3 +791,4 @@ de release são as do changelog automático, sem descrição manual.
 | 2026-12-24 | **Mix do Tidal + restauração de signal (sem bump, sem publicar; PyPI segue 0.10.1 publicada, master não lançada):** `chave_do_link` reconhece `tidal.com/mix/<id>` e `tidal.com/browse/mix/<id>` (listen/`tidal://` idem) como tipo próprio `mix`, id não numérico como playlist, coleção em `eh_tipo_colecao`, etiqueta `[ TIDAL · MIX ]`, nome do dono gravado `tidal:mix:<id>` sem mesclar com playlist de mesmo id e grafias deduplicando; roteamento terminal/direto/fila/retry/Atalho delegando ao tidal-dl-ultra com paridade de playlist (todos os nomes, nome conhecido preservado sem nome na raiz); `sinais_encerramento` restaura anterior callable/`SIG_DFL`/`SIG_IGN` só se o handler do bloco ainda estiver instalado (troca interna respeitada), duplicata sem vazar handler, aninhado em cascata, anterior `None` cai p/ `SIG_DFL`; README/CHANGELOG Em desenvolvimento/docs/wiki-fonte distinguindo PyPI 0.10.1 x master não lançado; sem tag/release/PyPI nesta fatia | `ultra_core/fila.py`, `ultra_core/plataforma.py`, `ultra_core/orquestrador/consumo.py`, `ultra_core/orquestrador/retry.py`, `tests/test_fila_compartilhada.py`, `tests/test_nome_fila.py`, `tests/test_orquestrador.py`, `tests/test_atalho_texto.py`, `tests/test_retry.py`, `tests/test_plataforma.py`, `README.md`, `CHANGELOG.md`, `docs/`, `SKILL.md` |
 | 2026-12-24 | **Fechamento da 0.10.2 (preparada para release):** bump `0.10.1` -> `0.10.2` em `ultra_core/__init__.py`, título do README, primeira seção datada do CHANGELOG e §1 deste SKILL.md (teste de sincronia de versão); seção Em desenvolvimento fechada como `0.10.2 - 2026-12-24` com o mix do Tidal e a restauração de signal do PR #71, frases de não lançado removidas só da seção nova e dos estados atuais (histórico intacto); README/SKILL/docs/wiki-fonte dizendo 0.10.2 preparada na `master`, PyPI ainda serve a 0.10.1 até a tag/release publicar; timeout deixado de fora por decisão de Eduardo (nada dele nesta versão); lançamento posterior autorizado, núcleo primeiro, release com corpo vazio e notas integrais do artifact do changelog automático | `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Cross-platform.md`, `docs/wiki/Fila compartilhada.md` |
 | 2026-12-24 | **Lançamento da 0.10.2 + pós-release:** release `v0.10.2` criada com corpo totalmente vazio sobre a `master` (PRs #71 mix/signal e #72 bump mergeados com CI/devin verdes), workflows Publish to PyPI e Changelog automático verdes, corpo editado só depois com o `changelog.md` integral do artifact `changelog-v0.10.2` (sha256 conferindo byte a byte), PyPI servindo 0.10.2 e clean install do PyPI conferido (`udl --version`, mix); estados atuais de README/SKILL/docs/wiki-fonte atualizados de preparada para publicada, sem bump novo; timeout fora da versão; qobuz 2.8.1 e tidal 0.6.1 seguem depois do núcleo publicado | `README.md`, `SKILL.md`, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Cross-platform.md`, `docs/wiki/Fila compartilhada.md` |
+| 2026-12-24 | **Timeout do Atalho: anel cumulativo (sem bump, sem publicar; PyPI segue 0.10.2 publicada, master não lançada):** Eduardo retomou a fatia deixada para depois; `AnelCumulativo` no consumidor (fila/direto/retry) nunca zera entre links -- base ao delegado em `ULTRA_DL_FILA_ANEL=feito/total`, reserva de denominador 20 faixas/link não descoberto (estável, fração sem recuar, álbum maior reescala no dono), total final do anel do delegado (JSON `anel.feito/total`) adotado como piso, defesa piso/fração, delegado antigo avança pelo total/reserva, link único sem base; heartbeat/processando só no Atalho, nunca no terminal (teste); marca `ativo` com token e dedup do `registrar_falho` já eram do núcleo; testes com guard do a-Shell 20→17/retry/delegado zero rejeições (`tests/test_anel_cumulativo.py`); README/CHANGELOG Em desenvolvimento/docs/wiki-fonte distinguindo PyPI 0.10.2 x master não lançado; validação no aparelho/a-Shell pendente com Eduardo | `ultra_core/fila.py`, `ultra_core/orquestrador/consumo.py`, `ultra_core/orquestrador/retry.py`, `tests/test_anel_cumulativo.py`, `README.md`, `CHANGELOG.md`, `docs/`, `SKILL.md` |
