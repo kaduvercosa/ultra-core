@@ -10,13 +10,11 @@
 > rodar o workflow **Publicar wiki**, que publica a partir da
 > branch temporária e a apaga após o sucesso.
 
-> Estado: a **0.10.1 está publicada no PyPI** (2026-12-24),
-> com a API compartilhada de FFmpeg descrita abaixo; a
-> **0.10.2 preparada na `master`** traz a restauração de handler
-> de sinal sem atropelar troca feita dentro do bloco (callable,
-> `SIG_DFL` ou `SIG_IGN` anterior restaurado só se o handler do
-> bloco ainda estiver instalado), e o PyPI ainda serve a 0.10.1
-> até a tag/release publicar.
+> Estado: a **0.10.2 está publicada no PyPI** (2026-12-24),
+> com a API compartilhada de FFmpeg da 0.10.1 descrita abaixo e
+> a restauração de handler de sinal sem atropelar troca feita
+> dentro do bloco (callable, `SIG_DFL` ou `SIG_IGN` anterior
+> restaurado só se o handler do bloco ainda estiver instalado).
 
 O núcleo trata todo sistema do mesmo jeito, divergindo só onde a
 plataforma impõe:

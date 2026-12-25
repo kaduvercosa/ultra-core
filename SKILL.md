@@ -6,12 +6,11 @@
 
 ## 1. O que é
 
-Pacote `ultra-core` (versão `0.10.2` no código, **preparada na
-`master` em 2026-12-24** para o lançamento autorizado por
-Eduardo, com o mix do Tidal com paridade de playlist e a
-restauração de handler de sinal sem atropelar troca; o **PyPI
-ainda serve a 0.10.1**, publicada em 2026-12-24, até a
-tag/release desta versão publicar; a 0.10.1
+Pacote `ultra-core` (versão `0.10.2` no código, **publicada no
+PyPI em 2026-12-24**, com o mix do Tidal com paridade de
+playlist e a restauração de handler de sinal sem atropelar
+troca; release `v0.10.2` com corpo vazio na criação e notas
+integrais do artifact do changelog automático; a 0.10.1
 traz a API compartilhada de FFmpeg do PR #68 e o repin do
 changelog automático para `e83b2578`; antes, 0.9.4 em
 2026-12-22,
@@ -23,7 +22,7 @@ qualquer porta, COMMENT com categorias, desempenho, cobertura,
 canário de Python futuro ativo, artifact do changelog
 automático, Ruff unificado + pre-commit, modelos coláveis de
 todos os workflows e aviso de demora -- README/docs/wiki
-distinguem sempre PyPI 0.10.1 x `master` 0.10.2 preparada),
+distinguem sempre PyPI x `master` ainda não lançado),
 núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra. Nasceu na
 Fase 1 do plano do núcleo compartilhado (2026-12-13), com a pilha de
 letras extraída do qobuz-dl-ultra; a Fase 2a (2026-12-13) acrescentou o
@@ -526,7 +525,7 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   `Fila i/N`). Módulo leve (stdlib + `plataforma` + roteamento, sem
   login/rede/pesado): `python3 -m ultra_core.fila
   adicionar|listar|nome|repetir|retry|limpar|baixar|remover` aceita
-  link Qobuz ou Tidal roteando pelo host; na 0.10.2 preparada,
+  link Qobuz ou Tidal roteando pelo host; desde a 0.10.2 publicada,
   mix do Tidal (`/mix/<id>`, `/browse/mix/<id>`,
   `listen.tidal.com/mix/<id>/u`, `tidal://mix/<id>`) é tipo
   próprio `mix` com paridade de playlist (coleção, etiqueta
@@ -788,3 +787,4 @@ de release são as do changelog automático, sem descrição manual.
 | 2026-12-24 | **Fechamento da 0.10.1 (preparada para release):** bump `0.10.0` -> `0.10.1` em `ultra_core/__init__.py` (o `pyproject.toml` lê a versão de lá, dinâmica), título do README, primeira seção datada do CHANGELOG e §1 deste SKILL.md (teste de sincronia de versão); seção `[Unreleased]` fechada como `0.10.1 - 2026-12-24` com a API compartilhada de FFmpeg do PR #68 e o repin do changelog automático para `e83b2578` (PR #69), removidas as frases de não lançado/próximo patch só dentro da seção nova e dos estados atuais (histórico intacto); caixa de estado do README, §1 e demais estados do SKILL, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md` e fontes `docs/wiki/` dizendo a verdade do estado -- 0.10.1 preparada na `master`, PyPI ainda serve a 0.10.0 até a tag/release publicar; modelos `docs/ci-colavel/` conferidos byte a byte idênticos aos 8 workflows ativos (changelog ativo e modelo no pin `e83b2578`); bump puro sobre a `master` atual, sem mudança de comportamento além do já mergeado, nada do a-Shell a ajustar; validação local completa: suíte 1188 testes, cobertura 84,77% (piso 74%), Ruff check + format (124 arquivos), mypy (72 arquivos) e Vulture verdes, build sdist/wheel 0.10.1 e clean install da wheel em venv temporária com smoke de import/`ultra_core.ffmpeg`/`udl --version`/`udl --help`; sem tag, sem release e sem PyPI nesta fatia -- lançamento posterior, núcleo primeiro, release com corpo vazio e notas do changelog automático | `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Cross-platform.md`, `docs/wiki/Fila compartilhada.md` |
 | 2026-12-24 | **Mix do Tidal + restauração de signal (sem bump, sem publicar; PyPI segue 0.10.1 publicada, master não lançada):** `chave_do_link` reconhece `tidal.com/mix/<id>` e `tidal.com/browse/mix/<id>` (listen/`tidal://` idem) como tipo próprio `mix`, id não numérico como playlist, coleção em `eh_tipo_colecao`, etiqueta `[ TIDAL · MIX ]`, nome do dono gravado `tidal:mix:<id>` sem mesclar com playlist de mesmo id e grafias deduplicando; roteamento terminal/direto/fila/retry/Atalho delegando ao tidal-dl-ultra com paridade de playlist (todos os nomes, nome conhecido preservado sem nome na raiz); `sinais_encerramento` restaura anterior callable/`SIG_DFL`/`SIG_IGN` só se o handler do bloco ainda estiver instalado (troca interna respeitada), duplicata sem vazar handler, aninhado em cascata, anterior `None` cai p/ `SIG_DFL`; README/CHANGELOG Em desenvolvimento/docs/wiki-fonte distinguindo PyPI 0.10.1 x master não lançado; sem tag/release/PyPI nesta fatia | `ultra_core/fila.py`, `ultra_core/plataforma.py`, `ultra_core/orquestrador/consumo.py`, `ultra_core/orquestrador/retry.py`, `tests/test_fila_compartilhada.py`, `tests/test_nome_fila.py`, `tests/test_orquestrador.py`, `tests/test_atalho_texto.py`, `tests/test_retry.py`, `tests/test_plataforma.py`, `README.md`, `CHANGELOG.md`, `docs/`, `SKILL.md` |
 | 2026-12-24 | **Fechamento da 0.10.2 (preparada para release):** bump `0.10.1` -> `0.10.2` em `ultra_core/__init__.py`, título do README, primeira seção datada do CHANGELOG e §1 deste SKILL.md (teste de sincronia de versão); seção Em desenvolvimento fechada como `0.10.2 - 2026-12-24` com o mix do Tidal e a restauração de signal do PR #71, frases de não lançado removidas só da seção nova e dos estados atuais (histórico intacto); README/SKILL/docs/wiki-fonte dizendo 0.10.2 preparada na `master`, PyPI ainda serve a 0.10.1 até a tag/release publicar; timeout deixado de fora por decisão de Eduardo (nada dele nesta versão); lançamento posterior autorizado, núcleo primeiro, release com corpo vazio e notas integrais do artifact do changelog automático | `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Cross-platform.md`, `docs/wiki/Fila compartilhada.md` |
+| 2026-12-24 | **Lançamento da 0.10.2 + pós-release:** release `v0.10.2` criada com corpo totalmente vazio sobre a `master` (PRs #71 mix/signal e #72 bump mergeados com CI/devin verdes), workflows Publish to PyPI e Changelog automático verdes, corpo editado só depois com o `changelog.md` integral do artifact `changelog-v0.10.2` (sha256 conferindo byte a byte), PyPI servindo 0.10.2 e clean install do PyPI conferido (`udl --version`, mix); estados atuais de README/SKILL/docs/wiki-fonte atualizados de preparada para publicada, sem bump novo; timeout fora da versão; qobuz 2.8.1 e tidal 0.6.1 seguem depois do núcleo publicado | `README.md`, `SKILL.md`, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Cross-platform.md`, `docs/wiki/Fila compartilhada.md` |
