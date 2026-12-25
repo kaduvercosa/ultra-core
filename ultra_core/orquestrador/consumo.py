@@ -4,7 +4,8 @@ Quem consome esvazia a fila inteira na ordem global, um link por vez
 (anel CUMULATIVO na rodada -- nunca zera entre links, ver
 ``AnelCumulativo``; ``Fila i/N`` no título só quando a rodada tem
 mais de 1 link -- desenho de 32 caracteres aprovado). Link do Qobuz vai ao
-qobuz-dl-ultra, link do Tidal ao tidal-dl-ultra -- o udl não baixa
+qobuz-dl-ultra, link do Tidal ao tidal-dl-ultra e link do Deezer ao
+deezer-dl-ultra -- o udl não baixa
 nada por conta própria, delega em sessão externa do Atalho:
 
 - ambiente do filho: ``ULTRA_DL_FILA_SESSAO=1``,
@@ -52,7 +53,7 @@ nada por conta própria, delega em sessão externa do Atalho:
 
 Download direto do Atalho (``udl dl --atalho LINK``, sem @fila) é a
 mesma delegação com ``somente_iniciais=True``: baixa só os links
-dados, na ordem digitada (misto Qobuz+Tidal inclusive, um por vez),
+dados, na ordem digitada (misto Qobuz+Tidal+Deezer inclusive, um por vez),
 sem consumir pendente nenhum da fila e devolvendo UM resumo total
 único em texto puro com ``Artista — Título`` em sucesso, parcial,
 falha e já existia -- nunca um resumo por programa. O filho recebe
@@ -103,13 +104,14 @@ from ultra_core.fila import (
     eh_tipo_colecao,
     etiqueta_do_tipo,
     nome_do_slug,
+    projetar_migracao,
     rotulo_com_nome,
     separar_instrucao,
 )
 from ultra_core.orquestrador import programas
 from ultra_core.orquestrador.config import Config, ler_config
 from ultra_core.orquestrador.exceptions import ErroUso, ProgramaAusente
-from ultra_core.orquestrador.referencia import rotear
+from ultra_core.orquestrador.referencia import DEEZER, rotear
 from ultra_core.plataforma import citar_argumento, juntar_comando, notificar
 
 __all__ = [
@@ -358,12 +360,17 @@ def comando_do_item(
     except ErroUso:
         valor = item.link
     args = ["dl", valor, *item.flags, *flags_extras]
-    if perfil := perfil_efetivo(config, item):
+    perfil = perfil_efetivo(config, item)
+    if perfil and programa != DEEZER:
         args.extend(["--perfil", perfil])
     if atalho:
         args.append("--atalho")
     if atalho_json:
         args.append("--atalho-json")
+    if perfil and programa == DEEZER:
+        # No dzdl o --perfil é do parser principal: vai entre o
+        # executável e o subcomando, senão o dl rejeita o pedido.
+        return [*base, "--perfil", perfil, *args, *efetiva.flags(programa)], base
     return [*base, *args, *efetiva.flags(programa)], base
 
 
@@ -908,7 +915,15 @@ def _baixar_fila_impl(
             itens = lista_iniciais
         else:
             orfaos = [] if f.esta_ativo() else f.em_andamento()
-            itens = lista_iniciais + orfaos + f.pendentes()
+            # Simular projeta a migração em memória (mesma ordem/
+            # dedup da execução), sem arquivar nem gravar nada.
+            atuais = [i for i in f.todos_sem_migrar() if i.estado == "pendente"]
+            projetados = [i for i in projetar_migracao(f) if i.estado == "pendente"]
+            pendentes = sorted(
+                [*atuais, *projetados],
+                key=lambda i: int(i.nome[:20]) if i.nome[:20].isdigit() else int(i.criado_em * 1e9),
+            )
+            itens = lista_iniciais + orfaos + pendentes
         rotulo = "Download" if somente_iniciais else "Fila"
         if not itens:
             if atalho:

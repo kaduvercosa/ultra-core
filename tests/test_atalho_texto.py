@@ -195,7 +195,8 @@ def ambiente(tmp_path, monkeypatch):
         )
     monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(config_dir))
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "config-irmaos"))
-    for variavel in ("ULTRA_DL_FILA_DIR", "QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR"):
+    monkeypatch.setenv("DEEZER_DL_ULTRA_CONFIG_DIR", str(tmp_path / "config-deezer"))
+    for variavel in ("ULTRA_DL_FILA_DIR", "QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR", "DEEZER_DL_FILA_DIR"):
         monkeypatch.delenv(variavel, raising=False)
     # Isolamento total: sem migração e HOME temporário, para nenhum
     # teste importar (e marcar) a fila legada real de quem executa.

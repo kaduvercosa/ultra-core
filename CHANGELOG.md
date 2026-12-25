@@ -2,6 +2,30 @@
 
 ## Em desenvolvimento
 
+- **Deezer no orquestrador e na fila única (master, não lançado):**
+  depois da 0.10.6 publicada no PyPI (que ainda não conhece o
+  Deezer), o `udl` reconhece e roteia o deezer-dl-ultra direto
+  (host `deezer.com`, link curto `link.deezer.com`/
+  `deezer.page.link`/`dzr.page.link`, `deezer://track/<id>` do
+  app normalizado, `deezer:<id>`, `--em deezer`, aliases
+  `deezer`/`dzdl`, config `executavel_deezer`/`flags_deezer`,
+  ambiente `ULTRA_DL_DEEZER_CMD`, home/doctor/busca com
+  `--type`->`--tipo` e `-l`->`--limit`) e o Deezer entra na
+  fila única compartilhada no mesmo contrato dos irmãos:
+  adicionar/listar/nome com `Artista — Título` pelo módulo leve
+  `deezer_dl.fila.buscar_nome` (reserva `dzdl fila nome`),
+  etiqueta `[ DEEZER · TIPO ]` (link curto como `[ DEEZER ·
+  LINK ]`), dedup pelas grafias do link, consumo `@fila`/direto
+  do Atalho/retry delegando ao dono em sessão externa
+  (`--atalho-json` por faixa: `baixadas`/`existentes`/`falhas`/
+  `itens` com `estado`/`anel`), resumo total único em texto
+  puro, parcial com a faixa que faltou em `.falhou` p/ `udl
+  retry`, migração do `fila.json` antigo do Deezer (perfis,
+  falho preservado, baixado não volta) e
+  `DEEZER_DL_FILA_DIR`/`DEEZER_DL_FILA_REDE` em paridade.
+  Sem bump/tag/release nesta fatia: instalado pelo PyPI segue
+  a 0.10.6 só com Qobuz/Tidal até a próxima versão do núcleo.
+
 ## 0.10.6 - 2026-12-25
 
 - **TTML opcional das letras + campo só da tradução (núcleo):**

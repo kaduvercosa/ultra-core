@@ -66,14 +66,14 @@ COMANDOS: tuple[ComandoInfo, ...] = (
     ),
     ComandoInfo(
         "search",
-        "busca nos dois catálogos, um depois do outro",
+        "busca nos três catálogos, um depois do outro",
         "buscar",
         "search <termo>",
         "search artista álbum",
     ),
     ComandoInfo(
         "comparar",
-        "mesma busca nos dois, para comparar lado a lado",
+        "mesma busca nos três, para comparar lado a lado",
         "compare",
         "comparar <termo>",
     ),
@@ -109,13 +109,13 @@ COMANDOS: tuple[ComandoInfo, ...] = (
     ),
     ComandoInfo(
         "doctor",
-        "diagnóstico dos dois programas e do orquestrador",
+        "diagnóstico dos três programas e do orquestrador",
         "",
         "doctor [--json] [--completo]",
     ),
     ComandoInfo(
         "fila",
-        "fila compartilhada udl/Qobuz/Tidal (@fila)",
+        "fila compartilhada udl/Qobuz/Tidal/Deezer (@fila)",
         "queue",
         "fila adicionar|listar|nome|repetir|retry|limpar|baixar|remover",
     ),
@@ -146,7 +146,7 @@ COMANDOS: tuple[ComandoInfo, ...] = (
     ),
     ComandoInfo(
         "update",
-        "verifica versão nova dos três pacotes",
+        "verifica versão nova dos pacotes ultra",
         "",
         "update --check",
     ),
@@ -163,7 +163,7 @@ INICIO_RAPIDO: tuple[tuple[str, str, str], ...] = (
     (
         "2",
         "udl doctor",
-        "diagnóstico dos dois programas e do orquestrador",
+        "diagnóstico dos três programas e do orquestrador",
     ),
     (
         "3",
@@ -173,12 +173,12 @@ INICIO_RAPIDO: tuple[tuple[str, str, str], ...] = (
     (
         "4",
         "udl search <termo>",
-        "busca nos dois catálogos, um depois do outro",
+        "busca nos três catálogos, um depois do outro",
     ),
 )
 
 FLAGS: tuple[tuple[str, str], ...] = (
-    ("--em qobuz|tidal|ambos", "escolhe o programa (busca, modos compartilhados)"),
+    ("--em qobuz|tidal|deezer|ambos", "escolhe o programa (busca, modos compartilhados)"),
     ("--simular", "imprime o comando que rodaria, sem executar"),
     ("--perfil NOME", "perfil de configuração, antes do comando"),
     ("--version, -V", "versão do udl (ultra-core)"),

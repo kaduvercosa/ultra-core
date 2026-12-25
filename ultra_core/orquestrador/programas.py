@@ -1,11 +1,13 @@
 """Programas irmãos: localizar o executável e chamar como subprocesso.
 
 Ordem de resolução, por programa: configuração
-(``executavel_qobuz``/``executavel_tidal``) -> ambiente
-(``ULTRA_DL_QOBUZ_CMD``/``ULTRA_DL_TIDAL_CMD``) -> comando curto/longo
-no PATH (``qdl``/``qobuz-dl``, ``tdl``/``tidal-dl``) -> módulo Python
-instalado (``python -m qobuz_dl``/``tidal_dl``), que é o caminho do
-a-Shell quando o script de entrada não está no PATH.
+(``executavel_qobuz``/``executavel_tidal``/``executavel_deezer``) ->
+ambiente (``ULTRA_DL_QOBUZ_CMD``/``ULTRA_DL_TIDAL_CMD``/
+``ULTRA_DL_DEEZER_CMD``) -> comando curto/longo no PATH
+(``qdl``/``qobuz-dl``, ``tdl``/``tidal-dl``, ``dzdl``/``deezer-dl``)
+-> módulo Python instalado (``python -m qobuz_dl``/``tidal_dl``/
+``deezer_dl``), que é o caminho do a-Shell quando o script de
+entrada não está no PATH.
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ from typing import Any
 from ultra_core.demora import vigia_padrao, vigiar
 from ultra_core.orquestrador.config import Config
 from ultra_core.orquestrador.exceptions import ProgramaAusente, ProgramaQuebrado
-from ultra_core.orquestrador.referencia import QOBUZ, TIDAL
+from ultra_core.orquestrador.referencia import DEEZER, QOBUZ, TIDAL
 from ultra_core.plataforma import (
     citar_argumento,
     detectar_dispositivo,
@@ -55,7 +57,7 @@ _INFO: dict[str, dict[str, str | tuple[str, ...]]] = {
         "env": "ULTRA_DL_TIDAL_CMD",
         "pacote": "tidal-dl-ultra",
     },
-    "deezer": {
+    DEEZER: {
         "nome": "deezer-dl-ultra",
         "comandos": ("dzdl", "deezer-dl"),
         "modulo": "deezer_dl",

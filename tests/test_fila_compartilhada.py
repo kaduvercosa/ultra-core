@@ -81,7 +81,8 @@ def ambiente(tmp_path, monkeypatch):
         )
     monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(config_dir))
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "config-irmaos"))
-    for variavel in ("ULTRA_DL_FILA_DIR", "QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR"):
+    monkeypatch.setenv("DEEZER_DL_ULTRA_CONFIG_DIR", str(tmp_path / "config-deezer"))
+    for variavel in ("ULTRA_DL_FILA_DIR", "QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR", "DEEZER_DL_FILA_DIR"):
         monkeypatch.delenv(variavel, raising=False)
     monkeypatch.setenv("UDL_REGISTRO", str(registro))
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
@@ -449,7 +450,7 @@ def test_migracao_funde_tres_filas_na_ordem_de_chegada(tmp_path, monkeypatch):
     irmaos = tmp_path / "irmaos"
     monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(config))
     monkeypatch.setenv("CONFIG_DIR", str(irmaos))
-    for variavel in ("ULTRA_DL_FILA_DIR", "QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR"):
+    for variavel in ("ULTRA_DL_FILA_DIR", "QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR", "DEEZER_DL_FILA_DIR"):
         monkeypatch.delenv(variavel, raising=False)
     base = 1_700_000_000_000_000_000
     # Tidal (perfil casa) chegou primeiro, depois Qobuz falho, depois udl.
@@ -511,7 +512,7 @@ def test_migracao_so_sem_consumidor_ativo(tmp_path, monkeypatch):
     irmaos = tmp_path / "irmaos"
     monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(config))
     monkeypatch.setenv("CONFIG_DIR", str(irmaos))
-    for variavel in ("ULTRA_DL_FILA_DIR", "QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR"):
+    for variavel in ("ULTRA_DL_FILA_DIR", "QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR", "DEEZER_DL_FILA_DIR"):
         monkeypatch.delenv(variavel, raising=False)
     _item_antigo(irmaos / "qobuz-dl" / "fila", 1_700_000_000_000_000_000, Q1)
     fila = FilaCompartilhada()
@@ -808,7 +809,7 @@ def test_migracao_id_e_isrc_com_padrao_do_config(tmp_path, monkeypatch):
     config = tmp_path / "config"
     monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(config))
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "irmaos"))
-    for variavel in ("ULTRA_DL_FILA_DIR", "QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR"):
+    for variavel in ("ULTRA_DL_FILA_DIR", "QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR", "DEEZER_DL_FILA_DIR"):
         monkeypatch.delenv(variavel, raising=False)
     config.mkdir(parents=True)
     (config / "config.ini").write_text("[geral]\nid_padrao = tidal\nisrc_padrao = qobuz\n", encoding="utf-8")
@@ -845,7 +846,7 @@ def test_migracao_pedido_novo_do_mesmo_link_importa(tmp_path, monkeypatch):
     irmaos = tmp_path / "irmaos"
     monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(config))
     monkeypatch.setenv("CONFIG_DIR", str(irmaos))
-    for variavel in ("ULTRA_DL_FILA_DIR", "QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR"):
+    for variavel in ("ULTRA_DL_FILA_DIR", "QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR", "DEEZER_DL_FILA_DIR"):
         monkeypatch.delenv(variavel, raising=False)
     pasta_antiga = irmaos / "qobuz-dl" / "fila"
     _item_antigo(pasta_antiga, 1_700_000_000_000_000_000, Q1)
@@ -885,7 +886,7 @@ def test_migracao_id_respeita_perfil_ativo(tmp_path, monkeypatch, capsys):
     config = tmp_path / "config"
     monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(config))
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "irmaos"))
-    for variavel in ("ULTRA_DL_FILA_DIR", "QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR"):
+    for variavel in ("ULTRA_DL_FILA_DIR", "QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR", "DEEZER_DL_FILA_DIR"):
         monkeypatch.delenv(variavel, raising=False)
     config.mkdir(parents=True)
     (config / "config.ini").write_text(
@@ -924,7 +925,7 @@ def test_migracao_url_sem_esquema_mantem_dono_e_dedup(tmp_path, monkeypatch):
     config = tmp_path / "config"
     monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(config))
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "irmaos"))
-    for variavel in ("ULTRA_DL_FILA_DIR", "QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR"):
+    for variavel in ("ULTRA_DL_FILA_DIR", "QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR", "DEEZER_DL_FILA_DIR"):
         monkeypatch.delenv(variavel, raising=False)
     config.mkdir(parents=True)
     (config / "fila.json").write_text(

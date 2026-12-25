@@ -31,9 +31,7 @@ def _aesgcm():
     try:
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     except ImportError as exc:  # pragma: no cover - depende do extra instalado
-        raise RuntimeError(
-            "recurso criptográfico indisponível; instale ultra-core[security]"
-        ) from exc
+        raise RuntimeError("recurso criptográfico indisponível; instale ultra-core[security]") from exc
     return AESGCM
 
 

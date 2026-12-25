@@ -29,7 +29,7 @@ from ultra_core.orquestrador.config import CHAVES, Config, gravar, ler_config, p
 from ultra_core.orquestrador.consumo import baixar_fila
 from ultra_core.orquestrador.exceptions import ErroUltra, ErroUso, ProgramaAusente
 from ultra_core.orquestrador.home import apresentacao, home_texto
-from ultra_core.orquestrador.referencia import PROGRAMAS, Referencia, agrupar, rotear
+from ultra_core.orquestrador.referencia import DEEZER, PROGRAMAS, Referencia, agrupar, rotear
 from ultra_core.orquestrador.retry import retry_fila
 from ultra_core.plataforma import (
     estado_terminal,
@@ -40,9 +40,16 @@ from ultra_core.plataforma import (
     preparar_terminal,
 )
 
-_ALIASES_PROGRAMA = {"qobuz": "qobuz", "qdl": "qobuz", "tidal": "tidal", "tdl": "tidal", "deezer": "deezer", "dzdl": "deezer"}
+_ALIASES_PROGRAMA = {
+    "qobuz": "qobuz",
+    "qdl": "qobuz",
+    "tidal": "tidal",
+    "tdl": "tidal",
+    "deezer": "deezer",
+    "dzdl": "deezer",
+}
 
-# Modos que existem nos dois programas: com URL roteia sozinho; sem
+# Modos compartilhados dos programas: com URL roteia sozinho; sem
 # URL pede --em (ou programa_padrao), nunca chuta. O retry NÃO está
 # aqui: `udl retry` é o modo da fila compartilhada (baixa de novo só
 # o que faltou/falhou, desenho aprovado); o modo antigo do programa
@@ -184,7 +191,7 @@ def _baixar(config: Config, args: list[str]) -> int:
     expandido = _expandir_listas(resto)
     # @fila/--atalho/--atalho-json são do consumidor em qualquer
     # posição: --atalho antes, entre ou depois dos links (inclusive
-    # misto Qobuz+Tidal) é o mesmo download direto do Atalho, com um
+    # misto Qobuz+Tidal+Deezer) é o mesmo download direto do Atalho, com um
     # resumo total único -- nunca refs vazias nem um resumo por
     # programa. Sem @fila e sem --atalho, nada muda no terminal.
     tem_fila = TOKEN_FILA in expandido
@@ -209,11 +216,6 @@ def _baixar(config: Config, args: list[str]) -> int:
         iniciais = []
         for ref in refs_brutas:
             referencia = rotear(ref, em=em, isrc_padrao=config["isrc_padrao"], id_padrao=config["id_padrao"])
-            if referencia.programa == "deezer":
-                raise ErroUso(
-                    "a integração direta do Deezer está disponível; o consumo pela fila/Atalho "
-                    "será habilitado quando o Deezer implementar o contrato de sessão JSON compartilhada"
-                )
             iniciais.append(
                 Item(
                     nome="",
@@ -321,7 +323,9 @@ def _perguntar_plataforma_busca(config: Config, termo: str) -> list[str]:
         try:
             escolha = input("- ").strip().lower()
         except (EOFError, KeyboardInterrupt):
-            raise ErroUso("busca cancelada: escolha com --em qobuz, --em tidal, --em deezer ou --em ambos") from None
+            raise ErroUso(
+                "busca cancelada: escolha com --em qobuz, --em tidal, --em deezer ou --em ambos"
+            ) from None
         if escolha in ("1", "qobuz", "qdl"):
             return ["qobuz"]
         if escolha in ("2", "tidal", "tdl"):
@@ -376,17 +380,33 @@ def _args_busca(programa: str, resto: list[str]) -> tuple[str, list[str]]:
             else:
                 i += 1
         return " ".join(termo), ["search", *aceitas]
-    # --filter-label é só do qobuz: fora do repasse ao tidal.
+    # --filter-label/-sd/-sq são só do qobuz: fora do repasse aos
+    # outros. O Deezer chama o tipo de --tipo (não --type) e o limite
+    # de -n/--limite/--limit (não -l): traduz, senão o argparse dele
+    # rejeita a busca que o udl montou.
     limpas: list[str] = []
     i = 0
     while i < len(flags):
-        if flags[i] == "--filter-label":
+        flag = flags[i]
+        if flag == "--filter-label":
             i += 2
             continue
-        if flags[i].startswith("--filter-label="):
+        if flag.startswith("--filter-label=") or flag in ("-sd", "--sort-date", "-sq", "--skip-quality"):
             i += 1
             continue
-        limpas.append(flags[i])
+        if programa == "deezer" and flag == "--type" and i + 1 < len(flags):
+            limpas.extend(["--tipo", flags[i + 1]])
+            i += 2
+            continue
+        if programa == "deezer" and flag.startswith("--type="):
+            limpas.append("--tipo=" + flag.split("=", 1)[1])
+            i += 1
+            continue
+        if programa == "deezer" and flag == "-l" and i + 1 < len(flags):
+            limpas.extend(["--limit", flags[i + 1]])
+            i += 2
+            continue
+        limpas.append(flag)
         i += 1
     return " ".join(termo), ["search", *limpas, *termo]
 
@@ -434,20 +454,27 @@ def _buscar(config: Config, args: list[str], *, comparar: bool) -> int:
 
 def _compartilhado(config: Config, comando: str, args: list[str]) -> int:
     em, simular, resto = _extrair_orquestrador(args)
-    if (
-        comando == "login"
-        and config.perfil
-        and not any(arg == "--perfil" or arg.startswith("--perfil=") for arg in resto)
-    ):
-        # O --perfil global já escolheu executável/flags do perfil;
-        # repassa ao dono p/ a sessão ser a do perfil, não a padrão
-        # dele (é o comando que o resumo/.falhou recomenda).
-        resto = [*resto, "--perfil", config.perfil]
+
+    def args_do_dono(programa: str) -> list[str]:
+        if (
+            comando == "login"
+            and config.perfil
+            and not any(arg == "--perfil" or arg.startswith("--perfil=") for arg in resto)
+        ):
+            # O --perfil global já escolheu executável/flags do
+            # perfil; repassa ao dono p/ a sessão ser a do perfil,
+            # não a padrão dele (é o comando que o resumo/.falhou
+            # recomenda). No dzdl ele é global: antes do subcomando.
+            if programa == DEEZER:
+                return ["--perfil", config.perfil, comando, *resto]
+            return [comando, *resto, "--perfil", config.perfil]
+        return [comando, *resto]
+
     if em == "ambos":
         codigo = 0
         for programa in PROGRAMAS:
             try:
-                resultado = _rodar(config, programa, [comando, *resto], simular=simular)
+                resultado = _rodar(config, programa, args_do_dono(programa), simular=simular)
             except ProgramaAusente as erro:
                 print(f"[!] {erro}", file=sys.stderr)
                 resultado = 1
@@ -457,7 +484,7 @@ def _compartilhado(config: Config, comando: str, args: list[str]) -> int:
                 codigo = resultado
         return codigo
     if em:
-        return _rodar(config, em, [comando, *resto], simular=simular)
+        return _rodar(config, em, args_do_dono(em), simular=simular)
     # URL entre os argumentos decide sozinha.
     for arg in resto:
         if arg.startswith("-"):
@@ -467,12 +494,12 @@ def _compartilhado(config: Config, comando: str, args: list[str]) -> int:
         except ErroUso:
             continue
         if referencia.tipo == "url":
-            return _rodar(config, referencia.programa, [comando, *resto], simular=simular)
+            return _rodar(config, referencia.programa, args_do_dono(referencia.programa), simular=simular)
     padrao = config["programa_padrao"].lower()
     if padrao in PROGRAMAS:
-        return _rodar(config, padrao, [comando, *resto], simular=simular)
+        return _rodar(config, padrao, args_do_dono(padrao), simular=simular)
     raise ErroUso(
-        f"`udl {comando}` existe nos dois programas: escolha com "
+        f"`udl {comando}` existe nos programas ultra: escolha com "
         f"--em qobuz, --em tidal, --em deezer ou --em ambos "
         "(ou grave programa_padrao no config)"
     )
@@ -690,7 +717,7 @@ def _config(config: Config, args: list[str]) -> int:
 
 
 def _fila(config: Config, args: list[str]) -> int:
-    """Fila única compartilhada: mesma fila do Qobuz e do Tidal."""
+    """Fila única compartilhada: mesma fila do Qobuz, Tidal e Deezer."""
     acao = args[0] if args else "listar"
     resto = args[1:]
     ap = apresentacao(config)
@@ -705,11 +732,6 @@ def _fila(config: Config, args: list[str]) -> int:
             rotear(ref, em=em, isrc_padrao=config["isrc_padrao"], id_padrao=config["id_padrao"])
             for ref in refs
         ]
-        if any(ref.programa == "deezer" for ref in referencias):
-            raise ErroUso(
-                "a fila compartilhada ainda aceita Qobuz e Tidal; o Deezer já pode ser "
-                "roteado e executado diretamente, mas falta portar o contrato de sessão da fila"
-            )
         if simular:
             # Simular não grava nem consulta nome na rede: só mostra
             # o que entraria (cache/slug), fila intacta.
@@ -719,7 +741,7 @@ def _fila(config: Config, args: list[str]) -> int:
                 print(rotulo_com_nome(ref, nome))
             return 0
         # Ausência avisa já na entrada, antes de gravar, sem barrar a
-        # fila nem o outro programa: o item espera a instalação.
+        # fila nem os outros programas: o item espera a instalação.
         ausentes = [
             programa
             for programa in dict.fromkeys(ref.programa for ref in referencias)

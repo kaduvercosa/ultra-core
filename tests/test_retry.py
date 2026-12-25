@@ -160,6 +160,7 @@ def ambiente(tmp_path, monkeypatch):
     monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(config_dir))
     monkeypatch.setenv("ULTRA_DL_FILA_DIR", str(fila_dir))
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "config-irmaos"))
+    monkeypatch.setenv("DEEZER_DL_ULTRA_CONFIG_DIR", str(tmp_path / "config-deezer"))
     monkeypatch.setenv("ULTRA_DL_FILA_SEM_MIGRACAO", "1")
     monkeypatch.setenv("HOME", str(tmp_path / "casa"))
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "casa"))

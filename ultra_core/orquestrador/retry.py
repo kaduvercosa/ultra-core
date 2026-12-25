@@ -35,8 +35,8 @@ novo; o ``retry`` faz os dois passos num comando só, sobre a fila
   quando o programa pai pede, como no baixar).
 
 Os irmãos implementam o mesmo contrato nas portas deles
-(``qobuz-dl retry``/``tidal-dl retry`` sobre a mesma fila, baixando
-os próprios nativamente e delegando os do outro assim), usando o
+(``qobuz-dl retry``/``tidal-dl retry``/``deezer-dl retry`` sobre a mesma fila, baixando
+os próprios nativamente e delegando os dos outros assim), usando o
 consumidor de falhos e os títulos de :mod:`ultra_core.fila`.
 """
 
@@ -63,6 +63,7 @@ from ultra_core.fila import (
     eh_tipo_colecao,
     etiqueta_do_tipo,
     motivo_do_detalhe,
+    projetar_migracao,
     rotulo_com_nome,
     separar_instrucao,
     titulo_falta,
@@ -418,7 +419,14 @@ def _retry_fila_impl(
             if f.esta_ativo()
             else [item for item in f.em_andamento() if item.dados.get("origem_andamento") == MODO_RETRY]
         )
-        falhos = sorted([*f.falhos(), *orfaos], key=lambda item: item.nome)
+        # Simular projeta a migração em memória: a numeração é a
+        # mesma do retry real, sem arquivar nem gravar nada.
+        falhos_atuais = [i for i in f.todos_sem_migrar() if i.estado == "falhou"]
+        projetados = [i for i in projetar_migracao(f) if i.estado == "falhou"]
+        falhos = sorted(
+            [*falhos_atuais, *projetados, *orfaos],
+            key=lambda i: int(i.nome[:20]) if i.nome[:20].isdigit() else int(i.criado_em * 1e9),
+        )
     else:
         # Sob posse: órfão de retry encerrado pelo sistema volta a
         # .falhou antes de contar/selecionar (senão o retry diria

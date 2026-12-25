@@ -3,8 +3,14 @@
 Um comando só para os três programas. O `udl` reconhece pela URL qual
 programa usar e repassa comandos e flags fiéis ao programa instalado.
 Ele não baixa nada por conta própria: quem baixa continua sendo o
-qobuz-dl-ultra ou o tidal-dl-ultra, com login, config e biblioteca
-próprios.
+qobuz-dl-ultra, o tidal-dl-ultra ou o deezer-dl-ultra, com login,
+config e biblioteca próprios.
+
+> Estado: a 0.10.6 publicada no PyPI ainda não conhece o Deezer. O
+> reconhecimento/roteamento direto do Deezer e a integração dele à
+> fila única/Atalho/nome descritos aqui estão no `master` ainda não
+> lançado (sem tag/release); instalado pelo PyPI, o `udl` segue só
+> com Qobuz/Tidal até a próxima versão do núcleo.
 
 O comando mora no ultra-core como entry point opcional
 (`udl`/`ultra-dl`): os três programas já dependem do núcleo, então o
@@ -63,7 +69,9 @@ Na busca sem `--em`, um painel pergunta **Buscar onde?**
 vai posicional ao Tidal e ao Deezer; ao Qobuz não vai, porque o `search` dele é
 interativo e não aceita termo posicional -- só as flags dele
 (`-l/-sd/-sq/--filter-label`) são repassadas, e o painel avisa para
-digitar o termo na tela do Qobuz.
+digitar o termo na tela do Qobuz. Ao Deezer, `--type` vira
+`--tipo` e `-l` vira `--limit` (são os nomes que o `search` dele
+aceita); flag só do Qobuz não vai aos outros.
 
 Flags depois das URLs são do programa do link e vão repassadas sem
 interpretação. Flags do orquestrador: `--em qobuz|tidal|deezer|ambos`,
@@ -76,22 +84,29 @@ interpretação. Flags do orquestrador: `--em qobuz|tidal|deezer|ambos`,
 | :--- | :--- |
 | URL `qobuz.com`/`play.`/`open.`/`www.` | qobuz-dl-ultra |
 | URL `tidal.com`/`listen.`/`www.` (inclusive sufixo `/u`) | tidal-dl-ultra |
-| URL `deezer.com`/`www.` | deezer-dl-ultra |
+| URL `deezer.com`/`www.`/`open.`, link curto `link.deezer.com`/`deezer.page.link`/`dzr.page.link` e `deezer://track/<id>` do app | deezer-dl-ultra |
 | `qobuz:<id>` / `tidal:<id>` / `deezer:<id>` | programa do prefixo, ID repassado pelado |
 | ISRC | pode existir nos três: pede `--em` ou `isrc_padrao` no config |
 | ID pelado | pode existir nos três: pede prefixo, `--em` ou `id_padrao` |
 
 Nada de chute: referência ambígua é erro claro pedindo a escolha.
 
-## Fila única compartilhada (udl + Qobuz + Tidal)
+## Fila única compartilhada (udl + Qobuz + Tidal + Deezer)
 
-A fila compartilhada continua limitada ao Qobuz e Tidal nesta etapa: adicionar, listar, nome, repetir,
-limpar, remover e baixar enxergam exatamente os mesmos itens, não
-importa a porta (`udl fila`, `qobuz-dl fila`, `tidal-dl fila` ou o
+Adicionar, listar, nome, repetir, limpar, remover, baixar e retry
+enxergam exatamente os mesmos itens, não importa a porta (`udl
+fila`, `qobuz-dl fila`, `tidal-dl fila`, `deezer-dl fila` ou o
 módulo leve `python3 -m ultra_core.fila`, sem login aqui, que
-aceita links do Qobuz e Tidal roteando pelo host). Cada item sabe
-qual programa é dono do link e com qual perfil foi adicionado
-(perfil não cria fila separada: fica gravado no item).
+aceita links do Qobuz, Tidal e Deezer roteando pelo host --
+inclusive link curto do Deezer, com etiqueta `[ DEEZER · LINK ]`
+até o dono resolver o destino). Cada item sabe qual programa é
+dono do link e com qual perfil foi adicionado (perfil não cria
+fila separada: fica gravado no item). Quem consome delega cada
+link ao programa dono no contrato de sessão JSON compartilhada
+(`--atalho-json`); o Deezer detalha por faixa (`baixadas`/
+`existentes`/`falhas`/`itens` com `estado`), e o núcleo agrega
+no mesmo resumo total único em texto puro do Atalho, com a faixa
+que faltou e o motivo no parcial.
 
 ```text
 udl fila adicionar <url> [url...] [flags]
@@ -149,7 +164,7 @@ item] [--perfil NOME] --atalho --atalho-json`. O dono prefixa o
 banner com `Fila i/N ·` (só com mais de 1 link), suprime o resumo
 do link e devolve a linha JSON para quem consumiu agregar no
 resumo final único, com o programa em cada item
-(`[ QOBUZ · ÁLBUM ]`, `[ TIDAL · PLAYLIST ]`, `[ TIDAL · MIX ]`,
+(`[ QOBUZ · ÁLBUM ]`, `[ TIDAL · PLAYLIST ]`, `[ TIDAL · MIX ]`, `[ DEEZER · ÁLBUM ]`,
 `[ LINKS QUE FALHARAM ]`). No modo Atalho o JSON é canal interno
 capturado sempre (o resultado devolvido é só o resumo total da
 fila em texto puro, sem barra/aviso/log intermediário em
@@ -188,7 +203,7 @@ instrução de instalação e os demais seguem.
 
 **Download direto no Atalho** (`udl dl --atalho LINK`, desde a
 0.10.0 publicada no PyPI): sem `@fila`, o `--atalho` pode vir
-antes, entre ou depois dos links, misto Qobuz+Tidal inclusive, e o
+antes, entre ou depois dos links, misto Qobuz+Tidal+Deezer inclusive, e o
 resultado é **um resumo total único** em texto puro com
 `Artista — Título` em sucesso, parcial, falha e já existia
 (ex.: `✓ [ TIDAL · ÁLBUM ] Artista — Disco · 13/13 prontas · 13
@@ -254,8 +269,9 @@ ex.: `[ TIDAL · ÁLBUM ] ✓ KATSEYE — WILD · 1 nova · 12 já
 estavam`), no terminal e no Atalho; o resumo de parcial/falha do
 baixar indica o retry. `repetir` continua existindo (só devolve
 para pendente, sem baixar), mas o resumo parou de indicá-lo. Nas
-portas dos irmãos, `qobuz-dl retry`/`tidal-dl retry` fazem o mesmo
-sobre a mesma fila (nativo no próprio, delegando o do outro), com
+portas dos irmãos, `qobuz-dl retry`/`tidal-dl retry`/`deezer-dl
+retry` fazem o mesmo sobre a mesma fila (nativo no próprio,
+delegando o dos outros), com
 o consumidor de falhos sync/async de `ultra_core.fila`.
 
 A fila mora em `<config ultra-dl>/fila`, um arquivo por item
@@ -263,11 +279,13 @@ A fila mora em `<config ultra-dl>/fila`, um arquivo por item
 flags, tentativas, erro, criado_em e o nome aprendido quando
 houve), com a marca `ativo` e o cache
 `nomes.json` compartilhados. `ULTRA_DL_FILA_DIR` muda o lugar para
-os três de uma vez; as variáveis antigas `QOBUZ_DL_FILA_DIR`/
-`TIDAL_DL_FILA_DIR` apontam para o mesmo lugar.
+todos de uma vez; as variáveis antigas `QOBUZ_DL_FILA_DIR`/
+`TIDAL_DL_FILA_DIR`/`DEEZER_DL_FILA_DIR` apontam para o mesmo lugar.
 
-Na primeira execução, as três filas antigas (`fila.json` do udl e as
-pastas `fila/` do Qobuz e do Tidal, perfis inclusive) são fundidas
+Na primeira execução, as filas antigas (`fila.json` do udl, as
+pastas `fila/` do Qobuz e do Tidal e o `fila.json` do Deezer na
+pasta de config dele -- `Documents/.deezer-dl-ultra` no iOS,
+`~/.config/deezer-dl-ultra` fora dele, perfis inclusive) são fundidas
 na fila única na ordem original de chegada, preservando pendentes,
 falhos, flags, tentativas e perfis; link repetido entra uma vez só,
 na posição mais antiga, e `.andamento` órfão volta a pendente. As
@@ -296,14 +314,15 @@ udl --perfil casa tags pasta
 ```
 
 Chaves: `accent_color`, `programa_padrao`, `isrc_padrao`,
-`id_padrao`, `executavel_qobuz`, `executavel_tidal`, `flags_qobuz`,
-`flags_tidal` (flags extras anexadas a toda chamada daquele programa),
+`id_padrao`, `executavel_qobuz`, `executavel_tidal`,
+`executavel_deezer`, `flags_qobuz`, `flags_tidal`, `flags_deezer`
+(flags extras anexadas a toda chamada daquele programa),
 `notificar` (`true` liga a notificação de fim de fila, opt-in).
 
 ## Como o programa irmão é encontrado
 
 1. `executavel_qobuz`/`executavel_tidal`/`executavel_deezer` do config;
-2. `ULTRA_DL_QOBUZ_CMD`/`ULTRA_DL_TIDAL_CMD` do ambiente;
+2. `ULTRA_DL_QOBUZ_CMD`/`ULTRA_DL_TIDAL_CMD`/`ULTRA_DL_DEEZER_CMD` do ambiente;
 3. `qdl`/`qobuz-dl` ou `tdl`/`tidal-dl` ou `dzdl`/`deezer-dl` no PATH;
 4. módulo Python instalado (`python -m qobuz_dl`/`tidal_dl`/`deezer_dl`), caminho
    do a-Shell quando o script de entrada não está no PATH.
@@ -332,27 +351,28 @@ instalado baixa e só o grupo ausente falha, com o aviso.
 | macOS | `python3 -m pip install -U qobuz-dl-ultra` |
 | Linux | `python3 -m pip install --user -U qobuz-dl-ultra` (ou `pipx install qobuz-dl-ultra`) |
 
-Para o tidal, troque o pacote por `tidal-dl-ultra`. Depois de
-instalar, confira com `udl doctor`. Se o programa já estiver
-instalado fora do PATH, aponte com
-`udl config set executavel_qobuz <caminho>` (ou `executavel_tidal`).
+Para o tidal/deezer, troque o pacote por
+`tidal-dl-ultra`/`deezer-dl-ultra`. Depois de instalar, confira
+com `udl doctor`. Se o programa já estiver instalado fora do
+PATH, aponte com `udl config set executavel_qobuz <caminho>` (ou
+`executavel_tidal`/`executavel_deezer`).
 
 ## Novidades sugeridas (não implementadas)
 
 - `udl sync-favorites --em ambos` já funciona pelo repasse; falta
   deduplicar entre catálogos por ISRC na biblioteca comum.
-- Comparação de qualidade real do mesmo álbum nos dois antes de
+- Comparação de qualidade real do mesmo álbum nos três antes de
   baixar (exige os programas exporem inspeção em JSON).
 - Histórico unificado de downloads a partir dos `.report.json` dos
-  dois, que já têm o mesmo formato.
+  programas, que já têm o mesmo formato.
 
 
 ## Programa instalado, mas quebrado
 
 Se o programa da URL está instalado mas falha ao importar
 (dessincronia com o ultra-core, em modo editável ou não), o `udl`
-avisa nomeando o erro e como atualizar os dois juntos, sem
-traceback cru e sem bloquear o outro programa no lote misto. O
+avisa nomeando o erro e como atualizar programa e núcleo juntos,
+sem traceback cru e sem bloquear os outros programas no lote misto. O
 `udl doctor` mostra esse estado. A dica de reparo editável cita o
 interpretador do dispositivo quando o Python do irmão é
 desconhecido (PR #36): `py -m pip` no Windows (na forma do shell,
@@ -363,7 +383,7 @@ têm pip próprio.
 ## Doctor, completion, hooks e fila com retry
 
 - `udl doctor [--completo] [--json]`: dispositivo, Python, config,
-  downloads padrão, cache, terminal e os dois programas; `--json`
+  downloads padrão, cache, terminal e os três programas; `--json`
   entrega estruturado e `--completo` roda o doctor de cada programa.
 - `udl completion bash|zsh|fish|powershell`: PowerShell sai como
   `Register-ArgumentCompleter` para colar no `$PROFILE`.

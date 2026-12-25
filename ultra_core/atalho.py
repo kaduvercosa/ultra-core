@@ -47,7 +47,7 @@ aprovado em 2026-12-25):
   total em texto puro e o JSON do programa dono é canal interno
   capturado entre programas.
 
-Módulo puro (só biblioteca padrão): os irmãos (qobuz/tidal) emitem
+Módulo puro (só biblioteca padrão): os irmãos (qobuz/tidal/deezer) emitem
 o banner escalonado no ``atalho.py`` deles -- inclusive delegados,
 em sessão externa -- e o núcleo, como orquestrador, não emite
 banner por cima: passa sessão/posição/modo/base do anel ao dono,
