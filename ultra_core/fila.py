@@ -204,7 +204,10 @@ _SUFIXO_POR_ESTADO = {estado: sufixo for sufixo, estado in _ESTADO_POR_SUFIXO.it
 # e utils.parse_url do tidal), exigindo link de verdade: arquivo
 # local ou texto solto não entra na fila compartilhada.
 _LINK_QOBUZ = re.compile(
-    r"^https?://(?:w{3}|open|play)\.qobuz\.com"
+    # Esquema opcional: o roteador aceita host pelado
+    # (``play.qobuz.com/album/<id>``) e a fila grava como digitado;
+    # reconhecer aqui mantém nome/cache/coleção p/ item já gravado.
+    r"^(?:https?://)?(?:(?:w{3}|open|play)\.)?qobuz\.com"
     r"(?:/[a-z]{2}-[a-z]{2})?/(album|artist|track|playlist|label)"
     # O id é o último segmento: com slug (/album/nome/123) ele não
     # pode ser confundido com o slug, mesmo slug sem hífen.
@@ -212,7 +215,9 @@ _LINK_QOBUZ = re.compile(
     re.IGNORECASE,
 )
 _LINK_TIDAL = re.compile(
-    r"^(?:https?://(?:www\.|listen\.)?tidal\.com/(?:browse/)?(?:album/\d+/)?|tidal://)"
+    # Idem Tidal: ``tidal.com/browse/mix/<id>`` sem esquema e
+    # ``tidal://mix/<id>`` do app são o mesmo link que a forma HTTPS.
+    r"^(?:(?:https?://)?(?:www\.|listen\.)?tidal\.com/(?:browse/)?(?:album/\d+/)?|tidal://)"
     # Mix é coleção do Tidal como a playlist (``/mix/<id>`` e
     # ``/browse/mix/<id>``): tipo próprio p/ etiqueta/cache/dedup não
     # se confundirem com playlist de mesmo id, comportamento de

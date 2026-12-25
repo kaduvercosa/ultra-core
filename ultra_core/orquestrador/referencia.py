@@ -3,7 +3,9 @@
 Regra de ouro: só roteia sozinho o que é inequívoco.
 
 - URL com host do Qobuz ou do Tidal (com ou sem esquema, subdomínios
-  ``play``/``open``/``www``/``listen`` e sufixo ``/u`` do Tidal).
+  ``play``/``open``/``www``/``listen`` e sufixo ``/u`` do Tidal) e
+  link do app do Tidal (``tidal://mix/<id>`` e demais tipos),
+  normalizado para a URL HTTPS equivalente ao delegar.
 - Prefixo explícito ``qobuz:<id>``, ``tidal:<id>`` (o prefixo sai e o
   ID pelado é repassado ao programa).
 - ISRC (12 caracteres: 2 letras de país, 3 alfanuméricos de
@@ -34,6 +36,13 @@ _HOSTS = {
 # ISRC: CCXXXYYNNNNN (ISO 3901), hífens opcionais entre os blocos.
 _ISRC = re.compile(r"^[A-Za-z]{2}-?[A-Za-z0-9]{3}-?\d{2}-?\d{5}$")
 _PREFIXO = re.compile(r"^(qobuz|tidal|isrc):(.+)$", re.IGNORECASE)
+# Link do app do Tidal: ``tidal://mix/<id>`` (e demais tipos) é URL,
+# não o prefixo ``tidal:<id>`` -- sem distinguir, o dono recebia
+# ``//mix/<id>``. Normaliza p/ a URL HTTPS equivalente ao delegar.
+_APP_TIDAL = re.compile(
+    r"^tidal://((?:browse/)?(?:album/\d+/)?(?:album|track|playlist|mix|artist|video)/[0-9A-Za-z-]+.*)$",
+    re.IGNORECASE,
+)
 # ID pelado plausível: sem espaço, sem barra, curto.
 _ID_PELADO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{2,63}$")
 
@@ -92,6 +101,14 @@ def rotear(
     forcado = em.strip().lower()
     if forcado and forcado not in PROGRAMAS:
         raise ErroRoteamento(f"--em inválido: {em!r} (use qobuz ou tidal)")
+
+    app_tidal = _APP_TIDAL.match(bruto)
+    if app_tidal:
+        if forcado and forcado != TIDAL:
+            raise ErroRoteamento(
+                f"a URL é do {TIDAL}, mas --em pediu {forcado}: remova o --em ou corrija a URL"
+            )
+        return Referencia(TIDAL, f"https://tidal.com/{app_tidal.group(1)}", "url", bruto)
 
     prefixo = _PREFIXO.match(bruto)
     if prefixo:

@@ -4,8 +4,9 @@
 
 - **Mix do Tidal com paridade de playlist (master, não lançado;
   PyPI segue 0.10.1 sem isto):** URL `tidal.com/mix/<id>` e
-  `tidal.com/browse/mix/<id>` (também `listen.tidal.com/mix/<id>/u`
-  e `tidal://mix/<id>`) vira tipo próprio `mix` na fila única:
+  `tidal.com/browse/mix/<id>` (também `listen.tidal.com/mix/<id>/u`,
+  `tidal://mix/<id>` do app normalizado p/ HTTPS ao delegar e as
+  formas sem esquema) vira tipo próprio `mix` na fila única:
   roteamento delegando ao tidal-dl-ultra no terminal, no direto e
   no consumo da fila, nome perguntado ao módulo leve do dono e
   gravado em `nomes.json` como `tidal:mix:<id>` (identidade/cache

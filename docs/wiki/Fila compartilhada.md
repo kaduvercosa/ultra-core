@@ -125,7 +125,8 @@ por uma versão antiga.
 Na `master` (quem instala do PyPI 0.10.1 ainda não recebe), URL
 de mix do Tidal -- `tidal.com/mix/<id>`,
 `tidal.com/browse/mix/<id>`, `listen.tidal.com/mix/<id>/u`,
-`tidal://mix/<id>` -- entra na fila como tipo próprio `mix`, com
+`tidal://mix/<id>` do app (normalizado p/ HTTPS ao delegar) e as
+formas sem esquema -- entra na fila como tipo próprio `mix`, com
 paridade de playlist: delega ao tidal-dl-ultra (terminal, direto,
 fila e retry), nome perguntado ao dono e gravado como
 `tidal:mix:<id>` sem mesclar com playlist de mesmo id, etiqueta

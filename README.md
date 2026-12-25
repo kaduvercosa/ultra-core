@@ -371,8 +371,10 @@ qual programa usar e repassa comandos/flags fiéis ao qobuz-dl-ultra ou
 ao tidal-dl-ultra instalado, sem duplicar lógica de download.
 Na `master` (não lançado; PyPI 0.10.1 ainda sem isto), URL de
 **mix do Tidal** -- `tidal.com/mix/<id>`,
-`tidal.com/browse/mix/<id>`, `listen.tidal.com/mix/<id>/u` e
-`tidal://mix/<id>` -- é tipo próprio `mix` com paridade de
+`tidal.com/browse/mix/<id>`, `listen.tidal.com/mix/<id>/u`,
+`tidal://mix/<id>` do app (normalizado p/ a URL HTTPS ao delegar,
+nunca confundido com o prefixo `tidal:<id>`) e as mesmas formas
+sem esquema -- é tipo próprio `mix` com paridade de
 playlist: delega ao tidal-dl-ultra no terminal/direto/fila/retry,
 nome perguntado ao dono e gravado em `nomes.json` como
 `tidal:mix:<id>` (sem mesclar com playlist de mesmo id), etiqueta

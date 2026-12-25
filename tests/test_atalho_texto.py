@@ -267,6 +267,7 @@ def test_leve_adicionar_invalido_texto_no_stdout_codigo_2(tmp_path, capsys):
     assert_texto_puro(saida.out)
     assert saida.err == ""
     assert "Link não reconhecido: só link do Qobuz ou do Tidal" in saida.out
+    assert "mix do Tidal" in saida.out
     assert fila.todos() == []
 
 

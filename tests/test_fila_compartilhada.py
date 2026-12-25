@@ -125,6 +125,18 @@ def test_mix_tidal_roteia_como_colecao_paridade_playlist(tmp_path):
     ):
         assert chave_do_link(link) == ("tidal", "mix", "uuid-333"), link
     assert chave_do_link("https://play.qobuz.com/mix/abc123") is None  # mix é só do Tidal
+    # Sem esquema (como a fila grava o digitado) e link do app: mesmo
+    # reconhecimento, p/ nome/cache/coleção valerem no item gravado.
+    for link in (
+        "tidal.com/mix/uuid-333",
+        "tidal.com/browse/mix/uuid-333",
+        "listen.tidal.com/mix/uuid-333/u",
+        "www.tidal.com/browse/mix/uuid-333",
+    ):
+        assert chave_do_link(link) == ("tidal", "mix", "uuid-333"), link
+    assert chave_do_link("tidal.com/playlist/uuid-1") == ("tidal", "playlist", "uuid-1")
+    assert chave_do_link("play.qobuz.com/album/abc123") == ("qobuz", "album", "abc123")
+    assert chave_do_link("qobuz.com/album/abc123") == ("qobuz", "album", "abc123")
     assert eh_tipo_colecao("mix") and eh_tipo_colecao("Mix")
     assert rotulo_com_nome("https://tidal.com/browse/mix/uuid-333", "Meu Mix") == "[ TIDAL · MIX ] Meu Mix"
     assert rotulo_com_nome("https://tidal.com/mix/uuid-333") == "[ TIDAL · MIX ] uuid-333"
@@ -141,6 +153,10 @@ def test_mix_tidal_roteia_como_colecao_paridade_playlist(tmp_path):
     repetido = fila.adicionar("https://tidal.com/browse/mix/uuid-333/u")
     assert (repetido.resultado, repetido.posicao, repetido.programa) == ("repetido", 1, "tidal")
     assert fila.adicionar("https://tidal.com/playlist/uuid-333").resultado == "novo"
+    assert len(fila.todos()) == 2
+    # Link do app e sem esquema são o mesmo pedido que a forma HTTPS.
+    assert fila.adicionar("tidal://mix/uuid-333").resultado == "repetido"
+    assert fila.adicionar("tidal.com/browse/mix/uuid-333").resultado == "repetido"
     assert len(fila.todos()) == 2
 
 
@@ -1093,3 +1109,14 @@ def test_guardar_detalhe_mix_um_item_preserva_nome_conhecido(tmp_path):
         },
     )
     assert fila.nome_cache("https://tidal.com/mix/uuid-9", "tidal") == "Meu Mix Novo"
+    # Item já gravado sem esquema: a proteção de coleção vale igual
+    # (álbum único sem nome/tipo na raiz não vira nome do mix).
+    fila.guardar_nome("tidal:mix:uuid-10", "Meu Mix")
+    fila.adicionar("tidal.com/browse/mix/uuid-10")
+    item_sem_esquema = next(i for i in fila.pendentes() if "uuid-10" in i.link)
+    fila.guardar_detalhe(
+        item_sem_esquema,
+        {"nome": "Artista — Álbum", "nomes": ["Artista — Álbum"], "nome_link": "Artista — Álbum"},
+    )
+    assert fila.nome_cache("tidal.com/browse/mix/uuid-10", "tidal") == "Meu Mix"
+    assert fila.nome_do_item(item_sem_esquema) == "Meu Mix"

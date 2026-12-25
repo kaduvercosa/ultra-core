@@ -164,6 +164,19 @@ def test_mix_tidal_terminal_delega_ao_tidal_e_fila_mostra_mix(ambiente, capsys):
     assert "[ TIDAL · MIX ] uuid-333" in capsys.readouterr().out
     assert main(["fila", "nome", "https://tidal.com/mix/uuid-333"]) == 0
     assert "[ TIDAL · MIX ] uuid-333" in capsys.readouterr().out
+    # Link do app não é prefixo tidal:<id>: normaliza p/ HTTPS e o
+    # dono recebe a URL, nunca "//mix/<id>".
+    referencia = rotear("tidal://mix/uuid-555")
+    assert (referencia.programa, referencia.tipo, referencia.valor) == (
+        "tidal",
+        "url",
+        "https://tidal.com/mix/uuid-555",
+    )
+    assert rotear("tidal://browse/mix/uuid-555").valor == "https://tidal.com/browse/mix/uuid-555"
+    with pytest.raises(ErroRoteamento, match="--em pediu"):
+        rotear("tidal://mix/uuid-555", em="qobuz")
+    assert main(["tidal://mix/uuid-555"]) == 0
+    assert chamadas(ambiente)[-1] == ["tdl", "dl", "https://tidal.com/mix/uuid-555"]
 
 
 def test_lote_misto_agrupa_e_agrega_erro(ambiente):
