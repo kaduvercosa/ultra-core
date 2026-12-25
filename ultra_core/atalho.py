@@ -729,8 +729,11 @@ class FilaTelasEtapa:
         if antiga in self._encerrados:
             self._encerrados.discard(antiga)
             self._encerrados.add(nova)
+        # Instância registrada do item (não a global): fechar outro
+        # lançamento por prefixo avança a global sem aposentar este.
+        instancia_item = self._ordem_itens.get(nova, (self._instancia_link,))[0]
         for tela in [self._atual, *self._telas]:
-            if tela is not None and tela.chave == antiga and tela.ordem[0] == self._instancia_link:
+            if tela is not None and tela.chave == antiga and tela.ordem[0] == instancia_item:
                 tela.chave = nova
 
     def _ordem_item(

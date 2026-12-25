@@ -643,3 +643,16 @@ def test_buffer_fechar_outro_lancamento_nao_desordena():
     assert telas[0].endswith("Um - Download")
     assert telas[1].endswith("Um - Pronta ✓")
     assert telas[2].endswith("Dois - Pronta ✓")
+
+
+def test_buffer_pasta_descoberta_apos_fechar_outro_lancamento():
+    # Apontamento devin PR #78: fechar outro lançamento por
+    # prefixo e depois descobrir pasta+número não separa as
+    # etapas da faixa (Pronta nunca antes do Download).
+    fila = FilaTelasEtapa()
+    fila.enfileirar("1", nome="Um", etapa="Download")  # sem número ainda
+    fila.limpar_link("a")
+    fila.enfileirar("b|1", numero=1, total=2, nome="Um", etapa="Pronta ✓", terminal=True)
+    telas = [fila.tela(float(indice)) for indice in range(2)]
+    assert telas[0].endswith("Um - Download")
+    assert telas[1].endswith("Um - Pronta ✓")
