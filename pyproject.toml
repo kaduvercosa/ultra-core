@@ -181,10 +181,11 @@ module = [
 ]
 ignore_errors = true
 
-# Extras opcionais compilados (covers/speed): podem não estar instalados
-# onde o mypy roda (CI de qualidade não instala Pillow/rapidfuzz) e o
-# código já degrada sem eles; sem isto o mypy acusava import-not-found do
-# PIL e o job de qualidade nunca ficava verde de verdade.
+# Extras opcionais compilados (covers/speed/security): podem não estar
+# instalados onde o mypy roda (CI de qualidade não instala
+# Pillow/rapidfuzz/cryptography) e o código já degrada sem eles; sem
+# isto o mypy acusava import-not-found do PIL/cryptography e o job de
+# qualidade nunca ficava verde de verdade.
 [[tool.mypy.overrides]]
 module = [
     "PIL",
@@ -197,6 +198,8 @@ module = [
     "filelock.*",
     "wcwidth",
     "wcwidth.*",
+    "cryptography",
+    "cryptography.*",
 ]
 ignore_missing_imports = true
 
