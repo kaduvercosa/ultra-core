@@ -2209,12 +2209,13 @@ class FilaCompartilhada:
         try:
             self._garantir()
             # O título é a tela do banner do iOS: nunca passa de 32
-            # caracteres (corte no meio, preservando começo e fim).
-            from ultra_core.atalho import cortar_meio
+            # caracteres. Tela escalonada do dono ([01/10] Nome -
+            # Etapa) preserva a etapa inteira e corta só o nome com
+            # …; o resto corta no meio (começo e fim sobrevivem).
+            from ultra_core.atalho import titulo_andamento
 
-            titulo_limpo = re.sub(r"^(?:Fila|Download|Álbum) \d+/1 · ", "", str(titulo))
             dados = {
-                "titulo": cortar_meio(titulo_limpo),
+                "titulo": titulo_andamento(titulo),
                 "nome": nome,
                 "programa": programa,
                 "posicao": posicao,
@@ -2623,7 +2624,13 @@ def publicar_andamento(
     posicao: str = "",
     modo: str = "",
 ) -> None:
-    """Grava o andamento (no máx. 1x a cada 2 s se o texto não mudou)."""
+    """Grava o andamento (no máx. 1x a cada 2 s se o texto não mudou).
+
+    Texto novo grava na hora: cada tela escalonada do dono
+    (``[01/10] Nome - Etapa``) é um evento real e nenhuma é
+    coalescida aqui -- quem coalesce intermediária velha é a fila
+    de telas de quem emite, sem descartar Pronta/Falha.
+    """
     try:
         instante = time.monotonic() if agora is None else agora
         texto = f"{posicao}\n{programa}\n{modo}\n{nome}\n{titulo}"

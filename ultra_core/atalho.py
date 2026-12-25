@@ -5,11 +5,25 @@ uma linha de título: toda tela daqui tem no máximo ``TITULO_MAX``
 (32) caracteres Unicode, conferida por teste de propriedade com
 nomes longos/Unicode -- não é truncamento na marra no fim.
 
-Regras do desenho (Eduardo, 2026-12-23):
+Regras do desenho (Eduardo, 2026-12-23; progresso escalonado
+aprovado em 2026-12-25):
 
-- prioridade fixa: posição na fila (só quando há mais de 1 link) >
-  progresso > falha/espera > nome > etapa detalhada; ``Fila 1/1 ·``
-  e ``Álbum 1/1`` saem, liberando espaço para nome/progresso;
+- com evento real de etapa, o banner é ESCALONADO, igual ao
+  terminal: ``[01/10] Blue Moon - Download`` e depois ``Capa``,
+  ``Letra``, a fonte (``Musixmatch``), ``Letra sync``, ``Tags``,
+  ``Pronta ✓`` -- nome da música no lugar de ``Faixa 01``, nome
+  longo cortado com ``…`` e etapa sempre inteira, tudo em até 32
+  caracteres. Paralelo mostra um evento real por vez, na ordem em
+  que acontece, intercalando faixas: sem rotação por relógio nem
+  agregado confuso; evento rápido demais coalesce a transição
+  intermediária velha da mesma faixa, mas ``Pronta ✓``/``Falha``
+  nunca são descartadas. O ``%`` mora só no anel (a tela de
+  Download da faixa ativa pode levá-lo quando quem emite sabe);
+  nome do álbum só no início/resumo, quando aplicável;
+- sem evento de etapa, vale o desenho anterior: prioridade fixa
+  posição na fila (só com mais de 1 link) > progresso >
+  falha/espera > nome > etapa detalhada; ``Fila 1/1 ·`` e
+  ``Álbum 1/1`` saem, liberando espaço para nome/progresso;
 - nome ``artista — título`` com orçamento dividido entre as partes
   e reticências no meio de cada parte quando preciso (artista longo
   nunca come o título inteiro);
@@ -21,16 +35,24 @@ Regras do desenho (Eduardo, 2026-12-23):
   progresso -> etapa. Falha (parada ``AVISO_S`` = 8 s), espera/retry
   com contagem e travamento preemptam a rotação na hora;
 - sequencial (1 em voo): existe a faixa atual, mostrada com número,
-  nome e o ``%`` dela. Paralelo: não há "a atual" -- agregado,
+  nome e o ``%`` dela. Paralelo sem evento escalonado: agregado,
   contagem em voo por fase, última pronta rotulada como pronta e
   falhas na tela de progresso. Com 1 em voo vale o sequencial mesmo
   se a configuração permitir mais;
-- o resultado devolvido ao Atalho continua só texto puro; o JSON do
-  programa dono é canal interno capturado entre programas.
+- heartbeat/"processando a fila" é só do Atalho (banner), nunca do
+  terminal; o resultado devolvido ao Atalho continua só o resumo
+  total em texto puro e o JSON do programa dono é canal interno
+  capturado entre programas.
 
-Módulo puro (só biblioteca padrão): os irmãos (qobuz/tidal) usam
-estas telas no ``atalho.py`` espelhado deles e o consumidor da fila
-do núcleo usa o mesmo desenho no andamento/resumo.
+Módulo puro (só biblioteca padrão): os irmãos (qobuz/tidal) emitem
+o banner escalonado no ``atalho.py`` deles -- inclusive delegados,
+em sessão externa -- e o núcleo, como orquestrador, não emite
+banner por cima: passa sessão/posição/modo/base do anel ao dono,
+preserva a tela escalonada no andamento compartilhado sem cortar
+a etapa e agrega só o resumo final (ver
+``ultra_core.orquestrador.consumo``). As primitivas escalonadas
+daqui (``tela_etapa_escalonada``/``FilaTelasEtapa``) são o desenho
+compartilhado desse formato.
 """
 
 from __future__ import annotations
@@ -42,12 +64,17 @@ from dataclasses import dataclass, field
 
 __all__ = [
     "AVISO_S",
+    "ETAPAS_ESCALONADAS",
     "ETAPA_MAX",
     "ROTACAO_S",
+    "TELA_ETAPA_S",
     "TITULO_MAX",
     "EstadoBanner",
+    "FilaTelasEtapa",
+    "TelaEtapa",
     "cortar_meio",
     "etapa_curta",
+    "etapa_escalonada",
     "motivo_curto",
     "nome_curto",
     "nomes_estaveis",
@@ -57,6 +84,7 @@ __all__ = [
     "tela_em_voo",
     "tela_espera",
     "tela_etapa",
+    "tela_etapa_escalonada",
     "tela_faixa_atual",
     "tela_falha",
     "tela_nome",
@@ -64,12 +92,17 @@ __all__ = [
     "tela_ultima_pronta",
     "tela_varios_albuns",
     "telas_banner",
+    "titulo_andamento",
 ]
 
 TITULO_MAX = 32  # o banner do iOS corta em ~32 caracteres
 ETAPA_MAX = 32
-ROTACAO_S = 2.5  # tempo de cada tela (antes 3 s)
+ROTACAO_S = 2.5  # tempo de cada tela da rotação (antes 3 s)
 AVISO_S = 8.0  # quanto tempo uma falha fica parada no banner
+TELA_ETAPA_S = 1.0  # tempo mínimo de cada tela da fila escalonada
+# Intermediária mais velha que isto, com outra mais nova da mesma
+# faixa atrás, coalesce (some); terminal nunca coalesce.
+ATRASO_COALESCER_S = 8.0
 
 _SEPARADOR = " — "
 
@@ -401,6 +434,269 @@ def tela_varios_albuns(albuns: int, feitas: int, total: int, *, tipo: str = "ál
     if total > 0:
         return cortar_meio(f"{albuns} {rotulo} · {feitas}/{total} faixas")
     return cortar_meio(f"{albuns} {rotulo} · baixando")
+
+
+# -- progresso escalonado (nome da música + etapa inteira) ------------------
+# Fase interna -> etapa curta e INTEIRA da tela escalonada. A fonte da
+# letra (Musixmatch, LRCLIB...) e o desfecho (Pronta ✓/Falha/Já
+# existia) entram como etapa livre de quem emite, já curta.
+ETAPAS_ESCALONADAS: dict[str, str] = {
+    "baixando": "Download",
+    "download": "Download",
+    "capa": "Capa",
+    "letra": "Letra",
+    "letra_sync": "Letra sync",
+    "sync": "Letra sync",
+    "sem_letra": "Sem letra",
+    "tags": "Tags",
+    "convertendo": "Convertendo",
+    "replaygain": "ReplayGain",
+    "verificando": "Verificando",
+    "pos": "Finalizando",
+    "consultando": "Consultando",
+    "lendo": "Lendo o link",
+    "pronta": "Pronta ✓",
+    "pronto": "Pronta ✓",
+    "falha": "Falha",
+    "ja_existia": "Já existia",
+}
+
+
+def etapa_escalonada(fase: object = "", etapa: object = "") -> str:
+    """Etapa inteira da tela escalonada, do mapa ou da fonte livre.
+
+    ``etapa`` livre (fonte da letra, ``Pronta ✓``) manda quando vem;
+    senão a fase canônica traduz pelo mapa; fase desconhecida sem
+    etapa livre devolve vazio (sem evento, vale a rotação).
+    """
+    livre = _limpo(etapa)
+    if livre:
+        return livre
+    chave = _sem_acento(_limpo(fase)).replace(" ", "_").replace("-", "_")
+    return ETAPAS_ESCALONADAS.get(chave, "")
+
+
+def _cabeca_escalonada(numero: object, total: int) -> str:
+    """``[01/10]`` da tela escalonada (número já formatado passa)."""
+    texto = _limpo(numero).strip("[]")
+    if not texto:
+        return ""
+    if "/" in texto or "." in texto:
+        return f"[{texto}]"
+    if texto.isdigit() and total > 0:
+        largura = max(2, len(str(total)))
+        return f"[{int(texto):0{largura}d}/{total}]"
+    return f"[{texto}]"
+
+
+def tela_etapa_escalonada(
+    numero: object = "",
+    total: int = 0,
+    nome: object = "",
+    etapa: object = "",
+    *,
+    fase: object = "",
+    limite: int = TITULO_MAX,
+    prefixo: str = "",
+    percentual: int | None = None,
+) -> str:
+    """``[01/10] Blue Moon - Download`` em até ``limite`` caracteres.
+
+    Nome longo corta com ``…`` (no meio, começo e fim sobrevivem) e
+    a etapa sai sempre inteira; prefixo de fila/download/retry entra
+    no orçamento antes do nome. Sem nome conhecido, ``Faixa NN`` só
+    como último recurso -- o desenho pede o nome da música. Etapa
+    vazia devolve vazio: quem chama cai na rotação de sempre.
+    """
+    texto_etapa = etapa_escalonada(fase, etapa)
+    if not texto_etapa:
+        return ""
+    if percentual is not None:
+        texto_etapa = f"{texto_etapa} {max(0, min(100, int(percentual)))}%"
+    limite = max(8, int(limite))
+    prefixo_limpo = _limpo(prefixo)
+    if prefixo_limpo and not prefixo_limpo.endswith("·"):
+        prefixo_limpo += " ·"
+    cabeca = _cabeca_escalonada(numero, total)
+    nome_limpo = _limpo(nome)
+    if not nome_limpo and cabeca:
+        nome_limpo = f"Faixa {_limpo(numero).strip('[]').split('/')[0]}"
+    # Orçamento: prefixo + cabeçalho + nome + " - " + etapa inteira.
+    fixo = len(texto_etapa) + 3
+    if prefixo_limpo:
+        fixo += len(prefixo_limpo) + 1
+    if cabeca:
+        fixo += len(cabeca) + 1
+    disponivel = limite - fixo
+    if nome_limpo and disponivel >= 4:
+        partes = [parte for parte in (prefixo_limpo, cabeca, cortar_meio(nome_limpo, disponivel)) if parte]
+        return " ".join(partes) + f" - {texto_etapa}"
+    partes = [parte for parte in (prefixo_limpo, cabeca) if parte]
+    if partes and len(" ".join(partes)) + 3 + len(texto_etapa) <= limite:
+        return " ".join(partes) + f" - {texto_etapa}"
+    if len(texto_etapa) <= limite:
+        return texto_etapa
+    return cortar_meio(texto_etapa, limite)
+
+
+@dataclass
+class TelaEtapa:
+    """Uma tela da fila escalonada: nome da música + etapa inteira."""
+
+    chave: str  # faixa (pasta+id/número) p/ coalescer e deduplicar
+    numero: str = ""
+    total: int = 0
+    nome: str = ""
+    etapa: str = ""
+    fase: str = ""
+    terminal: bool = False  # Pronta/Falha/Já existia: nunca descartar
+    criada_em: float = 0.0
+
+
+@dataclass
+class FilaTelasEtapa:
+    """Fila escalonada de telas de etapa, na ordem real dos eventos.
+
+    Um evento real por vez (paralelo intercala faixas na ordem em
+    que acontecem, sem rotação por relógio): cada tela fica no
+    mínimo ``TELA_ETAPA_S`` e o avanço é de uma tela por chamada,
+    então ``Pronta ✓``/``Falha`` nunca pulam a exibição mesmo se o
+    relógio saltar. Evento rápido demais coalesce a intermediária
+    velha da mesma faixa (fica a recente); terminal nunca é
+    descartada, nem na troca de link (``limpar_link``). Duplicata
+    da mesma faixa/etapa enriquece a tela que já estava na fila em
+    vez de repetir.
+    """
+
+    _telas: list[TelaEtapa] = field(default_factory=list)
+    _atual: TelaEtapa | None = None
+    _desde: float = 0.0
+
+    def enfileirar(
+        self,
+        chave: str,
+        *,
+        numero: object = "",
+        total: int = 0,
+        nome: object = "",
+        etapa: object = "",
+        fase: object = "",
+        terminal: bool = False,
+        agora: float = 0.0,
+    ) -> bool:
+        """Entra na fila na ordem real; ``False`` se não virou tela."""
+        texto_etapa = etapa_escalonada(fase, etapa)
+        if not texto_etapa:
+            return False
+        tela = TelaEtapa(
+            chave=str(chave or ""),
+            numero=_limpo(numero),
+            total=max(0, int(total or 0)),
+            nome=_limpo(nome),
+            etapa=texto_etapa,
+            fase=_sem_acento(_limpo(fase)).replace(" ", "_").replace("-", "_"),
+            terminal=bool(terminal),
+            criada_em=float(agora),
+        )
+        id_tela = tela.chave.rsplit("|", 1)[-1]
+        for outra in [self._atual, *self._telas]:
+            if outra is None or outra.etapa != tela.etapa:
+                continue
+            # Mesma faixa/etapa: chave igual ou mesmo id com/sem
+            # pasta (faixa avulsa anuncia Download antes e depois).
+            if (
+                outra.chave == tela.chave and (not tela.nome or not outra.nome or outra.nome == tela.nome)
+            ) or (tela.numero and outra.numero and id_tela and outra.chave.rsplit("|", 1)[-1] == id_tela):
+                outra.numero = tela.numero or outra.numero
+                outra.total = max(outra.total, tela.total)
+                outra.nome = tela.nome or outra.nome
+                outra.terminal = outra.terminal or tela.terminal
+                return True
+        self._telas.append(tela)
+        self._coalescer(agora)
+        return True
+
+    def _coalescer(self, agora: float) -> None:
+        """Intermediária velha da mesma faixa sai; terminal fica."""
+        ultimas: dict[str, int] = {}
+        for indice, tela in enumerate(self._telas):
+            if not tela.terminal:
+                ultimas[tela.chave] = indice
+        self._telas = [
+            tela
+            for indice, tela in enumerate(self._telas)
+            if tela.terminal
+            or ultimas.get(tela.chave) == indice
+            or agora - tela.criada_em <= ATRASO_COALESCER_S
+        ]
+
+    def limpar_link(self) -> None:
+        """Troca de link: intermediária velha sai, terminal fica."""
+        self._telas = [tela for tela in self._telas if tela.terminal]
+        if self._atual is not None and not self._atual.terminal:
+            self._atual = None
+            self._desde = 0.0
+
+    @property
+    def pendentes(self) -> int:
+        return len(self._telas) + (1 if self._atual is not None else 0)
+
+    def tela(self, agora: float, *, limite: int = TITULO_MAX, prefixo: str = "") -> str:
+        """Tela escalonada atual (avança pelo tempo mínimo), ou ``""``."""
+        self._coalescer(agora)
+        if self._atual is None and self._telas:
+            self._atual = self._telas.pop(0)
+            self._desde = agora
+        if self._telas and agora - self._desde >= TELA_ETAPA_S:
+            # Uma tela por chamada: terminal nunca pula a exibição.
+            self._atual = self._telas.pop(0)
+            self._desde = agora
+        if self._atual is None:
+            return ""
+        return tela_etapa_escalonada(
+            self._atual.numero,
+            self._atual.total,
+            self._atual.nome,
+            self._atual.etapa,
+            limite=limite,
+            prefixo=prefixo,
+        )
+
+
+_TITULO_ESCALONADO = re.compile(
+    r"^(?P<prefixo>(?:Fila|Download|Retry) \d+/\d+ · )?"
+    r"\[(?P<numero>\d+(?:[./]\d+)?)\] (?P<nome>.+) - (?P<etapa>[^-]+)$"
+)
+
+
+def titulo_andamento(titulo: object, limite: int = TITULO_MAX) -> str:
+    """Título do andamento compartilhado em até ``limite`` caracteres.
+
+    Tela escalonada (``[01/10] Nome - Etapa``, com prefixo de
+    fila/download/retry quando houver) é reformatada com o nome
+    cortado com ``…`` e a etapa inteira -- o corte no meio genérico
+    mutilaria a etapa (``Pronta ✓`` virando resto de palavra) justo
+    no canal que o ``listar`` mostra. ``Fila 1/1 ·``/``Download 1/1
+    ·``/``Álbum 1/1 ·`` saem, como no banner. O resto corta no meio,
+    preservando começo e fim.
+    """
+    texto = _limpo(titulo)
+    texto = re.sub(r"^(?:Fila|Download|Álbum) \d+/1 · ", "", texto)
+    if len(texto) <= limite:
+        return texto
+    achado = _TITULO_ESCALONADO.match(texto)
+    if achado:
+        numero = achado.group("numero")
+        # "[01/10]" já traz o total; "[01]" solto idem.
+        return tela_etapa_escalonada(
+            numero,
+            0,
+            achado.group("nome"),
+            achado.group("etapa").strip(),
+            limite=limite,
+            prefixo=(achado.group("prefixo") or "").removesuffix(" · "),
+        )
+    return cortar_meio(texto, limite)
 
 
 # Motivo curto em pt-BR: o resumo nunca mostra "saiu com código 1".
