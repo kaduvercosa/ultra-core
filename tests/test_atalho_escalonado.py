@@ -523,3 +523,27 @@ def test_terminal_delegado_sem_atalho_nem_heartbeat(tmp_path, monkeypatch, capsy
     assert "processando" not in (saida.out + saida.err).lower()
     assert "heartbeat" not in (saida.out + saida.err).lower()
     assert "Pronta ✓" not in saida.out
+
+
+def test_buffer_posicao_tardia_e_casos_de_borda():
+    fila = FilaTelasEtapa()
+    # Item registrado sem número (posição desconhecida) e depois
+    # identificado: a ordem corrige e ele passa na frente do 2.
+    fila.registrar_itens(["a|1"])
+    fila.enfileirar("a|2", numero=2, total=3, nome="Dois", etapa="Download")
+    fila.enfileirar("a|2", numero=2, total=3, nome="Dois", etapa="Pronta ✓", terminal=True)
+    fila.enfileirar("a|1", numero=1, total=3, nome="Um", etapa="Download")
+    assert fila.tela(0.0) == "[01/3] Um - Download"
+    assert fila.tela(1.0) == "[01/3] Um - Download"  # barreira do 1
+    fila.liberar_itens()  # sem prefixo: solta todas as barreiras
+    assert fila.tela(2.0) == "[02/3] Dois - Download"
+    # Fase desconhecida sem etapa livre não vira tela.
+    assert not fila.enfileirar("a|3", numero=3, nome="Tres", fase="???")
+    # Terminal sem pasta e depois com pasta: mesmo item encerrado,
+    # registro tardio não volta a segurar o buffer.
+    fila2 = FilaTelasEtapa()
+    fila2.enfileirar("7", numero=1, nome="Solta", etapa="Pronta ✓", terminal=True)
+    fila2.registrar_item("album|7", numero=1)
+    fila2.enfileirar("album|8", numero=2, nome="Outra", etapa="Download")
+    assert fila2.tela(0.0).endswith("Solta - Pronta ✓")
+    assert fila2.tela(1.0).endswith("Outra - Download")
