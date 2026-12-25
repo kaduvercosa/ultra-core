@@ -6,11 +6,12 @@
 
 ## 1. O que é
 
-Pacote `ultra-core` (versão `0.10.2` no código, **publicada no
-PyPI em 2026-12-24**; na `master`, ainda não lançado, o anel do
-Atalho cumulativo na rodada contra o timeout do álbum -- quem
-instala do PyPI segue na 0.10.2 sem isto até a próxima versão;
-a 0.10.2 traz o mix do Tidal com paridade de
+Pacote `ultra-core` (versão `0.10.3` no código, **preparada na
+`master` em 2026-12-25** para o lançamento autorizado por
+Eduardo, com o anel do Atalho cumulativo na rodada contra o
+timeout do álbum; o **PyPI ainda serve a 0.10.2**, publicada
+em 2026-12-24, até a tag/release desta versão publicar; a
+0.10.2 traz o mix do Tidal com paridade de
 playlist e a restauração de handler de sinal sem atropelar
 troca; release `v0.10.2` com corpo vazio na criação e notas
 integrais do artifact do changelog automático; a 0.10.1
@@ -25,7 +26,7 @@ qualquer porta, COMMENT com categorias, desempenho, cobertura,
 canário de Python futuro ativo, artifact do changelog
 automático, Ruff unificado + pre-commit, modelos coláveis de
 todos os workflows e aviso de demora -- README/docs/wiki
-distinguem sempre PyPI x `master` ainda não lançado),
+distinguem sempre PyPI 0.10.2 x `master` 0.10.3 preparada),
 núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra. Nasceu na
 Fase 1 do plano do núcleo compartilhado (2026-12-13), com a pilha de
 letras extraída do qobuz-dl-ultra; a Fase 2a (2026-12-13) acrescentou o
@@ -792,3 +793,4 @@ de release são as do changelog automático, sem descrição manual.
 | 2026-12-24 | **Fechamento da 0.10.2 (preparada para release):** bump `0.10.1` -> `0.10.2` em `ultra_core/__init__.py`, título do README, primeira seção datada do CHANGELOG e §1 deste SKILL.md (teste de sincronia de versão); seção Em desenvolvimento fechada como `0.10.2 - 2026-12-24` com o mix do Tidal e a restauração de signal do PR #71, frases de não lançado removidas só da seção nova e dos estados atuais (histórico intacto); README/SKILL/docs/wiki-fonte dizendo 0.10.2 preparada na `master`, PyPI ainda serve a 0.10.1 até a tag/release publicar; timeout deixado de fora por decisão de Eduardo (nada dele nesta versão); lançamento posterior autorizado, núcleo primeiro, release com corpo vazio e notas integrais do artifact do changelog automático | `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Cross-platform.md`, `docs/wiki/Fila compartilhada.md` |
 | 2026-12-24 | **Lançamento da 0.10.2 + pós-release:** release `v0.10.2` criada com corpo totalmente vazio sobre a `master` (PRs #71 mix/signal e #72 bump mergeados com CI/devin verdes), workflows Publish to PyPI e Changelog automático verdes, corpo editado só depois com o `changelog.md` integral do artifact `changelog-v0.10.2` (sha256 conferindo byte a byte), PyPI servindo 0.10.2 e clean install do PyPI conferido (`udl --version`, mix); estados atuais de README/SKILL/docs/wiki-fonte atualizados de preparada para publicada, sem bump novo; timeout fora da versão; qobuz 2.8.1 e tidal 0.6.1 seguem depois do núcleo publicado | `README.md`, `SKILL.md`, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Cross-platform.md`, `docs/wiki/Fila compartilhada.md` |
 | 2026-12-24 | **Timeout do Atalho: anel cumulativo (sem bump, sem publicar; PyPI segue 0.10.2 publicada, master não lançada):** Eduardo retomou a fatia deixada para depois; `AnelCumulativo` no consumidor (fila/direto/retry) nunca zera entre links -- base ao delegado em `ULTRA_DL_FILA_ANEL=feito/total`, reserva de denominador 20 faixas/link não descoberto (estável, fração sem recuar, álbum maior reescala no dono), total final do anel do delegado (JSON `anel.feito/total`) adotado como piso, defesa piso/fração, delegado antigo avança pelo total/reserva, link único sem base; heartbeat/processando só no Atalho, nunca no terminal (teste); marca `ativo` com token e dedup do `registrar_falho` já eram do núcleo; testes com guard do a-Shell 20→17/retry/delegado zero rejeições (`tests/test_anel_cumulativo.py`); README/CHANGELOG Em desenvolvimento/docs/wiki-fonte distinguindo PyPI 0.10.2 x master não lançado; validação no aparelho/a-Shell pendente com Eduardo | `ultra_core/fila.py`, `ultra_core/orquestrador/consumo.py`, `ultra_core/orquestrador/retry.py`, `tests/test_anel_cumulativo.py`, `README.md`, `CHANGELOG.md`, `docs/`, `SKILL.md` |
+| 2026-12-25 | **Fechamento da 0.10.3 (preparada para release):** Eduardo autorizou retomar o timeout e lançar a 0.10.3 depois; PR #74 do anel cumulativo mergeado na `master` com CI/devin/codecov verdes (apontamentos do devin corrigidos: piso na nova tentativa, fração sem recuar e sem consumir a reserva dos pendentes, caso já-100% explícito) e branch apagada com 0 únicos (`main` antiga mantida); bump `0.10.2` -> `0.10.3` em `ultra_core/__init__.py` (o `pyproject.toml` lê a versão de lá, dinâmica), título do README, primeira seção datada do CHANGELOG e §1 deste SKILL.md (teste de sincronia de versão); seção Em desenvolvimento fechada como `0.10.3 - 2026-12-25` com o anel cumulativo do PR #74, frases de não lançado removidas só da seção nova e dos estados atuais (histórico intacto); README/SKILL/`docs/CROSS-PLATFORM.md`/`docs/ORQUESTRADOR.md`/fontes `docs/wiki/` dizendo 0.10.3 preparada na `master`, PyPI ainda serve a 0.10.2 até a tag/release publicar; modelos `docs/ci-colavel/` conferidos byte a byte idênticos aos 8 workflows ativos, sem versão neles; validação local completa: suíte 1217 testes, cobertura 84,83% (piso 74%), Ruff check + format (125 arquivos), mypy (72 arquivos) e Vulture verdes, build sdist/wheel 0.10.3 e clean install da wheel em venv temporária com smoke de import/`udl --version`/`udl --help`; sem tag, sem release e sem PyPI nesta fatia -- lançamento posterior autorizado, núcleo primeiro, release com corpo vazio e notas integrais do artifact do changelog automático; validação no iPhone/a-Shell/Atalho real pendente com Eduardo | `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Cross-platform.md`, `docs/wiki/Fila compartilhada.md` |

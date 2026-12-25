@@ -1,9 +1,9 @@
 # Changelog
 
-## Em desenvolvimento
+## 0.10.3 - 2026-12-25
 
 - **Anel do Atalho cumulativo na rodada (timeout do álbum pelo
-  Atalho; master, não lançado -- PyPI segue 0.10.2 sem isto):** o
+  Atalho):** o
   anel não zera mais entre links da fila/direto/retry -- o a-Shell
   guarda o maior `done` enviado ao `progress` e rejeitava o menor
   do álbum seguinte (20000/20000 e depois 17000 nunca andava, o
@@ -20,8 +20,9 @@
   delegado antigo sem o campo avança pelo total de faixas ou pela
   reserva. Heartbeat/"processando a fila" continua só no Atalho
   (banner), nunca no terminal. Testes com guard simulando o
-  a-Shell (20→17 faixas, retry múltiplo e delegado, zero
-  rejeições). A marca `ativo` com token dono e o dedup do
+  a-Shell (20→17 faixas, 25+17 e 55+17+17 sem fechar 100% com
+  pendente, nova tentativa com o piso da anterior, retry
+  múltiplo e delegado, zero rejeições). A marca `ativo` com token dono e o dedup do
   `registrar_falho` por identidade já eram do núcleo e seguem.
 
 ## 0.10.2 - 2026-12-24

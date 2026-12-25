@@ -17,16 +17,19 @@ a-Shell sem compilar). Quem usa o qobuz-dl-ultra ou o
 tidal-dl-ultra já recebe o núcleo como dependência deles, junto
 com o comando `udl`/`ultra-dl`.
 
-## O que tem aqui (0.10.2)
+## O que tem aqui (0.10.3)
 
-> **Estado:** a **0.10.2 está publicada no PyPI**
-> (2026-12-24; release `v0.10.2` com notas integrais do
-> changelog automático). Na `master`, ainda **não lançado**
-> (quem instala do PyPI não recebe até a próxima versão): o
-> **anel do Atalho cumulativo na rodada** (fila/direto/retry não
-> zeram o anel entre links -- era o timeout do álbum pelo
-> Atalho; base ao delegado em `ULTRA_DL_FILA_ANEL`, reserva de
-> denominador estável e piso do já enviado). A 0.10.2 traz o
+> **Estado:** a **0.10.3 está preparada na `master`**
+> (2026-12-25) para o lançamento autorizado por Eduardo; o
+> **PyPI ainda serve a 0.10.2** (publicada em 2026-12-24;
+> release `v0.10.2` com notas integrais do changelog
+> automático) até a tag/release desta versão publicar. A
+> 0.10.3 traz o **anel do Atalho cumulativo na rodada**
+> (fila/direto/retry não zeram o anel entre links -- era o
+> timeout do álbum pelo Atalho; base ao delegado em
+> `ULTRA_DL_FILA_ANEL`, reserva de denominador estável, fração
+> sem recuar sem consumir a reserva dos pendentes e piso do
+> já enviado). A 0.10.2 traz o
 > **mix do Tidal**
 > (`tidal.com/mix/<id>` e `tidal.com/browse/mix/<id>`) roteando
 > para o tidal-dl-ultra com paridade de playlist na fila, no
@@ -44,7 +47,8 @@ com o comando `udl`/`ultra-dl`.
 > Python futuro ativo, artifact do changelog automático, Ruff
 > unificado + pre-commit, modelos coláveis de todos os workflows
 > e o **aviso de demora** abaixo. Quem instala do PyPI recebe
-> a 0.10.2; este README descreve a 0.10.2 publicada.
+> a 0.10.2 até o lançamento; este README descreve a 0.10.3
+> preparada na `master`.
 
 A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a **base de configuração unificada** (`ultra_core.configuracao`): o mesmo terminal nos dois programas -- caixas coloridas com `accent_color` (`R;G;B` ou nome de cor, ex.: `red`/`vermelho`; inválido degrada para o padrão com aviso, sem bloquear comando), árvore de downloads paralelos com bloco atômico, home/help/doctor em painéis -- e uma tabela única de chaves de `config.ini` com migração das chaves antigas dos dois. O específico de cada serviço (nome do programa, comandos, qualidade, métricas, env de caixa) entra como parâmetro; o núcleo não lê env de programa nem ganha dependência nova (sem colorama/prompt_toolkit: ANSI à mão, tema do seletor como dict).
 
