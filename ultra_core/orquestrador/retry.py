@@ -25,7 +25,10 @@ novo; o ``retry`` faz os dois passos num comando só, sobre a fila
 - banner em telas de no máximo 32 caracteres (``Retry 1/3 · nome``,
   ``Retry · falta 1 faixa``) via ``ULTRA_DL_FILA_MODO=retry`` +
   posição entre os falhos para o dono prefixar, e andamento gravado
-  no mesmo desenho para o ``listar``;
+  no mesmo desenho para o ``listar``; durante a delegação quem
+  emite é o dono, com o progresso escalonado dele (``[01/10] Nome
+  - Etapa``, etapa inteira, Pronta/Falha sem descarte) -- o núcleo
+  não sobrescreve o andamento nem zera o anel cumulativo;
 - resultado do Atalho (``--atalho``) é só o resumo total do retry
   em texto puro, sem barra/aviso/log intermediário em stdout/stderr;
   o JSON do dono é canal interno capturado (``--atalho-json`` só

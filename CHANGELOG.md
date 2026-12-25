@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.10.4 - 2026-12-25
+
+- **Progresso escalonado do Atalho no papel do núcleo:** desenho
+  aprovado por Eduardo em 2026-12-25 -- no Atalho, progresso
+  escalonado igual ao terminal (`[01/10] Blue Moon - Download/
+  Capa/Letra/LRCRED - sincronizada/Tags/Pronta ✓` (provedor +
+  sincronia numa tela só, nunca fonte e sync separados), nome da música
+  no lugar de `Faixa 01`, nome longo cortado com `…`, etapa sempre
+  inteira, tudo em até 32 caracteres; paralelo um evento real por
+  vez na ordem em que acontece, intercalando faixas, sem rotação
+  por relógio nem agregado confuso, coalescendo só a transição
+  intermediária velha e nunca descartando Pronta/Falha; `%` só no
+  anel). Quem emite o banner é o programa dono (qobuz/tidal),
+  inclusive delegado em sessão externa; o núcleo ganha as
+  primitivas compartilhadas do formato em `ultra_core.atalho`
+  (`tela_etapa_escalonada`/`FilaTelasEtapa`/`titulo_andamento`/
+  `etapa_letra`) e,
+  como orquestrador, não emite banner por cima, não sobrescreve o
+  andamento durante a delegação (batimento só renova a marca
+  `ativo`), não coalesce nem reordena telas e não zera o anel
+  cumulativo da 0.10.3 -- passa sessão/posição/modo/base ao dono e
+  agrega só o resumo final único em texto puro (`Artista —
+  Título`, contagem uma vez só) na fila, no direto misto
+  Qobuz+Tidal e no retry. O andamento compartilhado preserva a
+  tela escalonada sem mutilar a etapa ao caber em 32 (antes o
+  corte no meio genérico comia o fim da etapa). Heartbeat/
+  "processando a fila" continua só no Atalho, nunca no terminal
+  (sem `--atalho` o delegado nem recebe a flag). A 0.10.3 está
+  publicada no PyPI; esta 0.10.4 fica preparada na `master` até a
+  tag/release publicar, núcleo primeiro.
+
 ## 0.10.3 - 2026-12-25
 
 - **Anel do Atalho cumulativo na rodada (timeout do álbum pelo

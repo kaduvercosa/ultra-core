@@ -17,14 +17,23 @@ a-Shell sem compilar). Quem usa o qobuz-dl-ultra ou o
 tidal-dl-ultra já recebe o núcleo como dependência deles, junto
 com o comando `udl`/`ultra-dl`.
 
-## O que tem aqui (0.10.3)
+## O que tem aqui (0.10.4)
 
-> **Estado:** a **0.10.3 está preparada na `master`**
-> (2026-12-25) para o lançamento autorizado por Eduardo; o
-> **PyPI ainda serve a 0.10.2** (publicada em 2026-12-24;
-> release `v0.10.2` com notas integrais do changelog
-> automático) até a tag/release desta versão publicar. A
-> 0.10.3 traz o **anel do Atalho cumulativo na rodada**
+> **Estado:** a **0.10.4 está preparada na `master`**
+> (2026-12-25) para o lançamento autorizado por Eduardo,
+> núcleo primeiro; o **PyPI ainda serve a 0.10.3** (publicada
+> em 2026-12-25, release `v0.10.3` com notas integrais do
+> changelog automático) até a tag/release desta versão
+> publicar. A 0.10.4 traz o **progresso escalonado do Atalho
+> no papel do núcleo** (`[01/10] Blue Moon - Download/Capa/
+> Letra/LRCRED - sincronizada/Tags/Pronta ✓` (provedor +
+> sincronia numa tela só), nome cortado com
+> `…`, etapa inteira, ≤ 32, um evento real por vez sem
+> descartar Pronta/Falha; quem emite é o programa dono,
+> inclusive delegado, e o núcleo não sobrescreve o andamento
+> nem zera o anel -- primitivas em `ultra_core.atalho` e
+> andamento compartilhado preservando a etapa). A 0.10.3 traz
+> o **anel do Atalho cumulativo na rodada**
 > (fila/direto/retry não zeram o anel entre links -- era o
 > timeout do álbum pelo Atalho; base ao delegado em
 > `ULTRA_DL_FILA_ANEL`, reserva de denominador estável, fração
@@ -47,7 +56,7 @@ com o comando `udl`/`ultra-dl`.
 > Python futuro ativo, artifact do changelog automático, Ruff
 > unificado + pre-commit, modelos coláveis de todos os workflows
 > e o **aviso de demora** abaixo. Quem instala do PyPI recebe
-> a 0.10.2 até o lançamento; este README descreve a 0.10.3
+> a 0.10.3 até o lançamento; este README descreve a 0.10.4
 > preparada na `master`.
 
 A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a **base de configuração unificada** (`ultra_core.configuracao`): o mesmo terminal nos dois programas -- caixas coloridas com `accent_color` (`R;G;B` ou nome de cor, ex.: `red`/`vermelho`; inválido degrada para o padrão com aviso, sem bloquear comando), árvore de downloads paralelos com bloco atômico, home/help/doctor em painéis -- e uma tabela única de chaves de `config.ini` com migração das chaves antigas dos dois. O específico de cada serviço (nome do programa, comandos, qualidade, métricas, env de caixa) entra como parâmetro; o núcleo não lê env de programa nem ganha dependência nova (sem colorama/prompt_toolkit: ANSI à mão, tema do seletor como dict).
@@ -400,10 +409,13 @@ do outro programa ao dono, com `--tentativas`), modo retry da fila
 faltou/falhou — parcial inclusive — delegando ao dono, que pula as
 prontas; `repetir` continua existindo, mas só devolve para pendente),
 doctor dos dois (`--json` expandido), banner do Atalho iOS em 32
-caracteres (`ultra_core/atalho.py`: sem `Fila 1/1`, rotação de
-2,5 s com progresso como tela-casa, nome com corte no meio, etapa
-de mapa curto, sequencial com faixa atual + %, paralelo com
-agregado/em voo/última pronta rotulada; consumidor lê o JSON do
+caracteres (`ultra_core/atalho.py`: progresso escalonado
+`[01/10] Nome - Etapa` com etapa inteira e Pronta/Falha sem
+descarte, emitido pelo programa dono inclusive delegado; sem
+evento de etapa, sem `Fila 1/1`, rotação de 2,5 s com progresso
+como tela-casa, nome com corte no meio, etapa de mapa curto,
+sequencial com faixa atual + %, paralelo com agregado/em
+voo/última pronta rotulada; consumidor lê o JSON do
 dono mesmo com código 1 -- parcial `12/13` com nome, faixa que
 faltou e motivo curto, item em `.falhou` para `udl retry` baixar só
 o que faltou, nome nunca só ID -- adicionar/listar/nome sem cache/slug perguntam

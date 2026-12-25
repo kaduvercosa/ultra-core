@@ -132,8 +132,7 @@ baixando os próprios e delegando os do outro programa ao dono em
 sessão externa do Atalho: ambiente `ULTRA_DL_FILA_SESSAO=1`,
 `ULTRA_DL_FILA_POSICAO=i/N` e, com mais de 1 link na rodada,
 `ULTRA_DL_FILA_ANEL=feito/total` -- a base cumulativa do anel do
-Atalho (na 0.10.3 preparada na `master`; PyPI 0.10.2 ainda
-sem isto até a tag/release publicar):
+Atalho (desde a 0.10.3 publicada no PyPI):
 o anel nunca zera entre links da fila/direto/retry, porque o
 a-Shell guarda o maior `done` do `progress` e rejeita menor
 (era o timeout do álbum pelo Atalho). O denominador nasce com
@@ -159,11 +158,23 @@ mesmo com código de saída 1: parcial aparece como
 curto -- nunca `saiu com código 1` nem só o ID (nome: JSON do dono
 > `nomes.json` > nome aprendido gravado no item > ID com motivo).
 Item parcial vai para `.falhou`: `udl retry` baixa só o que faltou e
-as prontas são puladas. As telas do banner (≤ 32 caracteres,
-rotação de 2,5 s com progresso como tela-casa, nome com corte no
-meio, etapa de mapa curto, sequencial com faixa atual + %,
-paralelo com agregado/em voo por fase/última pronta rotulada)
-moram em `ultra_core/atalho.py` para os três programas. Um consumidor só por vez (marca `ativo`
+as prontas são puladas. As telas do banner (≤ 32 caracteres)
+moram em `ultra_core/atalho.py` para os três programas: com
+evento real de etapa, o progresso é escalonado igual ao terminal
+(`[01/10] Blue Moon - Download/Capa/Letra/LRCRED - sincronizada/
+Tags/Pronta ✓`, nome cortado com `…`, etapa inteira, um evento
+por vez na ordem em que acontece intercalando faixas no paralelo,
+coalescendo só a intermediária velha e nunca descartando
+Pronta/Falha; `%` só no anel) e quem emite é o programa dono,
+inclusive delegado -- o núcleo não emite banner por cima, não
+sobrescreve o andamento durante a delegação, não coalesce nem
+reordena telas e não zera o anel cumulativo (na 0.10.4 preparada
+na `master`; PyPI ainda serve a 0.10.3 até a tag/release
+publicar). Sem evento de etapa, vale a rotação de 2,5 s com
+progresso como tela-casa, nome com corte no meio, etapa de mapa
+curto, sequencial com faixa atual + % e paralelo com agregado/em
+voo por fase/última pronta rotulada. Heartbeat/"processando a
+fila" é só do Atalho, nunca do terminal. Um consumidor só por vez (marca `ativo`
 compartilhada, válida por 30 s): se outro já está rodando, o comando
 avisa `Outro download da fila já está rodando` e sai; link
 adicionado durante a rodada entra na mesma rodada. Item que falha

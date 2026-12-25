@@ -15,6 +15,17 @@ nada por conta própria, delega em sessão externa do Atalho:
   item, ou o da rodada p/ item sem perfil -- o mesmo que executável/
   flags, dedup da rodada e login recomendado enxergam; flags do
   config do udl continuam anexadas como em toda chamada);
+- o dono é quem emite o banner, inclusive o progresso escalonado
+  (``[01/10] Nome - Download/Capa/Letra/LRCRED - sincronizada/Tags/
+  Pronta ✓``, nome cortado com ``…``, etapa inteira, ≤ 32, um
+  evento real por vez na ordem em que acontece): o núcleo não
+  emite banner por cima, não sobrescreve o andamento durante a
+  delegação (o batimento só renova a marca ``ativo``), não
+  coalesce nem reordena telas e não zera o anel cumulativo --
+  só grava o andamento inicial do link e, entre tentativas, a
+  tela de espera do Atalho. Heartbeat/"processando a fila" é só
+  do Atalho, nunca do terminal (sem ``--atalho`` o delegado nem
+  recebe a flag e a saída rica dele herda o terminal);
 - o dono prefixa o banner com ``Fila i/N ·`` (só com mais de 1
   link), suprime o resumo do link e devolve a linha JSON do
   ``--atalho-json``; quem consumiu agrega os JSONs e imprime o
