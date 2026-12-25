@@ -78,6 +78,22 @@ def test_tela_escalonada_prefixo_e_percentual_no_orcamento():
     assert tela.endswith(" - Tags")
 
 
+def test_prefixo_de_lote_nao_come_identificacao_da_faixa():
+    # Apontamento devin PR #76: prefixo de lote não pode esconder
+    # qual faixa terminou -- degrada p/ só a posição, nome fica.
+    casos = [
+        ("Download 1/2 · [01/10] Blue Moon - Pronta ✓", "Pronta ✓"),
+        ("Fila 1/2 · [01/10] Blue Moon - Download", "Download"),
+        ("Retry 1/2 · [01/10] Blue Moon - Falha", "Falha"),
+    ]
+    for titulo, etapa in casos:
+        gravado = titulo_andamento(titulo)
+        assert len(gravado) <= 32
+        assert gravado.endswith(f" - {etapa}")
+        assert "Bl" in gravado  # abreviação do nome sobrevive
+        assert "[01/10]" in gravado
+
+
 def test_fila_escalonada_ordem_real_intercalando_paralelo():
     fila = FilaTelasEtapa()
     eventos = [
@@ -144,7 +160,8 @@ def test_titulo_andamento_preserva_etapa_escalonada():
     assert "…" in gravado
     com_prefixo = titulo_andamento(f"Fila 2/5 · {titulo}")
     assert len(com_prefixo) <= 32
-    assert com_prefixo.startswith("Fila 2/5 · [01/10] ")
+    # Prefixo degrada p/ só a posição antes de comer o nome.
+    assert com_prefixo.startswith("2/5 · [01/10] ")
     assert com_prefixo.endswith(" - Pronta ✓")
     # Prefixo 1/1 sai e título que já cabe passa intacto.
     assert titulo_andamento("Fila 1/1 · [01/10] Blue Moon - Tags") == "[01/10] Blue Moon - Tags"

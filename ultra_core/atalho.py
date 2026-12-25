@@ -503,10 +503,13 @@ def tela_etapa_escalonada(
     """``[01/10] Blue Moon - Download`` em até ``limite`` caracteres.
 
     Nome longo corta com ``…`` (no meio, começo e fim sobrevivem) e
-    a etapa sai sempre inteira; prefixo de fila/download/retry entra
-    no orçamento antes do nome. Sem nome conhecido, ``Faixa NN`` só
-    como último recurso -- o desenho pede o nome da música. Etapa
-    vazia devolve vazio: quem chama cai na rotação de sempre.
+    a etapa sai sempre inteira. Prefixo de fila/download/retry não
+    pode comer a identificação da faixa: se ele não deixa nem uma
+    abreviação do nome, degrada para só a posição (``1/2 ·``) e,
+    se ainda assim não couber, sai -- nome + etapa mandam. Sem nome
+    conhecido, ``Faixa NN`` só como último recurso -- o desenho
+    pede o nome da música. Etapa vazia devolve vazio: quem chama
+    cai na rotação de sempre.
     """
     texto_etapa = etapa_escalonada(fase, etapa)
     if not texto_etapa:
@@ -522,18 +525,30 @@ def tela_etapa_escalonada(
     if not nome_limpo and cabeca:
         nome_limpo = f"Faixa {_limpo(numero).strip('[]').split('/')[0]}"
     # Orçamento: prefixo + cabeçalho + nome + " - " + etapa inteira.
-    fixo = len(texto_etapa) + 3
-    if prefixo_limpo:
-        fixo += len(prefixo_limpo) + 1
-    if cabeca:
-        fixo += len(cabeca) + 1
-    disponivel = limite - fixo
-    if nome_limpo and disponivel >= 4:
-        partes = [parte for parte in (prefixo_limpo, cabeca, cortar_meio(nome_limpo, disponivel)) if parte]
-        return " ".join(partes) + f" - {texto_etapa}"
+    # Degradação do prefixo antes de perder o nome: inteiro, só a
+    # posição (1/2 ·) e nenhum -- a faixa continua identificada.
+    posicao = re.search(r"\d+/\d+", prefixo_limpo)
+    prefixos = [prefixo_limpo]
+    if posicao:
+        prefixos.append(f"{posicao.group(0)} ·")
+    prefixos.append("")
+    for prefixo_tentativa in dict.fromkeys(prefixos):
+        fixo = len(texto_etapa) + 3
+        if prefixo_tentativa:
+            fixo += len(prefixo_tentativa) + 1
+        if cabeca:
+            fixo += len(cabeca) + 1
+        disponivel = limite - fixo
+        if nome_limpo and disponivel >= 4:
+            partes = [
+                parte for parte in (prefixo_tentativa, cabeca, cortar_meio(nome_limpo, disponivel)) if parte
+            ]
+            return " ".join(partes) + f" - {texto_etapa}"
     partes = [parte for parte in (prefixo_limpo, cabeca) if parte]
     if partes and len(" ".join(partes)) + 3 + len(texto_etapa) <= limite:
         return " ".join(partes) + f" - {texto_etapa}"
+    if cabeca and len(cabeca) + 3 + len(texto_etapa) <= limite:
+        return f"{cabeca} - {texto_etapa}"
     if len(texto_etapa) <= limite:
         return texto_etapa
     return cortar_meio(texto_etapa, limite)
