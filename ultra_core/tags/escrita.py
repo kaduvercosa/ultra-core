@@ -303,6 +303,16 @@ def _principal_uslt(audio: id3.ID3) -> Any:
     candidatos = [f for f in frames if not eh_campo_traducao(str(f.desc or "").strip().upper())]
     if not candidatos:
         return None
+    # Principal gravada pelo núcleo ao lado de tradução USLT leva
+    # descrição LYRICS-MAIN[-n] (chave livre); o maior n é a mais nova.
+    principais = [f for f in candidatos if str(f.desc or "").strip().upper().startswith("LYRICS-MAIN")]
+    if principais:
+
+        def _numero(frame: Any) -> int:
+            sufixo = str(frame.desc or "").strip().upper().removeprefix("LYRICS-MAIN").strip("-")
+            return int(sufixo) if sufixo.isdigit() else 1
+
+        return max(principais, key=_numero)
     for frame in candidatos:
         if str(frame.desc or "").strip().upper() == "LYRICS":
             return frame
@@ -343,7 +353,9 @@ def _ler_id3(audio: id3.ID3, vocabulario: VocabularioServico | None) -> dict[str
             if frame.desc == "UNSYNCEDLYRICS":
                 resultado.setdefault("UNSYNCEDLYRICS", []).append(str(frame.text))
             elif frame is principal_uslt:
-                resultado["LYRICS"] = [str(frame.text)]
+                # Sem sobrescrever USLT sem idioma já acumulado em
+                # LYRICS: principal entra primeiro, resto fica.
+                resultado.setdefault("LYRICS", []).insert(0, str(frame.text))
             else:
                 # Segundo USLT em diante é tradução (outro programa):
                 # não colapsa sobre a principal nem some -- volta no
@@ -492,10 +504,23 @@ def _gravar_id3(
             # a principal se identifica de forma explícita e estável:
             # sem isso, a leitura seguinte tomaria a tradução descrita
             # como principal.
-            desc = "LYRICS" if outros_uslt else ""
+            desc = ""
             chaves_outros = {(str(f.desc or ""), str(getattr(f, "lang", ""))) for f in outros_uslt}
-            if (desc, lang) in chaves_outros:
-                lang = "xxx"
+            if outros_uslt:
+                # Chave (descrição, idioma) livre de verdade e
+                # reconhecível na leitura (LYRICS-MAIN[-n], maior n =
+                # mais nova): recolocar os preservados nunca pode
+                # sobrescrever a principal nova, mesmo com vários
+                # USLT descritos "LYRICS".
+                numero = 1
+                while True:
+                    base = "LYRICS-MAIN" if numero == 1 else f"LYRICS-MAIN-{numero}"
+                    candidatas = [(base, lang), (base, "xxx")]
+                    livre = next((c for c in candidatas if c not in chaves_outros), None)
+                    if livre is not None:
+                        desc, lang = livre
+                        break
+                    numero += 1
             audio.add(id3.USLT(encoding=3, lang=lang, desc=desc, text=valores[0]))
             for frame in outros_uslt:
                 del audio[frame.HashKey]

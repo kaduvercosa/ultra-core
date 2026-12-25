@@ -810,3 +810,21 @@ class TestDevin80:
         assert "LYRICS-ZH" not in tags
         assert tags["LYRICS-ZH-HANT"] == ["tradicional"]
         assert tags["LYRICS"] == ["[00:01.000]main"]
+
+
+class TestDevin80Colisao:
+    def test_mp3_principal_chave_livre_entre_lyrics_repetidos(self, tmp_path):
+        from ultra_core.tags.escrita import gravar_tags, ler_tags
+
+        audio = mp3_minimo(tmp_path / "faixa.mp3")
+        tag = id3.ID3(audio)
+        tag.add(id3.USLT(encoding=3, lang="eng", desc="LYRICS", text="[00:01.000]old main"))
+        tag.add(id3.USLT(encoding=3, lang="por", desc="LYRICS", text="[00:01.000]tradução"))
+        tag.add(id3.USLT(encoding=3, lang="xxx", desc="LYRICS", text="[00:01.000]sem idioma"))
+        tag.save(audio, v2_version=4)
+        gravar_tags(audio, {"LYRICS": "[00:01.000]new main"})
+        tags = ler_tags(audio)
+        assert tags["LYRICS"][0] == "[00:01.000]new main"
+        textos = sorted(v for valores in tags.values() for v in valores)
+        assert "[00:01.000]tradução" in textos
+        assert "[00:01.000]sem idioma" in textos
