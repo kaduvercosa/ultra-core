@@ -20,8 +20,10 @@
 > (`LRCRED - sincronizada`), etapa inteira, ≤ 32, Pronta/Falha
 > sem descarte; quem
 > emite é o dono delegado e o núcleo não sobrescreve o
-> andamento nem zera o anel) e **0.10.5 preparada na
-> `master`** (PyPI ainda na 0.10.4 até a release): buffer
+> andamento nem zera o anel) e **0.10.5 publicada**
+> (2026-12-25, release `v0.10.5`; a `master` traz o mesmo
+> código, só com documentação pós-release depois da tag):
+> buffer
 > ordenado do Atalho -- etapas completas de um item antes
 > das do próximo, na ordem total (numeração geral no
 > misto), 1 s por tela, sem intercalar e sem descartar/

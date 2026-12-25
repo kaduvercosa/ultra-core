@@ -7,11 +7,12 @@
 > partir da branch temporária e a apaga após o sucesso (foi o
 > caminho da republicação completa na 0.10.4, em 2026-12-25).
 
-> Estado: a **0.10.5 está preparada na `master`** (buffer
-> ordenado do Atalho no papel do núcleo) e o **PyPI serve a
-> 0.10.4 publicada** (2026-12-25, release `v0.10.4`; a
-> 0.10.3, também de 2026-12-25, trouxe o anel do Atalho
-> cumulativo) até a release `v0.10.5` sair. Com a API compartilhada de
+> Estado: a **0.10.5 está publicada no PyPI** (2026-12-25,
+> release `v0.10.5`, buffer ordenado do Atalho no papel do
+> núcleo; a 0.10.3, também de 2026-12-25, trouxe o anel do
+> Atalho cumulativo). A `master` traz o mesmo código da
+> 0.10.5 — commits posteriores à tag são só documentação
+> pós-release, sem nova versão. Com a API compartilhada de
 > FFmpeg da
 > 0.10.1 descrita abaixo e a restauração de handler de sinal
 > sem atropelar troca feita dentro do bloco (callable,
