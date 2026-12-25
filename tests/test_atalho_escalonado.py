@@ -84,6 +84,26 @@ def test_etapa_letra_provedor_e_sincronia_numa_tela_so():
     assert len(gravado) <= 32
     assert gravado.endswith(" - LRCRED - sincronizada")
     assert "Blue" in gravado
+    # Provedor longo: faixa continua identificada no paralelo.
+    fila = FilaTelasEtapa()
+    fila.enfileirar("a|1", numero=1, total=10, nome="Blue Moon", provedor="BetterLyrics", sincronizada=True)
+    fila.enfileirar("a|2", numero=2, total=10, nome="Outra", provedor="BetterLyrics", sincronizada=True)
+    assert fila.tela(0.0) == "[01] BetterLyrics - sincronizada"
+    assert fila.tela(2.0) == "[02] BetterLyrics - sincronizada"
+    tela_trad = tela_etapa_escalonada(
+        1, 10, "Blue Moon", etapa_letra("Musixmatch", sincronizada=True, traducao=True)
+    )
+    assert len(tela_trad) <= 32
+    assert ("Musixmatch" in tela_trad and "tradução" in tela_trad) or "trad." in tela_trad
+    # Andamento reconhece as abreviações e não apaga o provedor.
+    for titulo in (
+        "Fila 2/5 · Blue Moon - LRCRED - sync + tradução",
+        "Fila 2/5 · Blue Moon - LRCRED - sem sync + tradução",
+        "[01/10] Blue Moon - BetterLyrics - sincronizada",
+    ):
+        gravado = titulo_andamento(titulo)
+        assert len(gravado) <= 32
+        assert "LRCRED" in gravado or "BetterLyrics" in gravado
 
 
 def test_tela_escalonada_nome_longo_corta_com_etapa_inteira():

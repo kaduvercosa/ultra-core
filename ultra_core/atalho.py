@@ -513,10 +513,13 @@ def etapa_letra(
         etapa = base
     if traducao and nome_provedor:
         etapa = f"{etapa} + tradução" if sincronizada is not None else f"{base} - tradução"
-        if len(etapa) > 25:
-            # Etapa longa demais p/ caber com o nome em 32: abrevia
-            # só a sincronia, provedor e tradução continuam inteiros.
-            etapa = etapa.replace("não sincronizada", "sem sync").replace("sincronizada", "sync")
+    if len(etapa) > 27:
+        # Etapa longa demais p/ identificar a faixa em 32 (nome
+        # abreviado ou [01] curto): abrevia sincronia e, se ainda
+        # passar, tradução -- provedor continua inteiro.
+        etapa = etapa.replace("não sincronizada", "sem sync").replace("sincronizada", "sync")
+        if len(etapa) > 27:
+            etapa = etapa.replace("+ tradução", "+ trad.")
     return etapa
 
 
@@ -597,6 +600,13 @@ def tela_etapa_escalonada(
     partes = [parte for parte in (prefixo_limpo, cabeca) if parte]
     if partes and len(" ".join(partes)) + 3 + len(texto_etapa) <= limite:
         return " ".join(partes) + f" - {texto_etapa}"
+    # Etapa longa sem espaço p/ nome (BetterLyrics sincronizada):
+    # número curto identifica a faixa no paralelo, etapa inteira.
+    numero_curto = _limpo(numero).strip("[]").split("/")[0].split(".")[0]
+    if numero_curto.isdigit():
+        curta = f"[{int(numero_curto):02d}]"
+        if len(curta) + 1 + len(texto_etapa) <= limite:
+            return f"{curta} {texto_etapa}"
     if cabeca and len(cabeca) + 3 + len(texto_etapa) <= limite:
         return f"{cabeca} - {texto_etapa}"
     if len(texto_etapa) <= limite:
@@ -745,13 +755,13 @@ class FilaTelasEtapa:
 _TITULO_ESCALONADO = re.compile(
     r"^(?P<prefixo>(?:Fila|Download|Retry) \d+/\d+ · )?"
     r"\[(?P<numero>\d+(?:[./]\d+)?)\] (?P<nome>.+?) - "
-    r"(?P<etapa>[^-]+ - (?:não )?sincronizada(?: \+ tradução)?"
+    r"(?P<etapa>[^-]+ - (?:(?:não )?sincronizada|sem sync|sync)(?: \+ (?:tradução|trad\.))?"
     r"|[^-]+ - tradução|[^-]+)$"
 )
 _TITULO_LETRA = re.compile(
     r"^(?P<prefixo>(?:Fila|Download|Retry) \d+/\d+ · )?"
     r"(?P<nome>.+?) - "
-    r"(?P<etapa>[^-]+ - (?:não )?sincronizada(?: \+ tradução)?"
+    r"(?P<etapa>[^-]+ - (?:(?:não )?sincronizada|sem sync|sync)(?: \+ (?:tradução|trad\.))?"
     r"|[^-]+ - tradução)$"
 )
 
