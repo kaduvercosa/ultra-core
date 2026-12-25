@@ -424,6 +424,7 @@ def test_fetch_and_inject_qobuz_plain_failure(engine, tmp_path, monkeypatch):
         "Album",
         save_lrc=True,
         embed_lyrics=False,
+        lyrics_location="arquivo",
         qobuz_lyrics_response=qobuz_resp,
     )
 
@@ -456,7 +457,13 @@ def test_fetch_and_inject_lrclib_only_save_lrc(engine, tmp_path, monkeypatch):
 
     # Executa forçando embed_lyrics=False
     result = engine.fetch_and_inject(
-        str(audio_file), "Artist", "Track", "Album", save_lrc=True, embed_lyrics=False
+        str(audio_file),
+        "Artist",
+        "Track",
+        "Album",
+        save_lrc=True,
+        embed_lyrics=False,
+        lyrics_location="arquivo",
     )
 
     assert result["success"] is True

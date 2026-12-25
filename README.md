@@ -30,8 +30,12 @@ com o comando `udl`/`ultra-dl`.
 > o campo `LYRICS-<LANG>` só da tradução acompanha o embed
 > por padrão sem deslocar a principal (FLAC campo Vorbis,
 > MP3 TXXX com a principal como único USLT, M4A freeform)
-> e o sidecar `.ttml` ao lado do áudio é opt-in
-> (`lyrics_ttml=false` por padrão), com tradução no
+> e formato/local são independentes
+> (`lyrics_format=lrc|ttml|ambos`,
+> `lyrics_location=embutida|arquivo|ambos`; padrão
+> `lrc`+`embutida`; TTML embutido no campo `LYRICS_TTML`,
+> arquivo é sidecar; `lyrics_ttml=true` legado migra para
+> ambos/ambos), com tradução no
 > `<head>` (`ttm:translation type="subtitle"`,
 > `automaticallyCreated` só na automática), spans de
 > palavra da fonte e retroativo sem rede que só acrescenta
@@ -402,8 +406,14 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
   sempre o LRC intercalado; com tradução estruturada inequívoca, o
   campo `LYRICS-<LANG>` (ex.: `LYRICS-PT`) só da tradução acompanha
   por padrão e o COMMENT (slot 07) nomeia `campo LYRICS-PT`.
-- Sidecar **TTML opt-in** (`lyrics_ttml`, desligado por padrão;
-  `save_ttml` na chamada força): `.ttml` ao lado do áudio com
+- **Formato x local independentes** (`lyrics_format=lrc|ttml|ambos`,
+  `lyrics_location=embutida|arquivo|ambos`, padrão `lrc`+`embutida`;
+  `lyrics_word_sync` independente; `lyrics_ttml=true` legado migra
+  para ambos/ambos sem apagar nada): LRC embutida é a principal
+  intercalada + campo `LYRICS-<LANG>`, TTML embutido vai no campo
+  `LYRICS_TTML` (FLAC Vorbis, MP3 TXXX, M4A freeform), arquivo é
+  sidecar `.lrc`/`.ttml`; destino fora da matriz nunca apaga o
+  existente. TTML com
   `xml:lang` original na raiz, tradução no `<head>` como
   `ttm:translation type="subtitle"` (`automaticallyCreated` só na
   automática, humana vence), `xml:id`/`for` por linha, `end` só
@@ -629,7 +639,8 @@ from ultra_core.letras import LyricsEngine, OpcoesLetra
 engine = LyricsEngine(
     # lyrics_auto_translation=True liga a tradução automática opt-in
     # (Google Tradutor web não oficial; padrão é desligado).
-    # lyrics_ttml=True grava também o sidecar .ttml (padrão desligado).
+    # lyrics_format/lyrics_location: lrc|ttml|ambos x embutida|arquivo|ambos
+    # (padrão lrc+embutida; lyrics_ttml=True legado migra para ambos/ambos).
     settings=OpcoesLetra(lyrics_translation_lang="pt"),
     user_agent="meu-programa/1.0 (https://exemplo.invalid)",
     # terminal=meu_modulo_de_ui,  # opcional; padrão é um terminal neutro

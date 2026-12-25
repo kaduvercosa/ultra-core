@@ -290,6 +290,16 @@ def _abrir_id3(caminho: str) -> id3.ID3:
         return id3.ID3()
 
 
+def _numero_lyrics_main(desc: object) -> int | None:
+    """n de ``LYRICS-MAIN``/``LYRICS-MAIN-<n>`` exatos; None p/ descrição livre."""
+    texto = str(desc or "").strip().upper()
+    if texto == "LYRICS-MAIN":
+        return 1
+    if texto.startswith("LYRICS-MAIN-") and texto[12:].isascii() and texto[12:].isdigit():
+        return int(texto[12:])
+    return None
+
+
 def _principal_uslt(audio: id3.ID3) -> Any:
     """Frame USLT principal entre vários, sem confiar na ordem do arquivo.
 
@@ -305,14 +315,9 @@ def _principal_uslt(audio: id3.ID3) -> Any:
         return None
     # Principal gravada pelo núcleo ao lado de tradução USLT leva
     # descrição LYRICS-MAIN[-n] (chave livre); o maior n é a mais nova.
-    principais = [f for f in candidatos if str(f.desc or "").strip().upper().startswith("LYRICS-MAIN")]
+    principais = [f for f in candidatos if _numero_lyrics_main(f.desc) is not None]
     if principais:
-
-        def _numero(frame: Any) -> int:
-            sufixo = str(frame.desc or "").strip().upper().removeprefix("LYRICS-MAIN").strip("-")
-            return int(sufixo) if sufixo.isdigit() else 1
-
-        return max(principais, key=_numero)
+        return max(principais, key=lambda f: _numero_lyrics_main(f.desc) or 0)
     for frame in candidatos:
         if str(frame.desc or "").strip().upper() == "LYRICS":
             return frame
@@ -512,7 +517,9 @@ def _gravar_id3(
                 # mais nova): recolocar os preservados nunca pode
                 # sobrescrever a principal nova, mesmo com vários
                 # USLT descritos "LYRICS".
-                numero = 1
+                # Maior que todo marcador preservado: a nova é a
+                # principal na leitura, nunca a preservada antiga.
+                numero = max((_numero_lyrics_main(f.desc) or 0 for f in outros_uslt), default=0) + 1
                 while True:
                     base = "LYRICS-MAIN" if numero == 1 else f"LYRICS-MAIN-{numero}"
                     candidatas = [(base, lang), (base, "xxx")]
@@ -869,7 +876,12 @@ class LetraEmbutida:
     tipo_traducao: str = ""
     campo_traducao: str | None = None
     texto_traducao: str | None = None
-    ttml_gravado: bool = False
+    ttml_gravado: bool = False  # legado: sidecar .ttml gravado
+    # TTML embutido (campo LYRICS_TTML) e/ou arquivo, independentes do
+    # LRC: texto vazio + texto_ttml grava só o TTML, sem apagar a
+    # principal/campo existentes; texto_ttml vazio nunca apaga o campo.
+    texto_ttml: str | None = None
+    ttml_arquivo_gravado: bool = False
 
 
 @dataclass(frozen=True)
@@ -912,13 +924,21 @@ def _letra_de(letra: LetraEmbutida | Mapping[str, Any] | str | None) -> LetraEmb
             campo_traducao=letra.get("campo_traducao") or letra.get("translation_field"),
             texto_traducao=letra.get("texto_traducao") or letra.get("translation_text"),
             ttml_gravado=bool(letra.get("ttml_gravado") or letra.get("ttml_saved")),
+            texto_ttml=letra.get("texto_ttml") or letra.get("ttml_text"),
+            ttml_arquivo_gravado=bool(letra.get("ttml_arquivo_gravado") or letra.get("ttml_file_saved")),
         )
-    # Vazio nunca apaga: sem texto, nenhuma letra é aplicada.
-    return pronta if pronta.texto.strip() else None
+    # Vazio nunca apaga: sem texto nem TTML, nenhuma letra é aplicada.
+    return pronta if (pronta.texto.strip() or (pronta.texto_ttml or "").strip()) else None
 
 
 def _campo_traducao_efetivo(letra: LetraEmbutida) -> tuple[str | None, str | None]:
-    """(campo, texto) só da tradução: explícito ou derivado inequívoco."""
+    """(campo, texto) só da tradução: explícito ou derivado inequívoco.
+
+    Sem principal LRC (só TTML embutido), campo não entra: a tradução
+    já vai dentro do TTML (xml:lang) e o campo existente fica.
+    """
+    if not letra.texto.strip():
+        return None, None
     if letra.campo_traducao and letra.texto_traducao and eh_campo_traducao(letra.campo_traducao):
         return str(letra.campo_traducao).strip().upper(), letra.texto_traducao
     if letra.bilingue:
@@ -1133,12 +1153,15 @@ class SessaoArquivo:
     def _aplicar_letra_flac(self, letra: LetraEmbutida) -> None:
         audio = self._audio
         campo, texto_traducao = _campo_traducao_efetivo(letra)
-        audio["LYRICS"] = letra.texto
-        for chave in list(audio.keys()):
-            if eh_campo_traducao(chave) and chave.upper() != campo:
-                del audio[chave]
-        if campo and texto_traducao:
-            audio[campo] = texto_traducao
+        if letra.texto.strip():
+            audio["LYRICS"] = letra.texto
+            for chave in list(audio.keys()):
+                if eh_campo_traducao(chave) and chave.upper() != campo:
+                    del audio[chave]
+            if campo and texto_traducao:
+                audio[campo] = texto_traducao
+        if (letra.texto_ttml or "").strip():
+            audio["LYRICS_TTML"] = letra.texto_ttml
         if letra.fonte:
             audio["LYRICS_SOURCE"] = letra.fonte
         if letra.idioma:
@@ -1153,7 +1176,8 @@ class SessaoArquivo:
                     language=letra.idioma,
                     translation_kind=letra.tipo_traducao,
                     campo_traducao=campo if texto_traducao else None,
-                    ttml=letra.ttml_gravado,
+                    ttml_embutido=bool((letra.texto_ttml or "").strip()),
+                    ttml_arquivo=letra.ttml_gravado or letra.ttml_arquivo_gravado,
                 ),
             )
 
@@ -1161,19 +1185,23 @@ class SessaoArquivo:
         audio = self._id3
         assert audio is not None
         campo, texto_traducao = _campo_traducao_efetivo(letra)
-        for frame in list(audio.getall("USLT")):
-            if frame.desc != "UNSYNCEDLYRICS":
-                del audio[frame.HashKey]
-        for frame in list(audio.getall("TXXX")):
-            if eh_campo_traducao(frame.desc):
-                del audio[frame.HashKey]
-        lang = uslt_lang(letra.idioma, letra.bilingue)
-        # Principal é o único USLT e entra primeiro: o campo só da
-        # tradução vai em TXXX LYRICS-<LANG>, sem risco de player
-        # (Neutron) escolher um segundo USLT no lugar da principal.
-        audio.add(id3.USLT(encoding=3, lang=lang, desc=letra.fonte or "", text=letra.texto))
-        if campo and texto_traducao:
-            audio.add(id3.TXXX(encoding=3, desc=campo, text=texto_traducao))
+        if letra.texto.strip():
+            for frame in list(audio.getall("USLT")):
+                if frame.desc != "UNSYNCEDLYRICS":
+                    del audio[frame.HashKey]
+            for frame in list(audio.getall("TXXX")):
+                if eh_campo_traducao(frame.desc):
+                    del audio[frame.HashKey]
+            lang = uslt_lang(letra.idioma, letra.bilingue)
+            # Principal é o único USLT e entra primeiro: o campo só da
+            # tradução vai em TXXX LYRICS-<LANG>, sem risco de player
+            # (Neutron) escolher um segundo USLT no lugar da principal.
+            audio.add(id3.USLT(encoding=3, lang=lang, desc=letra.fonte or "", text=letra.texto))
+            if campo and texto_traducao:
+                audio.add(id3.TXXX(encoding=3, desc=campo, text=texto_traducao))
+        if (letra.texto_ttml or "").strip():
+            audio.delall("TXXX:LYRICS_TTML")
+            audio.add(id3.TXXX(encoding=3, desc="LYRICS_TTML", text=letra.texto_ttml))
         if letra.idioma:
             audio.delall("TXXX:LYRICS_LANG")
             audio.add(id3.TXXX(encoding=3, desc="LYRICS_LANG", text=letra.idioma))
@@ -1186,7 +1214,8 @@ class SessaoArquivo:
                 language=letra.idioma,
                 translation_kind=letra.tipo_traducao,
                 campo_traducao=campo if texto_traducao else None,
-                ttml=letra.ttml_gravado,
+                ttml_embutido=bool((letra.texto_ttml or "").strip()),
+                ttml_arquivo=letra.ttml_gravado or letra.ttml_arquivo_gravado,
             )
             comm = next(
                 (f for f in audio.getall("COMM") if any(str(t).strip() for t in (f.text or []))),
@@ -1205,14 +1234,17 @@ class SessaoArquivo:
             audio[f"{_M4A_FREEFORM_PREFIXO}{chave}"] = [MP4FreeForm(str(valor).encode("utf-8"))]
 
         campo, texto_traducao = _campo_traducao_efetivo(letra)
-        audio["©lyr"] = [letra.texto]
-        for atomo in list((audio.tags or {}).keys()):
-            if atomo.startswith(_M4A_FREEFORM_PREFIXO):
-                chave = atomo[len(_M4A_FREEFORM_PREFIXO) :]
-                if eh_campo_traducao(chave) and chave.upper() != campo:
-                    del audio[atomo]
-        if campo and texto_traducao:
-            _freeform(campo, texto_traducao)
+        if letra.texto.strip():
+            audio["©lyr"] = [letra.texto]
+            for atomo in list((audio.tags or {}).keys()):
+                if atomo.startswith(_M4A_FREEFORM_PREFIXO):
+                    chave = atomo[len(_M4A_FREEFORM_PREFIXO) :]
+                    if eh_campo_traducao(chave) and chave.upper() != campo:
+                        del audio[atomo]
+            if campo and texto_traducao:
+                _freeform(campo, texto_traducao)
+        if (letra.texto_ttml or "").strip():
+            _freeform("LYRICS_TTML", letra.texto_ttml)
         if letra.fonte:
             _freeform("LYRICS_SOURCE", letra.fonte)
         if letra.idioma:
@@ -1228,7 +1260,8 @@ class SessaoArquivo:
                         language=letra.idioma,
                         translation_kind=letra.tipo_traducao,
                         campo_traducao=campo if texto_traducao else None,
-                        ttml=letra.ttml_gravado,
+                        ttml_embutido=bool((letra.texto_ttml or "").strip()),
+                        ttml_arquivo=letra.ttml_gravado or letra.ttml_arquivo_gravado,
                     ),
                 )
             ]

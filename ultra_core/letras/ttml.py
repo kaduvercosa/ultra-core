@@ -391,6 +391,19 @@ def letra_de_lrcs(
     )
 
 
+def texto_principal_lrc(letra: LetraEstruturada) -> str:
+    """Principal LRC intercalada: original e tradução no mesmo timestamp."""
+    linhas: list[str] = []
+    for linha in letra.linhas:
+        if not linha.texto:
+            continue
+        marca = _marca_lrc(linha.inicio_ms) if linha.inicio_ms is not None else ""
+        linhas.append(f"{marca}{linha.texto}")
+        if linha.traducao and letra.bilingue:
+            linhas.append(f"{marca}{linha.traducao}")
+    return "\n".join(linhas)
+
+
 def com_traducao(
     letra: LetraEstruturada,
     traducao: str,
@@ -473,6 +486,14 @@ def letra_de_ttml(
     doc = documento if isinstance(documento, binilyrics.TTMLDocument) else binilyrics.parse_ttml(documento)
     escolhido = str(idioma_traducao or "")
     textos = doc.translations.get(escolhido, {}) if escolhido else {}
+    if escolhido and not textos:
+        # pt casa pt-BR (e vice-versa) pela base; outra língua, nunca.
+        base = normalizar_idioma(escolhido).split("-")[0]
+        for idioma_doc, bucket in doc.translations.items():
+            if normalizar_idioma(idioma_doc).split("-")[0] == base and bucket:
+                escolhido = idioma_doc
+                textos = bucket
+                break
     linhas: list[LinhaLetra] = []
     for linha in doc.lines:
         if not linha.text:
@@ -830,10 +851,22 @@ class ResultadoDerivadosLetra:
     ttml_acrescentado: bool = False
     comentario_atualizado: bool = False
     motivo: str = ""  # por que nada/parte não entrou ("" = tudo que dava)
+    ttml_embutido: bool = False  # LYRICS_TTML presente ao fim
+    ttml_embutido_acrescentado: bool = False
+    lrc: str | None = None  # caminho do .lrc presente ao fim
+    lrc_acrescentado: bool = False
+    principal_acrescentada: bool = False
 
     @property
     def alterou(self) -> bool:
-        return self.campo_acrescentado or self.ttml_acrescentado or self.comentario_atualizado
+        return bool(
+            self.campo_acrescentado
+            or self.ttml_acrescentado
+            or self.ttml_embutido_acrescentado
+            or self.lrc_acrescentado
+            or self.principal_acrescentada
+            or self.comentario_atualizado
+        )
 
 
 def aplicar_derivados_letra(
@@ -841,8 +874,17 @@ def aplicar_derivados_letra(
     *,
     gravar_ttml: bool = False,
     campo_traducao_padrao: bool = True,
+    formato: object = None,
+    local: object = None,
 ) -> ResultadoDerivadosLetra:
-    """Retroativo sem rede: acrescenta campo de tradução e/ou ``.ttml``.
+    """Retroativo sem rede: acrescenta destinos formato x local que faltam.
+
+    Com ``formato``/``local`` (lyrics_format/lyrics_location), só
+    acrescenta o que a matriz pede e ainda não existe: campo
+    LYRICS-<LANG> (LRC embutida), LYRICS_TTML (TTML embutido),
+    ``.lrc``/``.ttml`` sidecars e, sem principal mas com TTML
+    embutido, a principal LRC intercalada derivada. Sem formato/local,
+    legado exato: campo padrão + sidecar se ``gravar_ttml``.
 
     Lê a principal já gravada (``LYRICS``/USLT/``©lyr``), o idioma
     (``LYRICS_LANG``) e o tipo da tradução (linha 07 do COMMENT) e
@@ -863,18 +905,29 @@ def aplicar_derivados_letra(
     derivação ambígua, devolve o motivo e não toca no arquivo.
     """
     from ultra_core.letras import comentario as letra_comentario
+    from ultra_core.letras.provedores import destinos_letra
     from ultra_core.tags.escrita import gravar_tags, ler_tags
 
     caminho = str(caminho_audio)
     destino_ttml = caminho_sidecar(caminho)
+    destino_lrc = caminho_sidecar(caminho, ".lrc")
     ttml_existente = str(destino_ttml) if destino_ttml.is_file() else None
+    lrc_existente = str(destino_lrc) if destino_lrc.is_file() else None
+    destinos = None
+    if formato is not None or local is not None:
+        destinos = destinos_letra(formato, local)
     try:
         tags = ler_tags(caminho)
     except Exception as erro:  # arquivo ilegível: retroativo não derruba o lote
-        return ResultadoDerivadosLetra(ttml=ttml_existente, motivo=f"tags ilegíveis: {erro}")
+        return ResultadoDerivadosLetra(
+            ttml=ttml_existente, lrc=lrc_existente, motivo=f"tags ilegíveis: {erro}"
+        )
     principal = next((v for v in tags.get("LYRICS", []) if v.strip()), "")
-    if not principal:
-        return ResultadoDerivadosLetra(ttml=ttml_existente, motivo="sem letra principal gravada")
+    ttml_embutido_existente = next((v for v in tags.get("LYRICS_TTML", []) if v.strip()), "")
+    if not principal and not ttml_embutido_existente:
+        return ResultadoDerivadosLetra(
+            ttml=ttml_existente, lrc=lrc_existente, motivo="sem letra principal gravada"
+        )
     idioma = next((v for v in tags.get("LYRICS_LANG", []) if v.strip()), "")
     comentario = tags.get("COMMENT", [])
     tipo = letra_comentario.tipo_traducao_da_linha(comentario)
@@ -885,24 +938,51 @@ def aplicar_derivados_letra(
     }
     campo_existente = next(iter(campos_existentes), None)
     traducao_existente = campos_existentes.get(campo_existente or "", "") or None
-    estruturada = derivar_de_principal(
-        principal,
-        idioma=idioma,
-        tipo_traducao=tipo,
-        traducao=traducao_existente,
-        idioma_traducao=idioma_do_campo(campo_existente or ""),
-    )
+    estruturada = None
+    if principal:
+        estruturada = derivar_de_principal(
+            principal,
+            idioma=idioma,
+            tipo_traducao=tipo,
+            traducao=traducao_existente,
+            idioma_traducao=idioma_do_campo(campo_existente or ""),
+        )
+    if estruturada is None and ttml_embutido_existente:
+        # TTML embutido é fonte inequívoca (tradução xml:lang dele).
+        destino_idioma = idioma.split("+")[-1] if "+" in idioma else idioma_do_campo(campo_existente or "")
+        estruturada = letra_de_ttml(
+            ttml_embutido_existente, idioma_traducao=destino_idioma, tipo_traducao=tipo
+        )
     if estruturada is None:
         return ResultadoDerivadosLetra(
             campo_traducao=campo_existente,
             ttml=ttml_existente,
+            ttml_embutido=bool(ttml_embutido_existente),
+            lrc=lrc_existente,
             motivo="derivação ambígua: principal/campo não casam de forma inequívoca",
         )
 
+    quer_campo = campo_traducao_padrao and (destinos is None or destinos.lrc_embutida)
+    quer_ttml_arquivo = gravar_ttml if destinos is None else destinos.ttml_arquivo
+    quer_ttml_embutido = bool(destinos and destinos.ttml_embutida)
+    quer_lrc_arquivo = bool(destinos and destinos.lrc_arquivo)
+    quer_principal = bool(destinos and destinos.lrc_embutida and not principal)
     campo = campo_existente
     campo_acrescentado = False
     novas_tags: dict[str, str] = {}
-    if campo_traducao_padrao and campo is None:
+    principal_acrescentada = False
+    if quer_principal:
+        texto_principal = texto_principal_lrc(estruturada)
+        if texto_principal:
+            novas_tags["LYRICS"] = texto_principal
+            principal_acrescentada = True
+    ttml_embutido = bool(ttml_embutido_existente)
+    ttml_embutido_acrescentado = False
+    if quer_ttml_embutido and not ttml_embutido:
+        novas_tags["LYRICS_TTML"] = renderizar_ttml(estruturada)
+        ttml_embutido = True
+        ttml_embutido_acrescentado = True
+    if quer_campo and campo is None:
         texto_traducao = estruturada.texto_traducao()
         campo_novo = estruturada.campo_traducao
         if campo_novo and texto_traducao:
@@ -912,9 +992,27 @@ def aplicar_derivados_letra(
 
     ttml_presente = destino_ttml.is_file()
     ttml_acrescentado = False
-    if gravar_ttml and not ttml_presente:
+    if quer_ttml_arquivo and not ttml_presente:
         ttml_acrescentado = gravar_sidecar_ttml(caminho, estruturada, substituir=False)
         ttml_presente = ttml_presente or ttml_acrescentado
+    lrc_presente = destino_lrc.is_file()
+    lrc_acrescentado = False
+    if quer_lrc_arquivo and not lrc_presente:
+        from ultra_core.auxiliares.arquivos import atomic_write_text
+
+        cabecalho = []
+        fonte_lrc = next((v for v in tags.get("LYRICS_SOURCE", []) if v.strip()), "")
+        if fonte_lrc:
+            cabecalho.append(f"[by:{fonte_lrc}]")
+        if idioma:
+            cabecalho.append(f"[la:{idioma}]")
+        corpo = principal or texto_principal_lrc(estruturada)
+        try:
+            atomic_write_text(str(destino_lrc), "\n".join([*cabecalho, corpo]) + "\n")
+            lrc_presente = True
+            lrc_acrescentado = True
+        except OSError:
+            lrc_presente = False
 
     # Sufixo do slot 07 só nomeia o que existe de fato ao fim; sem linha
     # de letra no COMMENT não se inventa fonte.
@@ -922,7 +1020,7 @@ def aplicar_derivados_letra(
     fonte = letra_comentario.source_from_comment(comentario) or next(
         (v for v in tags.get("LYRICS_SOURCE", []) if v.strip()), ""
     )
-    if fonte and (campo or ttml_presente):
+    if fonte and (campo or ttml_presente or ttml_embutido):
         bilingue = bool(
             estruturada.bilingue
             or next((v for v in tags.get("LYRICS_BILINGUAL", []) if v.strip()), "") == "1"
@@ -934,7 +1032,8 @@ def aplicar_derivados_letra(
             language=idioma or None,
             translation_kind=tipo,
             campo_traducao=campo,
-            ttml=ttml_presente,
+            ttml_embutido=ttml_embutido,
+            ttml_arquivo=ttml_presente,
         )
         atual = "\n".join(comentario)
         mesclado = (
@@ -950,10 +1049,12 @@ def aplicar_derivados_letra(
     if novas_tags:
         gravar_tags(caminho, novas_tags)
     motivos = []
-    if campo_traducao_padrao and campo is None and any(linha.traducao for linha in estruturada.linhas):
+    if quer_campo and campo is None and any(linha.traducao for linha in estruturada.linhas):
         motivos.append("tradução sem campo aplicável (idioma/plana parcial)")
-    if gravar_ttml and not ttml_presente:
+    if quer_ttml_arquivo and not ttml_presente:
         motivos.append("sidecar .ttml não gravado (falha de disco)")
+    if quer_lrc_arquivo and not lrc_presente:
+        motivos.append("sidecar .lrc não gravado (falha de disco)")
     return ResultadoDerivadosLetra(
         campo_traducao=campo,
         campo_acrescentado=campo_acrescentado,
@@ -961,4 +1062,9 @@ def aplicar_derivados_letra(
         ttml_acrescentado=ttml_acrescentado,
         comentario_atualizado=comentario_atualizado,
         motivo="; ".join(motivos),
+        ttml_embutido=ttml_embutido,
+        ttml_embutido_acrescentado=ttml_embutido_acrescentado,
+        lrc=str(destino_lrc) if lrc_presente else None,
+        lrc_acrescentado=lrc_acrescentado,
+        principal_acrescentada=principal_acrescentada,
     )

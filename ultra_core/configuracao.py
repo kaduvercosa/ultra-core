@@ -233,16 +233,33 @@ CHAVES_COMUNS: tuple[ChaveConfig, ...] = (
             "(linhas da letra enviadas ao Google) sem tradução humana"
         ),
     ),
-    # TTML é sidecar opt-in e vem desligado: ligada, grava também o
-    # arquivo .ttml ao lado do áudio (original + tradução estruturada,
-    # spans de palavra da fonte), sem mudar a letra principal LRC
-    # intercalada nem o .lrc. O campo LYRICS-<LANG> só da tradução é o
-    # padrão quando há tradução estruturada e não tem chave própria.
+    # Formato e local da letra são independentes (aprovado 2026-12-25):
+    # padrão lrc + embutida (principal intercalada de sempre, Neutron).
+    # ttml embutido vai no campo LYRICS_TTML; arquivo é sidecar
+    # .lrc/.ttml. lyrics_word_sync continua independente dos dois.
+    ChaveConfig(
+        "lyrics_format",
+        "escolha",
+        "lrc",
+        opcoes=("lrc", "ttml", "ambos"),
+        descricao="formato da letra: lrc, ttml ou ambos",
+    ),
+    ChaveConfig(
+        "lyrics_location",
+        "escolha",
+        "embutida",
+        opcoes=("embutida", "arquivo", "ambos"),
+        descricao="local da letra: embutida, arquivo ou ambos",
+    ),
+    # Legada: lyrics_ttml=true migra para formato=ambos e local=ambos
+    # (superset do sidecar antigo, sem apagar nada); não entra no
+    # completar -- quem manda são lyrics_format/lyrics_location.
     ChaveConfig(
         "lyrics_ttml",
         "bool",
         "false",
-        descricao="gravar também o arquivo .ttml da letra ao lado do áudio",
+        completavel=False,
+        descricao="legada: migra para lyrics_format/lyrics_location=ambos",
     ),
     # Estado/biblioteca
     ChaveConfig("no_database", "bool", "false"),
@@ -394,6 +411,10 @@ def valor_bruto(cfg: configparser.ConfigParser, secao: str, chave: ChaveConfig) 
     """
     if cfg.has_option(secao, chave.nome):
         return cfg.get(secao, chave.nome), chave.nome
+    if chave.nome in ("lyrics_format", "lyrics_location"):
+        migrado = _migrar_formato_local(cfg, secao, chave.nome)
+        if migrado is not None:
+            return migrado
     if chave.nome == "lyrics" and all(cfg.has_option(secao, antiga) for antiga, _ in chave.antigas):
         # fetch_lyrics + embed_lyrics (qobuz) viram uma chave só: só é
         # "lyrics" se buscava E embutia; buscar só p/ .lrc vira save_lrc.
@@ -411,6 +432,45 @@ def valor_bruto(cfg: configparser.ConfigParser, secao: str, chave: ChaveConfig) 
                 bruto = "false" if booleano else "true"
             return bruto, antiga
     return None
+
+
+def _bool_opcao(cfg: configparser.ConfigParser, secao: str, nome: str) -> bool | None:
+    if not cfg.has_option(secao, nome):
+        return None
+    valor = _BOOLEANOS.get(cfg.get(secao, nome).strip().lower())
+    if valor is None:
+        raise ErroConfig(f"valor inválido em {nome}={cfg.get(secao, nome)!r}: use true ou false")
+    return valor
+
+
+def _migrar_formato_local(cfg: configparser.ConfigParser, secao: str, nome: str) -> tuple[str, str] | None:
+    """Migração lyrics_ttml/lyrics/save_lrc -> lyrics_format/location.
+
+    ``lyrics_ttml=true`` (sidecar TTML além da principal) vira
+    formato=ambos e local=ambos: superset que preserva sidecar e
+    embutida, sem apagar destino nenhum. Sem lyrics_ttml, o local
+    deriva de lyrics/save_lrc explícitos quando presentes; senão
+    vale o padrão aprovado (lrc + embutida).
+    """
+    ttml = _bool_opcao(cfg, secao, "lyrics_ttml")
+    if nome == "lyrics_format":
+        if ttml is None:
+            return None
+        return ("ambos" if ttml else "lrc"), "lyrics_ttml"
+    if ttml:
+        return "ambos", "lyrics_ttml"
+    embutir = _bool_opcao(cfg, secao, "lyrics")
+    arquivo = _bool_opcao(cfg, secao, "save_lrc")
+    if embutir is None and arquivo is None:
+        return None
+    # Defaults antigos: embutir e .lrc ligados; explícito só desliga.
+    embutir = True if embutir is None else embutir
+    arquivo = True if arquivo is None else arquivo
+    if embutir and arquivo:
+        return "ambos", "lyrics+save_lrc"
+    if arquivo:
+        return "arquivo", "lyrics+save_lrc"
+    return "embutida", "lyrics+save_lrc"
 
 
 def ler_valores(

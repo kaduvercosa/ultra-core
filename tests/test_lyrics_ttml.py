@@ -237,7 +237,7 @@ class TestComentario:
             campo_traducao="LYRICS-PT",
             ttml=True,
         )
-        assert linha == "Letra: Qobuz (sincronizada, bilíngue EN+PT, campo LYRICS-PT, TTML)"
+        assert linha == "Letra: Qobuz (sincronizada, bilíngue EN+PT, campo LYRICS-PT, TTML arquivo)"
         assert lc.campo_da_linha(linha) == "LYRICS-PT"
         assert lc.ttml_na_linha(linha) is True
         assert lc.build_line("Qobuz", bilingual=True, language="en+pt") == (
@@ -264,7 +264,7 @@ class TestTags:
         lidas = ler_tags(arquivo)
         assert lidas["LYRICS"] == [PRINCIPAL]
         assert lidas["LYRICS-PT"] == [TRADUCAO]
-        assert "campo LYRICS-PT, TTML" in lidas["COMMENT"][0]
+        assert "campo LYRICS-PT, TTML arquivo" in lidas["COMMENT"][0]
         if arquivo.endswith(".mp3"):
             frames = id3.ID3(arquivo).getall("USLT")
             assert len(frames) == 1 and str(frames[0].text) == PRINCIPAL
@@ -367,7 +367,7 @@ class TestMotor:
         assert engine._deliver(arquivo, self._candidata(), result, True, False, save_ttml=True)
         assert result["saved_ttml"] is True
         assert 'xml:lang="en"' in (tmp_path / "faixa.ttml").read_text(encoding="utf-8")
-        assert "campo LYRICS-PT, TTML" in ler_tags(arquivo)["COMMENT"][0]
+        assert "campo LYRICS-PT, TTML arquivo" in ler_tags(arquivo)["COMMENT"][0]
 
     def test_entrega_so_ttml_sem_embed_nem_lrc(self, tmp_path):
         arquivo = flac_minimo(tmp_path / "faixa.flac")
@@ -433,7 +433,7 @@ class TestRetroativo:
         assert resultado.campo_traducao == "LYRICS-PT"
         lidas = ler_tags(arquivo)
         assert lidas["LYRICS"] == [PRINCIPAL] and lidas["LYRICS-PT"] == [TRADUCAO]
-        assert "campo LYRICS-PT, TTML" in lidas["COMMENT"][0]
+        assert "campo LYRICS-PT, TTML arquivo" in lidas["COMMENT"][0]
         assert caminho_sidecar(arquivo).is_file()
         segunda = aplicar_derivados_letra(arquivo, gravar_ttml=True)
         assert segunda.alterou is False
@@ -828,3 +828,192 @@ class TestDevin80Colisao:
         textos = sorted(v for valores in tags.values() for v in valores)
         assert "[00:01.000]tradução" in textos
         assert "[00:01.000]sem idioma" in textos
+
+
+class TestDevin80Main:
+    def test_descricao_livre_lyrics_main_nao_e_principal(self, tmp_path):
+        from ultra_core.tags.escrita import gravar_tags, ler_tags
+
+        audio = mp3_minimo(tmp_path / "faixa.mp3")
+        tag = id3.ID3(audio)
+        tag.add(id3.USLT(encoding=3, lang="eng", desc="LYRICS", text="[00:01.000]old main"))
+        tag.add(id3.USLT(encoding=3, lang="por", desc="LYRICS-MAIN (Português)", text="[00:01.000]tradução"))
+        tag.save(audio, v2_version=4)
+        gravar_tags(audio, {"LYRICS": "[00:01.000]new main"})
+        tags = ler_tags(audio)
+        assert tags["LYRICS"][0] == "[00:01.000]new main"
+        textos = [v for valores in tags.values() for v in valores]
+        assert "[00:01.000]tradução" in textos
+        assert "[00:01.000]old main" not in textos
+
+    def test_numero_main_novo_maior_que_preservados(self, tmp_path):
+        from ultra_core.tags.escrita import gravar_tags, ler_tags
+
+        audio = mp3_minimo(tmp_path / "faixa.mp3")
+        tag = id3.ID3(audio)
+        tag.add(id3.USLT(encoding=3, lang="eng", desc="LYRICS-MAIN-3", text="[00:01.000]old"))
+        tag.add(id3.USLT(encoding=3, lang="por", desc="LYRICS-MAIN-2", text="[00:01.000]tradução"))
+        tag.save(audio, v2_version=4)
+        gravar_tags(audio, {"LYRICS": "[00:01.000]new main"})
+        tags = ler_tags(audio)
+        assert tags["LYRICS"][0] == "[00:01.000]new main"
+        textos = [v for valores in tags.values() for v in valores]
+        assert "[00:01.000]tradução" in textos
+
+
+class TestFormatoLocal:
+    def test_config_padrao_e_migracao(self, tmp_path):
+        from ultra_core.configuracao import ler_config, ler_valores
+
+        caminho = tmp_path / "config.ini"
+        caminho.write_text("[teste]\n", encoding="utf-8")
+        valores = ler_valores(ler_config(str(caminho)), "teste")
+        assert valores["lyrics_format"] == "lrc"
+        assert valores["lyrics_location"] == "embutida"
+        caminho.write_text("[teste]\nlyrics_ttml = true\n", encoding="utf-8")
+        valores = ler_valores(ler_config(str(caminho)), "teste")
+        assert valores["lyrics_format"] == "ambos"
+        assert valores["lyrics_location"] == "ambos"
+        caminho.write_text("[teste]\nlyrics_format = ttml\nlyrics_ttml = true\n", encoding="utf-8")
+        valores = ler_valores(ler_config(str(caminho)), "teste")
+        assert valores["lyrics_format"] == "ttml"  # nova manda
+        assert valores["lyrics_location"] == "ambos"
+        caminho.write_text("[teste]\nlyrics = true\nsave_lrc = false\n", encoding="utf-8")
+        assert ler_valores(ler_config(str(caminho)), "teste")["lyrics_location"] == "embutida"
+        caminho.write_text("[teste]\nlyrics = false\nsave_lrc = true\n", encoding="utf-8")
+        assert ler_valores(ler_config(str(caminho)), "teste")["lyrics_location"] == "arquivo"
+
+    def test_opcoes_e_destinos(self):
+        from ultra_core.letras import destinos_letra
+
+        assert OpcoesLetra().destinos.lrc_embutida is True
+        assert OpcoesLetra().destinos.ttml_arquivo is False
+        legado = OpcoesLetra(lyrics_ttml=True)
+        assert (legado.lyrics_format, legado.lyrics_location) == ("ambos", "ambos")
+        matriz = destinos_letra("ttml", "arquivo")
+        assert matriz.ttml_arquivo and not matriz.lrc_embutida and not matriz.ttml_embutida
+        with pytest.raises(ValueError):
+            OpcoesLetra(lyrics_format="xml")
+
+    def _engine_matriz(self, tmp_path, formato, local):
+        from ultra_core.letras.engine import LyricsEngine
+
+        return LyricsEngine(
+            session=MagicMock(),
+            settings=OpcoesLetra(lyrics_format=formato, lyrics_location=local),
+        )
+
+    @pytest.mark.parametrize(
+        ("formato", "local", "esperado"),
+        [
+            ("lrc", "embutida", {"LYRICS", "LYRICS-PT"}),
+            ("lrc", "arquivo", {"arquivo.lrc"}),
+            ("lrc", "ambos", {"LYRICS", "LYRICS-PT", "arquivo.lrc"}),
+            ("ttml", "embutida", {"LYRICS_TTML"}),
+            ("ttml", "arquivo", {"arquivo.ttml"}),
+            ("ttml", "ambos", {"LYRICS_TTML", "arquivo.ttml"}),
+            ("ambos", "embutida", {"LYRICS", "LYRICS-PT", "LYRICS_TTML"}),
+            ("ambos", "arquivo", {"arquivo.lrc", "arquivo.ttml"}),
+            (
+                "ambos",
+                "ambos",
+                {"LYRICS", "LYRICS-PT", "LYRICS_TTML", "arquivo.lrc", "arquivo.ttml"},
+            ),
+        ],
+    )
+    def test_matriz_entrega(self, tmp_path, formato, local, esperado):
+        from ultra_core.letras import destinos_letra
+        from ultra_core.tags.escrita import ler_tags
+
+        arquivo = flac_minimo(tmp_path / "arquivo.flac")
+        engine = self._engine_matriz(tmp_path, formato, local)
+        candidata = LyricsCandidate(
+            PRINCIPAL,
+            "Qobuz",
+            True,
+            language="en+pt",
+            bilingual=True,
+            translation_kind="humana",
+            estruturada=estruturada(),
+        )
+        result = {
+            "success": False,
+            "embedded": False,
+            "saved_external": False,
+            "saved_ttml": False,
+            "embedded_lrc": False,
+            "embedded_ttml": False,
+            "translation_field": None,
+        }
+        assert engine._deliver(arquivo, candidata, result, destinos=destinos_letra(formato, local))
+        tags = ler_tags(arquivo)
+        presentes = {chave for chave in ("LYRICS", "LYRICS-PT", "LYRICS_TTML") if chave in tags}
+        presentes |= {nome for nome in ("arquivo.lrc", "arquivo.ttml") if (tmp_path / nome).exists()}
+        assert presentes == esperado
+        if "LYRICS_TTML" in esperado:
+            assert 'xml:lang="pt-BR"' in tags["LYRICS_TTML"][0]
+            assert result["embedded_ttml"] is True
+        if "LYRICS" in esperado:
+            assert tags["LYRICS"] == [PRINCIPAL]  # timestamps iguais, Neutron
+
+    def test_ttml_embutido_nao_apaga_principal_existente(self, tmp_path):
+        from ultra_core.letras import destinos_letra
+        from ultra_core.tags.escrita import gravar_tags, ler_tags
+
+        arquivo = flac_minimo(tmp_path / "arquivo.flac")
+        gravar_tags(arquivo, {"LYRICS": PRINCIPAL, "LYRICS-PT": TRADUCAO})
+        engine = self._engine_matriz(tmp_path, "ttml", "embutida")
+        candidata = LyricsCandidate(
+            PRINCIPAL, "Qobuz", True, language="en+pt", bilingual=True, estruturada=estruturada()
+        )
+        result = {"success": False, "embedded": False, "saved_external": False, "saved_ttml": False}
+        assert engine._deliver(arquivo, candidata, result, destinos=destinos_letra("ttml", "embutida"))
+        tags = ler_tags(arquivo)
+        assert tags["LYRICS"] == [PRINCIPAL]
+        assert tags["LYRICS-PT"] == [TRADUCAO]
+        assert "LYRICS_TTML" in tags
+
+    def test_retroativo_matriz_e_idempotente(self, tmp_path):
+        from ultra_core.tags.escrita import gravar_tags, ler_tags
+
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        gravar_tags(
+            arquivo,
+            {
+                "LYRICS": PRINCIPAL,
+                "LYRICS_LANG": "en+pt",
+                "LYRICS_BILINGUAL": "1",
+                "LYRICS_SOURCE": "Qobuz",
+            },
+        )
+        resultado = aplicar_derivados_letra(arquivo, formato="ambos", local="ambos")
+        assert resultado.campo_acrescentado is True
+        assert resultado.ttml_embutido_acrescentado is True
+        assert resultado.ttml_acrescentado is True
+        assert resultado.lrc_acrescentado is True
+        tags = ler_tags(arquivo)
+        assert tags["LYRICS-PT"] == [TRADUCAO]
+        assert 'xml:lang="pt"' in tags["LYRICS_TTML"][0]
+        assert "TTML embutido, TTML arquivo" in tags["COMMENT"][0]
+        assert (tmp_path / "faixa.lrc").exists() and (tmp_path / "faixa.ttml").exists()
+        de_novo = aplicar_derivados_letra(arquivo, formato="ambos", local="ambos")
+        assert de_novo.alterou is False
+
+    def test_retroativo_ttml_embutido_gera_principal_lrc(self, tmp_path):
+        from ultra_core.tags.escrita import gravar_tags, ler_tags
+
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        gravar_tags(
+            arquivo,
+            {
+                "LYRICS_TTML": renderizar_ttml(estruturada()),
+                "LYRICS_LANG": "en+pt",
+                "LYRICS_SOURCE": "Qobuz",
+            },
+        )
+        resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida")
+        assert resultado.principal_acrescentada is True
+        assert resultado.campo_acrescentado is True
+        tags = ler_tags(arquivo)
+        assert tags["LYRICS"] == [PRINCIPAL]
+        assert tags["LYRICS-PT"] == [TRADUCAO]

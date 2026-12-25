@@ -103,6 +103,7 @@ class SessaoMista(SessaoGoogle):
 def _engine(sessao, **opcoes):
     opcoes.setdefault("lyrics_translation_lang", "pt")
     opcoes.setdefault("lyrics_auto_translation", True)
+    opcoes.setdefault("lyrics_location", "ambos")  # testes leem o .lrc gravado
     eng = LyricsEngine(session=sessao, settings=OpcoesLetra(**opcoes))
     eng._inject_metadata = MagicMock(return_value=True)
     eng._save_lrc_file = MagicMock(return_value=True)

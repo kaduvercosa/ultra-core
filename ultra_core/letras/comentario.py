@@ -51,6 +51,8 @@ def build_line(
     automatica: bool = False,
     campo_traducao: object = None,
     ttml: bool = False,
+    ttml_embutido: bool = False,
+    ttml_arquivo: bool = False,
 ) -> str:
     """'Letra: Qobuz (sincronizada, bilíngue EN+PT)'.
 
@@ -59,9 +61,9 @@ def build_line(
     tradução humana da fonte: 'Letra: LrcRed (sincronizada, bilíngue
     EN+PT, tradução automática)'. Sem ela, o formato é o de sempre.
 
-    ``campo_traducao="LYRICS-PT"`` e ``ttml=True`` só entram quando o
-    campo/sidecar foram gravados de fato, nesta ordem, no fim do
-    parêntese: '..., campo LYRICS-PT, TTML)'.
+    ``campo_traducao="LYRICS-PT"`` e os TTML só entram quando gravados
+    de fato, nesta ordem, no fim do parêntese: '..., campo LYRICS-PT,
+    TTML embutido, TTML arquivo)'. ``ttml=True`` legado = arquivo.
     """
     idioma = str(language or "").strip()
     if idioma.lower() == "unknown":
@@ -77,8 +79,10 @@ def build_line(
     campo = str(campo_traducao or "").strip().upper()
     if campo:
         detalhes.append(f"campo {campo}")
-    if ttml:
-        detalhes.append("TTML")
+    if ttml_embutido:
+        detalhes.append("TTML embutido")
+    if ttml_arquivo or ttml:
+        detalhes.append("TTML arquivo")
     return f"{PREFIX} {str(source).strip()} ({', '.join(detalhes)})"
 
 
@@ -96,7 +100,7 @@ def campo_da_linha(text: str | Iterable[object] | None) -> str | None:
 
 
 def ttml_na_linha(text: str | Iterable[object] | None) -> bool:
-    """True se a linha 07 já nomeia o sidecar TTML."""
+    """True se a linha 07 já nomeia TTML (embutido, arquivo ou legado)."""
     if not text:
         return False
     if not isinstance(text, str):
@@ -194,3 +198,22 @@ def merge_mp3(text: str | Iterable[object] | None, line: str) -> str:
     tem_nota = any(not linha.tecnica for linha in analisar_comentario(linhas))
     separador = "\n" if tem_nota else separator_of(texto)
     return separador.join(linhas)
+
+
+def ttml_embutido_na_linha(text: str | Iterable[object] | None) -> bool:
+    if not text:
+        return False
+    if not isinstance(text, str):
+        text = "\n".join(str(part) for part in text)
+    return bool(re.search(r"\bTTML embutido\b", text))
+
+
+def ttml_arquivo_na_linha(text: str | Iterable[object] | None) -> bool:
+    if not text:
+        return False
+    if not isinstance(text, str):
+        text = "\n".join(str(part) for part in text)
+    # Legado "TTML" sozinho era o sidecar.
+    return bool(re.search(r"\bTTML arquivo\b", text)) or bool(
+        re.search(r"\bTTML\b(?! embutido| arquivo)", text)
+    )

@@ -17,15 +17,20 @@
   M4A freeform; leitura de MP3 com vários USLT não colapsa
   (principal pela descrição/idioma, tradução volta como
   `LYRICS-<LANG>`), remoção do campo não toca a principal e
-  vazio nunca apaga. O sidecar `.ttml` ao lado do áudio é
-  opt-in (`lyrics_ttml=false` na tabela comum e em
-  `OpcoesLetra`; `save_ttml` na chamada): `xml:lang` original
+  vazio nunca apaga. Formato e local são independentes
+  (`lyrics_format=lrc|ttml|ambos`,
+  `lyrics_location=embutida|arquivo|ambos`, padrão
+  `lrc`+`embutida`; `lyrics_word_sync` independente;
+  `lyrics_ttml=true` legado migra para ambos/ambos, superset
+  sem apagar): TTML embutido no campo `LYRICS_TTML`, arquivo
+  é sidecar `.lrc`/`.ttml`, destino fora da matriz nunca apaga
+  o existente. TTML com `xml:lang` original
   na raiz, tradução no `<head>` como `ttm:translation
   type="subtitle"` com `automaticallyCreated` só na automática
   (humana vence), `xml:id`/`for`, `end` só conhecido ou da
   próxima linha/palavra, spans de palavra da fonte mesmo com o
   LRC só por linha. COMMENT slot 07 ganha o sufixo do que foi
-  gravado de fato (`campo LYRICS-PT, TTML`). Retroativo sem
+  gravado de fato (`campo LYRICS-PT, TTML embutido, TTML arquivo`). Retroativo sem
   rede/Google (`aplicar_derivados_letra`) só acrescenta o
   derivável inequívoco da principal/campo já gravados, sem
   apagar nem substituir existente e idempotente; `.ttml` entra

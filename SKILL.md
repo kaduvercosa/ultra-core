@@ -209,9 +209,12 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   Gravar a letra no MP3 apaga só os frames USLT alvo (letra antiga de
   outra fonte); o frame `UNSYNCEDLYRICS` é preservado (mesma
   semântica de `ultra_core.tags`).
-- TTML das letras é opt-in e vem desligado (`lyrics_ttml = false` na
-  tabela comum e em `OpcoesLetra`; `save_ttml` na chamada do motor
-  força): sidecar `.ttml` ao lado do áudio a partir do modelo
+- Formato/local das letras independentes (`lyrics_format=lrc|ttml|ambos`,
+  `lyrics_location=embutida|arquivo|ambos`, padrão `lrc`+`embutida`;
+  `lyrics_word_sync` independente; `lyrics_ttml=true` legado migra
+  para ambos/ambos sem apagar): TTML embutido no campo `LYRICS_TTML`,
+  arquivo é sidecar `.lrc`/`.ttml`, destino fora da matriz nunca apaga
+  o existente; TTML a partir do modelo
   estruturado (`ultra_core.letras.ttml`, candidata carrega
   `estruturada`), raiz `xml:lang` original, tradução no `<head>`
   `ttm:translation type="subtitle"` com `automaticallyCreated` só na
@@ -223,7 +226,7 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   com principal único USLT, M4A freeform; vários USLT de outro
   programa leem sem colapsar e remoção do campo não toca a
   principal; vazio nunca apaga). COMMENT slot 07 nomeia só o gravado
-  (`campo LYRICS-PT, TTML`). Retroativo `aplicar_derivados_letra`
+  (`campo LYRICS-PT, TTML embutido, TTML arquivo`). Retroativo `aplicar_derivados_letra`
   sem rede/Google só acrescenta derivável inequívoco, sem apagar/
   substituir existente, idempotente; `.ttml` é relacionado no
   `organize` (`relacionados_letra`/`destino_relacionado`).
