@@ -35,8 +35,8 @@ novo; o ``retry`` faz os dois passos num comando só, sobre a fila
   quando o programa pai pede, como no baixar).
 
 Os irmãos implementam o mesmo contrato nas portas deles
-(``qobuz-dl retry``/``tidal-dl retry`` sobre a mesma fila, baixando
-os próprios nativamente e delegando os do outro assim), usando o
+(``qobuz-dl retry``/``tidal-dl retry``/``deezer-dl retry`` sobre a mesma fila, baixando
+os próprios nativamente e delegando os dos outros assim), usando o
 consumidor de falhos e os títulos de :mod:`ultra_core.fila`.
 """
 

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ultra-core"
 dynamic = ["version"]
-description = "Núcleo compartilhado do qobuz-dl-ultra e do tidal-dl-ultra: letras sincronizadas, tags/metadados, biblioteca (catálogo, dedup, sentinela, nomes e scan), UI/terminal (accent, caixas, árvore de downloads, painéis), qualidade real do conteúdo e análise local de ReplayGain, capa Apple HQ + links Apple Music, arquivos auxiliares (Tracklist.txt, .report.json/report.html, collection_index.jsonl), IDs do MusicBrainz, pool de workers com backpressure e base de configuração unificada."
+description = "Núcleo compartilhado do qobuz-dl-ultra, do tidal-dl-ultra e do deezer-dl-ultra: letras sincronizadas, tags/metadados, biblioteca (catálogo, dedup, sentinela, nomes e scan), UI/terminal (accent, caixas, árvore de downloads, painéis), qualidade real do conteúdo e análise local de ReplayGain, capa Apple HQ + links Apple Music, arquivos auxiliares (Tracklist.txt, .report.json/report.html, collection_index.jsonl), IDs do MusicBrainz, pool de workers com backpressure e base de configuração unificada."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "GPL-3.0-or-later"
@@ -13,7 +13,7 @@ license-files = ["LICENSE"]
 authors = [
     { name = "Eduardo (kaduvercosa)", email = "kaduvercosa@users.noreply.github.com" }
 ]
-keywords = ["lyrics", "lrc", "music", "metadata", "tags", "library", "qobuz", "tidal"]
+keywords = ["lyrics", "lrc", "music", "metadata", "tags", "library", "qobuz", "tidal", "deezer"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
@@ -87,8 +87,8 @@ dev = ["pytest>=8", "pytest-cov", "ruff>=0.17.8", "pre-commit", "mypy", "vulture
 
 # Entry point OPCIONAL do orquestrador: a biblioteca continua
 # biblioteca (import ultra_core não carrega a CLI); o comando único
-# udl/ultra-dl chega junto porque qobuz/tidal já dependem do núcleo.
-# Só ultra_core.orquestrador conhece hosts/comandos dos dois, e só
+# udl/ultra-dl chega junto porque qobuz/tidal/deezer já dependem do núcleo.
+# Só ultra_core.orquestrador conhece hosts/comandos dos três, e só
 # para rotear pela URL chamando o programa instalado.
 [project.scripts]
 udl = "ultra_core.orquestrador.cli:main"

@@ -1,4 +1,4 @@
-# Fila única compartilhada (udl, Qobuz e Tidal)
+# Fila única compartilhada (udl, Qobuz, Tidal e Deezer)
 
 > Página preparada para a wiki do ultra-core (fonte em
 > `docs/wiki/Fila compartilhada.md` na `master`; na wiki a
@@ -29,24 +29,29 @@
 > misto), 1 s por tela, sem intercalar e sem descartar/
 > coalescer etapa, Pronta/Falha na ordem do item. Os programas
 > irmãos adotam a mesma fila
-> nas fatias deles.
+> nas fatias deles. Na `master` ainda não lançada (depois da
+> 0.10.6 do PyPI, que não conhece o Deezer), o Deezer entra na
+> mesma fila/Atalho/nome/retry, no contrato de sessão JSON dos
+> irmãos, com link curto (`link.deezer.com`/`deezer.page.link`/
+> `dzr.page.link`) e migração do `fila.json` antigo dele.
 
-Uma fila só para os três programas. Não existe fila "do Qobuz" nem
-"do Tidal": existe a fila, e cada item sabe qual programa é dono do
-link e com qual perfil foi adicionado.
+Uma fila só para os quatro programas. Não existe fila "do Qobuz",
+"do Tidal" nem "do Deezer": existe a fila, e cada item sabe qual
+programa é dono do link e com qual perfil foi adicionado.
 
-## Comandos — três portas, mesma fila
+## Comandos — qualquer porta, mesma fila
 
 ```bash
-# Adicionar (Atalho rápido ou terminal) — qualquer porta aceita os dois links
+# Adicionar (Atalho rápido ou terminal) — qualquer porta aceita os três links
 python3 -m ultra_core.fila adicionar "LINK"
-python3 -m qobuz_dl.fila  adicionar "LINK"   # link do Tidal entra igual
-python3 -m tidal_dl.fila  adicionar "LINK"   # link do Qobuz entra igual
-udl fila adicionar "LINK"                    # idem qobuz-dl / tidal-dl fila
+python3 -m qobuz_dl.fila  adicionar "LINK"   # link do Tidal/Deezer entra igual
+python3 -m tidal_dl.fila  adicionar "LINK"   # link do Qobuz/Deezer entra igual
+python3 -m deezer_dl.fila adicionar "LINK"   # link do Qobuz/Tidal entra igual
+udl fila adicionar "LINK"                    # idem qobuz-dl / tidal-dl / deezer-dl fila
 udl adicionar "LINK"                         # atalho solto (add/queue idem)
 python3 -m ultra_core adicionar "LINK"       # mesma porta, sem entry point
 
-# Listar / nome / repetir / limpar / remover — mesmo resultado nas três portas
+# Listar / nome / repetir / limpar / remover — mesmo resultado em qualquer porta
 udl fila listar
 udl fila nome "LINK"
 udl fila repetir       # devolve os que falharam (não baixa)
@@ -65,16 +70,17 @@ udl retry --simular    # lista o que tentaria, sem baixar
 
 # Baixar (Long Command ou terminal) — qualquer consumidor esvazia tudo
 udl dl --atalho @fila
-qobuz-dl dl --atalho @fila   # baixa os Qobuz e delega os Tidal
-tidal-dl dl --atalho @fila   # baixa os Tidal e delega os Qobuz
-udl fila baixar              # = qobuz-dl fila baixar = tidal-dl fila baixar
+qobuz-dl dl --atalho @fila   # baixa os Qobuz e delega os Tidal/Deezer
+tidal-dl dl --atalho @fila   # baixa os Tidal e delega os Qobuz/Deezer
+deezer-dl dl --atalho @fila  # baixa os Deezer e delega os Qobuz/Tidal
+udl fila baixar              # = qobuz-dl fila baixar = tidal-dl fila baixar = deezer-dl fila baixar
 udl dl "LINK" @fila          # link direto primeiro, depois a fila
 udl dl --atalho "LINK"       # direto: resumo total único, fila intocada
 ```
 
-## Como o consumidor trata link do outro programa
+## Como o consumidor trata link dos outros programas
 
-- A rodada segue a **ordem global** de chegada, Qobuz e Tidal
+- A rodada segue a **ordem global** de chegada, Qobuz, Tidal e Deezer
   intercalados, um link por vez, com anel cumulativo na rodada
   (nunca zera entre links) e `Fila i/N` no
   título do banner só quando a rodada tem mais de 1 link
@@ -209,7 +215,7 @@ terminal, sem `--atalho`, nada muda: repasse rico agrupado por
 programa. Com `@fila`, links diretos primeiro e depois a fila
 inteira, resumo único da fila.
 
-Um Atalho único serve aos dois serviços por qualquer porta: o
+Um Atalho único serve aos três serviços por qualquer porta: o
 rápido adiciona com `python3 -m ultra_core adicionar "LINK"`
 (ou `python3 -m ultra_core.fila adicionar "LINK"`) e
 o Long Command baixa com `udl dl --atalho @fila` (ou o `dl --atalho

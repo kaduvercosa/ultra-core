@@ -1,21 +1,24 @@
-"""Fila única compartilhada do udl, do qobuz-dl-ultra e do tidal-dl-ultra.
+"""Fila única compartilhada do udl e dos programas ultra.
 
-Uma fila só para os três programas: adicionar, listar, nome, repetir,
-retry, limpar, remover e baixar enxergam exatamente os mesmos itens, não
-importa a porta (``udl fila``, ``qobuz-dl fila``, ``tidal-dl fila`` ou
-``python3 -m ultra_core.fila``). Cada item sabe qual programa é dono
-do link; quem consome esvazia a fila inteira na ordem global de
-chegada, baixando os próprios links e delegando os do outro programa
-ao dono (ver o contrato de delegação em ``docs/ORQUESTRADOR.md`` e no
-``SKILL.md`` do repositório). Perfil não cria fila separada: quem
-adiciona com perfil grava o perfil no item e a delegação usa esse
-perfil no programa dono.
+Uma fila só para os quatro programas (udl, qobuz-dl-ultra,
+tidal-dl-ultra e deezer-dl-ultra): adicionar, listar, nome, repetir,
+retry, limpar, remover e baixar enxergam exatamente os mesmos itens,
+não importa a porta (``udl fila``, ``qobuz-dl fila``, ``tidal-dl
+fila``, ``deezer-dl fila`` ou ``python3 -m ultra_core.fila``). Cada
+item sabe qual programa é dono do link; quem consome esvazia a fila
+inteira na ordem global de chegada, baixando os próprios links e
+delegando os dos outros programas ao dono (ver o contrato de
+delegação em ``docs/ORQUESTRADOR.md`` e no ``SKILL.md`` do
+repositório). Perfil não cria fila separada: quem adiciona com
+perfil grava o perfil no item e a delegação usa esse perfil no
+programa dono.
 
 Armazenamento (sem trava, sem banco, Python puro -- a-Shell ok):
 
 - pasta ``<config ultra-dl>/fila`` (``ULTRA_DL_FILA_DIR`` muda o lugar
-  para os três de uma vez; sem ela, ``QOBUZ_DL_FILA_DIR``/
-  ``TIDAL_DL_FILA_DIR`` antigas apontam para o mesmo lugar);
+  para todos de uma vez; sem ela, ``QOBUZ_DL_FILA_DIR``/
+  ``TIDAL_DL_FILA_DIR``/``DEEZER_DL_FILA_DIR`` antigas apontam para o
+  mesmo lugar);
 - um arquivo por item: ``<instante>-<id>.link`` (pendente),
   ``.andamento`` (baixando agora) ou ``.falhou`` (não baixou ou
   baixou parcial; ``retry`` baixa de novo só o que faltou/falhou e
@@ -32,27 +35,29 @@ Armazenamento (sem trava, sem banco, Python puro -- a-Shell ok):
 - ``nomes.json`` compartilhado (chave ``programa:tipo:id``) e
   ``andamento.json`` do banner, como nas filas antigas dos irmãos.
 
-Migração: na primeira execução as três filas antigas (``fila.json``
-do udl e as pastas ``fila/`` do Qobuz e do Tidal, perfis inclusive)
-são fundidas na ordem de chegada, sem duplicar link (vale a posição
-mais antiga), com falhos/flags/tentativas/perfis preservados e
-``.andamento`` órfão de volta a pendente. As pastas antigas ficam
-como backup com marca de migradas; se uma versão antiga ainda gravar
-na fila velha, a próxima leitura importa só os itens novos. Migração
-só roda sem consumidor ativo e é idempotente.
+Migração: na primeira execução as filas antigas (``fila.json`` do
+udl, as pastas ``fila/`` do Qobuz e do Tidal e o ``fila.json`` do
+Deezer na pasta de config dele, perfis inclusive) são fundidas na
+ordem de chegada, sem duplicar link (vale a posição mais antiga),
+com falhos/flags/tentativas/perfis preservados e ``.andamento``
+órfão de volta a pendente. As fontes antigas ficam como backup com
+marca de migradas; se uma versão antiga ainda gravar na fila velha,
+a próxima leitura importa só os itens novos. Migração só roda sem
+consumidor ativo e é idempotente.
 
 Este módulo é leve de propósito (o ``adicionar`` do Atalho tem que
 ser rápido): só biblioteca padrão mais ``ultra_core.plataforma``,
 ``ultra_core.executores`` (só stdlib; thread isolada da consulta de
 nome) e o roteamento de ``ultra_core.orquestrador.referencia`` --
-conhecer os hosts dos dois programas é a exceção documentada do
+conhecer os hosts dos três programas é a exceção documentada do
 orquestrador, e a fila compartilhada é dela. Nada de login nem
 import pesado aqui:
 nome de link sem cache/slug é perguntado ao módulo leve do programa
-dono (``qobuz_dl.fila.buscar_nome``/``tidal_dl.fila.buscar_nome``,
-prazo curto, nome real gravado em ``nomes.json``; falha degrada com
-motivo curto, sem travar a fila nem inventar nome) e o ``baixar``
-importa o consumidor do orquestrador só quando chamado.
+dono (``qobuz_dl.fila.buscar_nome``/``tidal_dl.fila.buscar_nome``/
+``deezer_dl.fila.buscar_nome``, prazo curto, nome real gravado em
+``nomes.json``; falha degrada com motivo curto, sem travar a fila
+nem inventar nome) e o ``baixar`` importa o consumidor do
+orquestrador só quando chamado.
 """
 
 from __future__ import annotations
@@ -78,7 +83,7 @@ from typing import Any
 
 from ultra_core.demora import vigia_padrao
 from ultra_core.executores import isolada, thread_isolada
-from ultra_core.orquestrador.referencia import PROGRAMAS, QOBUZ, TIDAL, rotear
+from ultra_core.orquestrador.referencia import DEEZER, PROGRAMAS, QOBUZ, TIDAL, rotear
 from ultra_core.plataforma import (
     detectar_dispositivo,
     dividir_comando,
@@ -236,6 +241,23 @@ _LINK_TIDAL = re.compile(
     r"(album|track|playlist|mix|artist|video)/([0-9A-Za-z-]+)",
     re.IGNORECASE,
 )
+_LINK_DEEZER = re.compile(
+    # Esquema opcional e idioma opcional no caminho
+    # (``deezer.com/br/track/123``); id do Deezer é numérico.
+    # ``deezer://track/123`` do app é a mesma referência.
+    r"^(?:(?:https?://)?(?:www\.|open\.)?deezer\.com(?:/[a-z]{2})?/|deezer://(?:[a-z]{2}/)?)"
+    r"(album|artist|track|playlist)/(\d+)(?:[/?#]|$)",
+    re.IGNORECASE,
+)
+# Link curto do Deezer: o código não diz tipo/id (só o dono resolve o
+# redirecionamento), mas o dono é inequívoco -- entra na fila com
+# tipo próprio ``link`` p/ etiqueta/cache/dedup não se confundirem
+# com a URL final de mesmo código.
+_LINK_DEEZER_CURTO = re.compile(
+    r"^(?:https?://)?(?:link\.deezer\.com|deezer\.page\.link|dzr\.page\.link)"
+    r"/([0-9A-Za-z][^/?#\s]*(?:/[^/?#\s]+)*)/?(?:[?#]|$)",
+    re.IGNORECASE,
+)
 _TIPOS = {
     "album": "Álbum",
     "artist": "Artista",
@@ -244,14 +266,15 @@ _TIPOS = {
     "mix": "Mix",
     "label": "Gravadora",
     "video": "Vídeo",
+    "link": "Link",
 }
 _SLUG_QOBUZ = re.compile(r"/(?:album|artist|track|playlist|label)/([-\w]+)/\w+", re.IGNORECASE)
 
 # Variáveis antigas por programa: sem ULTRA_DL_FILA_DIR, elas apontam
 # para o mesmo lugar (a fila compartilhada mora onde a antiga morava,
 # e a outra fila antiga é importada para lá).
-_ENVS_ANTIGAS = {QOBUZ: "QOBUZ_DL_FILA_DIR", TIDAL: "TIDAL_DL_FILA_DIR"}
-_PASTA_PROGRAMA = {QOBUZ: "qobuz-dl", TIDAL: "tidal-dl"}
+_ENVS_ANTIGAS = {QOBUZ: "QOBUZ_DL_FILA_DIR", TIDAL: "TIDAL_DL_FILA_DIR", DEEZER: "DEEZER_DL_FILA_DIR"}
+_PASTA_PROGRAMA = {QOBUZ: "qobuz-dl", TIDAL: "tidal-dl", DEEZER: "deezer-dl-ultra"}
 
 
 class FilaOcupada(RuntimeError):
@@ -259,16 +282,18 @@ class FilaOcupada(RuntimeError):
 
 
 class LinkInvalido(ValueError):
-    """Link que não é do Qobuz nem do Tidal (não entra na fila)."""
+    """Link que não é do Qobuz, Tidal nem Deezer (não entra na fila)."""
 
 
 def chave_do_link(link: str) -> tuple[str, str, str] | None:
     """``(programa, tipo, id)`` do link, ou ``None`` se não for aceito.
 
-    Roteia pelo host (Qobuz ou Tidal, qualquer porta aceita os dois)
-    e também aceita o prefixo explícito ``qobuz:<id>``/``tidal:<id>``
-    do orquestrador. ISRC e ID pelado não entram por aqui: sem host
-    não há dono inequívoco (o ``udl fila adicionar --em`` cobre isso).
+    Roteia pelo host (Qobuz, Tidal ou Deezer, qualquer porta aceita
+    os três; link curto do Deezer entra com tipo ``link``) e também
+    aceita o prefixo explícito ``qobuz:<id>``/``tidal:<id>``/
+    ``deezer:<id>`` do orquestrador. ISRC e ID pelado não entram por
+    aqui: sem host não há dono inequívoco (o ``udl fila adicionar
+    --em`` cobre isso).
     """
     texto = str(link).strip()
     achado = _LINK_QOBUZ.match(texto)
@@ -280,7 +305,13 @@ def chave_do_link(link: str) -> tuple[str, str, str] | None:
         if tipo not in ("playlist", "mix") and not ident.isdigit():
             return None  # só playlist/mix do Tidal têm id não numérico (UUID)
         return TIDAL, tipo, ident
-    prefixo = re.match(r"^(qobuz|tidal):(.+)$", texto, re.IGNORECASE)
+    achado = _LINK_DEEZER.match(texto)
+    if achado is not None:
+        return DEEZER, achado.group(1).lower(), achado.group(2)
+    achado = _LINK_DEEZER_CURTO.match(texto)
+    if achado is not None:
+        return DEEZER, "link", achado.group(1)
+    prefixo = re.match(r"^(qobuz|tidal|deezer):(.+)$", texto, re.IGNORECASE)
     if prefixo is not None:
         return prefixo.group(1).lower(), "id", prefixo.group(2).strip()
     return None
@@ -407,13 +438,14 @@ _URL = re.compile(r"https?://[^\s]+")
 _MODULOS_DONO = {
     QOBUZ: ("qobuz_dl.auxiliares.fila", "qobuz_dl.fila"),
     TIDAL: ("tidal_dl.auxiliares.fila", "tidal_dl.fila"),
+    DEEZER: ("deezer_dl.fila",),
 }
-_NOME_PROGRAMA = {QOBUZ: "Qobuz", TIDAL: "Tidal"}
+_NOME_PROGRAMA = {QOBUZ: "Qobuz", TIDAL: "Tidal", DEEZER: "Deezer"}
 # Reserva p/ instalação em ambiente separado (pipx): o módulo do dono
 # não importa neste interpretador, mas o executável dele responde
 # ``fila nome LINK`` em texto puro (mesmo contrato da porta leve).
-_COMANDOS_DONO = {QOBUZ: ("qdl", "qobuz-dl"), TIDAL: ("tdl", "tidal-dl")}
-_ENV_CMD_DONO = {QOBUZ: "ULTRA_DL_QOBUZ_CMD", TIDAL: "ULTRA_DL_TIDAL_CMD"}
+_COMANDOS_DONO = {QOBUZ: ("qdl", "qobuz-dl"), TIDAL: ("tdl", "tidal-dl"), DEEZER: ("dzdl", "deezer-dl")}
+_ENV_CMD_DONO = {QOBUZ: "ULTRA_DL_QOBUZ_CMD", TIDAL: "ULTRA_DL_TIDAL_CMD", DEEZER: "ULTRA_DL_DEEZER_CMD"}
 ENV_NOME_DELEGADO = "ULTRA_DL_FILA_NOME_DELEGADO"
 
 
@@ -533,11 +565,16 @@ def _motivo_curto(valor: object, limite: int = 140) -> str:
 
 
 def _rede_ligada() -> bool:
-    # Qualquer uma das variáveis (nova ou antigas dos dois programas)
+    # Qualquer uma das variáveis (nova ou antigas dos três programas)
     # desligando vale p/ a fila única inteira.
     return not any(
         os.environ.get(env, "1").strip().lower() in {"0", "false", "nao", "não"}
-        for env in ("ULTRA_DL_FILA_REDE", "QOBUZ_DL_FILA_REDE", "TIDAL_DL_FILA_REDE")
+        for env in (
+            "ULTRA_DL_FILA_REDE",
+            "QOBUZ_DL_FILA_REDE",
+            "TIDAL_DL_FILA_REDE",
+            "DEEZER_DL_FILA_REDE",
+        )
     )
 
 
@@ -706,8 +743,9 @@ def _buscar_nome_do_dono(
 ) -> str | None:
     """Nome legível perguntado ao dono do link (nunca inventado aqui).
 
-    Delega ao módulo leve do dono (``buscar_nome`` do qobuz/tidal, o
-    mesmo contrato da porta ``python3 -m qobuz_dl.fila nome LINK``):
+    Delega ao módulo leve do dono (``buscar_nome`` do qobuz/tidal/
+    deezer, o mesmo contrato da porta ``python3 -m qobuz_dl.fila
+    nome LINK``):
     login/credencial/rede são dele. Módulo fora deste interpretador
     (pipx em ambiente separado) cai na reserva ``<dono> fila nome``
     capturada com o mesmo prazo. Sem o programa, ``None``
@@ -891,8 +929,9 @@ def pasta_config_ultra(ambiente: Mapping[str, str] | None = None) -> str:
 def diretorio_padrao(ambiente: Mapping[str, str] | None = None) -> str:
     """``<config ultra-dl>/fila``, com os overrides do ambiente.
 
-    ``ULTRA_DL_FILA_DIR`` manda para os três de uma vez. Sem ela, uma
-    variável antiga (``QOBUZ_DL_FILA_DIR``/``TIDAL_DL_FILA_DIR``)
+    ``ULTRA_DL_FILA_DIR`` manda para todos de uma vez. Sem ela, uma
+    variável antiga (``QOBUZ_DL_FILA_DIR``/``TIDAL_DL_FILA_DIR``/
+    ``DEEZER_DL_FILA_DIR``)
     aponta para o mesmo lugar compartilhado -- o Atalho antigo que
     já define a variável continua enxergando a fila certa.
     """
@@ -1369,6 +1408,14 @@ def detalhe_do_resultado(dados: Mapping[str, Any] | None, *, tipo_link: str = ""
             _primeiro_inteiro(dados, sinonimos),
             sum(_primeiro_inteiro(item, sinonimos) for item in com_itens),
         )
+    # Item por faixa com ``estado`` (Deezer) também conta: baixada é
+    # nova, existente já estava -- vale a maior leitura, sem dobrar
+    # com a raiz que já somou as mesmas faixas.
+    estados = [str(item.get("estado") or "").strip().lower() for item in com_itens]
+    detalhe["novas"] = max(detalhe["novas"], estados.count("baixada") + estados.count("baixado"))
+    detalhe["ja_estavam"] = max(
+        detalhe["ja_estavam"], estados.count("existente") + estados.count("existentes")
+    )
     # Prontas por fonte: exatas são prontas explícitas OU
     # novas+ja_estavam; só novas (ou só ja_estavam) informadas são
     # limite inferior da fonte, mesmo com itens -- 12 novas de 13
@@ -1383,6 +1430,16 @@ def detalhe_do_resultado(dados: Mapping[str, Any] | None, *, tipo_link: str = ""
     detalhe["contagem_completa"] = raiz_exata or (
         bool(prontas_itens) and all(exata for _valor, exata in prontas_itens)
     )
+    if any(estados):
+        # Estado por faixa é contagem real: prontas cobre novas +
+        # já estavam mesmo sem a raiz informar; todos os itens com
+        # estado conhecido fecham a contagem.
+        detalhe["prontas"] = max(detalhe["prontas"], detalhe["novas"] + detalhe["ja_estavam"])
+        if all(
+            estado in ("baixada", "baixado", "existente", "existentes", "falha", "falhou", "erro")
+            for estado in estados
+        ):
+            detalhe["contagem_completa"] = True
     # Total também é piso por item: item com prontas conhecidas e
     # sem total próprio tem pelo menos essas faixas -- sem isto
     # álbum 9/10 + álbum 10 prontas sem total somava total 10 e as
@@ -1396,6 +1453,19 @@ def detalhe_do_resultado(dados: Mapping[str, Any] | None, *, tipo_link: str = ""
     )
     faltaram: list[dict[str, str]] = []
     vistos: set[tuple[str, str]] = set()
+    # Dono que detalha por faixa (Deezer): item ``estado: falha`` com
+    # nome/erro é a faixa que faltou, mesmo sem lista ``faltaram``.
+    for item in com_itens:
+        if str(item.get("estado") or "").strip().lower() in ("falha", "falhou", "erro"):
+            rotulo = _nome_do_detalhe(item)
+            motivo_item = _texto_seguro(
+                next((item[chave] for chave in _CHAVES_MOTIVO if _texto(item.get(chave))), ""), 300
+            )
+            if rotulo or motivo_item:
+                chave_falta = (rotulo, motivo_item)
+                if chave_falta not in vistos:
+                    vistos.add(chave_falta)
+                    faltaram.append({"nome": rotulo, "rotulo": rotulo, "motivo": motivo_item})
     for fonte in [*com_itens, dados]:
         for falta in _faltaram_do_detalhe(fonte):
             chave_falta = (falta["rotulo"], falta["motivo"])
@@ -1770,7 +1840,7 @@ class FilaCompartilhada:
         flags: Iterable[str] = (),
         dados_extra: Mapping[str, Any] | None = None,
     ) -> Adicao:
-        """Adiciona um link (Qobuz ou Tidal, roteado pelo host).
+        """Adiciona um link (Qobuz, Tidal ou Deezer, roteado pelo host).
 
         O mesmo PEDIDO (catálogo+referência, perfil e flags -- ver
         ``_identidade_pedido``) já pendente não duplica (devolve a
@@ -2271,7 +2341,7 @@ class FilaCompartilhada:
 
         Nome vazio nunca apaga nome guardado. Quem busca o nome na API
         é o programa dono do link; o núcleo só guarda, com a chave
-        ``programa:tipo:id`` para Qobuz e Tidal não se atropelarem.
+        ``programa:tipo:id`` para os programas não se atropelarem.
         """
         limpos = {
             str(chave): limpo
@@ -2656,7 +2726,7 @@ def encerrar_andamento(fila: FilaCompartilhada | None = None) -> None:
 
 
 # ----------------------------------------------------------------------------
-# Migração das três filas antigas (sem importar os irmãos)
+# Migração das filas antigas (sem importar os irmãos)
 # ----------------------------------------------------------------------------
 def _bases_config_irmao(programa: str, ambiente: Mapping[str, str]) -> list[str]:
     """Pastas de config do programa irmão, como ele mesmo as resolve.
@@ -2675,6 +2745,27 @@ def _bases_config_irmao(programa: str, ambiente: Mapping[str, str]) -> list[str]
         if caminho and os.path.normpath(caminho) not in [os.path.normpath(b) for b in bases]:
             bases.append(caminho)
 
+    if programa == DEEZER:
+        # O deezer-dl-ultra resolve a config sozinho (sem CONFIG_DIR
+        # genérico): override próprio, iOS em
+        # ``Documents/.deezer-dl-ultra`` e fora dele
+        # ``~/.config/deezer-dl-ultra`` em qualquer sistema.
+        proprio = ambiente.get("DEEZER_DL_ULTRA_CONFIG_DIR", "").strip()
+        if proprio:
+            juntar(os.path.normpath(expandir_caminho(proprio, env=ambiente)))
+            return bases
+        casa_deezer = ambiente.get("HOME") or os.path.expanduser("~")
+        if _eh_ios(ambiente):
+            documentos = ambiente.get("DEEZER_DL_ULTRA_DOCUMENTS", "").strip()
+            base_docs = (
+                os.path.normpath(expandir_caminho(documentos, env=ambiente))
+                if documentos
+                else os.path.join(casa_deezer, "Documents")
+            )
+            juntar(os.path.join(base_docs, ".deezer-dl-ultra"))
+        else:
+            juntar(os.path.join(casa_deezer, ".config", pasta))
+        return bases
     config_dir = ambiente.get("CONFIG_DIR", "").strip()
     ios_home = ambiente.get(f"{programa.upper()}_DL_IOS_HOME", "").strip()
     if config_dir:
@@ -2737,12 +2828,22 @@ def fontes_migracao(ambiente: Mapping[str, str] | None = None) -> list[dict[str,
         if antiga:
             juntar_fonte("pasta", os.path.normpath(expandir_caminho(antiga, env=env)), programa)
         for base in _bases_config_irmao(programa, env):
-            juntar_fonte("pasta", os.path.join(base, "fila"), programa)
             pasta_perfis = os.path.join(base, "perfis")
             try:
                 perfis = sorted(os.listdir(pasta_perfis))
             except OSError:
                 perfis = []
+            if programa == DEEZER:
+                # A fila antiga do Deezer é ``fila.json`` na pasta de
+                # config (e por perfil), não pasta ``fila/``: entra
+                # pelo mesmo leitor do fila.json do udl, com dono e
+                # perfil da fonte. O próprio deezer também migra e
+                # renomeia o arquivo; quem chegar depois deduplica.
+                juntar_fonte("udl", os.path.join(base, "fila.json"), programa)
+                for perfil in perfis:
+                    juntar_fonte("udl", os.path.join(pasta_perfis, perfil, "fila.json"), programa, perfil)
+                continue
+            juntar_fonte("pasta", os.path.join(base, "fila"), programa)
             for perfil in perfis:
                 juntar_fonte("pasta", os.path.join(pasta_perfis, perfil, "fila"), programa, perfil)
     return fontes
@@ -2779,7 +2880,7 @@ def _gravar_marca(caminho_marca: str, marca: Mapping[str, Any], destino: str) ->
         _gravar_atomico(
             os.path.join(pasta, nome_texto),
             "Esta fila antiga foi migrada para a fila única compartilhada\n"
-            f"do udl, do qobuz-dl-ultra e do tidal-dl-ultra em:\n  {destino}\n"
+            f"do udl, do qobuz-dl-ultra, do tidal-dl-ultra e do deezer-dl-ultra em:\n  {destino}\n"
             "Os arquivos daqui ficam como backup; itens novos gravados aqui\n"
             "por uma versão antiga são importados na próxima leitura.\n",
         )
@@ -2861,14 +2962,25 @@ def _candidatos_do_udl(
         modificado = os.path.getmtime(caminho)
     except (OSError, ValueError):
         return []
+    # fila.json do udl é lista; o do Deezer também aceita
+    # ``{"itens": [...]}`` e item como texto solto (só o link).
+    if isinstance(dados, dict) and isinstance(dados.get("itens"), list):
+        dados = dados["itens"]
     if not isinstance(dados, list):
         return []
+    programa_fonte = _texto(fonte.get("programa")).lower()
+    perfil_fonte = _texto(fonte.get("perfil"))
     candidatos: list[dict[str, Any]] = []
-    for posicao, bruto in enumerate(dados):
-        if not isinstance(bruto, dict) or not (bruto.get("referencia") or bruto.get("link")):
+    for posicao, bruto_original in enumerate(dados):
+        bruto = {"link": bruto_original} if isinstance(bruto_original, str) else bruto_original
+        if not isinstance(bruto, dict) or not (
+            bruto.get("referencia") or bruto.get("link") or bruto.get("url")
+        ):
             continue
-        link = _texto(bruto.get("referencia") or bruto.get("link"))
-        programa = _texto(bruto.get("programa")).lower()
+        if _texto(bruto.get("estado")).lower() == "baixado":
+            continue  # já concluído na fila antiga não volta como pendência
+        link = _texto(bruto.get("referencia") or bruto.get("link") or bruto.get("url"))
+        programa = _texto(bruto.get("programa")).lower() or programa_fonte
         if programa not in PROGRAMAS:
             em = _texto(bruto.get("em")).lower()
             if em in PROGRAMAS:
@@ -2881,9 +2993,9 @@ def _candidatos_do_udl(
                         programa = rotear(link).programa
                     except Exception:
                         programa = ""
-                if not programa and _texto(bruto.get("perfil")):
+                if not programa and (_texto(bruto.get("perfil")) or perfil_fonte):
                     isrc_padrao, id_padrao = _padroes_roteamento_udl(
-                        ambiente or os.environ, _texto(bruto.get("perfil"))
+                        ambiente or os.environ, _texto(bruto.get("perfil")) or perfil_fonte
                     )
                     try:
                         programa = rotear(link, isrc_padrao=isrc_padrao, id_padrao=id_padrao).programa
@@ -2924,13 +3036,18 @@ def _candidatos_do_udl(
         # arquivo é a chegada aproximada e a ordem do arquivo desempata
         # (microssegundos por posição, sem embaralhar com os irmãos).
         instante_ns = int(criado * 1_000_000_000) + posicao * 1000
-        estado = "falhou" if _inteiro(bruto.get("tentativas")) and bruto.get("ultimo_erro") else "pendente"
+        estado = (
+            "falhou"
+            if _texto(bruto.get("estado")).lower() in ("falhou", "falha")
+            or (_inteiro(bruto.get("tentativas")) and bruto.get("ultimo_erro"))
+            else "pendente"
+        )
         item = Item(
             nome="",
             caminho="",
             link=link,
             programa=programa,
-            perfil=_texto(bruto.get("perfil")),
+            perfil=_texto(bruto.get("perfil")) or perfil_fonte,
             flags=[str(f) for f in bruto["flags"]] if isinstance(bruto.get("flags"), list) else [],
             tentativas=_inteiro(bruto.get("tentativas")),
             erro=_texto(bruto.get("erro")),
@@ -2978,7 +3095,7 @@ def _mesclar_nomes_antigos(fila: FilaCompartilhada, fonte: Mapping[str, Any]) ->
 def _migrar_para(fila: FilaCompartilhada, fontes: list[Mapping[str, Any]]) -> dict[str, Any]:
     """Importa as fontes para a fila: ordem de chegada, sem duplicar.
 
-    Os candidatos das três filas são ordenados juntos (chegada
+    Os candidatos das filas antigas são ordenados juntos (chegada
     global), então link repetido entra uma vez só, na posição e com
     o estado do mais antigo. Idempotente e com importação posterior:
     a marca em cada fonte guarda as chaves já importadas, então item
@@ -3667,7 +3784,7 @@ def executar(
 ) -> int:
     """Roda uma ação da fila compartilhada e devolve o código de saída.
 
-    É a porta leve que os três programas usam: sem login aqui, nome
+    É a porta leve que os programas usam: sem login aqui, nome
     sem cache/slug é perguntado ao módulo leve do dono (prazo curto);
     ``baixar`` importa o consumidor do orquestrador só quando chamado.
     Uso errado devolve 2 e escreve no stderr.
@@ -3763,7 +3880,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python3 -m ultra_core.fila",
         description=(
-            "Fila única compartilhada do udl, do Qobuz e do Tidal. Para baixar: "
+            "Fila única compartilhada do udl, do Qobuz, do Tidal e do Deezer. Para baixar: "
             "udl dl --atalho @fila (no Atalho) ou udl fila baixar (no a-Shell)"
         ),
     )

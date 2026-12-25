@@ -636,7 +636,8 @@ def ambiente_udl(tmp_path, monkeypatch):
     monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(config_dir))
     # Fila compartilhada isolada: migração não enxerga filas reais.
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "config-irmaos"))
-    for variavel in ("ULTRA_DL_FILA_DIR", "QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR"):
+    monkeypatch.setenv("DEEZER_DL_ULTRA_CONFIG_DIR", str(tmp_path / "config-deezer"))
+    for variavel in ("ULTRA_DL_FILA_DIR", "QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR", "DEEZER_DL_FILA_DIR"):
         monkeypatch.delenv(variavel, raising=False)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("NO_COLOR", "1")

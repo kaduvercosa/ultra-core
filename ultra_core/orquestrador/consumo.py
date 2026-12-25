@@ -4,7 +4,8 @@ Quem consome esvazia a fila inteira na ordem global, um link por vez
 (anel CUMULATIVO na rodada -- nunca zera entre links, ver
 ``AnelCumulativo``; ``Fila i/N`` no título só quando a rodada tem
 mais de 1 link -- desenho de 32 caracteres aprovado). Link do Qobuz vai ao
-qobuz-dl-ultra, link do Tidal ao tidal-dl-ultra -- o udl não baixa
+qobuz-dl-ultra, link do Tidal ao tidal-dl-ultra e link do Deezer ao
+deezer-dl-ultra -- o udl não baixa
 nada por conta própria, delega em sessão externa do Atalho:
 
 - ambiente do filho: ``ULTRA_DL_FILA_SESSAO=1``,
@@ -52,7 +53,7 @@ nada por conta própria, delega em sessão externa do Atalho:
 
 Download direto do Atalho (``udl dl --atalho LINK``, sem @fila) é a
 mesma delegação com ``somente_iniciais=True``: baixa só os links
-dados, na ordem digitada (misto Qobuz+Tidal inclusive, um por vez),
+dados, na ordem digitada (misto Qobuz+Tidal+Deezer inclusive, um por vez),
 sem consumir pendente nenhum da fila e devolvendo UM resumo total
 único em texto puro com ``Artista — Título`` em sucesso, parcial,
 falha e já existia -- nunca um resumo por programa. O filho recebe

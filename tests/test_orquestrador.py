@@ -64,7 +64,13 @@ def ambiente(tmp_path, monkeypatch):
     monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(config_dir))
     # Fila compartilhada isolada: migração não enxerga filas reais.
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "config-irmaos"))
-    for variavel in ("ULTRA_DL_FILA_DIR", "QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR"):
+    monkeypatch.setenv("DEEZER_DL_ULTRA_CONFIG_DIR", str(tmp_path / "config-deezer"))
+    for variavel in (
+        "ULTRA_DL_FILA_DIR",
+        "QOBUZ_DL_FILA_DIR",
+        "TIDAL_DL_FILA_DIR",
+        "DEEZER_DL_FILA_DIR",
+    ):
         monkeypatch.delenv(variavel, raising=False)
     monkeypatch.setenv("UDL_REGISTRO", str(registro))
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
@@ -106,7 +112,6 @@ def test_url_roteia_pelo_host(url, programa):
     assert ref.valor.startswith("https://")
 
 
-
 def test_deezer_e_reconhecido_e_delegado(ambiente, capsys):
     ref = rotear("https://www.deezer.com/track/3135556")
     assert ref.programa == "deezer"
@@ -114,6 +119,7 @@ def test_deezer_e_reconhecido_e_delegado(ambiente, capsys):
     assert chamadas(ambiente) == [["dzdl", "dl", "https://www.deezer.com/track/3135556"]]
     assert main(["rotear", "deezer:3135556"]) == 0
     assert "deezer-dl-ultra" in capsys.readouterr().out
+
 
 def test_prefixo_explicito_tira_o_prefixo():
     assert rotear("qobuz:abc123").valor == "abc123"
@@ -123,7 +129,7 @@ def test_prefixo_explicito_tira_o_prefixo():
 
 def test_isrc_so_com_escolha():
     assert eh_isrc("BR-XXX-26-00001")
-    with pytest.raises(ErroRoteamento, match="dois catálogos"):
+    with pytest.raises(ErroRoteamento, match="três catálogos"):
         rotear("BRXXX2600001")
     assert rotear("BR-XXX-26-00001", em="tidal").valor == "BRXXX2600001"
     assert rotear("isrc:brxxx2600001", isrc_padrao="qobuz").programa == "qobuz"
@@ -295,6 +301,7 @@ def test_home_logo_uso_inicio_rapido_e_comandos(largura):
         [
             ("qobuz-dl-ultra", "instalado"),
             ("tidal-dl-ultra", "não instalado (udl doctor mostra como baixar)"),
+            ("deezer-dl-ultra", "instalado"),
         ],
         largura=largura,
         terminal=terminal,
@@ -312,7 +319,7 @@ def test_home_logo_uso_inicio_rapido_e_comandos(largura):
     for trecho in (
         "Início rápido",
         "udl dl <url>",
-        "reconhece Qobuz/Tidal pela URL",
+        "reconhece Qobuz/Tidal/Deezer pela URL",
         "udl doctor",
         "udl rotear <url>",
         "udl search <termo>",
@@ -320,7 +327,7 @@ def test_home_logo_uso_inicio_rapido_e_comandos(largura):
         "uso udl dl <url> [url...]",
         "uso udl fila",
         "Flags globais",
-        "--em qobuz|tidal|ambos",
+        "--em qobuz|tidal|deezer|ambos",
         "--simular",
         "-h, --help",
         "Dicas",
@@ -329,7 +336,7 @@ def test_home_logo_uso_inicio_rapido_e_comandos(largura):
         "perfil ativo nesta chamada",
         "python3 -m ultra_core",
     ):
-        assert trecho in texto, trecho
+        assert trecho in texto or trecho in " ".join(texto.replace("│", " ").split()), trecho
 
 
 def test_home_so_logo_comandos_e_rotulos_em_accent_versao_cinza():

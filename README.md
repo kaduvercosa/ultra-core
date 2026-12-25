@@ -13,9 +13,9 @@ pip install ultra-core
 ```
 
 Python 3.10 a 3.15, só dependências Python puras (instala no
-a-Shell sem compilar). Quem usa o qobuz-dl-ultra ou o
-tidal-dl-ultra já recebe o núcleo como dependência deles, junto
-com o comando `udl`/`ultra-dl`.
+a-Shell sem compilar). Quem usa o qobuz-dl-ultra, o
+tidal-dl-ultra ou o deezer-dl-ultra já recebe o núcleo como
+dependência deles, junto com o comando `udl`/`ultra-dl`.
 
 ## O que tem aqui (0.10.6)
 
@@ -79,8 +79,12 @@ com o comando `udl`/`ultra-dl`.
 > Python futuro ativo, artifact do changelog automático, Ruff
 > unificado + pre-commit, modelos coláveis de todos os workflows
 > e o **aviso de demora** abaixo. Quem instala do PyPI recebe
-> a 0.10.6 publicada; a `master` traz o mesmo código, só
-> documentação pós-release depois da tag.
+> a 0.10.6 publicada, que ainda não conhece o Deezer; a
+> `master` (ainda não lançada, sem tag/release) traz, depois da
+> tag, o reconhecimento/roteamento direto do Deezer no `udl`
+> (host, link curto, `deezer:<id>`, `--em deezer`, busca/doctor/
+> home/config) e a integração dele à fila única, ao Atalho, ao
+> nome ao adicionar e ao retry, no mesmo contrato dos irmãos.
 
 A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a **base de configuração unificada** (`ultra_core.configuracao`): o mesmo terminal nos dois programas -- caixas coloridas com `accent_color` (`R;G;B` ou nome de cor, ex.: `red`/`vermelho`; inválido degrada para o padrão com aviso, sem bloquear comando), árvore de downloads paralelos com bloco atômico, home/help/doctor em painéis -- e uma tabela única de chaves de `config.ini` com migração das chaves antigas dos dois. O específico de cada serviço (nome do programa, comandos, qualidade, métricas, env de caixa) entra como parâmetro; o núcleo não lê env de programa nem ganha dependência nova (sem colorama/prompt_toolkit: ANSI à mão, tema do seletor como dict).
 
@@ -427,8 +431,9 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
 ## Orquestrador `udl` (comando único)
 
 Entry point opcional do pacote: `udl`/`ultra-dl` reconhece pela URL
-qual programa usar e repassa comandos/flags fiéis ao qobuz-dl-ultra ou
-ao tidal-dl-ultra instalado, sem duplicar lógica de download.
+qual programa usar e repassa comandos/flags fiéis ao qobuz-dl-ultra,
+ao tidal-dl-ultra ou ao deezer-dl-ultra instalado, sem duplicar
+lógica de download.
 Desde a 0.10.2 publicada no PyPI, URL de
 **mix do Tidal** -- `tidal.com/mix/<id>`,
 `tidal.com/browse/mix/<id>`, `listen.tidal.com/mix/<id>/u`,
@@ -441,17 +446,17 @@ nome perguntado ao dono e gravado em `nomes.json` como
 `[ TIDAL · MIX ]` em adicionar/listar/nome e nos resumos do
 Atalho/retry, e coleção como a playlist (álbum de dentro, mesmo
 único, não vira o nome do mix). Busca e
-comparação nos dois, fila única compartilhada com os dois programas
+comparação nos três, fila única compartilhada com os três programas
 (`udl fila adicionar|listar|nome|repetir|retry|limpar|baixar|remover`
 e o atalho solto `udl adicionar <url>`/`add` -- idem `ultra-dl` e
 `python3 -m ultra_core adicionar "LINK"`, mesma fila e mesma
 confirmação com o nome --,
 `udl dl --atalho @fila`; quem consome esvazia tudo delegando o link
-do outro programa ao dono, com `--tentativas`), modo retry da fila
+dos outros programas ao dono, com `--tentativas`), modo retry da fila
 (`udl retry [N] [--atalho] [--simular]`: baixa de novo só o que
 faltou/falhou — parcial inclusive — delegando ao dono, que pula as
 prontas; `repetir` continua existindo, mas só devolve para pendente),
-doctor dos dois (`--json` expandido), banner do Atalho iOS em 32
+doctor dos três (`--json` expandido), banner do Atalho iOS em 32
 caracteres (`ultra_core/atalho.py`: progresso escalonado
 `[01/10] Nome - Etapa` com etapa inteira e Pronta/Falha sem
 descarte, emitido pelo programa dono inclusive delegado; sem
@@ -470,7 +475,7 @@ config/perfis na pasta nativa
 de cada sistema (com backup sem segredos) e completion
 (bash/zsh/fish/PowerShell). Programa ausente avisa com o dispositivo detectado
 (iOS/a-Shell, Android/Termux, Windows, macOS ou Linux) e o comando
-literal para baixar naquele aparelho, sem bloquear o outro programa.
+literal para baixar naquele aparelho, sem bloquear os outros programas.
 Programa instalado mas quebrado (import falhando, inclusive módulo
 com `__spec__` None, que conta como não instalado sem traceback)
 avisa com a dica de reparo citando o interpretador do dispositivo
@@ -478,12 +483,12 @@ avisa com a dica de reparo citando o interpretador do dispositivo
 interpretador atual em venv; `pip` pelado só no a-Shell/Termux) —
 caça a bugs do PR #36. Filho morto por sinal entrega `128 + sinal`
 (143/137), nunca código de saída negativo.
-Chega junto porque os dois programas já dependem do
+Chega junto porque os três programas já dependem do
 núcleo; `import ultra_core` não carrega a CLI. Sem argumentos ou com
 `--help`, abre a home inicial da família: logo em bloco
 `ULTRA`/`CORE` em `accent_color`, versão em cinza logo abaixo,
 `Uso: udl ...`, início rápido, comandos, flags globais e dicas (com
-o estado dos dois programas) — só comandos e rótulos antes de `:`
+o estado dos três programas) — só comandos e rótulos antes de `:`
 em accent, explicações na cor padrão, sem ANSI com `NO_COLOR`/sem
 TTY e legível em terminal estreito. Detalhes em
 [`docs/ORQUESTRADOR.md`](docs/ORQUESTRADOR.md).
@@ -494,8 +499,8 @@ udl https://www.qobuz.com/album/...   # qobuz-dl-ultra
 udl https://tidal.com/album/.../u     # tidal-dl-ultra
 udl https://tidal.com/browse/mix/...  # mix do Tidal: idem (desde a 0.10.2)
 udl dl <url-qobuz> <url-tidal> <url-deezer>  # lote misto agrupado
-udl comparar artista álbum            # busca nos dois catálogos
-udl fila adicionar <url>              # fila única udl/Qobuz/Tidal
+udl comparar artista álbum            # busca nos três catálogos
+udl fila adicionar <url>              # fila única udl/Qobuz/Tidal/Deezer
 udl adicionar <url>                   # atalho: mesmo fila adicionar (add idem)
 python3 -m ultra_core adicionar "LINK"  # mesma porta, sem entry point
 udl dl --atalho @fila                 # esvazia a fila (Atalho iOS)
@@ -506,7 +511,7 @@ python3 -m ultra_core doctor          # mesma CLI, sem entry point no PATH
 
 **Download direto no Atalho** (`udl dl --atalho LINK`, desde a
 0.10.0 publicada no PyPI): sem `@fila`, o `--atalho` pode vir
-antes, entre ou depois dos links, misto Qobuz+Tidal inclusive, e o
+antes, entre ou depois dos links, misto Qobuz+Tidal+Deezer inclusive, e o
 resultado é **um resumo total único** em texto puro com
 `Artista — Título` em sucesso, parcial, falha e já existia
 (ex.: `✓ [ TIDAL · ÁLBUM ] Artista — Disco · 13/13 prontas · 13

@@ -3,13 +3,15 @@
 Regra de ouro: só roteia sozinho o que é inequívoco.
 
 - URL com host do Qobuz, Tidal ou Deezer (com ou sem esquema, subdomínios
-  ``play``/``open``/``www``/``listen`` e sufixo ``/u`` do Tidal) e
-  link do app do Tidal (``tidal://mix/<id>`` e demais tipos),
-  normalizado para a URL HTTPS equivalente ao delegar.
+  ``play``/``open``/``www``/``listen``/``link`` e sufixo ``/u`` do
+  Tidal), link curto do Deezer (``link.deezer.com``,
+  ``deezer.page.link``, ``dzr.page.link``) e link do app do Tidal/
+  Deezer (``tidal://mix/<id>``, ``deezer://track/<id>`` e demais
+  tipos), normalizado para a URL HTTPS equivalente ao delegar.
 - Prefixo explícito ``qobuz:<id>``, ``tidal:<id>``, ``deezer:<id>`` (o prefixo sai e o
   ID pelado é repassado ao programa).
 - ISRC (12 caracteres: 2 letras de país, 3 alfanuméricos de
-  registrante, 2 dígitos de ano, 5 dígitos): existe nos dois
+  registrante, 2 dígitos de ano, 5 dígitos): existe nos três
   catálogos, então só roteia com ``isrc_padrao`` configurado ou
   ``--em``; sem isso é erro claro pedindo a escolha, nunca chute.
 - ID pelado (número ou alfanumérico): os três podem usar IDs parecidos,
@@ -33,6 +35,7 @@ _HOSTS = {
     "qobuz.com": QOBUZ,
     "tidal.com": TIDAL,
     "deezer.com": DEEZER,
+    "link.deezer.com": DEEZER,
     "deezer.page.link": DEEZER,
     "dzr.page.link": DEEZER,
 }
@@ -45,6 +48,12 @@ _PREFIXO = re.compile(r"^(qobuz|tidal|deezer|isrc):(.+)$", re.IGNORECASE)
 # ``//mix/<id>``. Normaliza p/ a URL HTTPS equivalente ao delegar.
 _APP_TIDAL = re.compile(
     r"^tidal://((?:browse/)?(?:album/\d+/)?(?:album|track|playlist|mix|artist|video)/[0-9A-Za-z-]+.*)$",
+    re.IGNORECASE,
+)
+# Idem Deezer: ``deezer://track/<id>`` é URL do app, não o prefixo
+# ``deezer:<id>`` -- sem distinguir, o dono recebia ``//track/<id>``.
+_APP_DEEZER = re.compile(
+    r"^deezer://((?:[a-z]{2}/)?(?:album|track|playlist|artist)/\d+.*)$",
     re.IGNORECASE,
 )
 # ID pelado plausível: sem espaço, sem barra, curto.
@@ -114,6 +123,14 @@ def rotear(
             )
         return Referencia(TIDAL, f"https://tidal.com/{app_tidal.group(1)}", "url", bruto)
 
+    app_deezer = _APP_DEEZER.match(bruto)
+    if app_deezer:
+        if forcado and forcado != DEEZER:
+            raise ErroRoteamento(
+                f"a URL é do {DEEZER}, mas --em pediu {forcado}: remova o --em ou corrija a URL"
+            )
+        return Referencia(DEEZER, f"https://www.deezer.com/{app_deezer.group(1)}", "url", bruto)
+
     prefixo = _PREFIXO.match(bruto)
     if prefixo:
         nome, resto = prefixo.group(1).lower(), prefixo.group(2).strip()
@@ -136,7 +153,8 @@ def rotear(
         do_host = _programa_do_host(partes.hostname or "")
         if do_host is None:
             raise ErroRoteamento(
-                f"URL não é do Qobuz, Tidal nem Deezer: {_curto(bruto)!r} (o orquestrador só roteia esses dois)"
+                f"URL não é do Qobuz, Tidal nem Deezer: {_curto(bruto)!r} "
+                "(o orquestrador só roteia esses três)"
             )
         if forcado and forcado != do_host:
             raise ErroRoteamento(
@@ -158,7 +176,7 @@ def rotear(
         programa = forcado or id_padrao.strip().lower()
         if programa not in PROGRAMAS:
             raise ErroRoteamento(
-                f"ID pelado {_curto(bruto)!r} pode ser dos dois programas: "
+                f"ID pelado {_curto(bruto)!r} pode ser dos três programas: "
                 "use qobuz:<id>, tidal:<id>, deezer:<id> ou --em qobuz|tidal|deezer "
                 "(ou grave id_padrao no config)"
             )
