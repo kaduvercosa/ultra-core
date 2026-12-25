@@ -6,9 +6,10 @@
 > Estado: implementada no núcleo em 2026-12-23, incluída na
 > **0.10.0 publicada no PyPI** (2026-12-24) e presente na
 > **0.10.1 publicada** e **0.10.2 publicada** (2026-12-24),
-> com o mix do Tidal abaixo; na `master`, ainda **não lançado**,
-> o anel do Atalho cumulativo na rodada (nunca zera entre links
-> da fila/direto/retry, base ao delegado em
+> com o mix do Tidal abaixo; a **0.10.3 preparada na `master`**
+> (2026-12-25; PyPI ainda serve a 0.10.2 até a tag/release
+> publicar) traz o anel do Atalho cumulativo na rodada (nunca
+> zera entre links da fila/direto/retry, base ao delegado em
 > `ULTRA_DL_FILA_ANEL=feito/total` com reserva de denominador
 > estável -- era o timeout do álbum pelo Atalho). Os programas
 > irmãos adotam a mesma fila

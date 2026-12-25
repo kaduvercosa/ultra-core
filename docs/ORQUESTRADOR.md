@@ -132,12 +132,15 @@ baixando os próprios e delegando os do outro programa ao dono em
 sessão externa do Atalho: ambiente `ULTRA_DL_FILA_SESSAO=1`,
 `ULTRA_DL_FILA_POSICAO=i/N` e, com mais de 1 link na rodada,
 `ULTRA_DL_FILA_ANEL=feito/total` -- a base cumulativa do anel do
-Atalho (na `master`, não lançado; PyPI 0.10.2 ainda sem isto):
+Atalho (na 0.10.3 preparada na `master`; PyPI 0.10.2 ainda
+sem isto até a tag/release publicar):
 o anel nunca zera entre links da fila/direto/retry, porque o
 a-Shell guarda o maior `done` do `progress` e rejeita menor
 (era o timeout do álbum pelo Atalho). O denominador nasce com
 reserva de 20 faixas por link não descoberto (estável, fração
-sem recuar) e quem consome adota o total final do anel do
+sem recuar sem consumir a reserva dos pendentes -- numerador
+e denominador calculados juntos, sem fechar 100% com link por
+baixar) e quem consome adota o total final do anel do
 delegado (JSON interno `anel.feito/total`) como piso do próximo
 link, com defesa de piso/fração do já enviado. Heartbeat/
 "processando a fila" é só do Atalho (banner), nunca do terminal.

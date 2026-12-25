@@ -24,9 +24,10 @@ permite testar Windows/Termux rodando no Linux.
   real do processo nem para a pasta atual.
 ## FFmpeg/ffprobe (`ultra_core.ffmpeg`, desde a 0.10.1 publicada)
 
-> Estado: a 0.10.2 está publicada no PyPI (2026-12-24); a API
-> abaixo veio na 0.10.1 e a restauração de handler de sinal
-> descrita abaixo, na 0.10.2.
+> Estado: a 0.10.3 está preparada na `master` (2026-12-25) e
+> o PyPI ainda serve a 0.10.2 publicada (2026-12-24) até a
+> tag/release publicar; a API abaixo veio na 0.10.1 e a
+> restauração de handler de sinal descrita abaixo, na 0.10.2.
 
 Descoberta única para os três programas, nesta ordem:
 `ffmpeg_location` explícito estilo yt-dlp (pasta ou arquivo,
