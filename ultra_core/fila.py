@@ -213,7 +213,11 @@ _LINK_QOBUZ = re.compile(
 )
 _LINK_TIDAL = re.compile(
     r"^(?:https?://(?:www\.|listen\.)?tidal\.com/(?:browse/)?(?:album/\d+/)?|tidal://)"
-    r"(album|track|playlist|artist|video)/([0-9A-Za-z-]+)",
+    # Mix é coleção do Tidal como a playlist (``/mix/<id>`` e
+    # ``/browse/mix/<id>``): tipo próprio p/ etiqueta/cache/dedup não
+    # se confundirem com playlist de mesmo id, comportamento de
+    # coleção igual ao dela (ver ``_TIPOS_COLECAO``).
+    r"(album|track|playlist|mix|artist|video)/([0-9A-Za-z-]+)",
     re.IGNORECASE,
 )
 _TIPOS = {
@@ -221,6 +225,7 @@ _TIPOS = {
     "artist": "Artista",
     "track": "Faixa",
     "playlist": "Playlist",
+    "mix": "Mix",
     "label": "Gravadora",
     "video": "Vídeo",
 }
@@ -256,8 +261,8 @@ def chave_do_link(link: str) -> tuple[str, str, str] | None:
     achado = _LINK_TIDAL.match(texto)
     if achado is not None:
         tipo, ident = achado.group(1).lower(), achado.group(2)
-        if tipo != "playlist" and not ident.isdigit():
-            return None  # só playlist do Tidal tem id não numérico (UUID)
+        if tipo not in ("playlist", "mix") and not ident.isdigit():
+            return None  # só playlist/mix do Tidal têm id não numérico (UUID)
         return TIDAL, tipo, ident
     prefixo = re.match(r"^(qobuz|tidal):(.+)$", texto, re.IGNORECASE)
     if prefixo is not None:
@@ -1151,11 +1156,11 @@ def _faltaram_do_detalhe(dados: Mapping[str, Any]) -> list[dict[str, str]]:
     return faltaram
 
 
-_TIPOS_COLECAO = {"playlist", "artist", "artista", "label", "gravadora"}
+_TIPOS_COLECAO = {"playlist", "mix", "artist", "artista", "label", "gravadora"}
 
 
 def eh_tipo_colecao(tipo: object) -> bool:
-    """Playlist/artista/gravadora: o item dentro não é o nome do link."""
+    """Playlist/mix/artista/gravadora: o item dentro não é o nome do link."""
     return str(tipo or "").strip().lower() in _TIPOS_COLECAO
 
 
@@ -1247,11 +1252,11 @@ def detalhe_do_resultado(dados: Mapping[str, Any] | None, *, tipo_link: str = ""
 
     - ``nome``: nome principal p/ o resumo (raiz ou 1º item);
     - ``nomes``: TODOS os nomes ``Artista — Título`` dos itens, na
-      ordem, sem duplicata (playlist/artista não perde os demais);
+      ordem, sem duplicata (playlist/mix/artista não perde os demais);
     - ``nome_link``: nome que identifica o LINK -- é o que pode ir
       p/ ``nomes.json``/item. Só entra nome da raiz ou, sem nome na
       raiz, o item único quando tipo/identidade confirmam que ele
-      representa o link (álbum/faixa); playlist/artista/gravadora
+      representa o link (álbum/faixa); playlist/mix/artista/gravadora
       (``tipo_link`` de quem chama, ou tipo da raiz) sem nome
       próprio fica vazio, p/ o álbum de dentro -- mesmo sendo um
       item só -- não sobrescrever o nome conhecido da coleção;
@@ -1313,7 +1318,7 @@ def detalhe_do_resultado(dados: Mapping[str, Any] | None, *, tipo_link: str = ""
     detalhe["nome"] = nome_raiz or (nomes_itens[0] if nomes_itens else "")
     tipo_raiz = _primeiro_texto(dados, _CHAVES_TIPO)
     # Coleção sem nome na raiz: o item de dentro (mesmo único) é um
-    # álbum/faixa da playlist/artista, não o nome dela -- nome_link
+    # álbum/faixa da playlist/mix/artista, não o nome dela -- nome_link
     # vazio preserva o nome conhecido no cache/item/resumo.
     colecao = eh_tipo_colecao(tipo_link) or eh_tipo_colecao(tipo_raiz)
     if nome_raiz:
@@ -2499,7 +2504,7 @@ class FilaCompartilhada:
         # raiz, o 1º álbum não vira nome da playlist no item/cache
         # (``nome_link`` vazio de propósito; detalhe antigo sem a
         # chave continua usando ``nome``). Defesa extra aqui, onde o
-        # link é conhecido: coleção (playlist/artista/gravadora) cujo
+        # link é conhecido: coleção (playlist/mix/artista/gravadora) cujo
         # ``nome_link`` é só o nome do único item de dentro (detalhe
         # montado sem o tipo do link) não aprende esse nome -- o
         # conhecido fica. Nome próprio da coleção (raiz, diferente
@@ -3535,7 +3540,7 @@ def _texto_adicao(adicao: Adicao, nome: str = "") -> str:
     if adicao.resultado == "invalido":
         return (
             "Link não reconhecido: só link do Qobuz ou do Tidal "
-            f"(álbum, faixa, playlist, artista...).\n{link_curto(adicao.link)}"
+            f"(álbum, faixa, playlist, mix do Tidal, artista...).\n{link_curto(adicao.link)}"
         )
     if adicao.resultado == "repetido":
         return f"Já está na fila (posição {adicao.posicao})\n{rotulo}"

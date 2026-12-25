@@ -103,7 +103,7 @@ def _nome_conhecido(fila: FilaCompartilhada, item: Item, detalhe: dict[str, obje
     chave = chave_do_link(item.link)
     colecao = (chave is not None and eh_tipo_colecao(chave[1])) or eh_tipo_colecao(detalhe.get("tipo"))
     if conhecido and (varios or colecao):
-        # Playlist/artista sem nome próprio (mesmo um item só): o
+        # Playlist/mix/artista sem nome próprio (mesmo um item só): o
         # conhecido manda, o álbum de dentro vira linha seguinte.
         return conhecido
     return str(detalhe.get("nome") or "") or conhecido
@@ -216,7 +216,7 @@ def _linha_item(
     etiqueta, _, resto = rotulo.partition("] ")
     if resto:
         linhas[0] = f"{etiqueta}] {sinal} {resto}" + (f" · {' · '.join(partes)}" if partes else "")
-    # Todos os nomes dos itens, não só o primeiro (playlist/artista).
+    # Todos os nomes dos itens, não só o primeiro (playlist/mix/artista).
     principal = _nome_conhecido(fila, item, detalhe)
     nomes = detalhe.get("nomes")
     extras = []

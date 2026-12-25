@@ -1031,10 +1031,16 @@ def sinais_encerramento(
     """SIGTERM/SIGINT chamam ``callback(sinal)`` durante o bloco.
 
     Fora da thread principal (ou sem o sinal no sistema) vira no-op:
-    quem chama não precisa testar onde está. Restaura os handlers
-    anteriores ao sair, mesmo com exceção.
+    quem chama não precisa testar onde está. Ao sair, mesmo com
+    exceção, restaura o handler anterior de cada sinal -- callable,
+    ``SIG_DFL`` ou ``SIG_IGN``, como estava -- mas só se o handler
+    instalado ainda for o deste bloco: se quem rodou dentro trocou o
+    handler, a troca é de quem trocou e não é atropelada pela
+    restauração.
     """
-    alvos = list(sinais) if sinais is not None else [signal.SIGTERM, signal.SIGINT]
+    # Sem duplicata: instalar duas vezes guardaria o próprio _handler
+    # como "anterior" na segunda e a restauração o deixaria vazado.
+    alvos = list(dict.fromkeys(sinais)) if sinais is not None else [signal.SIGTERM, signal.SIGINT]
     if threading.current_thread() is not threading.main_thread():
         yield
         return
@@ -1050,8 +1056,13 @@ def sinais_encerramento(
         yield
     finally:
         for numero, anterior in anteriores.items():
-            with contextlib.suppress(OSError, ValueError):
-                signal.signal(numero, anterior)
+            with contextlib.suppress(OSError, ValueError, AttributeError):
+                if signal.getsignal(numero) is not _handler:
+                    continue  # troca feita dentro do bloco: respeita
+                # Anterior None = handler posto fora do Python (C):
+                # não há como repô-lo pela API; SIG_DFL ao menos não
+                # deixa o _handler vazado engolindo o sinal depois.
+                signal.signal(numero, signal.SIG_DFL if anterior is None else anterior)
 
 
 def exemplos_hooks() -> str:

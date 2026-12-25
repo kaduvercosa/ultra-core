@@ -91,6 +91,9 @@ def chamadas(registro):
         ("https://tidal.com/album/417186058/u", "tidal"),
         ("https://listen.tidal.com/playlist/uuid", "tidal"),
         ("tidal.com/browse/track/9", "tidal"),
+        ("https://tidal.com/mix/uuid-333", "tidal"),
+        ("https://tidal.com/browse/mix/uuid-333", "tidal"),
+        ("tidal.com/browse/mix/uuid-333", "tidal"),
     ],
 )
 def test_url_roteia_pelo_host(url, programa):
@@ -140,6 +143,27 @@ def test_agrupar_preserva_ordem():
 def test_dl_implicito_e_repasse_fiel(ambiente):
     assert main(["https://tidal.com/album/1/u", "--multi-tags"]) == 0
     assert chamadas(ambiente) == [["tdl", "dl", "https://tidal.com/album/1/u", "--multi-tags"]]
+
+
+def test_mix_tidal_terminal_delega_ao_tidal_e_fila_mostra_mix(ambiente, capsys):
+    # Terminal: /mix/ e /browse/mix/ delegam ao tidal-dl-ultra com a
+    # URL fiel (quem baixa é o dono); rotear/fila nomeiam MIX.
+    assert main(["https://tidal.com/mix/uuid-333"]) == 0
+    assert main(["dl", "https://tidal.com/browse/mix/uuid-444", "--multi-tags"]) == 0
+    assert chamadas(ambiente) == [
+        ["tdl", "dl", "https://tidal.com/mix/uuid-333"],
+        ["tdl", "dl", "https://tidal.com/browse/mix/uuid-444", "--multi-tags"],
+    ]
+    capsys.readouterr()
+    assert main(["rotear", "https://tidal.com/browse/mix/uuid-333"]) == 0
+    saida = capsys.readouterr().out
+    assert "tidal-dl-ultra" in saida and "browse/mix/uuid-333" in saida
+    assert main(["fila", "adicionar", "https://tidal.com/browse/mix/uuid-333"]) == 0
+    assert "[ TIDAL · MIX ] uuid-333" in capsys.readouterr().out
+    assert main(["fila", "listar"]) == 0
+    assert "[ TIDAL · MIX ] uuid-333" in capsys.readouterr().out
+    assert main(["fila", "nome", "https://tidal.com/mix/uuid-333"]) == 0
+    assert "[ TIDAL · MIX ] uuid-333" in capsys.readouterr().out
 
 
 def test_lote_misto_agrupa_e_agrega_erro(ambiente):

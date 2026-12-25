@@ -1052,6 +1052,8 @@ def test_udl_dl_direto_atalho_duplicado_e_mesmo_link_na_fila(ambiente, capsys):
         ("https://play.qobuz.com/artist/abc123", "[ QOBUZ · ARTISTA ]"),
         ("https://tidal.com/track/111/u", "[ TIDAL · FAIXA ]"),
         ("https://tidal.com/playlist/111/u", "[ TIDAL · PLAYLIST ]"),
+        ("https://tidal.com/mix/uuid-111/u", "[ TIDAL · MIX ]"),
+        ("https://tidal.com/browse/mix/uuid-111", "[ TIDAL · MIX ]"),
         ("https://tidal.com/video/111/u", "[ TIDAL · VÍDEO ]"),
     ],
 )
@@ -1083,6 +1085,29 @@ def test_udl_dl_direto_atalho_varios_nomes_playlist(ambiente, capsys):
     assert "[ TIDAL · PLAYLIST ] Minha Playlist — Mix" in saida.out
     assert "    Artista Um — Disco Um" in saida.out
     assert fila.nome_cache("https://tidal.com/playlist/222/u") == "Minha Playlist — Mix"
+
+
+def test_udl_dl_direto_atalho_varios_nomes_mix(ambiente, capsys):
+    # Paridade playlist no Atalho: mix delega ao tidal, resumo em
+    # texto puro com etiqueta MIX, todos os nomes e cache do nome
+    # próprio; sem nome na raiz, o conhecido manda (álbum de dentro
+    # não vira nome do mix).
+    fila = FilaCompartilhada()
+    assert main(["dl", "--atalho", "https://tidal.com/browse/mix/111", "--playlist-nomes"]) == 0
+    saida = capsys.readouterr()
+    assert_texto_puro(saida.out, sem_url=True)
+    assert saida.err == ""
+    assert "[ TIDAL · MIX ] Dona Playlist — Mix · 20/20 prontas" in saida.out
+    assert "    Artista Um — Disco Um" in saida.out
+    assert "    Artista Dois — Disco Dois" in saida.out
+    assert fila.nome_cache("https://tidal.com/mix/111") == "Dona Playlist — Mix"
+    assert any("browse/mix/111" in arg for chamada in chamadas(ambiente) for arg in chamada)
+    fila.guardar_nome("tidal:mix:222", "Meu Mix Diário")
+    assert main(["dl", "--atalho", "https://tidal.com/mix/222", "--varios-sem-raiz"]) == 0
+    saida = capsys.readouterr()
+    assert "[ TIDAL · MIX ] Meu Mix Diário" in saida.out
+    assert "    Artista Um — Disco Um" in saida.out
+    assert fila.nome_cache("https://tidal.com/browse/mix/222") == "Meu Mix Diário"
 
 
 def test_udl_dl_atalho_fila_depois_de_flag_e_lista_direta(ambiente, capsys, tmp_path):

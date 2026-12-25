@@ -45,6 +45,7 @@ de repasse/compartilhados, `--help` é do programa irmão e vai fiel.
 ```text
 udl https://www.qobuz.com/album/...        # baixa pelo qobuz-dl-ultra
 udl https://tidal.com/album/.../u          # baixa pelo tidal-dl-ultra
+udl https://tidal.com/browse/mix/...       # mix do Tidal: idem (master, não lançado)
 udl dl <url-qobuz> <url-tidal> --multi-tags
 udl dl @lista.txt                          # um link por linha
 udl search artista álbum                   # pergunta Qobuz/Tidal/Ambos
@@ -133,7 +134,7 @@ item] [--perfil NOME] --atalho --atalho-json`. O dono prefixa o
 banner com `Fila i/N ·` (só com mais de 1 link), suprime o resumo
 do link e devolve a linha JSON para quem consumiu agregar no
 resumo final único, com o programa em cada item
-(`[ QOBUZ · ÁLBUM ]`, `[ TIDAL · PLAYLIST ]`,
+(`[ QOBUZ · ÁLBUM ]`, `[ TIDAL · PLAYLIST ]`, `[ TIDAL · MIX ]`,
 `[ LINKS QUE FALHARAM ]`). No modo Atalho o JSON é canal interno
 capturado sempre (o resultado devolvido é só o resumo total da
 fila em texto puro, sem barra/aviso/log intermediário em
@@ -162,7 +163,7 @@ resultado é **um resumo total único** em texto puro com
 `Artista — Título` em sucesso, parcial, falha e já existia
 (ex.: `✓ [ TIDAL · ÁLBUM ] Artista — Disco · 13/13 prontas · 13
 novas`), com prontas/total, novas, já estavam, falhas, duração e
-todos os nomes de playlist/artista -- nunca um resumo por programa.
+todos os nomes de playlist/mix/artista -- nunca um resumo por programa.
 O direto **não consome pendentes** da fila: sucesso não enfileira,
 falha/parcial registra `.falhou` (sem duplicar o mesmo pedido:
 link+perfil+flags; mesmo link com outro perfil/flags é pedido
@@ -173,7 +174,7 @@ ausente/quebrado vira bloco de falha com a instrução de
 instalação/reparo dentro do resumo (nunca stderr solto no Atalho) e
 os demais links seguem. O `udl retry` sem `--perfil` usa a config do perfil gravado no
 item (executável e flags extras dele) p/ delegar, validar,
-diagnosticar e simular. Playlist/artista sem nome próprio no
+diagnosticar e simular. Playlist/mix/artista sem nome próprio no
 JSON preserva o nome conhecido (o álbum de dentro, mesmo único,
 não vira nome da coleção no cache/resumo) e login expirado traz
 `udl login --em <programa>` antes da recomendação de retry, sem
@@ -342,6 +343,10 @@ têm pip próprio.
   `rodar`): retry com backoff exponencial; falha registra
   tentativas/erro e o item fica como `.falhou` para o `repetir`.
 - SIGTERM/SIGINT são repassados ao programa irmão (sai 143/130).
+  Na `master` (não lançado; PyPI 0.10.1 ainda sem isto), ao sair
+  do bloco de sinais o handler anterior -- callable, `SIG_DFL`
+  ou `SIG_IGN` -- é restaurado só se ainda for o instalado pelo
+  bloco; troca feita dentro do bloco não é atropelada.
   Filho morto por sinal entrega `128 + sinal` (143/137), nunca
   código de saída negativo; sinal só no filho não cancela o lote
   nem a fila (PR #36).

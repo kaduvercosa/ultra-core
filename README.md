@@ -19,10 +19,14 @@ com o comando `udl`/`ultra-dl`.
 
 ## O que tem aqui (0.10.1)
 
-> **Estado:** a **0.10.1 está preparada na `master`**
-> (2026-12-24) para o lançamento autorizado por Eduardo; o
-> **PyPI ainda serve a 0.10.0** (publicada em 2026-12-24) até a
-> tag/release desta versão publicar. A 0.10.1 traz a **API
+> **Estado:** a **0.10.1 está publicada no PyPI**
+> (2026-12-24). Na `master`, ainda **não lançado** (quem instala
+> do PyPI não recebe até a próxima versão): o **mix do Tidal**
+> (`tidal.com/mix/<id>` e `tidal.com/browse/mix/<id>`) roteando
+> para o tidal-dl-ultra com paridade de playlist na fila, no
+> nome, no retry, no Atalho e no terminal (etiqueta
+> `[ TIDAL · MIX ]`), e a restauração de handler de sinal sem
+> atropelar troca feita dentro do bloco. A 0.10.1 traz a **API
 > compartilhada de FFmpeg** (`ultra_core.ffmpeg`, descrita junto
 > do ReplayGain abaixo) e o repin do changelog automático para
 > `e83b2578`. A 0.10.0 reuniu o acumulado desde a 0.9.4:
@@ -34,8 +38,9 @@ com o comando `udl`/`ultra-dl`.
 > Python futuro ativo, artifact do changelog automático, Ruff
 > unificado + pre-commit, modelos coláveis de todos os workflows
 > e o **aviso de demora** abaixo. Quem instala do PyPI recebe
-> a 0.10.0 até o lançamento; este README descreve a 0.10.1
-> preparada na `master`.
+> a 0.10.1; este README descreve a 0.10.1 publicada mais o
+> mix/signal da `master` ainda não lançado, sinalizado onde
+> aparece.
 
 A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a **base de configuração unificada** (`ultra_core.configuracao`): o mesmo terminal nos dois programas -- caixas coloridas com `accent_color` (`R;G;B` ou nome de cor, ex.: `red`/`vermelho`; inválido degrada para o padrão com aviso, sem bloquear comando), árvore de downloads paralelos com bloco atômico, home/help/doctor em painéis -- e uma tabela única de chaves de `config.ini` com migração das chaves antigas dos dois. O específico de cada serviço (nome do programa, comandos, qualidade, métricas, env de caixa) entra como parâmetro; o núcleo não lê env de programa nem ganha dependência nova (sem colorama/prompt_toolkit: ANSI à mão, tema do seletor como dict).
 
@@ -135,8 +140,7 @@ if medicao is not None:
     pico_linear = medicao.pico
 ```
 
-Na 0.10.1 preparada na `master` (a 0.10.0 do PyPI ainda
-procura o FFmpeg só no `PATH`), a descoberta do executável é
+Desde a 0.10.1 publicada no PyPI, a descoberta do executável é
 a **API compartilhada** `ultra_core.ffmpeg`, a mesma para os três
 programas: `ffmpeg_location` explícito estilo yt-dlp (pasta ou
 arquivo, `~`/`$VAR`/`%VAR%` expandidos; chave comum
@@ -364,7 +368,17 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
 
 Entry point opcional do pacote: `udl`/`ultra-dl` reconhece pela URL
 qual programa usar e repassa comandos/flags fiéis ao qobuz-dl-ultra ou
-ao tidal-dl-ultra instalado, sem duplicar lógica de download. Busca e
+ao tidal-dl-ultra instalado, sem duplicar lógica de download.
+Na `master` (não lançado; PyPI 0.10.1 ainda sem isto), URL de
+**mix do Tidal** -- `tidal.com/mix/<id>`,
+`tidal.com/browse/mix/<id>`, `listen.tidal.com/mix/<id>/u` e
+`tidal://mix/<id>` -- é tipo próprio `mix` com paridade de
+playlist: delega ao tidal-dl-ultra no terminal/direto/fila/retry,
+nome perguntado ao dono e gravado em `nomes.json` como
+`tidal:mix:<id>` (sem mesclar com playlist de mesmo id), etiqueta
+`[ TIDAL · MIX ]` em adicionar/listar/nome e nos resumos do
+Atalho/retry, e coleção como a playlist (álbum de dentro, mesmo
+único, não vira o nome do mix). Busca e
 comparação nos dois, fila única compartilhada com os dois programas
 (`udl fila adicionar|listar|nome|repetir|retry|limpar|baixar|remover`
 e o atalho solto `udl adicionar <url>`/`add` -- idem `ultra-dl` e
@@ -413,6 +427,7 @@ TTY e legível em terminal estreito. Detalhes em
 udl                                   # home inicial (logo, início rápido, comandos)
 udl https://www.qobuz.com/album/...   # qobuz-dl-ultra
 udl https://tidal.com/album/.../u     # tidal-dl-ultra
+udl https://tidal.com/browse/mix/...  # mix do Tidal: idem (master, não lançado)
 udl dl <url-qobuz> <url-tidal>        # lote misto agrupado
 udl comparar artista álbum            # busca nos dois catálogos
 udl fila adicionar <url>              # fila única udl/Qobuz/Tidal
@@ -431,7 +446,7 @@ resultado é **um resumo total único** em texto puro com
 `Artista — Título` em sucesso, parcial, falha e já existia
 (ex.: `✓ [ TIDAL · ÁLBUM ] Artista — Disco · 13/13 prontas · 13
 novas`), com prontas/total, novas, já estavam, falhas, duração e
-todos os nomes de playlist/artista -- nunca um resumo por programa.
+todos os nomes de playlist/mix/artista -- nunca um resumo por programa.
 O direto **não consome pendentes** da fila: sucesso não enfileira,
 falha/parcial registra `.falhou` (sem duplicar o mesmo pedido:
 link+perfil+flags; mesmo link com outro perfil/flags é pedido
@@ -442,7 +457,7 @@ ausente/quebrado vira bloco de falha com a instrução de
 instalação/reparo dentro do resumo (nunca stderr solto no Atalho) e
 os demais links seguem. O `udl retry` sem `--perfil` usa a config do perfil gravado no
 item (executável e flags extras dele) p/ delegar, validar,
-diagnosticar e simular. Playlist/artista sem nome próprio no
+diagnosticar e simular. Playlist/mix/artista sem nome próprio no
 JSON preserva o nome conhecido (o álbum de dentro, mesmo único,
 não vira nome da coleção no cache/resumo) e login expirado traz
 `udl login --em <programa>` antes da recomendação de retry, sem
@@ -475,7 +490,10 @@ extensão só casa via `PATHEXT`, arquivo pelado não sombreia o
 config/cache (Windows `%APPDATA%`, macOS Application Support, Linux
 XDG, Termux, iOS Documents) com migração sem perda, UTF-8/VT,
 permissão privada 0600/ACL, notificação opt-in e SIGTERM repassado
-ao filho. Escrita atômica em todos os escritores do núcleo, OSC 8 só
+ao filho (na `master`, ainda não lançado: ao sair do bloco de
+sinais, o handler anterior -- callable, `SIG_DFL` ou `SIG_IGN` --
+é restaurado só se ainda for o instalado pelo bloco; troca feita
+dentro do bloco não é atropelada). Escrita atômica em todos os escritores do núcleo, OSC 8 só
 com esquema seguro e cache compartilhado com TTL. Detalhes em
 [`docs/CROSS-PLATFORM.md`](docs/CROSS-PLATFORM.md); CI
 Windows (Python 3.10+3.13) em push/PR e macOS arm64 só no semanal

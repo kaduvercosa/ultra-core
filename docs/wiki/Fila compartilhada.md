@@ -3,11 +3,11 @@
 > Página preparada para a wiki do ultra-core (fonte em
 > `docs/wiki/Fila compartilhada.md` na `master`). Publicação é manual:
 > rodar o workflow **Publicar wiki** a partir da branch de staging.
-> Estado: implementada no núcleo em 2026-12-23 e incluída na
-> **0.10.0 publicada no PyPI** (2026-12-24), que o PyPI ainda
-> serve até a tag/release da **0.10.1 preparada na `master`**
-> publicar; os programas irmãos adotam a mesma fila nas fatias
-> deles.
+> Estado: implementada no núcleo em 2026-12-23, incluída na
+> **0.10.0 publicada no PyPI** (2026-12-24) e presente na
+> **0.10.1 publicada**; na `master`, ainda **não lançado**, o
+> mix do Tidal abaixo. Os programas irmãos adotam a mesma fila
+> nas fatias deles.
 
 Uma fila só para os três programas. Não existe fila "do Qobuz" nem
 "do Tidal": existe a fila, e cada item sabe qual programa é dono do
@@ -120,6 +120,19 @@ backup com marca de migradas. A migração só roda sem consumidor
 ativo, é idempotente e importa itens novos gravados na fila velha
 por uma versão antiga.
 
+## Mix do Tidal (master, não lançado)
+
+Na `master` (quem instala do PyPI 0.10.1 ainda não recebe), URL
+de mix do Tidal -- `tidal.com/mix/<id>`,
+`tidal.com/browse/mix/<id>`, `listen.tidal.com/mix/<id>/u`,
+`tidal://mix/<id>` -- entra na fila como tipo próprio `mix`, com
+paridade de playlist: delega ao tidal-dl-ultra (terminal, direto,
+fila e retry), nome perguntado ao dono e gravado como
+`tidal:mix:<id>` sem mesclar com playlist de mesmo id, etiqueta
+`[ TIDAL · MIX ]` em adicionar/listar/nome e nos resumos do
+Atalho/retry, todos os nomes no resumo e álbum de dentro sem
+virar o nome do mix quando falta nome na raiz.
+
 ## Download direto no Atalho (sem `@fila`)
 
 `udl dl --atalho LINK` (desde a 0.10.0 publicada no PyPI): sem `@fila`, o `--atalho` pode vir
@@ -128,7 +141,7 @@ resultado é **um resumo total único** em texto puro com
 `Artista — Título` em sucesso, parcial, falha e já existia
 (ex.: `✓ [ TIDAL · ÁLBUM ] Artista — Disco · 13/13 prontas · 13
 novas`), com prontas/total, novas, já estavam, falhas, duração e
-todos os nomes de playlist/artista -- nunca um resumo por programa.
+todos os nomes de playlist/mix/artista -- nunca um resumo por programa.
 O direto **não consome pendentes** da fila: sucesso não enfileira,
 falha/parcial registra `.falhou` (sem duplicar o mesmo pedido:
 link+perfil+flags; mesmo link com outro perfil/flags é pedido
@@ -139,7 +152,7 @@ ausente/quebrado vira bloco de falha com a instrução de
 instalação/reparo dentro do resumo (nunca stderr solto no Atalho) e
 os demais links seguem. O `udl retry` sem `--perfil` usa a config do perfil gravado no
 item (executável e flags extras dele) p/ delegar, validar,
-diagnosticar e simular. Playlist/artista sem nome próprio no
+diagnosticar e simular. Playlist/mix/artista sem nome próprio no
 JSON preserva o nome conhecido (o álbum de dentro, mesmo único,
 não vira nome da coleção no cache/resumo) e login expirado traz
 `udl login --em <programa>` antes da recomendação de retry, sem
