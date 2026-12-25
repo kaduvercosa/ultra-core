@@ -1,18 +1,21 @@
 # Fila única compartilhada (udl, Qobuz e Tidal)
 
 > Página preparada para a wiki do ultra-core (fonte em
-> `docs/wiki/Fila compartilhada.md` na `master`). Publicação é manual:
-> rodar o workflow **Publicar wiki** a partir da branch de staging.
+> `docs/wiki/Fila compartilhada.md` na `master`; na wiki a
+> página usa hífen, `Fila-compartilhada`). Publicação é manual:
+> rodar o workflow **Publicar wiki** a partir da branch de
+> staging completa (republicação na 0.10.4 em 2026-12-25).
 > Estado: implementada no núcleo em 2026-12-23, incluída na
 > **0.10.0 publicada no PyPI** (2026-12-24) e presente na
 > **0.10.1 publicada** e **0.10.2 publicada** (2026-12-24),
-> com o mix do Tidal abaixo, e **0.10.3 publicada**
+> com o mix do Tidal abaixo, **0.10.3 publicada**
 > (2026-12-25, anel do Atalho cumulativo na rodada: nunca zera
 > entre links da fila/direto/retry, base ao delegado em
 > `ULTRA_DL_FILA_ANEL=feito/total` com reserva de denominador
-> estável -- era o timeout do álbum pelo Atalho); a **0.10.4
-> preparada na `master`** (2026-12-25; PyPI ainda serve a
-> 0.10.3 até a tag/release publicar) traz o progresso
+> estável -- era o timeout do álbum pelo Atalho) e **0.10.4
+> publicada** (2026-12-25, release `v0.10.4`; a `master` traz
+> o mesmo código, só com documentação pós-release depois da
+> tag) trazendo o progresso
 > escalonado do Atalho no papel do núcleo (`[01/10] Nome -
 > Etapa`, letra como provedor + sincronia numa tela só
 > (`LRCRED - sincronizada`), etapa inteira, ≤ 32, Pronta/Falha
@@ -75,7 +78,17 @@ udl dl --atalho "LINK"       # direto: resumo total único, fila intocada
   (banner com prefixo `Fila i/N ·` quando há mais de 1 link,
   resumo do link suprimido, JSON devolvido para agregar no resumo
   final único, com o programa em cada item).
-- O resultado devolvido ao Atalho é **só texto puro**; o JSON do
+- O resultado devolvido ao Atalho é **só o resumo total da
+  fila, em texto puro**: barra de progresso, aviso, erro e log
+  intermediários do programa dono não são repassados ao
+  stdout/stderr finais, qualquer que seja o tipo de conteúdo
+  (faixa, álbum, playlist ou vídeo); o progresso ao vivo
+  continua no banner e o terminal normal mantém os avisos.
+  Barra tqdm nunca vira motivo; motivo gravado/exibido sai sem
+  ANSI/traceback/URL com query/token; dedup e simulação no
+  Atalho não imprimem link cru/comando; instrução de instalação
+  entra inteira no resumo e erro fatal antes do resumo vira
+  texto final legível, nunca vazio. O JSON do
   programa dono é canal interno capturado e é lido mesmo com
   código de saída 1. Álbum parcial (ex.: 12/13 faixas prontas)
   aparece como parcial, com nome, faixa que faltou e motivo curto
