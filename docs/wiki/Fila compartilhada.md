@@ -14,7 +14,9 @@
 > preparada na `master`** (2026-12-25; PyPI ainda serve a
 > 0.10.3 até a tag/release publicar) traz o progresso
 > escalonado do Atalho no papel do núcleo (`[01/10] Nome -
-> Etapa`, etapa inteira, ≤ 32, Pronta/Falha sem descarte; quem
+> Etapa`, letra como provedor + sincronia numa tela só
+> (`LRCRED - sincronizada`), etapa inteira, ≤ 32, Pronta/Falha
+> sem descarte; quem
 > emite é o dono delegado e o núcleo não sobrescreve o
 > andamento nem zera o anel). Os programas
 > irmãos adotam a mesma fila

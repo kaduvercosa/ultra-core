@@ -10,9 +10,11 @@ aprovado em 2026-12-25):
 
 - com evento real de etapa, o banner é ESCALONADO, igual ao
   terminal: ``[01/10] Blue Moon - Download`` e depois ``Capa``,
-  ``Letra``, a fonte (``Musixmatch``), ``Letra sync``, ``Tags``,
-  ``Pronta ✓`` -- nome da música no lugar de ``Faixa 01``, nome
-  longo cortado com ``…`` e etapa sempre inteira, tudo em até 32
+  ``Letra``, provedor + sincronia numa tela só
+  (``LRCRED - sincronizada``, nunca fonte e sync em telas
+  separadas), ``Tags``, ``Pronta ✓`` -- nome da música no lugar
+  de ``Faixa 01``, nome longo cortado com ``…`` e etapa sempre
+  inteira, tudo em até 32
   caracteres. Paralelo mostra um evento real por vez, na ordem em
   que acontece, intercalando faixas: sem rotação por relógio nem
   agregado confuso; evento rápido demais coalesce a transição
@@ -75,6 +77,7 @@ __all__ = [
     "cortar_meio",
     "etapa_curta",
     "etapa_escalonada",
+    "etapa_letra",
     "motivo_curto",
     "nome_curto",
     "nomes_estaveis",
@@ -437,17 +440,21 @@ def tela_varios_albuns(albuns: int, feitas: int, total: int, *, tipo: str = "ál
 
 
 # -- progresso escalonado (nome da música + etapa inteira) ------------------
-# Fase interna -> etapa curta e INTEIRA da tela escalonada. A fonte da
-# letra (Musixmatch, LRCLIB...) e o desfecho (Pronta ✓/Falha/Já
-# existia) entram como etapa livre de quem emite, já curta.
+# Fase interna -> etapa curta e INTEIRA da tela escalonada. A letra
+# entra como provedor + sincronia numa tela só (``etapa_letra``:
+# ``LRCRED - sincronizada``), nunca fonte e sync separados; o
+# desfecho (Pronta ✓/Falha/Já existia) entra como etapa livre.
 ETAPAS_ESCALONADAS: dict[str, str] = {
     "baixando": "Download",
     "download": "Download",
     "capa": "Capa",
     "letra": "Letra",
-    "letra_sync": "Letra sync",
-    "sync": "Letra sync",
+    "letra_sync": "Letra - sincronizada",
+    "sync": "Letra - sincronizada",
+    "letra_sem_sync": "Letra - não sincronizada",
+    "sem_sync": "Letra - não sincronizada",
     "sem_letra": "Sem letra",
+    "traducao": "Tradução",
     "tags": "Tags",
     "convertendo": "Convertendo",
     "replaygain": "ReplayGain",
@@ -463,17 +470,54 @@ ETAPAS_ESCALONADAS: dict[str, str] = {
 
 
 def etapa_escalonada(fase: object = "", etapa: object = "") -> str:
-    """Etapa inteira da tela escalonada, do mapa ou da fonte livre.
+    """Etapa inteira da tela escalonada, do mapa ou da etapa livre.
 
-    ``etapa`` livre (fonte da letra, ``Pronta ✓``) manda quando vem;
-    senão a fase canônica traduz pelo mapa; fase desconhecida sem
-    etapa livre devolve vazio (sem evento, vale a rotação).
+    ``etapa`` livre (``LRCRED - sincronizada``, ``Pronta ✓``) manda
+    quando vem; senão a fase canônica traduz pelo mapa; fase
+    desconhecida sem etapa livre devolve vazio (sem evento, vale a
+    rotação).
     """
     livre = _limpo(etapa)
     if livre:
         return livre
     chave = _sem_acento(_limpo(fase)).replace(" ", "_").replace("-", "_")
     return ETAPAS_ESCALONADAS.get(chave, "")
+
+
+def etapa_letra(
+    provedor: object = "",
+    *,
+    sincronizada: bool | None = None,
+    traducao: bool = False,
+    sem_letra: bool = False,
+) -> str:
+    """Etapa da letra: provedor + sincronia numa tela só.
+
+    Correção de Eduardo (2026-12-25): nada de tela da fonte e
+    outra do sync -- é ``LRCRED - sincronizada`` (ou ``Musixmatch
+    - não sincronizada``), com ``+ tradução`` quando a letra vem
+    traduzida e ``Sem letra`` quando não há letra. Provedor sai
+    como quem emite nomeia (``LrcRed``, ``Musixmatch``...), sem o
+    detalhe entre parênteses. Sincronia desconhecida não inventa:
+    só o provedor (ou ``Letra``/``Tradução`` sem provedor).
+    """
+    if sem_letra:
+        return "Sem letra"
+    nome_provedor = _limpo(provedor).split(" (")[0].strip()
+    base = nome_provedor or ("Tradução" if traducao else "Letra")
+    if sincronizada is True:
+        etapa = f"{base} - sincronizada"
+    elif sincronizada is False:
+        etapa = f"{base} - não sincronizada"
+    else:
+        etapa = base
+    if traducao and nome_provedor:
+        etapa = f"{etapa} + tradução" if sincronizada is not None else f"{base} - tradução"
+        if len(etapa) > 25:
+            # Etapa longa demais p/ caber com o nome em 32: abrevia
+            # só a sincronia, provedor e tradução continuam inteiros.
+            etapa = etapa.replace("não sincronizada", "sem sync").replace("sincronizada", "sync")
+    return etapa
 
 
 def _cabeca_escalonada(numero: object, total: int) -> str:
@@ -525,23 +569,29 @@ def tela_etapa_escalonada(
     if not nome_limpo and cabeca:
         nome_limpo = f"Faixa {_limpo(numero).strip('[]').split('/')[0]}"
     # Orçamento: prefixo + cabeçalho + nome + " - " + etapa inteira.
-    # Degradação do prefixo antes de perder o nome: inteiro, só a
-    # posição (1/2 ·) e nenhum -- a faixa continua identificada.
+    # Degradação antes de perder o nome: prefixo inteiro, só a
+    # posição (1/2 ·), sem prefixo e, com etapa longa (provedor +
+    # sincronizada), sem o cabeçalho [01/10] -- nome cortado com …
+    # e etapa inteira mandam, a faixa continua identificada.
     posicao = re.search(r"\d+/\d+", prefixo_limpo)
     prefixos = [prefixo_limpo]
     if posicao:
         prefixos.append(f"{posicao.group(0)} ·")
     prefixos.append("")
-    for prefixo_tentativa in dict.fromkeys(prefixos):
+    tentativas = [(prefixo_tentativa, cabeca) for prefixo_tentativa in dict.fromkeys(prefixos)]
+    tentativas.append(("", ""))
+    for prefixo_tentativa, cabeca_tentativa in tentativas:
         fixo = len(texto_etapa) + 3
         if prefixo_tentativa:
             fixo += len(prefixo_tentativa) + 1
-        if cabeca:
-            fixo += len(cabeca) + 1
+        if cabeca_tentativa:
+            fixo += len(cabeca_tentativa) + 1
         disponivel = limite - fixo
         if nome_limpo and disponivel >= 4:
             partes = [
-                parte for parte in (prefixo_tentativa, cabeca, cortar_meio(nome_limpo, disponivel)) if parte
+                parte
+                for parte in (prefixo_tentativa, cabeca_tentativa, cortar_meio(nome_limpo, disponivel))
+                if parte
             ]
             return " ".join(partes) + f" - {texto_etapa}"
     partes = [parte for parte in (prefixo_limpo, cabeca) if parte]
@@ -598,9 +648,23 @@ class FilaTelasEtapa:
         fase: object = "",
         terminal: bool = False,
         agora: float = 0.0,
+        provedor: object = "",
+        sincronizada: bool | None = None,
+        traducao: bool = False,
+        sem_letra: bool = False,
     ) -> bool:
-        """Entra na fila na ordem real; ``False`` se não virou tela."""
-        texto_etapa = etapa_escalonada(fase, etapa)
+        """Entra na fila na ordem real; ``False`` se não virou tela.
+
+        Letra com provedor/sincronia vira uma tela só
+        (``LRCRED - sincronizada`` via ``etapa_letra``), nunca
+        fonte e sync separados.
+        """
+        if provedor or sincronizada is not None or traducao or sem_letra:
+            texto_etapa = etapa_letra(
+                provedor, sincronizada=sincronizada, traducao=traducao, sem_letra=sem_letra
+            )
+        else:
+            texto_etapa = etapa_escalonada(fase, etapa)
         if not texto_etapa:
             return False
         tela = TelaEtapa(
@@ -680,7 +744,15 @@ class FilaTelasEtapa:
 
 _TITULO_ESCALONADO = re.compile(
     r"^(?P<prefixo>(?:Fila|Download|Retry) \d+/\d+ · )?"
-    r"\[(?P<numero>\d+(?:[./]\d+)?)\] (?P<nome>.+) - (?P<etapa>[^-]+)$"
+    r"\[(?P<numero>\d+(?:[./]\d+)?)\] (?P<nome>.+?) - "
+    r"(?P<etapa>[^-]+ - (?:não )?sincronizada(?: \+ tradução)?"
+    r"|[^-]+ - tradução|[^-]+)$"
+)
+_TITULO_LETRA = re.compile(
+    r"^(?P<prefixo>(?:Fila|Download|Retry) \d+/\d+ · )?"
+    r"(?P<nome>.+?) - "
+    r"(?P<etapa>[^-]+ - (?:não )?sincronizada(?: \+ tradução)?"
+    r"|[^-]+ - tradução)$"
 )
 
 
@@ -700,6 +772,19 @@ def titulo_andamento(titulo: object, limite: int = TITULO_MAX) -> str:
     if len(texto) <= limite:
         return texto
     achado = _TITULO_ESCALONADO.match(texto)
+    if not achado:
+        # Sem cabeçalho [01/10] (etapa longa da letra já degradou):
+        # nome - provedor - sincronizada também preserva a etapa.
+        achado_letra = _TITULO_LETRA.match(texto)
+        if achado_letra:
+            return tela_etapa_escalonada(
+                "",
+                0,
+                achado_letra.group("nome"),
+                achado_letra.group("etapa").strip(),
+                limite=limite,
+                prefixo=(achado_letra.group("prefixo") or "").removesuffix(" · "),
+            )
     if achado:
         numero = achado.group("numero")
         # "[01/10]" já traz o total; "[01]" solto idem.

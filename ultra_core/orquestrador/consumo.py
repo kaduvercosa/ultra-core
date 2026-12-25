@@ -16,7 +16,7 @@ nada por conta própria, delega em sessão externa do Atalho:
   flags, dedup da rodada e login recomendado enxergam; flags do
   config do udl continuam anexadas como em toda chamada);
 - o dono é quem emite o banner, inclusive o progresso escalonado
-  (``[01/10] Nome - Download/Capa/Letra/fonte/Letra sync/Tags/
+  (``[01/10] Nome - Download/Capa/Letra/LRCRED - sincronizada/Tags/
   Pronta ✓``, nome cortado com ``…``, etapa inteira, ≤ 32, um
   evento real por vez na ordem em que acontece): o núcleo não
   emite banner por cima, não sobrescreve o andamento durante a

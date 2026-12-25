@@ -26,7 +26,8 @@ com o comando `udl`/`ultra-dl`.
 > changelog automático) até a tag/release desta versão
 > publicar. A 0.10.4 traz o **progresso escalonado do Atalho
 > no papel do núcleo** (`[01/10] Blue Moon - Download/Capa/
-> Letra/Musixmatch/Letra sync/Tags/Pronta ✓`, nome cortado com
+> Letra/LRCRED - sincronizada/Tags/Pronta ✓` (provedor +
+> sincronia numa tela só), nome cortado com
 > `…`, etapa inteira, ≤ 32, um evento real por vez sem
 > descartar Pronta/Falha; quem emite é o programa dono,
 > inclusive delegado, e o núcleo não sobrescreve o andamento

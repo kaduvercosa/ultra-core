@@ -2,7 +2,8 @@
 
 Desenho aprovado por Eduardo: no Atalho, progresso escalonado igual
 ao terminal -- ``[01/10] Blue Moon - Download/Capa/Letra/
-Musixmatch/Letra sync/Tags/Pronta ✓``, nome da música no lugar de
+LRCRED - sincronizada/Tags/Pronta ✓`` (provedor + sincronia numa
+tela só, nunca fonte e sync separados), nome da música no lugar de
 ``Faixa 01``, nome longo cortado com ``…`` e etapa sempre inteira,
 tudo em até 32 caracteres. Paralelo: um evento real por vez, na
 ordem em que acontece, intercalando faixas, sem rotação por relógio
@@ -28,6 +29,7 @@ import pytest
 from ultra_core.atalho import (
     FilaTelasEtapa,
     etapa_escalonada,
+    etapa_letra,
     tela_etapa_escalonada,
     titulo_andamento,
 )
@@ -40,30 +42,60 @@ pytestmark = pytest.mark.unit
 
 
 def test_tela_escalonada_exemplos_do_desenho():
-    etapas = ["Download", "Capa", "Letra", "Musixmatch", "Letra sync", "Tags", "Pronta ✓"]
+    etapas = ["Download", "Capa", "Letra", "Tags", "Pronta ✓"]
     telas = [tela_etapa_escalonada(1, 10, "Blue Moon", etapa) for etapa in etapas]
     assert telas == [f"[01/10] Blue Moon - {etapa}" for etapa in etapas]
-    assert all(len(tela) <= 32 for tela in telas)
+    # Letra: provedor + sincronia numa tela só; nome corta p/ caber.
+    tela_letra = tela_etapa_escalonada(1, 10, "Blue Moon", etapa_letra("LRCRED", sincronizada=True))
+    assert tela_letra.endswith(" - LRCRED - sincronizada")
+    assert "…" in tela_letra
+    assert all(len(tela) <= 32 for tela in [*telas, tela_letra])
 
 
 def test_tela_escalonada_fases_e_fonte_livre():
     assert etapa_escalonada("baixando") == "Download"
     assert etapa_escalonada("capa") == "Capa"
-    assert etapa_escalonada("sync") == "Letra sync"
-    assert etapa_escalonada("letra", "Musixmatch") == "Musixmatch"
+    assert etapa_escalonada("sync") == "Letra - sincronizada"
+    assert etapa_escalonada("letra", "LRCRED - sincronizada") == "LRCRED - sincronizada"
     assert etapa_escalonada("desconhecida") == ""
     assert tela_etapa_escalonada(2, 10, "Segunda", fase="tags") == "[02/10] Segunda - Tags"
     # Sem etapa conhecida não há tela escalonada: vale a rotação.
     assert tela_etapa_escalonada(2, 10, "Segunda", fase="???") == ""
 
 
+def test_etapa_letra_provedor_e_sincronia_numa_tela_so():
+    # Correção Eduardo 2026-12-25: provedor + sincronizada juntos,
+    # nunca telas separadas de fonte e sync.
+    assert etapa_letra("LRCRED", sincronizada=True) == "LRCRED - sincronizada"
+    assert etapa_letra("LrcRed", sincronizada=False) == "LrcRed - não sincronizada"
+    assert etapa_letra("Musixmatch", sincronizada=True) == "Musixmatch - sincronizada"
+    assert etapa_letra(sem_letra=True) == "Sem letra"
+    assert etapa_letra("LRCRED", sincronizada=True, traducao=True) == "LRCRED - sync + tradução"
+    assert etapa_letra(traducao=True) == "Tradução"
+    # Nome longo encurta com …, etapa (provedor + sincronia) inteira.
+    for provedor, sincronizada in (("LRCRED", True), ("LrcRed", False), ("Musixmatch", True)):
+        etapa = etapa_letra(provedor, sincronizada=sincronizada)
+        tela = tela_etapa_escalonada(1, 10, "Um Nome de Música Extremamente Longo", etapa)
+        assert len(tela) <= 32
+        assert tela.endswith(f" - {etapa}")
+        assert "…" in tela
+    # Andamento compartilhado preserva provedor + sincronia.
+    gravado = titulo_andamento("[01/10] Blue Moon - LRCRED - sincronizada")
+    assert len(gravado) <= 32
+    assert gravado.endswith(" - LRCRED - sincronizada")
+    assert "Blue" in gravado
+
+
 def test_tela_escalonada_nome_longo_corta_com_etapa_inteira():
     nome = "Um Nome de Música Extremamente Longo Que Não Cabe"
-    for etapa in ("Download", "Musixmatch", "Letra sync", "Pronta ✓", "Falha"):
+    for etapa in ("Download", "LRCRED - sincronizada", "Pronta ✓", "Falha"):
         tela = tela_etapa_escalonada(1, 10, nome, etapa)
         assert len(tela) <= 32
-        assert tela.startswith("[01/10] ")
-        assert tela.endswith(f" - {etapa}")  # etapa inteira, sempre
+        # Etapa curta mantém [01/10]; etapa longa da letra degrada o
+        # cabeçalho antes de perder o nome -- etapa inteira, sempre.
+        if etapa != "LRCRED - sincronizada":
+            assert tela.startswith("[01/10] ")
+        assert tela.endswith(f" - {etapa}")
         assert "…" in tela  # quem corta é o nome
 
 
@@ -99,7 +131,7 @@ def test_fila_escalonada_ordem_real_intercalando_paralelo():
     eventos = [
         ("album|1", 1, "Um", "Download", False),
         ("album|2", 2, "Dois", "Download", False),
-        ("album|1", 1, "Um", "Letra", False),
+        ("album|1", 1, "Um", "LRCRED - sincronizada", False),
         ("album|2", 2, "Dois", "Capa", False),
         ("album|1", 1, "Um", "Pronta ✓", True),
         ("album|2", 2, "Dois", "Tags", False),
@@ -113,7 +145,7 @@ def test_fila_escalonada_ordem_real_intercalando_paralelo():
     assert telas == [
         "[01/10] Um - Download",
         "[02/10] Dois - Download",
-        "[01/10] Um - Letra",
+        "Um - LRCRED - sincronizada",
         "[02/10] Dois - Capa",
         "[01/10] Um - Pronta ✓",
         "[02/10] Dois - Tags",
@@ -132,7 +164,7 @@ def test_fila_escalonada_coalesce_intermediaria_mas_nunca_terminal():
     fila.enfileirar("a|1", numero=1, total=3, nome="Um", etapa="Pronta ✓", terminal=True, agora=10.0)
     # Atrasou (relógio saltou): Capa coalesceu, Falha e Pronta ficam,
     # na ordem real, uma por chamada.
-    assert fila.tela(10.0) == "[01/3] Um - Letra"
+    assert fila.tela(10.0) == "[01/3] Um - Letra"  # intermediária recente fica
     assert fila.tela(11.0) == "[02/3] Dois - Falha"
     assert fila.tela(12.0) == "[01/3] Um - Pronta ✓"
 
@@ -171,7 +203,7 @@ def test_titulo_andamento_preserva_etapa_escalonada():
 def test_gravar_andamento_escalonado_sem_mutilar_etapa(tmp_path):
     fila = FilaCompartilhada(str(tmp_path / "fila"))
     fila.gravar_andamento(
-        "Fila 2/5 · [01/10] Um Nome de Música Extremamente Longo - Letra sync",
+        "Fila 2/5 · [01/10] Um Nome de Música Extremamente Longo - LRCRED - sincronizada",
         "Artista — Um Nome de Música Extremamente Longo",
         programa="tidal",
         posicao="2/5",
@@ -179,7 +211,7 @@ def test_gravar_andamento_escalonado_sem_mutilar_etapa(tmp_path):
     andamento = fila.ler_andamento()
     assert andamento is not None
     assert len(andamento["titulo"]) <= 32
-    assert andamento["titulo"].endswith(" - Letra sync")
+    assert andamento["titulo"].endswith(" - LRCRED - sincronizada")
 
 
 def _config(tmp_path, monkeypatch):

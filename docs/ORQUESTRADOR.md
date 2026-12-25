@@ -161,7 +161,7 @@ Item parcial vai para `.falhou`: `udl retry` baixa só o que faltou e
 as prontas são puladas. As telas do banner (≤ 32 caracteres)
 moram em `ultra_core/atalho.py` para os três programas: com
 evento real de etapa, o progresso é escalonado igual ao terminal
-(`[01/10] Blue Moon - Download/Capa/Letra/Musixmatch/Letra sync/
+(`[01/10] Blue Moon - Download/Capa/Letra/LRCRED - sincronizada/
 Tags/Pronta ✓`, nome cortado com `…`, etapa inteira, um evento
 por vez na ordem em que acontece intercalando faixas no paralelo,
 coalescendo só a intermediária velha e nunca descartando

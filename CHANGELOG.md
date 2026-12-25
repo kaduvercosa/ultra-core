@@ -5,7 +5,8 @@
 - **Progresso escalonado do Atalho no papel do núcleo:** desenho
   aprovado por Eduardo em 2026-12-25 -- no Atalho, progresso
   escalonado igual ao terminal (`[01/10] Blue Moon - Download/
-  Capa/Letra/Musixmatch/Letra sync/Tags/Pronta ✓`, nome da música
+  Capa/Letra/LRCRED - sincronizada/Tags/Pronta ✓` (provedor +
+  sincronia numa tela só, nunca fonte e sync separados), nome da música
   no lugar de `Faixa 01`, nome longo cortado com `…`, etapa sempre
   inteira, tudo em até 32 caracteres; paralelo um evento real por
   vez na ordem em que acontece, intercalando faixas, sem rotação
@@ -14,7 +15,8 @@
   anel). Quem emite o banner é o programa dono (qobuz/tidal),
   inclusive delegado em sessão externa; o núcleo ganha as
   primitivas compartilhadas do formato em `ultra_core.atalho`
-  (`tela_etapa_escalonada`/`FilaTelasEtapa`/`titulo_andamento`) e,
+  (`tela_etapa_escalonada`/`FilaTelasEtapa`/`titulo_andamento`/
+  `etapa_letra`) e,
   como orquestrador, não emite banner por cima, não sobrescreve o
   andamento durante a delegação (batimento só renova a marca
   `ativo`), não coalesce nem reordena telas e não zera o anel
