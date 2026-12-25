@@ -635,7 +635,7 @@ class TelaEtapa:
     fase: str = ""
     terminal: bool = False  # Pronta/Falha/Já existia: fecha o item
     criada_em: float = 0.0
-    ordem: tuple[int, int, int] = (0, 0, 0)  # ordem total do item
+    ordem: tuple[int, int, int, int] = (0, 0, 0, 0)  # ordem total do item
     seq: int = 0  # ordem do evento dentro do item
 
 
@@ -680,8 +680,10 @@ class FilaTelasEtapa:
     _seq: int = 0
     _seq_lanc: int = 0
     _ordem_lancs: dict[str, int] = field(default_factory=dict)
-    _ordem_itens: dict[str, tuple[int, int, int]] = field(default_factory=dict)
-    _incompletos: dict[str, tuple[int, int, int]] = field(default_factory=dict)
+    _ordem_itens: dict[str, tuple[int, int, int, int]] = field(default_factory=dict)
+    _incompletos: dict[str, tuple[int, int, int, int]] = field(default_factory=dict)
+    _seq_itens: dict[str, int] = field(default_factory=dict)
+    _instancia_link: int = 0  # avança na troca de link (limpar_link)
     _encerrados: set[str] = field(default_factory=set)
     _ultima_etapa: dict[str, str] = field(default_factory=dict)
     _apelidos: dict[str, str] = field(default_factory=dict)
@@ -730,26 +732,34 @@ class FilaTelasEtapa:
 
     def _ordem_item(
         self, chave: str, numero: object = "", ordem: int | str | tuple[int, ...] | list[int] | None = None
-    ) -> tuple[int, int, int]:
-        """Ordem total do item: lançamento, posição geral, aparição.
+    ) -> tuple[int, int, int, int]:
+        """Ordem total do item: instância do link, lançamento, posição.
 
-        ``ordem`` explícita (int = posição geral da rodada, ou
-        tupla) manda sobre a derivada do número; posição conhecida
-        depois (número que chega tarde) corrige a ordem do item e
-        das telas dele já no buffer, sem reordenar os demais.
+        A instância do link vem primeiro: faixa do link seguinte
+        (mesmo álbum, número menor) nunca passa na frente das
+        telas pendentes do link anterior. ``ordem`` explícita
+        (int = posição geral, ou tupla lançamento/posição) manda
+        sobre a derivada do número; posição conhecida depois
+        (número que chega tarde) corrige a ordem do item e das
+        telas dele já no buffer. O último elemento é a sequência
+        estável de registro do item: empate de ordem explícita
+        entre itens diferentes não intercala as etapas deles.
         """
+        if chave not in self._seq_itens:
+            self._seq_itens[chave] = self._proximo_seq()
+        seq_item = self._seq_itens[chave]
         conhecida = self._ordem_itens.get(chave)
         if ordem is not None:
             if isinstance(ordem, (tuple, list)):
-                partes = [int(parte) for parte in ordem[:3]]
-                partes += [0] * (3 - len(partes))
-                nova = (partes[0], partes[1], partes[2])
+                partes = [int(parte) for parte in ordem[:2]]
+                partes += [0] * (2 - len(partes))
+                nova = (self._instancia_link, partes[0], partes[1], seq_item)
             else:
-                nova = (0, int(ordem), conhecida[2] if conhecida else self._proximo_seq())
+                nova = (self._instancia_link, 0, int(ordem), seq_item)
         elif conhecida is not None:
             posicao = _posicao_numero(numero)
-            if posicao and conhecida[1] >= 10**9:
-                nova = (conhecida[0], posicao, conhecida[2])
+            if posicao and conhecida[2] >= 10**9:
+                nova = (conhecida[0], conhecida[1], posicao, seq_item)
             else:
                 return conhecida
         else:
@@ -758,7 +768,7 @@ class FilaTelasEtapa:
                 self._seq_lanc += 1
                 self._ordem_lancs[lancamento] = self._seq_lanc
             posicao = _posicao_numero(numero)
-            nova = (self._ordem_lancs[lancamento], posicao or 10**9, self._proximo_seq())
+            nova = (self._instancia_link, self._ordem_lancs[lancamento], posicao or 10**9, seq_item)
         if conhecida is not None and nova != conhecida:
             for tela in [self._atual, *self._telas]:
                 if tela is not None and tela.chave == chave:
@@ -891,8 +901,36 @@ class FilaTelasEtapa:
             self._incompletos = {}
 
     def limpar_link(self, prefixo: str = "") -> None:
-        """Troca de link: libera a barreira, telas drenam na ordem."""
+        """Troca de link: libera a barreira, telas drenam na ordem.
+
+        As identidades do link que acabou são aposentadas (sem
+        retirar as telas já enfileiradas): a próxima faixa avulsa
+        com a mesma chave inicial sem pasta é item novo, não
+        reabre o anterior, e a instância do link avança p/ tela
+        do link seguinte nunca passar na frente das pendentes
+        deste, mesmo sendo do mesmo álbum com número menor.
+        """
         self.liberar_itens(prefixo)
+        aposentadas = {
+            chave
+            for chave in self._ordem_itens
+            if not prefixo or chave == prefixo or chave.startswith(prefixo + "|")
+        }
+        for chave in aposentadas:
+            self._ordem_itens.pop(chave, None)
+            self._seq_itens.pop(chave, None)
+            self._encerrados.discard(chave)
+            self._ultima_etapa.pop(chave, None)
+        self._apelidos = {
+            apelido: canonica
+            for apelido, canonica in self._apelidos.items()
+            if apelido not in aposentadas and canonica not in aposentadas
+        }
+        if prefixo:
+            self._ordem_lancs.pop(prefixo, None)
+        else:
+            self._ordem_lancs = {}
+        self._instancia_link += 1
 
     @property
     def pendentes(self) -> int:

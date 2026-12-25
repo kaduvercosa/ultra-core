@@ -547,3 +547,53 @@ def test_buffer_posicao_tardia_e_casos_de_borda():
     fila2.enfileirar("album|8", numero=2, nome="Outra", etapa="Download")
     assert fila2.tela(0.0).endswith("Solta - Pronta ✓")
     assert fila2.tela(1.0).endswith("Outra - Download")
+
+
+def test_buffer_troca_de_link_faixas_avulsas_mesma_chave_inicial():
+    # Apontamento devin PR #78: duas faixas avulsas sucessivas com
+    # a mesma chave inicial sem pasta -- a segunda não reabre a
+    # primeira nem fica presa na barreira dela.
+    fila = FilaTelasEtapa()
+    fila.enfileirar("1", numero=1, nome="Primeira", etapa="Download")
+    fila.enfileirar("a|1", numero=1, nome="Primeira", etapa="Pronta ✓", terminal=True)
+    assert fila.tela(0.0).endswith("Primeira - Download")
+    fila.limpar_link()
+    fila.enfileirar("1", numero=1, nome="Segunda", etapa="Download")
+    fila.enfileirar("b|1", numero=1, nome="Segunda", etapa="Pronta ✓", terminal=True)
+    assert fila.tela(1.0).endswith("Primeira - Pronta ✓")
+    assert fila.tela(2.0).endswith("Segunda - Download")
+    assert fila.tela(3.0).endswith("Segunda - Pronta ✓")
+
+
+def test_buffer_link_seguinte_mesmo_album_nao_passa_na_frente():
+    # Apontamento devin PR #78: faixa 1 do link seguinte (mesmo
+    # álbum) não aparece antes da conclusão pendente da faixa 9.
+    fila = FilaTelasEtapa()
+    fila.enfileirar("album|9", numero=9, total=10, nome="Nove", etapa="Download")
+    fila.enfileirar("album|9", numero=9, total=10, nome="Nove", etapa="Pronta ✓", terminal=True)
+    assert fila.tela(0.0) == "[09/10] Nove - Download"
+    fila.limpar_link()
+    fila.enfileirar("album|1", numero=1, total=10, nome="Um", etapa="Download")
+    fila.enfileirar("album|1", numero=1, total=10, nome="Um", etapa="Pronta ✓", terminal=True)
+    assert fila.tela(1.0) == "[09/10] Nove - Pronta ✓"
+    assert fila.tela(2.0) == "[01/10] Um - Download"
+    assert fila.tela(3.0) == "[01/10] Um - Pronta ✓"
+
+
+def test_buffer_empate_ordem_explicita_nao_intercala():
+    # Apontamento devin PR #78: mesma tupla de ordem em itens
+    # diferentes desempata pelo registro do item, bloco completo.
+    fila = FilaTelasEtapa()
+    fila.enfileirar("a|1", numero=1, nome="Um", etapa="Download", ordem=(1, 1))
+    fila.enfileirar("a|2", numero=2, nome="Dois", etapa="Download", ordem=(1, 1))
+    fila.enfileirar("a|1", numero=1, nome="Um", etapa="Tags", ordem=(1, 1))
+    fila.enfileirar("a|1", numero=1, nome="Um", etapa="Pronta ✓", terminal=True, ordem=(1, 1))
+    fila.enfileirar("a|2", numero=2, nome="Dois", etapa="Pronta ✓", terminal=True, ordem=(1, 1))
+    telas = [fila.tela(float(indice)) for indice in range(5)]
+    assert [tela.split(" - ")[0].split("] ")[-1] for tela in telas] == [
+        "Um",
+        "Um",
+        "Um",
+        "Dois",
+        "Dois",
+    ]
