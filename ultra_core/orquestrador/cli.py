@@ -29,7 +29,7 @@ from ultra_core.orquestrador.config import CHAVES, Config, gravar, ler_config, p
 from ultra_core.orquestrador.consumo import baixar_fila
 from ultra_core.orquestrador.exceptions import ErroUltra, ErroUso, ProgramaAusente
 from ultra_core.orquestrador.home import apresentacao, home_texto
-from ultra_core.orquestrador.referencia import PROGRAMAS, Referencia, agrupar, rotear
+from ultra_core.orquestrador.referencia import DEEZER, PROGRAMAS, Referencia, agrupar, rotear
 from ultra_core.orquestrador.retry import retry_fila
 from ultra_core.plataforma import (
     estado_terminal,
@@ -454,20 +454,27 @@ def _buscar(config: Config, args: list[str], *, comparar: bool) -> int:
 
 def _compartilhado(config: Config, comando: str, args: list[str]) -> int:
     em, simular, resto = _extrair_orquestrador(args)
-    if (
-        comando == "login"
-        and config.perfil
-        and not any(arg == "--perfil" or arg.startswith("--perfil=") for arg in resto)
-    ):
-        # O --perfil global já escolheu executável/flags do perfil;
-        # repassa ao dono p/ a sessão ser a do perfil, não a padrão
-        # dele (é o comando que o resumo/.falhou recomenda).
-        resto = [*resto, "--perfil", config.perfil]
+
+    def args_do_dono(programa: str) -> list[str]:
+        if (
+            comando == "login"
+            and config.perfil
+            and not any(arg == "--perfil" or arg.startswith("--perfil=") for arg in resto)
+        ):
+            # O --perfil global já escolheu executável/flags do
+            # perfil; repassa ao dono p/ a sessão ser a do perfil,
+            # não a padrão dele (é o comando que o resumo/.falhou
+            # recomenda). No dzdl ele é global: antes do subcomando.
+            if programa == DEEZER:
+                return ["--perfil", config.perfil, comando, *resto]
+            return [comando, *resto, "--perfil", config.perfil]
+        return [comando, *resto]
+
     if em == "ambos":
         codigo = 0
         for programa in PROGRAMAS:
             try:
-                resultado = _rodar(config, programa, [comando, *resto], simular=simular)
+                resultado = _rodar(config, programa, args_do_dono(programa), simular=simular)
             except ProgramaAusente as erro:
                 print(f"[!] {erro}", file=sys.stderr)
                 resultado = 1
@@ -477,7 +484,7 @@ def _compartilhado(config: Config, comando: str, args: list[str]) -> int:
                 codigo = resultado
         return codigo
     if em:
-        return _rodar(config, em, [comando, *resto], simular=simular)
+        return _rodar(config, em, args_do_dono(em), simular=simular)
     # URL entre os argumentos decide sozinha.
     for arg in resto:
         if arg.startswith("-"):
@@ -487,10 +494,10 @@ def _compartilhado(config: Config, comando: str, args: list[str]) -> int:
         except ErroUso:
             continue
         if referencia.tipo == "url":
-            return _rodar(config, referencia.programa, [comando, *resto], simular=simular)
+            return _rodar(config, referencia.programa, args_do_dono(referencia.programa), simular=simular)
     padrao = config["programa_padrao"].lower()
     if padrao in PROGRAMAS:
-        return _rodar(config, padrao, [comando, *resto], simular=simular)
+        return _rodar(config, padrao, args_do_dono(padrao), simular=simular)
     raise ErroUso(
         f"`udl {comando}` existe nos programas ultra: escolha com "
         f"--em qobuz, --em tidal, --em deezer ou --em ambos "

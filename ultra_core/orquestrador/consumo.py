@@ -110,7 +110,7 @@ from ultra_core.fila import (
 from ultra_core.orquestrador import programas
 from ultra_core.orquestrador.config import Config, ler_config
 from ultra_core.orquestrador.exceptions import ErroUso, ProgramaAusente
-from ultra_core.orquestrador.referencia import rotear
+from ultra_core.orquestrador.referencia import DEEZER, rotear
 from ultra_core.plataforma import citar_argumento, juntar_comando, notificar
 
 __all__ = [
@@ -359,12 +359,17 @@ def comando_do_item(
     except ErroUso:
         valor = item.link
     args = ["dl", valor, *item.flags, *flags_extras]
-    if perfil := perfil_efetivo(config, item):
+    perfil = perfil_efetivo(config, item)
+    if perfil and programa != DEEZER:
         args.extend(["--perfil", perfil])
     if atalho:
         args.append("--atalho")
     if atalho_json:
         args.append("--atalho-json")
+    if perfil and programa == DEEZER:
+        # No dzdl o --perfil é do parser principal: vai entre o
+        # executável e o subcomando, senão o dl rejeita o pedido.
+        return [*base, "--perfil", perfil, *args, *efetiva.flags(programa)], base
     return [*base, *args, *efetiva.flags(programa)], base
 
 

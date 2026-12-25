@@ -254,7 +254,10 @@ _LINK_DEEZER = re.compile(
 # tipo próprio ``link`` p/ etiqueta/cache/dedup não se confundirem
 # com a URL final de mesmo código.
 _LINK_DEEZER_CURTO = re.compile(
-    r"^(?:https?://)?(?:link\.deezer\.com|deezer\.page\.link|dzr\.page\.link)"
+    # Host entra na identidade: o mesmo código em domínios curtos
+    # diferentes são links diferentes, e a caixa do caminho é
+    # significativa (código curto diferencia maiúsculas).
+    r"^(?:https?://)?(link\.deezer\.com|deezer\.page\.link|dzr\.page\.link)"
     r"/([0-9A-Za-z][^/?#\s]*(?:/[^/?#\s]+)*)/?(?:[?#]|$)",
     re.IGNORECASE,
 )
@@ -310,7 +313,7 @@ def chave_do_link(link: str) -> tuple[str, str, str] | None:
         return DEEZER, achado.group(1).lower(), achado.group(2)
     achado = _LINK_DEEZER_CURTO.match(texto)
     if achado is not None:
-        return DEEZER, "link", achado.group(1)
+        return DEEZER, "link", f"{achado.group(1).lower()}/{achado.group(2)}"
     prefixo = re.match(r"^(qobuz|tidal|deezer):(.+)$", texto, re.IGNORECASE)
     if prefixo is not None:
         return prefixo.group(1).lower(), "id", prefixo.group(2).strip()
@@ -332,7 +335,9 @@ def _chave_dedup(link: str, programa: str = "") -> str:
     """
     chave = chave_do_link(link)
     if chave is not None:
-        return f"{chave[0]}:{chave[1]}:{chave[2].lower()}"
+        # Link curto do Deezer: caminho diferencia caixa, não baixa.
+        ident = chave[2] if chave[1] == "link" else chave[2].lower()
+        return f"{chave[0]}:{chave[1]}:{ident}"
     return f"{programa}:{str(link).strip().lower()}"
 
 
@@ -3092,6 +3097,29 @@ def _mesclar_nomes_antigos(fila: FilaCompartilhada, fonte: Mapping[str, Any]) ->
     fila.guardar_nomes(novos)
 
 
+def _arquivar_fila_antiga_deezer(caminho: str) -> bool:
+    """Renomeia o ``fila.json`` antigo do Deezer p/ ``.migrada``.
+
+    Mesmo protocolo do próprio deezer-dl-ultra: quem migrar primeiro
+    (núcleo ou cliente) arquiva o arquivo, então o outro não
+    reimporta item já baixado e removido da fila única. E um
+    ``fila.json`` novo depois disso é geração nova: pedir o mesmo
+    link de novo numa versão antiga migra de novo, sem a marca
+    bloquear pelo hash do item (a fila antiga do Deezer não tem ID
+    de entrada). Backup anterior nunca é apagado: ``.migrada-2``...
+    """
+    destino = caminho + ".migrada"
+    numero = 2
+    while os.path.exists(destino):
+        destino = f"{caminho}.migrada-{numero}"
+        numero += 1
+    try:
+        os.rename(caminho, destino)
+    except OSError:
+        return False
+    return True
+
+
 def _migrar_para(fila: FilaCompartilhada, fontes: list[Mapping[str, Any]]) -> dict[str, Any]:
     """Importa as fontes para a fila: ordem de chegada, sem duplicar.
 
@@ -3104,9 +3132,18 @@ def _migrar_para(fila: FilaCompartilhada, fontes: list[Mapping[str, Any]]) -> di
     Fonte com consumidor antigo ativo (marca ``ativo`` recente) espera.
     """
     relatorio: dict[str, Any] = {"importados": 0, "duplicados": 0, "fontes": []}
-    existentes: dict[str, Item] = {}
+    # Dedup pela identidade do PEDIDO (link+perfil+flags), não só
+    # pelo link: o mesmo álbum pendente em dois perfis (bibliotecas
+    # diferentes) são dois pedidos e os dois migram.
+    existentes: dict[tuple[str, str, tuple[str, ...]], Item] = {}
     for existente_inicial in fila.todos_sem_migrar():
-        existentes.setdefault(existente_inicial.chave, existente_inicial)
+        identidade_existente = _identidade_pedido(
+            existente_inicial.link,
+            existente_inicial.programa,
+            existente_inicial.perfil,
+            existente_inicial.flags,
+        )
+        existentes.setdefault(identidade_existente, existente_inicial)
 
     # 1) Coleta os candidatos de todas as fontes (sem importar ainda).
     pendentes_fontes: list[dict[str, Any]] = []
@@ -3136,6 +3173,15 @@ def _migrar_para(fila: FilaCompartilhada, fontes: list[Mapping[str, Any]]) -> di
                 continue
         marca = _ler_marca(caminho_marca)
         if marca.get("assinatura") == assinatura and marca.get("destino") == os.path.abspath(fila.dir):
+            if (
+                tipo == "udl"
+                and str(fonte.get("programa") or "") == DEEZER
+                and _arquivar_fila_antiga_deezer(caminho)
+            ):
+                # Geração encerrada: limpa as identidades da marca
+                # p/ um fila.json novo importar como geração nova.
+                marca["importados"] = []
+                _gravar_marca(caminho_marca, marca, fila.dir)
             continue  # nada novo nesta fonte desde a última importação
         gravados = {str(chave) for chave in marca.get("importados", []) if isinstance(chave, str)}
         # Marca v2 guarda a identidade de cada ENTRADA antiga; marca
@@ -3152,6 +3198,7 @@ def _migrar_para(fila: FilaCompartilhada, fontes: list[Mapping[str, Any]]) -> di
             "legado_chaves": legado_chaves,
             "importados": 0,
             "incompleto": False,
+            "deezer": tipo == "udl" and str(fonte.get("programa") or "") == DEEZER,
         }
         pendentes_fontes.append(registro)
         da_fonte = (
@@ -3172,9 +3219,10 @@ def _migrar_para(fila: FilaCompartilhada, fontes: list[Mapping[str, Any]]) -> di
             continue
         item: Item = candidato["item"]
         chave = item.chave
+        pedido = _identidade_pedido(item.link, item.programa, item.perfil, item.flags)
         if identidade and identidade in registro["ja_importados"]:
             continue
-        if chave in registro["legado_chaves"] and chave in existentes:
+        if chave in registro["legado_chaves"] and pedido in existentes:
             # Marca antiga: entrada já está na fila única, só registra
             # a identidade dela na marca nova.
             if identidade:
@@ -3182,7 +3230,7 @@ def _migrar_para(fila: FilaCompartilhada, fontes: list[Mapping[str, Any]]) -> di
             continue
         if identidade:
             registro["ja_importados"].add(identidade)
-        existente = existentes.get(chave)
+        existente = existentes.get(pedido)
         if existente is not None:
             relatorio["duplicados"] += 1
             _fundir_duplicado(fila, existente, candidato)
@@ -3199,12 +3247,21 @@ def _migrar_para(fila: FilaCompartilhada, fontes: list[Mapping[str, Any]]) -> di
             dados_extra={k: v for k, v in item.dados.items() if k not in ("link", "referencia")},
             instante_ns=int(candidato["instante_ns"]) or None,
         )
-        existentes[chave] = novo
+        existentes[pedido] = novo
         registro["importados"] += 1
 
     # 3) Marca cada fonte como migrada (backup) e mescla os nomes.
     for registro in pendentes_fontes:
         _mesclar_nomes_antigos(fila, registro["fonte"])
+        if (
+            registro.get("deezer")
+            and not registro["incompleto"]
+            and _arquivar_fila_antiga_deezer(registro["caminho"])
+        ):
+            # Arquivo arquivado = geração encerrada (ver
+            # _arquivar_fila_antiga_deezer): a marca não guarda
+            # hash de item p/ bloquear pedido repetido futuro.
+            registro["ja_importados"] = set()
         _gravar_marca(
             registro["caminho_marca"],
             {

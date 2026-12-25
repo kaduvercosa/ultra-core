@@ -84,6 +84,9 @@ def ambiente(tmp_path, monkeypatch):
         "    print('deezer-dl-ultra 0.1.0'); sys.exit(0)\n"
         "if sys.argv[1:3] == ['fila', 'nome']:\n"
         "    print('Artista Deezer — Disco'); sys.exit(0)\n"
+        # Parser real: --perfil é global, só antes do subcomando.
+        "if '--perfil' in sys.argv and sys.argv.index('--perfil') != 1:\n"
+        "    print('unrecognized arguments: --perfil', file=sys.stderr); sys.exit(2)\n"
         "with open(os.environ['UDL_REGISTRO'], 'a', encoding='utf-8') as f:\n"
         "    f.write(json.dumps(['dzdl', *sys.argv[1:], "
         "os.environ.get('ULTRA_DL_FILA_SESSAO', ''), "
@@ -183,14 +186,14 @@ def test_chave_do_link_deezer_tipos_e_curto():
     assert chave_do_link(D_FAIXA) == ("deezer", "track", "3135556")
     assert chave_do_link("deezer.com/br/playlist/908622995") == ("deezer", "playlist", "908622995")
     assert chave_do_link("https://www.deezer.com/artist/27") == ("deezer", "artist", "27")
-    assert chave_do_link(D_CURTO) == ("deezer", "link", "s/35l002wjQRD8ptN2sW1aN")
-    assert chave_do_link("deezer.page.link/abc123/") == ("deezer", "link", "abc123")
+    assert chave_do_link(D_CURTO) == ("deezer", "link", "link.deezer.com/s/35l002wjQRD8ptN2sW1aN")
+    assert chave_do_link("deezer.page.link/abc123/") == ("deezer", "link", "deezer.page.link/abc123")
     assert chave_do_link("deezer:3135556") == ("deezer", "id", "3135556")
     assert chave_do_link("deezer://album/302127") == ("deezer", "album", "302127")
     assert chave_do_link("https://link.deezer.com.evil.com/s/abc") is None
     assert chave_do_link("https://www.deezer.com/track/abc") is None
     assert rotulo_com_nome(D_ALBUM, "Artista — Disco") == "[ DEEZER · ÁLBUM ] Artista — Disco"
-    assert rotulo_com_nome(D_CURTO) == "[ DEEZER · LINK ] s/35l002wjQRD8ptN2sW1aN"
+    assert rotulo_com_nome(D_CURTO) == "[ DEEZER · LINK ] link.deezer.com/s/35l002wjQRD8ptN2sW1aN"
 
 
 def test_fila_dedup_grafias_deezer(tmp_path):
@@ -426,5 +429,69 @@ def test_migra_fila_json_deezer_com_perfil_falho_e_baixado(tmp_path, monkeypatch
         ("deezer", D_FAIXA, "falhou", ""),
         ("deezer", "https://www.deezer.com/playlist/908622995", "pendente", "casa"),
     ]
+    # Mesmo protocolo do deezer: fila.json arquivado p/ o cliente
+    # não reimportar depois (item baixado/removido não ressuscita).
+    assert not (base / "fila.json").exists()
+    assert (base / "fila.json.migrada").exists()
+    assert (base / "perfis" / "casa" / "fila.json.migrada").exists()
     # Idempotente: segunda leitura não duplica nem ressuscita baixado.
     assert len(FilaCompartilhada().todos()) == 3
+
+
+def test_curto_distinto_por_host_e_caixa_nao_deduplica(tmp_path):
+    # Devin PR #82: mesmo código em domínio curto diferente e
+    # caixa diferente no caminho são links diferentes.
+    fila = FilaCompartilhada(diretorio=str(tmp_path / "fila"), migrar_automatico=False)
+    a = fila.adicionar("https://link.deezer.com/s/AbC123")
+    b = fila.adicionar("https://deezer.page.link/s/AbC123")
+    c = fila.adicionar("https://link.deezer.com/s/abc123")
+    d = fila.adicionar("link.deezer.com/s/AbC123")  # mesma grafia sem esquema
+    assert [a.resultado, b.resultado, c.resultado] == ["novo", "novo", "novo"]
+    assert d.resultado == "repetido"
+    assert len(fila.todos()) == 3
+
+
+def test_migra_mesmo_album_dois_perfis_e_geracao_nova(tmp_path, monkeypatch):
+    # Devin PR #82: mesmo álbum em dois perfis migra os dois; e um
+    # fila.json novo (versão antiga pedindo de novo) é geração nova.
+    casa = tmp_path / "casa"
+    base = casa / ".config" / "deezer-dl-ultra"
+    (base / "perfis" / "casa").mkdir(parents=True)
+    (base / "fila.json").write_text(json.dumps([D_ALBUM]), encoding="utf-8")
+    (base / "perfis" / "casa" / "fila.json").write_text(json.dumps([D_ALBUM]), encoding="utf-8")
+    monkeypatch.setenv("HOME", str(casa))
+    monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "config-irmaos"))
+    monkeypatch.delenv("DEEZER_DL_ULTRA_CONFIG_DIR", raising=False)
+    for variavel in ("ULTRA_DL_FILA_DIR", "QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR", "DEEZER_DL_FILA_DIR"):
+        monkeypatch.delenv(variavel, raising=False)
+    itens = FilaCompartilhada().todos()
+    assert sorted(i.perfil for i in itens) == ["", "casa"]
+    # Baixou e saiu da fila única; versão antiga pede de novo:
+    # fila.json novo importa o mesmo link outra vez.
+    for item in itens:
+        os.remove(item.caminho)
+    (base / "fila.json").write_text(json.dumps([D_ALBUM]), encoding="utf-8")
+    itens = FilaCompartilhada().todos()
+    assert [(i.link, i.perfil) for i in itens] == [(D_ALBUM, "")]
+    assert (base / "fila.json.migrada").exists()
+    assert (base / "fila.json.migrada-2").exists()
+
+
+def test_perfil_deezer_antes_do_subcomando_fila_e_login(ambiente, capsys):
+    # Devin PR #82: no dzdl o --perfil é global. O dono falso
+    # rejeita (código 2) se ele vier depois de dl/login.
+    assert main(["config", "set", "--perfil", "casa", "accent_color", "1;2;3"]) == 0
+    capsys.readouterr()
+    assert main(["--perfil", "casa", "login", "--em", "deezer"]) == 0
+    capsys.readouterr()
+    feita = chamadas(ambiente)[-1]
+    assert feita[1:4] == ["--perfil", "casa", "login"]
+    # Item da fila com perfil delega --perfil antes do dl.
+    assert main(["--perfil", "casa", "fila", "adicionar", D_ALBUM]) == 0
+    capsys.readouterr()
+    assert main(["dl", "@fila", "--atalho"]) == 0
+    saida = capsys.readouterr().out
+    assert "Deezer" in saida
+    feita = chamadas(ambiente)[-1]
+    assert feita[1:4] == ["--perfil", "casa", "dl"]
