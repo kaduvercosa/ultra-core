@@ -19,12 +19,11 @@ com o comando `udl`/`ultra-dl`.
 
 ## O que tem aqui (0.10.6)
 
-> **Estado:** a **0.10.6 está preparada na `master`** para
-> lançamento (núcleo primeiro, depois qobuz 2.8.3 e tidal
-> 0.6.1); quem instala do PyPI ainda recebe a **0.10.5
-> publicada** (2026-12-25, release `v0.10.5` com notas
-> integrais do changelog automático). A 0.10.6 traz o
-> **TTML opcional das letras** no papel do núcleo: a
+> **Estado:** a **0.10.6 está publicada** (2026-12-25,
+> release `v0.10.6` com notas integrais do changelog
+> automático; núcleo primeiro, depois qobuz 2.8.3 e tidal
+> 0.6.1). A 0.10.6 traz o
+> **formato/local das letras** no papel do núcleo: a
 > principal continua o LRC intercalado de sempre (original
 > e tradução no mesmo timestamp, como o Neutron mostra),
 > o campo `LYRICS-<LANG>` só da tradução acompanha o embed
@@ -80,8 +79,8 @@ com o comando `udl`/`ultra-dl`.
 > Python futuro ativo, artifact do changelog automático, Ruff
 > unificado + pre-commit, modelos coláveis de todos os workflows
 > e o **aviso de demora** abaixo. Quem instala do PyPI recebe
-> a 0.10.5 publicada; este README descreve a 0.10.6 da
-> `master`, ainda não lançada.
+> a 0.10.6 publicada; a `master` traz o mesmo código, só
+> documentação pós-release depois da tag.
 
 A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a **base de configuração unificada** (`ultra_core.configuracao`): o mesmo terminal nos dois programas -- caixas coloridas com `accent_color` (`R;G;B` ou nome de cor, ex.: `red`/`vermelho`; inválido degrada para o padrão com aviso, sem bloquear comando), árvore de downloads paralelos com bloco atômico, home/help/doctor em painéis -- e uma tabela única de chaves de `config.ini` com migração das chaves antigas dos dois. O específico de cada serviço (nome do programa, comandos, qualidade, métricas, env de caixa) entra como parâmetro; o núcleo não lê env de programa nem ganha dependência nova (sem colorama/prompt_toolkit: ANSI à mão, tema do seletor como dict).
 

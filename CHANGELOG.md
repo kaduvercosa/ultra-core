@@ -36,9 +36,8 @@
   apagar nem substituir existente e idempotente; `.ttml` entra
   nos relacionados da faixa (`relacionados_letra`/
   `destino_relacionado`) para o `organize` dos programas.
-  Preparada na `master` para lançamento núcleo primeiro
-  (depois qobuz 2.8.3 e tidal 0.6.1 com TTML antes da tag);
-  PyPI ainda serve a 0.10.5 publicada.
+  Publicada núcleo primeiro (depois qobuz 2.8.3 e tidal
+  0.6.1 com TTML antes da tag); PyPI serve a 0.10.6.
 
 ## 0.10.5 - 2026-12-25
 

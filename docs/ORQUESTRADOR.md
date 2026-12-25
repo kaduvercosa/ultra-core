@@ -173,7 +173,7 @@ andamento durante a delegação, não intercala telas por cima
 do buffer do dono e não zera o anel cumulativo (progresso
 escalonado desde a 0.10.4 publicada no PyPI em 2026-12-25;
 buffer ordenado na 0.10.5 publicada no PyPI em 2026-12-25;
-a `master` traz a 0.10.6 preparada, ainda não lançada). Sem evento de etapa, vale a rotação de 2,5 s com
+a 0.10.6 publicada traz formato/local das letras). Sem evento de etapa, vale a rotação de 2,5 s com
 progresso como tela-casa, nome com corte no meio, etapa de mapa
 curto, sequencial com faixa atual + % e paralelo com agregado/em
 voo por fase/última pronta rotulada. Heartbeat/"processando a
