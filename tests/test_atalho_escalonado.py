@@ -597,3 +597,49 @@ def test_buffer_empate_ordem_explicita_nao_intercala():
         "Dois",
         "Dois",
     ]
+
+
+def test_buffer_posicao_tardia_nao_reordena_telas_do_link_anterior():
+    # Apontamento devin PR #78: mesma chave no link seguinte, com
+    # posição descoberta depois, não reordena as telas pendentes
+    # do link anterior.
+    fila = FilaTelasEtapa()
+    fila.enfileirar("album|1", numero=1, total=2, nome="Um", etapa="Pronta ✓", terminal=True)
+    fila.enfileirar("album|2", numero=2, total=2, nome="Dois", etapa="Pronta ✓", terminal=True)
+    fila.limpar_link()
+    fila.enfileirar("album|1", nome="Um Novo", etapa="Download")  # sem número ainda
+    fila.enfileirar("album|1", numero=1, total=2, nome="Um Novo", etapa="Tags")
+    fila.enfileirar("album|1", numero=1, total=2, nome="Um Novo", etapa="Pronta ✓", terminal=True)
+    telas = [fila.tela(float(indice)) for indice in range(5)]
+    assert telas[0].endswith("Um - Pronta ✓")
+    assert telas[1].endswith("Dois - Pronta ✓")
+    assert telas[2].endswith("Um Novo - Download")
+
+
+def test_buffer_empate_com_chave_ganhando_pasta_mantem_vez():
+    # Apontamento devin PR #78: desempate estável acompanha a
+    # chave que ganha prefixo de pasta entre duas etapas.
+    fila = FilaTelasEtapa()
+    fila.registrar_item("1", ordem=(1, 1))
+    fila.registrar_item("album|2", ordem=(1, 1))
+    fila.enfileirar("1", numero=1, nome="Um", etapa="Download", ordem=(1, 1))
+    fila.enfileirar("album|1", numero=1, nome="Um", etapa="Pronta ✓", terminal=True, ordem=(1, 1))
+    fila.enfileirar("album|2", numero=2, nome="Dois", etapa="Pronta ✓", terminal=True, ordem=(1, 1))
+    telas = [fila.tela(float(indice)) for indice in range(3)]
+    assert telas[0].endswith("Um - Download")
+    assert telas[1].endswith("Um - Pronta ✓")
+    assert telas[2].endswith("Dois - Pronta ✓")
+
+
+def test_buffer_fechar_outro_lancamento_nao_desordena():
+    # Apontamento devin PR #78: limpar_link com prefixo de outro
+    # lançamento não move as telas pendentes deste p/ depois.
+    fila = FilaTelasEtapa()
+    fila.enfileirar("b|1", numero=1, nome="Um", etapa="Download", ordem=(2, 1))
+    fila.enfileirar("b|2", numero=2, nome="Dois", etapa="Pronta ✓", terminal=True, ordem=(2, 2))
+    fila.limpar_link("a")
+    fila.enfileirar("b|1", numero=1, nome="Um", etapa="Pronta ✓", terminal=True, ordem=(2, 1))
+    telas = [fila.tela(float(indice)) for indice in range(3)]
+    assert telas[0].endswith("Um - Download")
+    assert telas[1].endswith("Um - Pronta ✓")
+    assert telas[2].endswith("Dois - Pronta ✓")

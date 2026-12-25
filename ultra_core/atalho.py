@@ -719,6 +719,9 @@ class FilaTelasEtapa:
         """Move ordem/barreira/telas da chave sem pasta p/ a com pasta."""
         if antiga in self._ordem_itens:
             self._ordem_itens[nova] = self._ordem_itens.pop(antiga)
+        if antiga in self._seq_itens:
+            # Desempate estável acompanha a chave que ganhou pasta.
+            self._seq_itens[nova] = self._seq_itens.pop(antiga)
         if antiga in self._incompletos:
             self._incompletos[nova] = self._incompletos.pop(antiga)
         if antiga in self._ultima_etapa:
@@ -727,7 +730,7 @@ class FilaTelasEtapa:
             self._encerrados.discard(antiga)
             self._encerrados.add(nova)
         for tela in [self._atual, *self._telas]:
-            if tela is not None and tela.chave == antiga:
+            if tela is not None and tela.chave == antiga and tela.ordem[0] == self._instancia_link:
                 tela.chave = nova
 
     def _ordem_item(
@@ -750,12 +753,16 @@ class FilaTelasEtapa:
         seq_item = self._seq_itens[chave]
         conhecida = self._ordem_itens.get(chave)
         if ordem is not None:
+            # Item já conhecido mantém a instância dele: fechar
+            # outro lançamento (limpar_link com prefixo) não move
+            # as telas pendentes deste p/ a instância nova.
+            instancia = conhecida[0] if conhecida is not None else self._instancia_link
             if isinstance(ordem, (tuple, list)):
                 partes = [int(parte) for parte in ordem[:2]]
                 partes += [0] * (2 - len(partes))
-                nova = (self._instancia_link, partes[0], partes[1], seq_item)
+                nova = (instancia, partes[0], partes[1], seq_item)
             else:
-                nova = (self._instancia_link, 0, int(ordem), seq_item)
+                nova = (instancia, 0, int(ordem), seq_item)
         elif conhecida is not None:
             posicao = _posicao_numero(numero)
             if posicao and conhecida[2] >= 10**9:
@@ -771,7 +778,9 @@ class FilaTelasEtapa:
             nova = (self._instancia_link, self._ordem_lancs[lancamento], posicao or 10**9, seq_item)
         if conhecida is not None and nova != conhecida:
             for tela in [self._atual, *self._telas]:
-                if tela is not None and tela.chave == chave:
+                # Mesma chave em link anterior é outro item: a
+                # correção não reordena as telas pendentes dele.
+                if tela is not None and tela.chave == chave and tela.ordem[0] == conhecida[0]:
                     tela.ordem = nova
             if chave in self._incompletos:
                 self._incompletos[chave] = nova
@@ -857,7 +866,12 @@ class FilaTelasEtapa:
         # já está no buffer/atual em vez de repetir a exibição.
         if self._ultima_etapa.get(canonica) == texto_etapa:
             for outra in reversed([self._atual, *self._telas]):
-                if outra is not None and outra.chave == canonica and outra.etapa == texto_etapa:
+                if (
+                    outra is not None
+                    and outra.chave == canonica
+                    and outra.etapa == texto_etapa
+                    and outra.ordem[0] == ordem_item[0]
+                ):
                     outra.numero = _limpo(numero) or outra.numero
                     outra.total = max(outra.total, max(0, int(total or 0)))
                     outra.nome = _limpo(nome) or outra.nome
