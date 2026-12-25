@@ -384,7 +384,6 @@ def test_fontes_migracao_inclui_deezer_sem_quebrar(tmp_path):
     deezer = [f for f in fontes if f["programa"] == "deezer"]
     base = tmp_path / "casa" / ".config" / "deezer-dl-ultra"
     assert deezer == [
-        {"tipo": "udl", "caminho": str(base / "fila.json.migrando"), "programa": "deezer", "perfil": ""},
         {"tipo": "udl", "caminho": str(base / "fila.json"), "programa": "deezer", "perfil": ""},
     ]
     destino = str(tmp_path / "fila-deezer")
@@ -508,19 +507,32 @@ def _ambiente_migracao(tmp_path, monkeypatch):
 
 
 def test_migra_geracao_isolada_e_ativo_novo_depois(tmp_path, monkeypatch):
-    # Devin PR #82: geração isolada (.migrando, crash no meio) migra
-    # primeiro; pedido novo no fila.json ativo migra na próxima
-    # leitura -- nenhum vai p/ o backup sem importar.
+    # Devin PR #82: lote isolado (.migrando-<uuid>, crash no meio) e
+    # fila.json ativo migram como lotes separados, na ordem; nenhum
+    # vai p/ o backup sem importar.
     base = _ambiente_migracao(tmp_path, monkeypatch)
-    (base / "fila.json.migrando").write_text(json.dumps([D_ALBUM]), encoding="utf-8")
+    (base / "fila.json.migrando-abc").write_text(json.dumps([D_ALBUM]), encoding="utf-8")
     (base / "fila.json").write_text(json.dumps([D_FAIXA]), encoding="utf-8")
-    itens = FilaCompartilhada().todos()
-    assert [i.link for i in itens] == [D_ALBUM]
-    assert (base / "fila.json").exists()  # ativo intocado nesta rodada
+    os.utime(base / "fila.json.migrando-abc", (1_700_000_000, 1_700_000_000))
+    os.utime(base / "fila.json", (1_700_000_100, 1_700_000_100))
     itens = FilaCompartilhada().todos()
     assert [i.link for i in itens] == [D_ALBUM, D_FAIXA]
     assert (base / "fila.json.migrada").exists()
     assert (base / "fila.json.migrada-2").exists()
+    assert len(FilaCompartilhada().todos()) == 2
+
+
+def test_migra_lote_ilegivel_nao_bloqueia_ativo(tmp_path, monkeypatch):
+    # Devin PR #82: lote ilegível preservado p/ recuperação, mas o
+    # ativo válido importa normalmente, leitura após leitura.
+    base = _ambiente_migracao(tmp_path, monkeypatch)
+    (base / "fila.json.migrando-xyz").write_text("{truncado", encoding="utf-8")
+    (base / "fila.json").write_text(json.dumps([D_ALBUM]), encoding="utf-8")
+    assert [i.link for i in FilaCompartilhada().todos()] == [D_ALBUM]
+    # Lote ilegível preservado (devolvido ao nome ativo quando ele
+    # está livre), nunca arquivado nem apagado.
+    assert (base / "fila.json").read_text(encoding="utf-8") == "{truncado"
+    assert [i.link for i in FilaCompartilhada().todos()] == [D_ALBUM]
 
 
 def test_migra_fila_json_quebrado_nao_arquiva_e_tenta_de_novo(tmp_path, monkeypatch):
@@ -541,7 +553,8 @@ def test_simular_nao_migra_nem_arquiva_fila_deezer(ambiente, tmp_path, capsys):
     base.mkdir(parents=True, exist_ok=True)
     (base / "fila.json").write_text(json.dumps([D_ALBUM]), encoding="utf-8")
     assert main(["fila", "baixar", "--simular"]) == 0
-    capsys.readouterr()
+    saida = capsys.readouterr().out
+    assert "302127" in saida  # projeção inclui o legado, como a execução
     assert (base / "fila.json").exists()
     assert not (base / "fila.json.migrada").exists()
     assert FilaCompartilhada().todos_sem_migrar() == []

@@ -104,6 +104,7 @@ from ultra_core.fila import (
     eh_tipo_colecao,
     etiqueta_do_tipo,
     nome_do_slug,
+    projetar_migracao,
     rotulo_com_nome,
     separar_instrucao,
 )
@@ -914,9 +915,14 @@ def _baixar_fila_impl(
             itens = lista_iniciais
         else:
             orfaos = [] if f.esta_ativo() else f.em_andamento()
-            # Sem migrar: simular não arquiva fila antiga nem grava
-            # item/marca -- mostra a fila única como ela está.
-            pendentes = [i for i in f.todos_sem_migrar() if i.estado == "pendente"]
+            # Simular projeta a migração em memória (mesma ordem/
+            # dedup da execução), sem arquivar nem gravar nada.
+            atuais = [i for i in f.todos_sem_migrar() if i.estado == "pendente"]
+            projetados = [i for i in projetar_migracao(f) if i.estado == "pendente"]
+            pendentes = sorted(
+                [*atuais, *projetados],
+                key=lambda i: int(i.nome[:20]) if i.nome[:20].isdigit() else int(i.criado_em * 1e9),
+            )
             itens = lista_iniciais + orfaos + pendentes
         rotulo = "Download" if somente_iniciais else "Fila"
         if not itens:

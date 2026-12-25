@@ -2844,13 +2844,19 @@ def fontes_migracao(ambiente: Mapping[str, str] | None = None) -> list[dict[str,
                 # pelo mesmo leitor do fila.json do udl, com dono e
                 # perfil da fonte. O próprio deezer também migra e
                 # renomeia o arquivo; quem chegar depois deduplica.
-                juntar_fonte("udl", os.path.join(base, "fila.json.migrando"), programa)
-                juntar_fonte("udl", os.path.join(base, "fila.json"), programa)
-                for perfil in perfis:
-                    juntar_fonte(
-                        "udl", os.path.join(pasta_perfis, perfil, "fila.json.migrando"), programa, perfil
-                    )
-                    juntar_fonte("udl", os.path.join(pasta_perfis, perfil, "fila.json"), programa, perfil)
+                # Lotes isolados (.migrando-<uuid>, crash no meio da
+                # migração) entram antes do ativo, cada um como
+                # fonte própria: lote ilegível não bloqueia o ativo.
+                for pasta_base, perfil in [(base, ""), *[(os.path.join(pasta_perfis, p), p) for p in perfis]]:
+                    try:
+                        lotes = sorted(
+                            nome for nome in os.listdir(pasta_base) if nome.startswith("fila.json.migrando")
+                        )
+                    except OSError:
+                        lotes = []
+                    for lote in lotes:
+                        juntar_fonte("udl", os.path.join(pasta_base, lote), programa, perfil)
+                    juntar_fonte("udl", os.path.join(pasta_base, "fila.json"), programa, perfil)
                 continue
             juntar_fonte("pasta", os.path.join(base, "fila"), programa)
             for perfil in perfis:
@@ -3118,15 +3124,20 @@ def _arquivar_fila_antiga_deezer(caminho: str, base: str = "") -> bool:
     bloquear pelo hash do item (a fila antiga do Deezer não tem ID
     de entrada). Backup anterior nunca é apagado: ``.migrada-2``...
     """
-    destino = (base or caminho) + ".migrada"
-    numero = 2
-    while os.path.exists(destino):
-        destino = f"{base or caminho}.migrada-{numero}"
-        numero += 1
-    try:
-        os.rename(caminho, destino)
-    except OSError:
-        return False
+    # Sem substituir destino: link falha se ele já existe (duas
+    # migrações concorrentes não apagam o backup uma da outra).
+    numero = 1
+    while True:
+        destino = (base or caminho) + ".migrada" + ("" if numero == 1 else f"-{numero}")
+        try:
+            os.link(caminho, destino)
+            break
+        except FileExistsError:
+            numero += 1
+        except OSError:
+            return False
+    with contextlib.suppress(OSError):
+        os.unlink(caminho)
     return True
 
 
@@ -3181,22 +3192,23 @@ def _migrar_para(fila: FilaCompartilhada, fontes: list[Mapping[str, Any]]) -> di
                 continue
             if eh_deezer:
                 # Isola a geração ANTES de ler: renomeia o ativo p/
-                # .migrando (atômico) e importa essa cópia estável.
+                # um lote .migrando-<uuid> e importa essa cópia.
                 # Pedido gravado pelo cliente antigo durante a
                 # importação nasce num fila.json novo e migra na
                 # próxima leitura -- nunca vai p/ o backup sem
                 # importar. Crash no meio deixa o .migrando, que a
                 # próxima leitura recupera (fonte própria).
-                if caminho.endswith(".migrando"):
-                    base_deezer = caminho[: -len(".migrando")]
+                if os.path.basename(caminho).startswith("fila.json.migrando"):
+                    base_deezer = os.path.join(os.path.dirname(caminho), "fila.json")
                     reivindicado = True
-                elif os.path.exists(caminho + ".migrando"):
-                    continue  # geração anterior isolada migra primeiro
                 else:
                     base_deezer = caminho
+                    # Nome único por lote: duas migrações concorrentes
+                    # nunca sobrescrevem o lote uma da outra.
+                    lote = f"{caminho}.migrando-{uuid.uuid4().hex}"
                     try:
-                        os.rename(caminho, caminho + ".migrando")
-                        caminho_leitura = caminho + ".migrando"
+                        os.rename(caminho, lote)
+                        caminho_leitura = lote
                         reivindicado = True
                     except OSError:
                         pass  # sem renomear: lê no lugar, sem arquivar
@@ -3300,12 +3312,18 @@ def _migrar_para(fila: FilaCompartilhada, fontes: list[Mapping[str, Any]]) -> di
                 # _arquivar_fila_antiga_deezer): a marca não guarda
                 # hash de item p/ bloquear pedido repetido futuro.
                 registro["ja_importados"] = set()
-            elif registro["incompleto"] and not os.path.exists(registro["base_deezer"]):
-                # Leitura falhou: devolve o arquivo ao nome ativo
-                # p/ o cliente antigo continuar vendo os pedidos e
-                # a próxima leitura tentar de novo.
-                with contextlib.suppress(OSError):
-                    os.rename(registro["caminho_leitura"], registro["base_deezer"])
+            elif registro["incompleto"]:
+                # Leitura falhou: devolve o lote ao nome ativo (sem
+                # substituir ativo novo) p/ o cliente antigo
+                # continuar vendo os pedidos; se já há ativo, o lote
+                # fica isolado e é tentado de novo sem bloquear.
+                try:
+                    os.link(registro["caminho_leitura"], registro["base_deezer"])
+                except OSError:
+                    pass
+                else:
+                    with contextlib.suppress(OSError):
+                        os.unlink(registro["caminho_leitura"])
         _gravar_marca(
             registro["caminho_marca"],
             {
@@ -3322,6 +3340,64 @@ def _migrar_para(fila: FilaCompartilhada, fontes: list[Mapping[str, Any]]) -> di
         relatorio["importados"] += registro["importados"]
         relatorio["fontes"].append({"caminho": registro["caminho"], "importados": registro["importados"]})
     return relatorio
+
+
+def projetar_migracao(fila: FilaCompartilhada) -> list[Item]:
+    """Itens que a migração importaria, sem gravar nada (simulação).
+
+    Mesma descoberta/dedup/ordem de ``_migrar_para``, só leitura:
+    simular numera/mostra o que a execução real veria depois de
+    migrar, sem arquivar fila antiga nem gravar item/marca.
+    """
+    existentes = {_identidade_pedido(i.link, i.programa, i.perfil, i.flags) for i in fila.todos_sem_migrar()}
+    candidatos: list[dict[str, Any]] = []
+    for fonte in fontes_migracao(fila._ambiente):
+        caminho = str(fonte["caminho"])
+        tipo = str(fonte.get("tipo") or "pasta")
+        if tipo == "pasta":
+            if not os.path.isdir(caminho):
+                continue
+            caminho_marca = os.path.join(caminho, ARQUIVO_MIGRACAO)
+            assinatura = _assinatura_pasta(caminho)
+            da_fonte: list[dict[str, Any]] | None = _candidatos_da_pasta(fonte)
+        else:
+            if not os.path.isfile(caminho):
+                continue
+            base = (
+                os.path.join(os.path.dirname(caminho), "fila.json")
+                if os.path.basename(caminho).startswith("fila.json.migrando")
+                else caminho
+            )
+            caminho_marca = base + ".migracao.json"
+            try:
+                estado_arquivo = os.stat(caminho)
+                assinatura = f"{estado_arquivo.st_mtime_ns}:{estado_arquivo.st_size}"
+            except OSError:
+                continue
+            da_fonte = _candidatos_do_udl(fonte, fila._ambiente)
+        marca = _ler_marca(caminho_marca)
+        if marca.get("assinatura") == assinatura and marca.get("destino") == os.path.abspath(fila.dir):
+            continue
+        ja_importados = (
+            {str(c) for c in marca.get("importados", []) if isinstance(c, str)}
+            if marca.get("versao") == 2
+            else set()
+        )
+        for candidato in da_fonte or []:
+            if candidato.get("ignorado") or str(candidato.get("identidade") or "") in ja_importados:
+                continue
+            candidatos.append(candidato)
+    candidatos.sort(key=lambda c: (c["criado_em"], c["instante_ns"]))
+    projetados: list[Item] = []
+    for candidato in candidatos:
+        item: Item = candidato["item"]
+        pedido = _identidade_pedido(item.link, item.programa, item.perfil, item.flags)
+        if pedido in existentes:
+            continue
+        existentes.add(pedido)
+        item.estado = str(candidato["estado"])
+        projetados.append(item)
+    return projetados
 
 
 def _fundir_duplicado(fila: FilaCompartilhada, existente: Item, candidato: Mapping[str, Any]) -> None:
