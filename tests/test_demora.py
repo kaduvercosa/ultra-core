@@ -455,3 +455,117 @@ def test_pausas_sequenciais_cada_uma_avisa():
         relogio.avancar(5)
     permanentes = [linha for linha in saida if linha.startswith("[!]")]
     assert len(permanentes) == 4  # aviso + fechamento, nas duas pausas
+
+
+def test_linha_viva_nunca_ocupa_ultima_coluna_nem_repete():
+    # Foto 2026-12-26 (deezer, álbum paralelo): a linha viva estourava
+    # a largura pelo prefixo "[*] ", quebrava no a-Shell e cada
+    # redesenho virava um "Aguardando" permanente novo.
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, largura=80)
+    esperas = [
+        vigia.iniciar(
+            "baixando faixa",
+            servico="Deezer",
+            item=f"Doja Cat — slide · {i},6 MiB/17,6 MiB · 15% · 646 KiB/s · restam ~23s",
+            motivo="rede",
+            tentativa=1,
+            total_tentativas=4,
+        )
+        for i in range(4)
+    ]
+    relogio.avancar(6)
+    for _ in range(5):
+        relogio.avancar(1)
+        vigia.tick()
+    vivas = [linha for linha in saida if linha.startswith("\r")]
+    assert vivas
+    for linha in vivas:
+        visivel = linha.removeprefix("\r\033[K")
+        assert "\n" not in visivel
+        assert len(visivel) <= 79  # largura - 1, prefixo incluído
+    for espera in esperas:
+        espera.concluir()
+
+
+def test_bytes_fluindo_nao_e_aguardando_so_stall():
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, largura=100)
+    espera = vigia.iniciar("baixando faixa", servico="Deezer", item="slide", motivo="rede")
+    for _ in range(10):
+        relogio.avancar(2)
+        espera.registrar_bytes()
+        vigia.tick()
+    assert saida == []  # 20 s baixando de verdade: sem "Aguardando"
+    relogio.avancar(6)  # stall: sem byte novo há >= 5 s
+    vigia.tick()
+    assert saida and "Aguardando" in saida[-1]
+    espera.registrar_bytes()  # voltou a fluir: linha some
+    vigia.tick()
+    assert saida[-1] == "\r\033[K"
+    espera.concluir()
+
+
+def test_limpar_linha_viva_antes_de_permanente_redesenha():
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, largura=100)
+    espera = vigia.iniciar("buscando letra", servico="LrcRed", item="slide")
+    relogio.avancar(6)
+    vigia.tick()
+    assert "Aguardando" in saida[-1]
+    vigia.limpar_linha_viva()  # print permanente entra aqui
+    assert saida[-1] == "\r\033[K"
+    vigia.tick()  # redesenha já, abaixo da permanente
+    assert "Aguardando" in saida[-1]
+    espera.concluir()
+
+
+def test_estreita_32_rotulo_longo_nao_estoura_nem_perde_contagem():
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, largura=32)
+    espera = vigia.iniciar("aguardando nova tentativa", espera_conhecida=10)
+    assert saida
+    visivel = saida[-1].removeprefix("\r\033[K")
+    assert len(visivel) <= 31
+    assert "10s" in visivel
+    espera.concluir()
+
+
+def test_download_longo_fluindo_sem_fechamento_nem_resumo():
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, largura=100)
+    espera = vigia.iniciar("baixando faixa", servico="Deezer", item="slide", motivo="rede")
+    for _ in range(40):
+        relogio.avancar(1)
+        espera.registrar_bytes()
+        vigia.tick()
+    espera.concluir()
+    assert saida == []
+    assert vigia.resumo() == []
+
+
+def test_stall_observado_continua_no_fechamento_mesmo_apos_retomar():
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, largura=100)
+    espera = vigia.iniciar("baixando faixa", servico="Deezer", item="slide", motivo="rede")
+    espera.registrar_bytes()
+    relogio.avancar(35)  # stall longo: permanente sai
+    vigia.tick()
+    assert any(linha.startswith("[!]") for linha in saida)
+    espera.registrar_bytes()  # retomou
+    relogio.avancar(2)
+    espera.concluir()
+    assert "Demora encerrada" in saida[-1]
+    assert vigia.resumo()
+
+
+def test_ascii_32_preserva_contagem_e_47_nao_ocupa_ultima_coluna():
+    from ultra_core.demora import _truncar_celulas
+
+    ascii_cortado = _truncar_celulas("aguardando | 0s | tenta em 5s", 14, unicode=False)
+    assert "tenta em 5s" in ascii_cortado and len(ascii_cortado) <= 14
+    estreita = _truncar_celulas(
+        "aguardando nova tentativa: aguardando · 0s · tenta em 5s",
+        46,
+    )
+    assert len(estreita) <= 46 and "tenta em 5s" in estreita

@@ -2,6 +2,18 @@
 
 ## Em desenvolvimento
 
+- **Linha viva única, sem "Aguardando" repetido (master, não
+  lançado):** a linha transitória de demora nunca ocupa a última
+  coluna (prefixo `[*] ` conta na largura; truncamento pelo meio
+  preserva contagem/motivo no fim) -- no a-Shell ela quebrava e
+  cada redesenho virava linha permanente nova. Bytes fluindo não
+  é demora: espera com byte novo há menos de 5 s não ganha
+  "Aguardando" nem permanente; stall/retry real continua avisando
+  e a linha some quando o fluxo volta. `limpar_linha_viva()` novo
+  e o terminal compartilhado limpa a transitória antes de qualquer
+  linha permanente (nada cola no fim dela); ela redesenha abaixo,
+  uma linha só.
+
 - **Idioma da letra é o do texto entregue (master, não lançado):**
   detecção confiante pelo texto (palavras comuns, evidência mínima)
   vence o metadado do provedor -- letra em português rotulada EN

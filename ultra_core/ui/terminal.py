@@ -407,6 +407,16 @@ class TerminalUI:
                 sys.stdout.flush()
             except Exception:
                 pass
+        # A linha viva da demora (stderr, sem "\n") também sai antes
+        # de qualquer linha permanente: sem isto o print cola no fim
+        # dela e as duas viram uma linha física só. Ela redesenha no
+        # tick seguinte, abaixo -- uma linha transitória única.
+        try:
+            from ultra_core.demora import limpar_linha_viva
+
+            limpar_linha_viva()
+        except Exception:
+            pass
 
     def _registrar(self, texto: Any, fim: str) -> None:
         self._ultima_linha_vazia = fim == "\n" and (str(texto) == "" or str(texto).endswith("\n"))
