@@ -406,3 +406,10 @@ def test_vocalizacao_token_externo_nao_trava():
     assert time.monotonic() - inicio < 1
     assert is_vocable_only("la la la") is True
     assert is_vocable_only("ohhh yeah") is True
+
+
+def test_vocalizacoes_comuns_continuam_vocalizacao():
+    from ultra_core.letras.mxm_traducao import is_vocable_only
+
+    for linha in ("Ooh ooh", "aah aah", "yea yea", "woa woa", "oooh", "aaah"):
+        assert is_vocable_only(linha) is True, linha
