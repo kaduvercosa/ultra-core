@@ -47,11 +47,8 @@ _LRC_TAG_RE = re.compile(r"\[(\d{2,}):(\d{2})(?:\.(\d+))?\]")
 _TOKEN_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
 
 # Vocalizacoes sem traducao ("oh oh", "la la la", "yeah"): nao contam como linha
-# traduzivel (e' normal o Musixmatch nao traduzi-las).
-_VOCABLE_RE = re.compile(
-    r"^(?:o+h+|a+h+|u+h+|e+h+|oo+h*|wh?o+a+h*|woo+|yea+h*|ye+|hey+|ay+|mm+|hm+|"
-    r"ha+|ho+|la+|na+|da+|doo+|ba+|sha+|yo+|ee+|ii+|aa+)+$"
-)
+# traduzivel (e' normal o Musixmatch nao traduzi-las). A deteccao usa
+# segmentacao linear (_token_vocable), nao regex com backtracking.
 
 # Palavras comuns por idioma. As compartilhadas entre idiomas somam para todos
 # e se anulam; o que decide sao as exclusivas (ex.: "nao/voce" x "pero/yo").
@@ -160,10 +157,62 @@ def normalize_line(text: Any) -> str:
     return s.strip()
 
 
+_VOCABLE_SYLLABLES = (
+    "oh",
+    "ah",
+    "uh",
+    "eh",
+    "oo",
+    "whoa",
+    "woah",
+    "woo",
+    "yeah",
+    "ye",
+    "hey",
+    "ay",
+    "mm",
+    "hm",
+    "ha",
+    "ho",
+    "la",
+    "na",
+    "da",
+    "doo",
+    "ba",
+    "sha",
+    "yo",
+    "ee",
+    "ii",
+    "aa",
+)
+
+
+def _token_vocable(token: str) -> bool:
+    """Segmentação por programação dinâmica (sem backtracking).
+
+    A regex equivalente é exponencial em token externo malicioso
+    ("aaaa...b"); aqui o custo é linear no tamanho do token.
+    Sílabas aceitam alongamento da última letra ("laaa", "ohhh").
+    """
+    alcancavel = [False] * (len(token) + 1)
+    alcancavel[0] = True
+    for inicio in range(len(token)):
+        if not alcancavel[inicio]:
+            continue
+        for silaba in _VOCABLE_SYLLABLES:
+            if token.startswith(silaba, inicio):
+                fim = inicio + len(silaba)
+                alcancavel[fim] = True
+                while fim < len(token) and token[fim] == silaba[-1]:
+                    fim += 1
+                    alcancavel[fim] = True
+    return alcancavel[len(token)]
+
+
 def is_vocable_only(text: Any) -> bool:
     """True se a linha so tem vocalizacoes ("oh", "la la la", "yeah")."""
     tokens = normalize_line(text).split()
-    return bool(tokens) and all(_VOCABLE_RE.match(t) for t in tokens)
+    return bool(tokens) and all(_token_vocable(t) for t in tokens)
 
 
 def _tokens(texts: list[str]) -> list[str]:

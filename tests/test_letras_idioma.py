@@ -394,3 +394,15 @@ def test_retroativo_principal_plana_exporta_ttml_embutido_sincronizado(tmp_path)
     assert (tmp_path / "faixa.ttml").read_text(encoding="utf-8").strip() == ttml.strip()
     # Principal plana continua intacta, sem campo derivado dela.
     assert ler_tags(arquivo)["LYRICS"] == ["eu não quero mais ficar sem você"]
+
+
+def test_vocalizacao_token_externo_nao_trava():
+    import time
+
+    from ultra_core.letras.mxm_traducao import is_vocable_only
+
+    inicio = time.monotonic()
+    assert is_vocable_only("a" * 200 + "b") is False
+    assert time.monotonic() - inicio < 1
+    assert is_vocable_only("la la la") is True
+    assert is_vocable_only("ohhh yeah") is True
