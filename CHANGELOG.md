@@ -2,6 +2,13 @@
 
 ## Em desenvolvimento
 
+- **Pasta `skills/` do projeto (sem mudança de comportamento nem de versão):**
+  skill curta do ultra-core e skill compartilhada dos programas ultra
+  (paridade, design, Atalho, fila, tags/COMMENT, letras, capa Apple,
+  qualidade real, a-Shell, CI/Ruff/Codecov/devin, gates, release com
+  changelog automático integral, wiki pós-lançamento e segredos) como
+  fonte única que qobuz, tidal e deezer apontam em vez de copiar.
+  README e SKILL apontam para ela; nada lançado nesta fatia.
 - **Deezer editável/clone reconhecido em toda porta (master, não
   lançado):** sem PyPI, PATH nem módulo instalado, o `udl` agora
   descobre o clone validado do deezer-dl-ultra irmão do clone do

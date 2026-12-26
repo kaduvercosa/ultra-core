@@ -1,0 +1,92 @@
+---
+name: ultra-core
+description: Guia de atualização do ultra-core, núcleo compartilhado Python puro dos programas ultra (letras, tags, biblioteca, UI/config, capa Apple, qualidade real, pool, fila única, Atalho e orquestrador udl/ultra-dl). Leia antes de alterar ultra_core/, o orquestrador, a fila, o contrato do Atalho ou qualquer API consumida por qobuz-dl-ultra, tidal-dl-ultra e deezer-dl-ultra, e ao preparar release do núcleo.
+---
+
+# ultra-core - guia de atualização
+
+Camada curta; a memória longa é o [SKILL.md da raiz](../../SKILL.md) e as
+regras comuns estão em [ultra-compartilhado](../ultra-compartilhado/SKILL.md).
+Mapa de módulos e comandos em
+[arquitetura e comandos](references/arquitetura-e-comandos.md).
+
+## O que é
+
+Pacote `ultra-core` (import `ultra_core`), Python puro 3.10-3.15, núcleo
+compartilhado do
+[qobuz-dl-ultra](https://github.com/kaduvercosa/qobuz-dl-ultra/blob/master/skills/qobuz-dl-ultra/SKILL.md),
+do
+[tidal-dl-ultra](https://github.com/kaduvercosa/tidal-dl-ultra/blob/master/skills/tidal-dl-ultra/SKILL.md)
+e do
+[deezer-dl-ultra](https://github.com/kaduvercosa/deezer-dl-ultra/blob/main/skills/deezer-dl-ultra/SKILL.md).
+Traz letras, tags/COMMENT, biblioteca local, UI/config/apresentação, capa
+Apple, qualidade real, pool com backpressure, aviso de demora, fila única,
+contrato do Atalho e o orquestrador `udl`/`ultra-dl` (também
+`python3 -m ultra_core`). Importar a biblioteca não carrega a CLI.
+
+Estado a conferir sempre ao vivo antes de afirmar: versão do código
+(`ultra_core/__init__.py`), versão no PyPI e o que a `master` tem além da
+tag. Exemplo do cuidado: a integração do Deezer (reconhecimento no `udl`,
+fila/Atalho/nome/retry, clone editável) entrou na `master` depois da
+0.10.6 publicada, então quem instala do PyPI ainda não a recebe. Nunca
+anuncie como lançado o que só está na `master`.
+
+## Regras específicas do núcleo
+
+- **Congelamento temporário registrado**: o dono testa o ultra-core em
+  modo editável no a-Shell e determinou não implementar nada novo aqui por
+  enquanto, salvo o necessário para os outros programas. Mudança nova no
+  núcleo precisa nomear essa necessidade; confirme se o congelamento ainda
+  vale antes de propor fatia só do núcleo.
+- **API pública é contrato com três consumidores**: remover/renomear
+  import, mudar assinatura ou semântica exige conferir os três programas
+  (inclusive pontes/reservas locais por detecção de recurso, que degradam
+  sem erro com núcleo anterior) e testar os dependentes contra a versão
+  exata que vai sair, não a antiga do PyPI. Pin dos programas é faixa
+  estreita por minor (`ultra-core>=0.10.6,<0.11` na época da 0.10.6).
+- **Comportamento compartilhado nasce aqui**, com vocabulário parametrizado
+  por programa; conhecimento específico de plataforma (ex.: letra só do
+  Qobuz) não vaza para o núcleo sem desenho aprovado.
+- **Pool** (`ultra_core/pool.py`): workers fixos + `asyncio.Queue` limitada
+  com backpressure, ordem original e exceção por item preservadas,
+  `asyncio.TaskGroup` no 3.11+ e caminho manual só como reserva no 3.10,
+  contrato de erro fatal/cancelamento fechado (`is_fatal`). Não recriar
+  tarefa/coroutine por faixa nos programas.
+- **Fila e Atalho são contrato**: fila única entre portas, nome humano ao
+  adicionar, progresso escalonado ordenado por item, anel cumulativo,
+  resumo total em texto puro. Detalhe em
+  [design e superfícies](../ultra-compartilhado/references/design-e-superficies.md#atalho-do-ios-superfície-de-primeira-classe).
+  Mudança aqui se testa nos três programas e só fecha com validação no
+  aparelho do dono.
+- **Descoberta de programa irmão** (`orquestrador/clone.py`): instalado,
+  editável e clone irmão são reconhecidos igual para qobuz/tidal/deezer em
+  fila, Atalho, nome, doctor, direto e retry; ausente avisa com instrução
+  por dispositivo, quebrado avisa sem traceback, e um ausente não bloqueia
+  o outro.
+
+## Validar uma mudança no núcleo
+
+```sh
+pip install -e ".[dev]"
+pytest
+ruff check .
+ruff format --check .
+mypy ultra_core
+vulture ultra_core --min-confidence 80
+```
+
+Além disso: rode a suíte dos programas afetados contra este núcleo (não
+contra o do PyPI) quando a API ou o comportamento compartilhado mudar, e
+diga no PR o que só o CI (Windows/macOS/semanal) ou o a-Shell provam.
+Cobertura com piso no `pyproject.toml` (`fail_under`) e meta no
+`codecov.yml`: melhorar com teste de verdade, nunca baixar.
+
+## Ao entregar
+
+Atualize esta skill se arquitetura/comando/contrato mudar, o
+[SKILL.md da raiz](../../SKILL.md) (registro de alterações), o
+[README](../../README.md), o [CHANGELOG](../../CHANGELOG.md) na seção em
+desenvolvimento e a fonte da wiki em `docs/wiki/` sem publicar wiki antes
+do lançamento. Release do núcleo vai primeiro que a dos programas, com
+corpo vazio e changelog automático integral, só com decisão do dono:
+ver [entrega e release](../ultra-compartilhado/references/entrega-e-release.md#release-e-changelog-automático).
