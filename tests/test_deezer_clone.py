@@ -512,3 +512,55 @@ def test_aviso_quebrado_deezer_usa_python_do_irmao(ambiente, tmp_path, monkeypat
     aviso = programas._aviso_quebrado("deezer", "ImportError: x", [str(python_venv), "-m", "deezer_dl"])
     assert f"{python_venv} -m pip install -e . --no-deps" in aviso
     assert "pip install -U deezer" not in aviso
+
+
+def test_ramos_da_descoberta_e_reparo(ambiente, tmp_path, monkeypatch, capsys):
+    # Validação/ambiente: pyproject sem name, caminho vazio, PYTHONPATH
+    # herdado preservado depois de clone+ultra.
+    sem_nome = tmp_path / "sem-nome.toml"
+    sem_nome.write_text('[project]\nversion = "1"\n', encoding="utf-8")
+    assert clone_mod._nome_projeto(str(sem_nome)) == ""
+    assert clone_mod._validar("", "deezer-dl-ultra", ()) == ""
+    ambiente_extra = clone_mod.ambiente_clone(str(ambiente["clone"]), {"PYTHONPATH": "/outro/lugar"})
+    assert ambiente_extra["PYTHONPATH"].split(os.pathsep)[-1] == "/outro/lugar"
+    # Explícito arquivo existente (sem bit executável) resolve como
+    # configurado; exigir/exigir_detalhado devolvem a mesma resolução.
+    lancador = tmp_path / "dzdl-sem-exec"
+    lancador.write_text("#!/bin/sh\n", encoding="utf-8")
+    config = Config(valores={"executavel_deezer": str(lancador)})
+    resolucao = programas.exigir_detalhado("deezer", config)
+    assert resolucao.origem == "configurado" and resolucao.comando == [str(lancador)]
+    assert programas.exigir("deezer", config) == [str(lancador)]
+    # Módulo do comando bootstrap e extra sem módulo no PYTHONPATH.
+    bootstrap = clone_mod.comando_clone("deezer_dl", versao=(3, 10))
+    assert programas._modulo_do_comando(bootstrap) == "deezer_dl"
+    assert programas._extra_modulo("deezer_dl", {"PYTHONPATH": "/nada"}) == ("/nada",)
+    # Reparo Deezer: Windows com Python do irmão e sem Python conhecido.
+    monkeypatch.setattr(programas, "detectar_dispositivo", lambda: "windows")
+    aviso_win = programas._aviso_quebrado(
+        "deezer", "ImportError: x", [r"C:\venv\Scripts\python.exe", "-m", "deezer_dl"]
+    )
+    assert "CMD:" in aviso_win and "PowerShell:" in aviso_win
+    monkeypatch.setattr(programas, "detectar_dispositivo", lambda: "linux")
+    aviso_sem_python = programas._aviso_quebrado("deezer", "ImportError: x", ["dzdl"])
+    assert "pip install -e . --no-deps" in aviso_sem_python
+    # Caminho fora da casa não encurta; home nomeia executável quebrado.
+    from ultra_core.orquestrador.cli import _caminho_curto
+    from ultra_core.orquestrador.config import gravar
+
+    assert _caminho_curto("/opt/fora/deezer-dl-ultra").endswith("deezer-dl-ultra")
+    assert "~" not in _caminho_curto("/opt/fora/deezer-dl-ultra")
+    gravar("executavel_deezer", "/nao/existe/dzdl")
+    assert main([]) == 0
+    saida_home = " ".join(capsys.readouterr().out.replace("│", " ").split())
+    assert "executável configurado não encontrado" in saida_home
+
+
+def test_doctor_clone_quebrado_no_painel(ambiente, capsys):
+    (ambiente["clone"] / "deezer_dl" / "__main__.py").write_text(
+        "import modulo_que_nao_existe_xyz\n", encoding="utf-8"
+    )
+    programas._IMPORT_OK.clear()
+    main(["doctor"])
+    saida = " ".join(capsys.readouterr().out.replace("│", " ").split())
+    assert "clone em ~/deezer-dl-ultra, mas falha ao importar" in saida
