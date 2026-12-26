@@ -10,7 +10,7 @@ de confiar: este mapa acelera a leitura, não substitui `ultra_core/`.
 | Orquestrador | `orquestrador/` (`cli.py`, `home.py`, `clone.py`, `consumo.py`, `fila.py`, `config.py`) | `udl`/`ultra-dl`, roteamento por URL, descoberta de irmão instalado/editável/clone, consumo da fila delegando ao dono |
 | Fila única | `fila.py`, `orquestrador/fila.py` | itens compartilhados entre portas, perfil gravado no item, nome humano, retry |
 | Atalho | `atalho.py` | telas de 32, buffer ordenado por item, anel cumulativo, resumo total em texto puro |
-| Letras | `letras/` | cascata de provedores, sincronia, tradução automática opt-in, formato/local (`lrc`/`ttml` x embutida/arquivo), word-sync |
+| Letras | `letras/` | cascata de provedores só sincronizada (`only_synced_lyrics=true` padrão; `false` libera plana nativa do programa), tradução automática opt-in, formato/local (`lrc`/`ttml` x embutida/arquivo), word-sync |
 | Tags e COMMENT | `tags/`, `comentario.py` | escrita FLAC/MP3/M4A, COMMENT em 8 categorias com slot fixo, preservação (vazio nunca apaga) |
 | Biblioteca | `biblioteca/` | catálogo `library.db`, dedup, sentinela, nomes, scan |
 | UI e config | `ui/`, `configuracao.py` | accent, painéis home/help/doctor, árvore de downloads, seletor, tabela única de chaves + migração |

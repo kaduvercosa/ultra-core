@@ -383,7 +383,14 @@ def test_429_na_cascata_mantem_original_e_entrega():
 def test_musica_ja_em_portugues_nao_duplica_nem_chama_google():
     sessao = SessaoGoogle()
     eng = _engine(sessao)
-    eng._provider_lrcred = MagicMock(return_value=_candidata("LrcRed", language="pt-BR"))
+    # Texto em português de verdade (rótulo pt-BR confere com o texto;
+    # rótulo errado é corrigido pela reconciliação de idioma).
+    texto_pt = (
+        "[00:01.00]Eu sei que você é a pessoa certa para mim\n"
+        "[00:05.00]E eu nunca vou deixar você ir embora\n"
+        "[00:09.00]Você é tudo de que eu preciso aqui comigo"
+    )
+    eng._provider_lrcred = MagicMock(return_value=_candidata("LrcRed", text=texto_pt, language="pt-BR"))
     resultado = _rodar(eng)
     assert resultado["bilingual"] is False
     assert sessao.chamadas == []

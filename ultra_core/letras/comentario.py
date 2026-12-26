@@ -65,9 +65,13 @@ def build_line(
     de fato, nesta ordem, no fim do parêntese: '..., campo LYRICS-PT,
     TTML embutido, TTML arquivo)'. ``ttml=True`` legado = arquivo.
     """
-    idioma = str(language or "").strip()
-    if idioma.lower() == "unknown":
-        idioma = ""
+    # Parte desconhecida não vira rótulo: "en+unknown" mostra só EN,
+    # "unknown" sozinho não mostra idioma nenhum (sem inventar).
+    idioma = "+".join(
+        parte
+        for parte in str(language or "").strip().split("+")
+        if parte.strip().lower() not in ("", "unknown", "translated", "und", "unk", "zxx")
+    )
     detalhes = ["sincronizada"]
     if bilingual:
         detalhes.append(f"bilíngue {idioma.upper()}" if idioma else "bilíngue")

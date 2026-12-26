@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
-from ultra_core.letras import binilyrics
+from ultra_core.letras import binilyrics, mxm_traducao
 from ultra_core.letras.idiomas import uslt_lang
 
 # Extensões de sidecar de letra que acompanham a faixa no `organize`
@@ -58,10 +58,16 @@ def normalizar_idioma(valor: object) -> str:
 
 
 def idioma_para_xml(valor: object) -> str:
-    """Idioma para ``xml:lang`` com caixa BCP 47 (``pt-BR``, ``zh-Hans``)."""
+    """Idioma para ``xml:lang`` com caixa BCP 47 (``pt-BR``, ``zh-Hans``).
+
+    Português sem região sai ``pt-BR`` (é o PT entregue pelos
+    programas); ``pt-PT`` explícito fica como veio.
+    """
     idioma = normalizar_idioma(valor)
     if not idioma:
         return ""
+    if idioma == "pt":
+        idioma = "pt-br"
     partes = idioma.split("-")
     saida = [partes[0]]
     for parte in partes[1:]:
@@ -593,13 +599,29 @@ def _render_linha(letra: LetraEstruturada, indice: int) -> str:
     return f"{abertura}{''.join(pedacos)}</p>"
 
 
+def _idioma_xml_do_texto(idioma: str, textos: list[str]) -> str:
+    """``xml:lang`` reconciliado com o texto que vai no TTML.
+
+    Detecção confiante (evidência mínima) vence o rótulo do
+    provedor: letra em português com ``idioma_original="en"`` sai
+    ``pt-BR``, nunca ``en``. Sem evidência, vale o rótulo como veio
+    (desconhecido continua sem ``xml:lang``, sem chute).
+    """
+    detectado = mxm_traducao.detectar_idioma_confiante(textos)
+    if detectado and mxm_traducao.lang_base(idioma) != detectado:
+        return idioma_para_xml(detectado)
+    return idioma_para_xml(idioma)
+
+
 def renderizar_ttml(letra: LetraEstruturada) -> str:
     """TTML do modelo: raiz no idioma original, tradução no ``<head>``.
 
     Tradução incompleta/ambígua não entra (só o original); tradução
     parcial completa entra só nas linhas que a têm (``for`` aponta a
     linha certa). Determinístico: mesma entrada, mesmo arquivo
-    (idempotência do retroativo e do sidecar).
+    (idempotência do retroativo e do sidecar). O ``xml:lang`` da
+    raiz e da tradução é reconciliado com o texto (PT rotulada EN
+    sai ``pt-BR``; bilíngue detecta original e tradução separados).
     """
     if any(p.inicio_ms is not None for linha in letra.linhas for p in linha.palavras):
         timing = "Word"
@@ -607,7 +629,9 @@ def renderizar_ttml(letra: LetraEstruturada) -> str:
         timing = "Line"
     else:
         timing = "None"
-    idioma_raiz = idioma_para_xml(letra.idioma_original)
+    idioma_raiz = _idioma_xml_do_texto(
+        letra.idioma_original, [linha.texto for linha in letra.linhas if linha.texto]
+    )
     raiz = (
         '<tt xmlns="http://www.w3.org/ns/ttml" '
         'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" '
@@ -620,11 +644,14 @@ def renderizar_ttml(letra: LetraEstruturada) -> str:
     partes = ['<?xml version="1.0" encoding="UTF-8"?>', raiz, "<head><metadata>"]
     for agente_id, tipo in sorted(letra.agentes.items()):
         partes.append(f"<ttm:agent type={quoteattr(tipo or 'person')} xml:id={quoteattr(agente_id)}/>")
-    if letra.bilingue and letra.idioma_traducao:
+    idioma_traducao_xml = _idioma_xml_do_texto(
+        letra.idioma_traducao, [linha.traducao for linha in letra.linhas if linha.traducao]
+    )
+    if letra.bilingue and idioma_traducao_xml:
         automatica = "true" if letra.tipo_traducao == "automatica" else "false"
         partes.append(
             f'<ttm:translation type="subtitle" '
-            f'xml:lang="{idioma_para_xml(letra.idioma_traducao)}" '
+            f'xml:lang="{idioma_traducao_xml}" '
             f'automaticallyCreated="{automatica}">'
         )
         for indice, linha in enumerate(letra.linhas):
@@ -684,6 +711,7 @@ def gravar_sidecar_ttml(
     letra: LetraEstruturada,
     *,
     substituir: bool = True,
+    only_synced_lyrics: bool = True,
 ) -> bool:
     """Grava o ``.ttml`` ao lado do áudio (escrita atômica do núcleo).
 
@@ -691,7 +719,13 @@ def gravar_sidecar_ttml(
     apagado nem sobrescrito, devolve False sem tocar nele. Conteúdo
     idêntico também não reescreve (idempotência). Falha de disco
     devolve False -- sidecar opcional nunca derruba a letra principal.
+    ``only_synced_lyrics`` (padrão ligado, contrato compartilhado):
+    letra sem tempos não vira sidecar TTML e o existente fica;
+    ``False`` explícito preserva o comportamento anterior para quem
+    já tem a plana gravada e pede o derivado dela.
     """
+    if only_synced_lyrics and not letra.sincronizada:
+        return False
     destino = caminho_sidecar(caminho_audio)
     conteudo = renderizar_ttml(letra)
     try:
@@ -879,6 +913,7 @@ def aplicar_derivados_letra(
     campo_traducao_padrao: bool = True,
     formato: object = None,
     local: object = None,
+    only_synced_lyrics: bool = True,
 ) -> ResultadoDerivadosLetra:
     """Retroativo sem rede: acrescenta destinos formato x local que faltam.
 
@@ -906,6 +941,11 @@ def aplicar_derivados_letra(
     campo de tradução é o padrão aprovado e só sai com
     ``campo_traducao_padrao=False`` explícito. Sem principal ou com
     derivação ambígua, devolve o motivo e não toca no arquivo.
+    ``only_synced_lyrics`` (padrão ligado): principal/TTML existente
+    sem tempos não gera derivado novo (TTML embutido/arquivo, campo
+    de tradução plano) e nada existente é apagado; ``False``
+    explícito preserva o comportamento anterior sobre a plana já
+    gravada.
     """
     from ultra_core.letras import comentario as letra_comentario
     from ultra_core.letras.provedores import destinos_letra
@@ -975,6 +1015,28 @@ def aplicar_derivados_letra(
     quer_ttml_embutido = bool(destinos and destinos.ttml_embutida)
     quer_lrc_arquivo = bool(destinos and destinos.lrc_arquivo)
     quer_principal = bool(destinos and destinos.lrc_embutida and not principal)
+    # Só sincronizada (padrão): sem tempos, nenhum derivado novo de
+    # TTML/campo nasce da plana já gravada -- e ela fica intacta.
+    # Exceção por destino: copiar o TTML embutido sincronizado para
+    # arquivo continua valendo mesmo com principal plana (a fonte
+    # desse destino é o próprio TTML, que tem tempos).
+    embutido_sincronizado = False
+    if ttml_embutido_existente:
+        try:
+            doc_embutido = letra_de_ttml(ttml_embutido_existente)
+            embutido_sincronizado = bool(doc_embutido and doc_embutido.sincronizada)
+        except Exception:
+            embutido_sincronizado = False
+    derivados_bloqueados = bool(
+        only_synced_lyrics
+        and not estruturada.sincronizada
+        and (quer_campo or quer_ttml_arquivo or quer_ttml_embutido)
+    )
+    if derivados_bloqueados:
+        quer_campo = False
+        quer_ttml_embutido = False
+        if not embutido_sincronizado:
+            quer_ttml_arquivo = False
     campo = campo_existente
     campo_acrescentado = False
     novas_tags: dict[str, str] = {}
@@ -1002,7 +1064,10 @@ def aplicar_derivados_letra(
     ttml_acrescentado = False
     if quer_ttml_arquivo and not ttml_presente:
         try:
-            ttml_valido = bool(ttml_embutido_existente and letra_de_ttml(ttml_embutido_existente) is not None)
+            do_embutido = letra_de_ttml(ttml_embutido_existente) if ttml_embutido_existente else None
+            ttml_valido = bool(
+                do_embutido is not None and (do_embutido.sincronizada or not only_synced_lyrics)
+            )
         except Exception:
             ttml_valido = False
         if ttml_valido:
@@ -1016,7 +1081,9 @@ def aplicar_derivados_letra(
             except OSError:
                 ttml_acrescentado = False
         else:
-            ttml_acrescentado = gravar_sidecar_ttml(caminho, estruturada, substituir=False)
+            ttml_acrescentado = gravar_sidecar_ttml(
+                caminho, estruturada, substituir=False, only_synced_lyrics=only_synced_lyrics
+            )
         ttml_presente = ttml_presente or ttml_acrescentado
     lrc_presente = destino_lrc.is_file()
     lrc_acrescentado = False
@@ -1102,6 +1169,8 @@ def aplicar_derivados_letra(
     if novas_tags:
         gravar_tags(caminho, novas_tags)
     motivos = []
+    if derivados_bloqueados:
+        motivos.append("derivados sem tempos não gravados (only_synced_lyrics)")
     if quer_campo and campo is None and any(linha.traducao for linha in estruturada.linhas):
         motivos.append("tradução sem campo aplicável (idioma/plana parcial)")
     if quer_ttml_arquivo and not ttml_presente:

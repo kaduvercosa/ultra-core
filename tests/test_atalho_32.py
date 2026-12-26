@@ -899,3 +899,32 @@ def test_linhas_instrucao_das_duas_fontes_sem_duplicar_login_antes():
     )
     assert linhas[0].startswith("login expirado no Tidal")
     assert linhas.count("rode `udl retry` depois") == 1
+
+
+def test_atual_nunca_maior_que_total_nas_primitivas():
+    # 08/01: faixa do álbum contra total da fila/link único.
+    assert prefixo_fila(8, 1) == ""
+    assert prefixo_fila(8, 5) == ""
+    assert prefixo_download(8, 1) == ""
+    assert tela_faixa_atual(8, 1, "Blue Moon") == "08 · Blue Moon"
+    assert tela_faixa_atual(8, 12, "Blue Moon") == "08/12 · Blue Moon"
+    assert tela_progresso(feitas=8, total=1, nome="Artista — Álbum") == "Álbum 8 · Artista"
+    assert tela_progresso(feitas=8, total=1, paralelo=True) == "8 prontas"
+    assert tela_progresso(feitas=8, total=1, falhas=1, paralelo=True) == "8 prontas · ⚠ 1 falha"
+    assert tela_varios_albuns(2, 31, 1) == "2 álbuns · 31 faixas"
+    assert tela_espera(programa="deezer", tentativa=8, tentativas=1) == "⚠ Deezer lento · esperando"
+    # Banner sequencial com total da fila misturado: letra visível
+    # como faixa 08, sem 08/01 em tela nenhuma.
+    estado = EstadoBanner(
+        feitas=7,
+        total=1,
+        nome="Artista — Álbum",
+        faixa_atual=8,
+        nome_faixa="Blue Moon",
+        fase="letra",
+        em_voo=1,
+    )
+    telas = telas_banner(estado)
+    assert all("08/01" not in tela and "8/1" not in tela for tela in telas)
+    assert "08 · Blue Moon" in telas
+    assert "Buscando letra · faixa 08" in telas

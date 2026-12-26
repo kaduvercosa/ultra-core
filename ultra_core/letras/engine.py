@@ -4,7 +4,9 @@
 # em LyricsEngine.PROVIDERS e grava
 # a primeira letra SINCRONIZADA encontrada. Letra plana (sem timestamps) e'
 # sempre descartada: nenhuma fonte a devolve e as rotinas de persistencia
-# (_save_lrc_file() e _inject_metadata()) se recusam a grava-la.
+# (_save_lrc_file() e _inject_metadata()) se recusam a grava-la. E' o
+# contrato `only_synced_lyrics=true` (padrao compartilhado); `false`
+# explicito libera a plana nativa do programa, nao esta cascata.
 #
 # COMO ADICIONAR UMA FONTE NOVA
 #   1. Escreva um metodo `_provider_<nome>(self, query)` que devolva um
@@ -174,7 +176,7 @@ _TITLE_VERSION_PAREN_RE = re.compile(
     r"|single version|album version)\b[^\)\]]*[\)\]]",
     re.IGNORECASE,
 )
-_LRC_TS_CAPTURE_RE = re.compile(r"\[(\d{2,}):(\d{2})(?:\.(\d+))?\]")
+_LRC_TS_CAPTURE_RE = re.compile(r"[\[<](\d{1,}):(\d{2})(?:[.:](\d+))?[\]>]")
 # Folga entre o ultimo verso e a duracao da faixa (arredondamentos, silencio).
 _LAST_LINE_SLACK_S = 5
 MAX_QUERY_VARIANTS = 5  # as 4 de sempre + a variante "A & B" (so' p/ listas com virgula)
@@ -235,9 +237,11 @@ def _artist_with_ampersand(artist: Any) -> str:
 
 
 def lrc_fits_duration(text: Any, duration: Any) -> bool:
-    """False se o ultimo verso comeca DEPOIS do fim da faixa (versao errada).
+    """False se o ultimo verso/palavra comeca DEPOIS do fim da faixa.
 
-    Sem duracao conhecida ou sem timestamps, nao ha o que checar: True.
+    Versão errada: conta também as marcas de palavra do LRC
+    estendido (``<mm:ss.xx>``), com a mesma folga de 5 s. Sem
+    duracao conhecida ou sem timestamps, nao ha o que checar: True.
     """
     try:
         duration = float(duration)
@@ -485,8 +489,12 @@ class LyricsEngine:
         `settings` é duck-typed: basta ter `lyrics_providers`,
         `lyrics_word_sync` e `lyrics_translation_lang` (ver
         `provedores_letra.OpcoesLetra`); `lyrics_auto_translation`
-        (tradução automática opt-in, padrão desligado) é lido via
-        `getattr`, então objeto antigo sem ele continua servindo. Sem
+        (tradução automática opt-in, padrão desligado) e
+        `only_synced_lyrics` (só sincronizada, padrão ligado) são
+        lidos via `getattr`, então objeto antigo sem eles continua
+        servindo -- sem `only_synced_lyrics`, vale True. `False`
+        explícito libera a letra plana nativa do programa que a tem;
+        esta cascata continua só sincronizada mesmo com False. Sem
         `settings`, valem os padrões de `OpcoesLetra`. `user_agent` troca a identificação HTTP e
         `terminal` troca o módulo de UI (precisa de `tree_last`,
         `tree_mid`, `tail`, `join_meta`, `tagged_lines` e `print_lock`).
@@ -652,7 +660,9 @@ class LyricsEngine:
             "synced": synced,
             "plain": plain,
             "source": "qobuz",
-            "lang": original.get("lang", "en"),
+            # Sem lang da fonte é desconhecido, nunca chute "en":
+            # a reconciliação pelo texto decide (ou fica unknown).
+            "lang": original.get("lang") or "unknown",
             "translation_langs": lyrics_response.get("translation_langs", []),
             "translations": [],
         }
@@ -1354,19 +1364,25 @@ class LyricsEngine:
 
     @staticmethod
     def _estruturada_da_candidata(candidate: Any) -> LetraEstruturada | None:
-        """Estruturada da candidata ou derivada inequívoca do texto dela."""
+        """Estruturada da candidata ou derivada inequívoca do texto dela.
+
+        Estruturada sem tempos (TTML plano) nunca alimenta TTML/campo:
+        é ignorada e a derivação cai no texto sincronizado da
+        candidata -- sem texto sincronizado, nada é derivado.
+        """
         estruturada = getattr(candidate, "estruturada", None)
-        if estruturada is not None:
+        if estruturada is not None and estruturada.sincronizada:
             return estruturada
         derivada = derivar_de_principal(
             candidate.text,
             idioma=getattr(candidate, "language", "") or "",
             tipo_traducao=getattr(candidate, "translation_kind", "") or "",
         )
-        if derivada is not None:
+        if derivada is not None and derivada.sincronizada:
             return derivada
         idioma = str(getattr(candidate, "language", "") or "").split("+")[0]
-        return letra_de_lrcs(candidate.text, idioma_original=idioma)
+        de_lrcs = letra_de_lrcs(candidate.text, idioma_original=idioma)
+        return de_lrcs if de_lrcs is not None and de_lrcs.sincronizada else None
 
     def _deliver(
         self,
@@ -1411,6 +1427,7 @@ class LyricsEngine:
                 formato=destinos.formato,
                 local=destinos.local,
             )
+        candidate = self._reconciliar_idioma(candidate)
         result["synchronized"] = candidate.synchronized
         result["bilingual"] = candidate.bilingual
         result["translation_kind"] = getattr(candidate, "translation_kind", "") or ""
@@ -1497,7 +1514,10 @@ class LyricsEngine:
         """
         Percorre as fontes de LyricsEngine.PROVIDERS e grava a primeira letra
         SINCRONIZADA encontrada,
-        respeitando as opcoes de saida. Letra plana e' sempre descartada. A
+        respeitando as opcoes de saida. Letra plana e' sempre descartada
+        nesta cascata (``only_synced_lyrics=true`` e' o padrao; ``false``
+        explicito libera a plana nativa do programa, nao a daqui) e nao
+        achar sincronizada nunca apaga letra ja' gravada. A
         traducao em portugues e priorizada quando estiver disponivel. Se uma
         fonte falhar (rede, API), segue para a proxima.
         Retorna dict com status da operacao para o chamador conferir.
@@ -1676,12 +1696,100 @@ class LyricsEngine:
             espera[0].set()
         return candidata
 
+    def _somente_sincronizadas(self) -> bool:
+        """``only_synced_lyrics`` das opções (ausente = True, padrão).
+
+        Objeto de configurações antigo, sem o atributo, cai no padrão
+        ligado. False explícito é respeitado como escolha do usuário
+        para a letra plana nativa do programa; a cascata deste motor
+        continua só sincronizada nos dois casos (ver
+        ``_consultar_fonte``), sem inventar suporte a plana aqui.
+        """
+        return bool(getattr(getattr(self, "settings", None), "only_synced_lyrics", True))
+
+    def _reconciliar_idioma(self, candidate: Any) -> Any:
+        """Idioma rotulado = idioma da letra entregue, não chute da fonte.
+
+        Detecção confiante pelo texto (palavras comuns, evidência
+        mínima do ``mxm_traducao``) vence o metadado do provedor:
+        letra em português rotulada EN vira PT no ``language``, na
+        estruturada (campo ``LYRICS-<LANG>``/TTML) e, por consequência,
+        no COMMENT slot 07, resumo e ``LYRICS_LANG``. Bilíngue detecta
+        original e tradução separados (EN+PT continua EN+PT). Sem
+        evidência suficiente, o rótulo da fonte fica como veio e
+        ``unknown`` continua ``unknown`` -- nada é inventado.
+        """
+        if candidate is None:
+            return candidate
+        estruturada = getattr(candidate, "estruturada", None)
+        if estruturada is not None and not estruturada.sincronizada:
+            estruturada = None
+        if estruturada is not None:
+            originais = [linha.texto for linha in estruturada.linhas if linha.texto]
+            traducoes = [linha.traducao for linha in estruturada.linhas if linha.traducao]
+        elif getattr(candidate, "bilingual", False):
+            derivada = self._estruturada_da_candidata(candidate)
+            if derivada is None:
+                return candidate
+            originais = [linha.texto for linha in derivada.linhas if linha.texto]
+            traducoes = [linha.traducao for linha in derivada.linhas if linha.traducao]
+        else:
+            originais = [
+                re.sub(r"<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>", "", _LRC_TIMESTAMP_RE.sub("", linha)).strip()
+                for linha in str(candidate.text or "").splitlines()
+            ]
+            originais = [linha for linha in originais if linha]
+            traducoes = []
+
+        detectado_original = mxm_traducao.detectar_idioma_confiante(originais)
+        detectado_traducao = mxm_traducao.detectar_idioma_confiante(traducoes) if traducoes else None
+        if detectado_original is None and detectado_traducao is None:
+            return candidate
+
+        partes = [parte.strip() for parte in str(candidate.language or "").split("+")]
+        while len(partes) < 2:
+            partes.append("")
+        # Mesma base detectada preserva a região da fonte (pt-BR);
+        # base diferente troca pelo detectado, sem região inventada.
+        if detectado_original and mxm_traducao.lang_base(partes[0]) != detectado_original:
+            partes[0] = detectado_original
+        if detectado_traducao and mxm_traducao.lang_base(partes[1]) != detectado_traducao:
+            partes[1] = detectado_traducao
+        if getattr(candidate, "bilingual", False):
+            candidate.language = "+".join(parte or "unknown" for parte in partes[:2])
+        else:
+            candidate.language = partes[0] or "unknown"
+        if estruturada is not None:
+            from dataclasses import replace as _replace
+
+            candidate.estruturada = _replace(
+                estruturada,
+                idioma_original=(
+                    detectado_original
+                    if detectado_original
+                    and mxm_traducao.lang_base(estruturada.idioma_original) != detectado_original
+                    else estruturada.idioma_original
+                ),
+                idioma_traducao=(
+                    detectado_traducao
+                    if detectado_traducao
+                    and mxm_traducao.lang_base(estruturada.idioma_traducao) != detectado_traducao
+                    else estruturada.idioma_traducao
+                ),
+            )
+        return candidate
+
     def _consultar_fonte(self, provider_name: str, query: Any, network_budget: Any) -> Any:
         """Consulta uma fonte e devolve a candidata (ou None).
 
         Cada fonte tem o proprio orcamento de espera: uma fonte limitada nao
         consome o tempo das seguintes. Barreira final: so letra sincronizada
-        passa, qualquer que seja a fonte (inclusive as adicionadas no futuro).
+        passa, qualquer que seja a fonte (inclusive as adicionadas no futuro)
+        -- o contrato ``only_synced_lyrics=true`` (padrao). Com ``false``
+        explicito a cascata continua sincronizada: o false libera a plana
+        nativa do programa, nao uma candidata plana daqui. Candidata
+        descartada nao toca no arquivo: letra existente nunca e' apagada
+        por nao ter achado sincronizada.
         """
         orcamento: Any = contextlib.nullcontext()
         if network_budget:
@@ -1694,7 +1802,51 @@ class LyricsEngine:
         if candidate is None:
             return None
         if not (candidate.synchronized and has_lrc_timestamps(candidate.text)):
+            logger.debug(
+                "candidata sem sincronia descartada (only_synced_lyrics=%s; "
+                "cascata do núcleo só sincronizada)",
+                self._somente_sincronizadas(),
+            )
             return None
+        # Duração incompatível não vence nem grava como certa, de
+        # qualquer fonte (TTML inclusive): último verso/fim além da
+        # faixa + folga provada (_LAST_LINE_SLACK_S=5 s, a mesma do
+        # LRC/Musixmatch/LRCLIB; duração reportada pelo provedor já
+        # tem tolerância de 4 s na seleção). Diferença pequena de
+        # fade/intro dentro da folga continua aceita; candidata mais
+        # curta que a faixa não é rejeitada (outro instrumental longo
+        # é comum e não prova versão errada).
+        duracao = getattr(query, "duration", None)
+        if duracao and not lrc_fits_duration(candidate.text, duracao):
+            logger.debug(
+                "candidata %s rejeitada: duração incompatível com a faixa (%ss)",
+                getattr(candidate, "source", provider_name),
+                duracao,
+            )
+            return None
+        estruturada = getattr(candidate, "estruturada", None)
+        if duracao and estruturada is not None:
+            try:
+                limite_ms = (float(duracao) + _LAST_LINE_SLACK_S) * 1000
+            except (TypeError, ValueError):
+                limite_ms = None
+            if limite_ms is not None and any(
+                tempo > limite_ms
+                for linha in estruturada.linhas
+                for tempo in (
+                    linha.inicio_ms or 0,
+                    linha.fim_ms or 0,
+                    *(palavra.inicio_ms or 0 for palavra in linha.palavras),
+                    *(palavra.fim_ms or 0 for palavra in linha.palavras),
+                )
+            ):
+                logger.debug(
+                    "candidata %s rejeitada: TTML além da duração da faixa (%ss)",
+                    getattr(candidate, "source", provider_name),
+                    duracao,
+                )
+                return None
+        candidate = self._reconciliar_idioma(candidate)
         candidate.text = self._inject_instrumental_pauses(candidate.text)
         return candidate
 
@@ -1835,6 +1987,9 @@ class LyricsEngine:
         """
         if candidate is None or getattr(candidate, "bilingual", False):
             return candidate
+        # PT rotulada EN não pode disparar tradução PT->PT: o idioma
+        # real do texto manda antes de decidir traduzir.
+        candidate = self._reconciliar_idioma(candidate)
         if not getattr(self.settings, "lyrics_auto_translation", False):
             return candidate
         destino = normalizar_idioma_destino(getattr(self.settings, "lyrics_translation_lang", ""))
@@ -2340,6 +2495,18 @@ class LyricsEngine:
         if tem_lrc and not has_lrc_timestamps(lyrics):
             logger.debug("Letra plana recusada: metadata nao alterado")
             return False
+        if tem_ttml:
+            # TTML sem tempos (ou ilegível) não entra: só ele é
+            # recusado, a principal sincronizada segue e o que já
+            # existe no arquivo fica como está.
+            try:
+                estruturada_ttml = letra_de_ttml(str(texto_ttml))
+            except Exception:
+                estruturada_ttml = None
+            if estruturada_ttml is None or not estruturada_ttml.sincronizada:
+                logger.debug("TTML sem tempos recusado: LYRICS_TTML nao alterado")
+                tem_ttml = False
+                texto_ttml = None
         if not tem_lrc and not tem_ttml:
             return False
 
@@ -2348,6 +2515,11 @@ class LyricsEngine:
             campo = None
         if campo and not texto_traducao:
             campo = None
+        if campo and not has_lrc_timestamps(texto_traducao):
+            # Campo só da tradução também é sincronizado: tradução
+            # plana não entra (e não apaga campo existente).
+            campo = None
+            texto_traducao = None
         if campo is None and bilingual and tem_lrc:
             derivada = derivar_de_principal(
                 lyrics, idioma=language or "", tipo_traducao=translation_kind or ""

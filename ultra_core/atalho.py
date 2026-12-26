@@ -45,7 +45,12 @@ aprovado em 2026-12-25):
 - heartbeat/"processando a fila" é só do Atalho (banner), nunca do
   terminal; o resultado devolvido ao Atalho continua só o resumo
   total em texto puro e o JSON do programa dono é canal interno
-  capturado entre programas.
+  capturado entre programas;
+- atual nunca maior que total na tela: posição no álbum e
+  posição/total do lote/fila são contagens separadas, e par
+  inconsistente (ex.: faixa 8 do álbum com total 1 da fila/link
+  único, ``08/01``) perde o total/prefixo inconsistente em vez de
+  clampar o atual -- a tela mostra ``[08]``/``08``, nunca ``08/01``.
 
 Módulo puro (só biblioteca padrão): os irmãos (qobuz/tidal/deezer) emitem
 o banner escalonado no ``atalho.py`` deles -- inclusive delegados,
@@ -190,8 +195,12 @@ def nome_curto(nome: object, limite: int = TITULO_MAX, *, artista: str = "", tit
 
 
 def prefixo_fila(indice: int, total: int) -> str:
-    """``Fila 2/5 · `` só quando informa; ``Fila 1/1 · `` sai."""
-    if total > 1 and indice >= 1:
+    """``Fila 2/5 · `` só quando informa; ``Fila 1/1 · `` sai.
+
+    Índice maior que o total é contagem misturada (faixa do álbum
+    contra total da fila): o prefixo sai em vez de mostrar ``8/1``.
+    """
+    if total > 1 and 1 <= indice <= total:
         return f"Fila {indice}/{total} · "
     return ""
 
@@ -201,8 +210,9 @@ def prefixo_download(indice: int, total: int) -> str:
 
     Mesma regra do ``prefixo_fila``: posição só com mais de 1 link
     direto na rodada; link único fica sem prefixo e o nome manda.
+    Índice maior que o total também sai (contagem misturada).
     """
-    if total > 1 and indice >= 1:
+    if total > 1 and 1 <= indice <= total:
         return f"Download {indice}/{total} · "
     return ""
 
@@ -231,6 +241,23 @@ def tela_progresso(
     Sem total conhecido, o nome (ou o tipo) segura a tela.
     """
     prefixo = prefixo_fila(indice_fila, total_fila)
+    if total > 0 and feitas > total:
+        # Feitas além do total: o total não é deste lote (ex.: total
+        # 1 da fila contra faixas do álbum). Mostra as feitas sem o
+        # total inconsistente, nunca "8/1 prontas" nem clamp.
+        if paralelo or falhas:
+            corpo = f"{feitas} prontas"
+            if falhas:
+                corpo += f" · ⚠ {falhas} {'falha' if falhas == 1 else 'falhas'}"
+            return _com_prefixo(prefixo, corpo)
+        rotulo = _limpo(tipo) or "Álbum"
+        base = f"{rotulo} {feitas}"
+        if nome:
+            artista = _limpo(nome).partition(_SEPARADOR.strip())[0].strip()
+            disponivel = TITULO_MAX - len(prefixo) - len(base) - 3
+            if disponivel >= 4 and artista:
+                return f"{prefixo}{base} · {cortar_meio(artista, disponivel)}"
+        return _com_prefixo(prefixo, base)
     if total == 1 and not falhas:
         # Álbum/faixa única: "Álbum 1/1" não informa; o nome manda.
         if nome:
@@ -262,8 +289,12 @@ def tela_nome(nome: str, *, indice_fila: int = 0, total_fila: int = 0) -> str:
 
 
 def tela_faixa_atual(numero: int, total: int, nome: str = "", percentual: int | None = None) -> str:
-    """Sequencial: ``07/13 · Hootie Frutti · 62%`` (o % é dela)."""
-    base = f"{numero:02d}/{total}" if total > 0 else f"{numero:02d}"
+    """Sequencial: ``07/13 · Hootie Frutti · 62%`` (o % é dela).
+
+    Número maior que o total (faixa 8 do álbum, total 1 da fila):
+    o total inconsistente sai e fica ``08 · nome`` -- nunca ``08/1``.
+    """
+    base = f"{numero:02d}/{total}" if 0 < total >= numero else f"{numero:02d}"
     sufixo = ""
     if percentual is not None:
         sufixo = f" · {max(0, min(100, int(percentual)))}%"
@@ -344,7 +375,7 @@ def etapa_curta(
         base = f"⚠ {_limpo(programa).capitalize()} lento"
     if faixa > 0:
         detalhe = f"faixa {faixa:02d}"
-    elif total > 0:
+    elif 0 < total >= feitas:
         detalhe = f"{feitas}/{total}"
     else:
         detalhe = ""
@@ -369,7 +400,7 @@ def tela_espera(
     if segundos > 0:
         return cortar_meio(f"Nova tentativa em {segundos} s")
     nome = _limpo(programa).capitalize() or "Rede"
-    if tentativa > 0 and tentativas > 0:
+    if 0 < tentativa <= tentativas:
         return cortar_meio(f"⚠ {nome} lento · tenta {tentativa}/{tentativas}")
     return cortar_meio(f"⚠ {nome} lento · esperando")
 
@@ -433,8 +464,10 @@ def tela_ultima_pronta(numero: int, nome: str = "", *, faltam: int = 0) -> str:
 def tela_varios_albuns(albuns: int, feitas: int, total: int, *, tipo: str = "álbuns") -> str:
     """Playlist/vários ativos: ``2 álbuns · 31/48 faixas``."""
     rotulo = _limpo(tipo) or "álbuns"
-    if total > 0:
+    if 0 < total >= feitas:
         return cortar_meio(f"{albuns} {rotulo} · {feitas}/{total} faixas")
+    if feitas > 0:
+        return cortar_meio(f"{albuns} {rotulo} · {feitas} faixas")
     return cortar_meio(f"{albuns} {rotulo} · baixando")
 
 
@@ -523,16 +556,47 @@ def etapa_letra(
 
 
 def _cabeca_escalonada(numero: object, total: int) -> str:
-    """``[01/10]`` da tela escalonada (número já formatado passa)."""
+    """``[01/10]`` da tela escalonada (número já formatado passa).
+
+    Par inconsistente perde o total: ``08/01`` (faixa do álbum
+    contra total da fila/link único) e número 8 com total 1 viram
+    ``[08]`` -- atual nunca maior que total na tela, sem clamp.
+    Multidisco (``02.01``) não é par atual/total e passa como está.
+    """
     texto = _limpo(numero).strip("[]")
     if not texto:
         return ""
-    if "/" in texto or "." in texto:
+    par = re.fullmatch(r"(\d+)/(\d+)", texto)
+    if par:
+        atual, total_texto = int(par.group(1)), int(par.group(2))
+        if atual > total_texto:
+            return f"[{atual:02d}]"
+        return f"[{texto}]"
+    if "." in texto:
         return f"[{texto}]"
     if texto.isdigit() and total > 0:
+        if int(texto) > total:
+            return f"[{int(texto):02d}]"
         largura = max(2, len(str(total)))
         return f"[{int(texto):0{largura}d}/{total}]"
     return f"[{texto}]"
+
+
+_PREFIXO_POSICAO_RE = re.compile(r"^(?:Fila|Download|Retry) (\d+)/(\d+)(?: ·)?$")
+
+
+def _prefixo_consistente(prefixo: str) -> str:
+    """Prefixo de posição só com par consistente (``Fila 2/5``).
+
+    ``Fila 8/1``/``Download 1/1``/``Retry 3/2`` são contagem
+    misturada ou que não informa: o prefixo inteiro sai.
+    """
+    casamento = _PREFIXO_POSICAO_RE.match(prefixo.strip())
+    if casamento:
+        atual, total = int(casamento.group(1)), int(casamento.group(2))
+        if total <= 1 or atual < 1 or atual > total:
+            return ""
+    return prefixo
 
 
 def tela_etapa_escalonada(
@@ -563,7 +627,7 @@ def tela_etapa_escalonada(
     if percentual is not None:
         texto_etapa = f"{texto_etapa} {max(0, min(100, int(percentual)))}%"
     limite = max(8, int(limite))
-    prefixo_limpo = _limpo(prefixo)
+    prefixo_limpo = _prefixo_consistente(_limpo(prefixo))
     if prefixo_limpo and not prefixo_limpo.endswith("·"):
         prefixo_limpo += " ·"
     cabeca = _cabeca_escalonada(numero, total)
@@ -1022,6 +1086,14 @@ def titulo_andamento(titulo: object, limite: int = TITULO_MAX) -> str:
     """
     texto = _limpo(titulo)
     texto = re.sub(r"^(?:Fila|Download|Álbum) \d+/1 · ", "", texto)
+    # Par inconsistente já gravado (faixa 8 do álbum, total 1 da
+    # fila): prefixo sai e [08/01] vira [08], mesmo cabendo no limite.
+    prefixo_titulo = re.match(r"^(?:Fila|Download|Retry) (\d+)/(\d+) · ", texto)
+    if prefixo_titulo and int(prefixo_titulo.group(1)) > int(prefixo_titulo.group(2)):
+        texto = texto[prefixo_titulo.end() :]
+    cabeca_titulo = re.match(r"^\[(\d+)/(\d+)\] ", texto)
+    if cabeca_titulo and int(cabeca_titulo.group(1)) > int(cabeca_titulo.group(2)):
+        texto = f"[{int(cabeca_titulo.group(1)):02d}] " + texto[cabeca_titulo.end() :]
     if len(texto) <= limite:
         return texto
     achado = _TITULO_ESCALONADO.match(texto)

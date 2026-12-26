@@ -177,7 +177,8 @@ class TestRender:
         ttml = renderizar_ttml(letra)
         assert "A &amp;" in ttml and "<c>" not in ttml
         doc = bl.parse_ttml(ttml)
-        assert doc.translations == {"pt": {"L1": "E & F <g>"}}
+        # PT sem região sai pt-BR no xml:lang (é o PT entregue).
+        assert doc.translations == {"pt-BR": {"L1": "E & F <g>"}}
 
     def test_roundtrip_pelo_parser_da_fonte(self):
         letra = estruturada("automatica")
@@ -993,7 +994,7 @@ class TestFormatoLocal:
         assert resultado.lrc_acrescentado is True
         tags = ler_tags(arquivo)
         assert tags["LYRICS-PT"] == [TRADUCAO]
-        assert 'xml:lang="pt"' in tags["LYRICS_TTML"][0]
+        assert 'xml:lang="pt-BR"' in tags["LYRICS_TTML"][0]
         assert "TTML embutido, TTML arquivo" in tags["COMMENT"][0]
         assert (tmp_path / "faixa.lrc").exists() and (tmp_path / "faixa.ttml").exists()
         de_novo = aplicar_derivados_letra(arquivo, formato="ambos", local="ambos")

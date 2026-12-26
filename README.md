@@ -19,7 +19,13 @@ dependência deles, junto com o comando `udl`/`ultra-dl`.
 
 ## O que tem aqui (0.10.6)
 
-> **Estado:** a **0.10.6 está publicada** (2026-12-25,
+> **Estado:** na `master` **não lançada** (depois da 0.10.6 do
+> PyPI), `only_synced_lyrics=true` é o padrão compartilhado das
+> letras: chave comum + `OpcoesLetra.only_synced_lyrics=True`,
+> plana/TTML sem tempos descartada sem apagar a existente;
+> `false` explícito no config fica preservado e libera a plana
+> nativa do programa, com a cascata do núcleo seguindo só
+> sincronizada. A **0.10.6 está publicada** (2026-12-25,
 > release `v0.10.6` com notas integrais do changelog
 > automático; núcleo primeiro, depois qobuz 2.8.3 e tidal
 > 0.6.1). A 0.10.6 traz o
@@ -393,6 +399,21 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
 - Cascata de 11 fontes: Qobuz, LrcRed, BetterLyrics, BiniLyrics, Musixmatch,
   Unison, LyricsPlus, SimpMusic, LRCLIB, KuGou e Megalobiz. Só letra
   sincronizada é aceita; letra plana é sempre descartada.
+  É o contrato `only_synced_lyrics=true` (padrão compartilhado na
+  tabela comum e em `OpcoesLetra`, `master` não lançada; PyPI segue
+  0.10.6): `config completar` só acrescenta a chave faltante com
+  `true`, nunca sobrescreve `false` explícito -- e esse `false`
+  libera a letra plana nativa do programa que a tem, enquanto a
+  cascata do núcleo continua só sincronizada. Não achar
+  sincronizada nunca apaga letra já gravada; TTML sem tempos não
+  vira campo `LYRICS_TTML`, sidecar nem derivado do retroativo
+  (`aplicar_derivados_letra`/`gravar_sidecar_ttml` aceitam
+  `only_synced_lyrics=False` explícito para a plana já gravada).
+  O idioma rotulado é o da letra entregue: detecção confiante pelo
+  texto vence o metadado do provedor (PT rotulada EN vira PT no
+  COMMENT/`LYRICS_LANG`/campo `LYRICS-<LANG>`; bilíngue detecta
+  original e tradução separados; sem evidência, `unknown` fica
+  `unknown`, sem chute).
 - Traduções TTML associadas às linhas (BiniLyrics e afins) e tradução do
   Musixmatch com checagens de completude, versão e idioma.
 - Tradução automática **opt-in** (`lyrics_auto_translation`, desligada por
@@ -462,7 +483,10 @@ prontas; `repetir` continua existindo, mas só devolve para pendente),
 doctor dos três (`--json` expandido), banner do Atalho iOS em 32
 caracteres (`ultra_core/atalho.py`: progresso escalonado
 `[01/10] Nome - Etapa` com etapa inteira e Pronta/Falha sem
-descarte, emitido pelo programa dono inclusive delegado; sem
+descarte, emitido pelo programa dono inclusive delegado; atual
+nunca maior que total -- par inconsistente tipo faixa 8 do álbum
+com total 1 da fila (`08/01`) perde o total/prefixo e mostra
+`[08]`, sem clamp; sem
 evento de etapa, sem `Fila 1/1`, rotação de 2,5 s com progresso
 como tela-casa, nome com corte no meio, etapa de mapa curto,
 sequencial com faixa atual + %, paralelo com agregado/em
@@ -648,6 +672,8 @@ engine = LyricsEngine(
     # (Google Tradutor web não oficial; padrão é desligado).
     # lyrics_format/lyrics_location: lrc|ttml|ambos x embutida|arquivo|ambos
     # (padrão lrc+embutida; lyrics_ttml=True legado migra para ambos/ambos).
+    # only_synced_lyrics=True é o padrão (só sincronizada); False libera a
+    # plana nativa do programa, a cascata do núcleo segue sincronizada.
     settings=OpcoesLetra(lyrics_translation_lang="pt"),
     user_agent="meu-programa/1.0 (https://exemplo.invalid)",
     # terminal=meu_modulo_de_ui,  # opcional; padrão é um terminal neutro

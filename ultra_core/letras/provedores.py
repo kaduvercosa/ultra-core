@@ -14,7 +14,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 # # Fontes de letra que a busca pode usar, na ordem da cascata
@@ -173,6 +173,13 @@ class OpcoesLetra:
     lyrics_providers: tuple[str, ...] = ()
     # Gravar sincronização por palavra quando a fonte a oferece.
     lyrics_word_sync: bool = False
+    # Só letra sincronizada (padrão compartilhado, aprovado 2026-12-26):
+    # plana/TTML sem tempos é descartada e nunca apaga a existente.
+    # False explícito libera a plana nativa do programa que a tem; a
+    # cascata do núcleo continua só sincronizada mesmo com False.
+    # kw_only: não desloca os argumentos posicionais já publicados
+    # (o terceiro continua sendo lyrics_translation_lang).
+    only_synced_lyrics: bool = field(default=True, kw_only=True)
     # Idioma da tradução pedida ("pt", "en"...); "" = sem tradução.
     lyrics_translation_lang: str = "pt"
     # Tradução automática opt-in (padrão desligado): sem tradução humana de

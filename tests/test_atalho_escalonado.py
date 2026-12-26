@@ -656,3 +656,27 @@ def test_buffer_pasta_descoberta_apos_fechar_outro_lancamento():
     telas = [fila.tela(float(indice)) for indice in range(2)]
     assert telas[0].endswith("Um - Download")
     assert telas[1].endswith("Um - Pronta ✓")
+
+
+def test_atual_nunca_maior_que_total_08_01():
+    # Faixa 8 do álbum contra total 1 da fila/link único: o total
+    # inconsistente sai, sem clamp do atual p/ 01.
+    assert tela_etapa_escalonada(8, 1, "Blue Moon", "Letra") == "[08] Blue Moon - Letra"
+    assert tela_etapa_escalonada("08/01", 0, "Blue Moon", "Letra") == "[08] Blue Moon - Letra"
+    assert tela_etapa_escalonada(8, 12, "Blue Moon", "Letra") == "[08/12] Blue Moon - Letra"
+    # Multidisco não é par atual/total: passa como está.
+    assert tela_etapa_escalonada("02.01", 0, "Blue Moon", "Letra") == "[02.01] Blue Moon - Letra"
+    # Prefixo de fila/download/retry inconsistente sai inteiro.
+    assert (
+        tela_etapa_escalonada(8, 12, "Blue Moon", "Letra", prefixo="Fila 8/1") == "[08/12] Blue Moon - Letra"
+    )
+    assert (
+        tela_etapa_escalonada(1, 12, "Blue Moon", "Letra", prefixo="Download 1/1")
+        == "[01/12] Blue Moon - Letra"
+    )
+    com_fila = tela_etapa_escalonada(1, 12, "Blue Moon", "Letra", prefixo="Fila 2/5")
+    assert com_fila.startswith("Fila 2/5 · [01/12] ") and com_fila.endswith(" - Letra")
+    # Título de andamento já gravado com 08/01 normaliza mesmo curto.
+    assert titulo_andamento("[08/01] Blue Moon - Letra") == "[08] Blue Moon - Letra"
+    assert titulo_andamento("Fila 8/1 · [08/12] Blue Moon - Letra") == "[08/12] Blue Moon - Letra"
+    assert titulo_andamento("[08/12] Blue Moon - Letra") == "[08/12] Blue Moon - Letra"
