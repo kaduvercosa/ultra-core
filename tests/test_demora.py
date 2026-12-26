@@ -518,3 +518,42 @@ def test_limpar_linha_viva_antes_de_permanente_redesenha():
     vigia.tick()  # redesenha já, abaixo da permanente
     assert "Aguardando" in saida[-1]
     espera.concluir()
+
+
+def test_estreita_32_rotulo_longo_nao_estoura_nem_perde_contagem():
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, largura=32)
+    espera = vigia.iniciar("aguardando nova tentativa", espera_conhecida=10)
+    assert saida
+    visivel = saida[-1].removeprefix("\r\033[K")
+    assert len(visivel) <= 31
+    assert "10s" in visivel
+    espera.concluir()
+
+
+def test_download_longo_fluindo_sem_fechamento_nem_resumo():
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, largura=100)
+    espera = vigia.iniciar("baixando faixa", servico="Deezer", item="slide", motivo="rede")
+    for _ in range(40):
+        relogio.avancar(1)
+        espera.registrar_bytes()
+        vigia.tick()
+    espera.concluir()
+    assert saida == []
+    assert vigia.resumo() == []
+
+
+def test_stall_observado_continua_no_fechamento_mesmo_apos_retomar():
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, largura=100)
+    espera = vigia.iniciar("baixando faixa", servico="Deezer", item="slide", motivo="rede")
+    espera.registrar_bytes()
+    relogio.avancar(35)  # stall longo: permanente sai
+    vigia.tick()
+    assert any(linha.startswith("[!]") for linha in saida)
+    espera.registrar_bytes()  # retomou
+    relogio.avancar(2)
+    espera.concluir()
+    assert "Demora encerrada" in saida[-1]
+    assert vigia.resumo()

@@ -346,6 +346,7 @@ class _Registro:
     ultimo_byte: float | None = None
     permanente_em: float | None = None  # última linha permanente
     avisou: bool = False
+    teve_stall: bool = False  # demora real observada (sem bytes)
     agregado: bool = False  # permanente saiu no aviso agregado do grupo
 
 
@@ -537,7 +538,15 @@ class VigiaDemora:
             for chave, valor in list(self._ativos.items()):
                 if valor is registro:
                     del self._ativos[chave]
-            if decorrido >= self.config.limiar_permanente and not registro.aguardando_usuario:
+            # Download longo com bytes fluindo o tempo todo não é
+            # espera longa: sem stall observado, nada de histórico/
+            # resumo/fechamento só pela duração total.
+            fluxo_sem_stall = registro.ultimo_byte is not None and not registro.teve_stall
+            if (
+                decorrido >= self.config.limiar_permanente
+                and not registro.aguardando_usuario
+                and not fluxo_sem_stall
+            ):
                 self._historico.append(registro)
                 self._duracoes.append(decorrido)
             restantes = bool(self._ativos)
@@ -551,7 +560,9 @@ class VigiaDemora:
         if registro.agregado and grupo_restante:
             pass  # fechamento do grupo sai uma vez, no último que terminar
         elif registro.permanente_em is not None or (
-            decorrido >= limiar_emissao and not registro.aguardando_usuario
+            decorrido >= limiar_emissao
+            and not registro.aguardando_usuario
+            and not (registro.ultimo_byte is not None and not registro.teve_stall)
         ):
             rotulo = "Demora encerrada" if not falhou else "Demora interrompida"
             self._linha_permanente(registro, agora, rotulo=rotulo, tipo="fechamento")
@@ -627,6 +638,11 @@ class VigiaDemora:
         # permanente repetida de "Aguardando" (foto 2026-12-26). O
         # prefixo "[*] " conta na largura -- era ele que estourava.
         limite = max(1, self._largura() - 1)
+        # Tela estreita: rótulo longo ("aguardando nova tentativa:")
+        # também cede -- senão a linha passa da largura mesmo com o
+        # resto truncado e volta o spam. Contagem do resto fica.
+        if _largura_celulas(rotulo) > limite - 8:
+            rotulo = _truncar_celulas(rotulo, max(4, limite - 8), unicode=self._unicode())
         resto = _truncar_celulas(resto, max(1, limite - _largura_celulas(rotulo)), unicode=self._unicode())
         if self._cor() and self._tty():
             escape = _escape_accent(self.config.accent)
@@ -790,6 +806,8 @@ class VigiaDemora:
                 texto = f"Aguardando: {len(devidos)} esperas · mais antiga: {detalhe}"
         for registro in devidos:
             registro.avisou = True
+            if registro.ultimo_byte is not None:
+                registro.teve_stall = True
         linha = self._decorar(texto, permanente=False)
         self._escrever("\r\033[K" + linha)
         self._linha_viva = True
