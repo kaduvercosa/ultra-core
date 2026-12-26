@@ -232,41 +232,61 @@ def _largura_celulas(texto: str) -> int:
 
 
 def _truncar_celulas(texto: str, limite: int, *, unicode: bool = True) -> str:
-    """Trunca p/ caber em ``limite`` células, com reticências no fim."""
+    """Trunca p/ caber em ``limite`` células, sem fatiar número.
+
+    Derruba segmentos inteiros do meio (``·``); o fim carrega
+    contagem/motivo ("próxima tentativa em 30s · há 12s") e fica
+    intacto -- corte pelo meio transformava 646 em …6.
+    """
     if limite <= 0:
         return ""
     if _largura_celulas(texto) <= limite:
         return texto
     reticencias = "…" if unicode else "."
-    # Pelo meio: o fim carrega contagem/motivo ("próxima tentativa
-    # em 30s · há 12s", "% · velocidade") e não pode ser o cortado.
-    cabeca_limite = max(1, (limite - 1) * 3 // 5)
-    cauda_limite = max(1, limite - 1 - cabeca_limite)
-    corte: list[str] = []
-    largura = 0
-    for caractere in texto:
-        celulas = (
-            0
-            if unicodedata.combining(caractere)
-            else (2 if unicodedata.east_asian_width(caractere) in {"W", "F"} else 1)
-        )
-        if largura + celulas > cabeca_limite:
-            break
-        corte.append(caractere)
-        largura += celulas
-    cauda: list[str] = []
-    largura = 0
-    for caractere in reversed(texto):
-        celulas = (
-            0
-            if unicodedata.combining(caractere)
-            else (2 if unicodedata.east_asian_width(caractere) in {"W", "F"} else 1)
-        )
-        if largura + celulas > cauda_limite:
-            break
-        cauda.append(caractere)
-        largura += celulas
-    return "".join(corte).rstrip() + reticencias + "".join(reversed(cauda)).lstrip()
+    segmentos = texto.split(" · ")
+    # Operação/item cedem primeiro; motivo/tentativa/contagem ficam.
+    cortou = False
+    while len(segmentos) > 3 and _largura_celulas(" · ".join(segmentos)) > limite:
+        segmentos.pop(0)
+        cortou = True
+    if cortou:
+        segmentos.insert(0, reticencias)
+    texto = " · ".join(segmentos)
+    if _largura_celulas(texto) > limite:
+        # Último recurso: cauda (contagem/motivo) intacta, cabeça corta.
+        cauda = segmentos[-1] if segmentos else texto
+        if _largura_celulas(cauda) > limite - 2:
+            corte = []
+            largura = 0
+            for caractere in cauda:
+                celulas = (
+                    0
+                    if unicodedata.combining(caractere)
+                    else (2 if unicodedata.east_asian_width(caractere) in {"W", "F"} else 1)
+                )
+                if largura + celulas > limite - 1:
+                    break
+                corte.append(caractere)
+                largura += celulas
+            return "".join(corte).rstrip() + reticencias
+        cabeca = " · ".join(segmentos[:-1])
+        if _largura_celulas(cauda) + 4 > limite:
+            return reticencias + cauda
+        cabe = max(1, limite - _largura_celulas(cauda) - 4)
+        corte = []
+        largura = 0
+        for caractere in cabeca:
+            celulas = (
+                0
+                if unicodedata.combining(caractere)
+                else (2 if unicodedata.east_asian_width(caractere) in {"W", "F"} else 1)
+            )
+            if largura + celulas > cabe:
+                break
+            corte.append(caractere)
+            largura += celulas
+        texto = "".join(corte).rstrip() + reticencias + " · " + cauda
+    return texto
 
 
 def _duracao(segundos: float) -> str:
@@ -626,7 +646,7 @@ class VigiaDemora:
             # Rótulo antes de ':' em accent, resto padrão (regra da home).
             if ": " in resto:
                 cabeca, resto = resto.split(": ", 1)
-                rotulo = f"[*] {cabeca}: "
+                rotulo = f"[*] {cabeca.removeprefix('[*] ')}: "
         elif ": " in texto:
             cabeca, resto = texto.split(": ", 1)
             rotulo = f"[*] {cabeca}: "
@@ -641,8 +661,8 @@ class VigiaDemora:
         # Tela estreita: rótulo longo ("aguardando nova tentativa:")
         # também cede -- senão a linha passa da largura mesmo com o
         # resto truncado e volta o spam. Contagem do resto fica.
-        if _largura_celulas(rotulo) > limite - 8:
-            rotulo = _truncar_celulas(rotulo, max(4, limite - 8), unicode=self._unicode())
+        if _largura_celulas(rotulo) > limite - 14:
+            rotulo = _truncar_celulas(rotulo, max(4, limite - 14), unicode=self._unicode())
         resto = _truncar_celulas(resto, max(1, limite - _largura_celulas(rotulo)), unicode=self._unicode())
         if self._cor() and self._tty():
             escape = _escape_accent(self.config.accent)
