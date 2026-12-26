@@ -159,21 +159,27 @@ def _separar_refs_flags(args: list[str]) -> tuple[list[str], list[str]]:
 
 
 def _rodar(config: Config, programa: str, args: list[str], *, simular: bool = False) -> int:
-    comando = programas.resolver(programa, config)
-    if comando is None and not simular:
-        comando = programas.exigir(programa, config)  # levanta com o aviso
-    if comando is None:
-        # Simular não executa nada: avisa a ausência com o comando de
-        # instalação deste dispositivo e mostra o que rodaria.
+    resolucao = programas.resolver_detalhado(programa, config)
+    if resolucao is None and not simular:
+        resolucao = programas.exigir_detalhado(programa, config)  # levanta com o aviso
+    ambiente: dict[str, str] = {}
+    if resolucao is None:
+        # Simular não executa nada: avisa a ausência com o caminho
+        # deste dispositivo e mostra o que rodaria.
         print(f"[!] {programas.diagnostico_ausente(programa, config)}", file=sys.stderr)
         comandos = programas.info(programa)["comandos"]
         assert isinstance(comandos, tuple)
         comando = [str(comandos[0])]
+    else:
+        comando = resolucao.comando
+        ambiente = resolucao.ambiente()
     completo = [*comando, *args, *config.flags(programa)]
     if simular:
-        print(juntar_comando(completo))
+        # Rota clone: o PYTHONPATH faz parte do que rodaria.
+        prefixo = f"PYTHONPATH={ambiente['PYTHONPATH']} " if ambiente else ""
+        print(prefixo + juntar_comando(completo))
         return 0
-    return programas.executar(completo, programa, base=comando)
+    return programas.executar(completo, programa, base=comando, ambiente=ambiente)
 
 
 def _cancelado(resultado: int) -> bool:
@@ -513,8 +519,8 @@ def _dados_doctor(config: Config) -> tuple[dict[str, object], int, list[str]]:
     faltando = 0
     for programa in PROGRAMAS:
         nome = str(programas.info(programa)["nome"])
-        comando = programas.resolver(programa, config)
-        if comando is None:
+        resolucao = programas.resolver_detalhado(programa, config)
+        if resolucao is None:
             estado = (
                 "executavel_configurado_nao_encontrado"
                 if programas.configurado(programa, config)
@@ -523,6 +529,8 @@ def _dados_doctor(config: Config) -> tuple[dict[str, object], int, list[str]]:
             programas_dados[programa] = {
                 "nome": nome,
                 "estado": estado,
+                "origem": None,
+                "clone": None,
                 "comando": None,
                 "versao": None,
                 "falha_importacao": None,
@@ -530,14 +538,20 @@ def _dados_doctor(config: Config) -> tuple[dict[str, object], int, list[str]]:
             ausentes.append(programa)
             faltando += 1
         else:
-            detalhe = programas.falha_importacao(programa, comando)
+            comando = resolucao.comando
+            ambiente = resolucao.ambiente()
+            detalhe = programas.falha_importacao(programa, comando, ambiente)
             if detalhe:
                 faltando += 1
             programas_dados[programa] = {
                 "nome": nome,
                 "estado": "quebrado" if detalhe else "instalado",
+                # De onde veio: configurado/path/modulo/clone (o
+                # clone do Deezer é reconhecido, não "instalado").
+                "origem": resolucao.origem,
+                "clone": resolucao.clone or None,
                 "comando": comando,
-                "versao": None if detalhe else (programas.versao(comando) or None),
+                "versao": None if detalhe else (programas.versao(comando, ambiente) or None),
                 "falha_importacao": detalhe or None,
             }
     try:
@@ -580,6 +594,32 @@ def _dados_doctor(config: Config) -> tuple[dict[str, object], int, list[str]]:
     return dados, (1 if faltando == len(PROGRAMAS) else 0), ausentes
 
 
+def _caminho_curto(caminho: str) -> str:
+    """Caminho com ``~`` quando está na casa (painel conciso)."""
+    casa = os.path.expanduser("~")
+    if casa and caminho.startswith(casa + os.sep):
+        return "~" + caminho[len(casa) :]
+    return caminho
+
+
+def _rotulo_origem(info_prog: dict[str, object]) -> str:
+    """Origem legível da resolução p/ o painel do doctor/home."""
+    origem = str(info_prog.get("origem") or "")
+    if origem == "clone":
+        return f"clone em {_caminho_curto(str(info_prog.get('clone') or ''))}"
+    return {
+        "configurado": "executável configurado",
+        "path": "PATH",
+        "modulo": "módulo instalado",
+    }.get(origem, origem)
+
+
+def _ambiente_resolucao(programa: str, config: Config) -> dict[str, str]:
+    """Ambiente extra da resolução atual (rota clone: PYTHONPATH)."""
+    resolucao = programas.resolver_detalhado(programa, config)
+    return resolucao.ambiente() if resolucao else {}
+
+
 def _doctor(config: Config, args: list[str]) -> int:
     desconhecidos = [arg for arg in args if arg not in ("--completo", "--json")]
     if desconhecidos:
@@ -595,7 +635,8 @@ def _doctor(config: Config, args: list[str]) -> int:
                 comando = info_prog.get("comando")
                 if isinstance(comando, list) and comando:
                     rc, saida, erro = programas.executar_capturado(
-                        [*comando, "doctor", *config.flags(programa)]
+                        [*comando, "doctor", *config.flags(programa)],
+                        ambiente=_ambiente_resolucao(programa, config),
                     )
                     info_prog["doctor"] = {
                         "codigo": rc,
@@ -640,7 +681,12 @@ def _doctor(config: Config, args: list[str]) -> int:
         elif estado == "executavel_configurado_nao_encontrado":
             pares.append((nome, "executável configurado não encontrado"))
         elif estado == "quebrado":
-            pares.append((nome, f"instalado, mas falha ao importar: {info_prog['falha_importacao']}"))
+            pares.append(
+                (
+                    nome,
+                    f"{_rotulo_origem(info_prog)}, mas falha ao importar: {info_prog['falha_importacao']}",
+                )
+            )
             comando = info_prog.get("comando")
             if isinstance(comando, list):
                 comandos[programa] = comando
@@ -648,7 +694,8 @@ def _doctor(config: Config, args: list[str]) -> int:
             comando = info_prog.get("comando")
             if isinstance(comando, list):
                 comandos[programa] = comando
-            pares.append((nome, str(info_prog.get("versao") or juntar_comando(comando or []))))
+            versao = str(info_prog.get("versao") or juntar_comando(comando or []))
+            pares.append((nome, f"{versao} ({_rotulo_origem(info_prog)})"))
     print(ap.juntar(ap.painel("DOCTOR — orquestrador ultra", pares=pares)))
     for programa in ausentes:
         print(f"\n[!] {programas.diagnostico_ausente(programa, config, dispositivo)}")
@@ -658,7 +705,10 @@ def _doctor(config: Config, args: list[str]) -> int:
             print(ap.juntar(ap.painel(f"Doctor do {nome}")))
             try:
                 resultado = programas.executar(
-                    [*comando, "doctor", *config.flags(programa)], programa, base=comando
+                    [*comando, "doctor", *config.flags(programa)],
+                    programa,
+                    base=comando,
+                    ambiente=_ambiente_resolucao(programa, config),
                 )
             except ProgramaAusente as erro:
                 print(f"[!] {erro}", file=sys.stderr)
@@ -954,13 +1004,15 @@ def _update(config: Config, args: list[str]) -> int:
         ("ultra-core", __version__),
         ("qobuz-dl-ultra", ""),
         ("tidal-dl-ultra", ""),
-        ("deezer-dl-ultra", ""),
     ):
         try:
             remota = _versao_pypi(pacote)
         except Exception:  # rede fora: degrada, nunca traceback
             remota = "não consegui verificar (sem rede?)"
         pares.append((pacote, f"PyPI {remota}" + (f" · local {local}" if local else "")))
+    # O Deezer ainda não está no PyPI: consultar lá só daria 404
+    # disfarçado de "sem rede". A origem real é o udl doctor.
+    pares.append(("deezer-dl-ultra", "sem PyPI (clone/editável; origem no udl doctor)"))
     print(ap.juntar(ap.painel("UPDATE — pacotes ultra", pares=pares)))
     return 0
 
@@ -977,7 +1029,8 @@ def _rotear_mostrar(config: Config, args: list[str]) -> int:
     )
     ap = apresentacao(config)
     nome = str(programas.info(referencia.programa)["nome"])
-    instalado = programas.resolver(referencia.programa, config) is not None
+    resolucao = programas.resolver_detalhado(referencia.programa, config)
+    instalado = resolucao is not None
     pares = [
         ("Referência", referencia.original),
         ("Tipo", referencia.tipo),
@@ -985,7 +1038,11 @@ def _rotear_mostrar(config: Config, args: list[str]) -> int:
         ("Repassa", referencia.valor),
         (
             "Estado",
-            "instalado"
+            (
+                f"clone em {_caminho_curto(resolucao.clone)}"
+                if resolucao is not None and resolucao.origem == "clone"
+                else "instalado"
+            )
             if instalado
             else (
                 "executável configurado não encontrado"
@@ -1073,18 +1130,16 @@ def _mostrar_home(config: Config) -> int:
     estado = []
     for programa in PROGRAMAS:
         nome = str(programas.info(programa)["nome"])
-        estado.append(
-            (
-                nome,
-                "instalado"
-                if programas.resolver(programa, config)
-                else (
-                    "executável configurado não encontrado (udl doctor)"
-                    if programas.configurado(programa, config)
-                    else "não instalado (udl doctor mostra como baixar)"
-                ),
+        resolucao = programas.resolver_detalhado(programa, config)
+        if resolucao is not None:
+            rotulo = (
+                f"clone em {_caminho_curto(resolucao.clone)}" if resolucao.origem == "clone" else "instalado"
             )
-        )
+        elif programas.configurado(programa, config):
+            rotulo = "executável configurado não encontrado (udl doctor)"
+        else:
+            rotulo = "não instalado (udl doctor mostra como baixar)"
+        estado.append((nome, rotulo))
     print(home_texto(config, estado))
     return 0
 

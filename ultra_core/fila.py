@@ -83,6 +83,7 @@ from typing import Any
 
 from ultra_core.demora import vigia_padrao
 from ultra_core.executores import isolada, thread_isolada
+from ultra_core.orquestrador.clone import ambiente_clone, clone_deezer
 from ultra_core.orquestrador.referencia import DEEZER, PROGRAMAS, QOBUZ, TIDAL, rotear
 from ultra_core.plataforma import (
     detectar_dispositivo,
@@ -658,9 +659,13 @@ def _nome_pelo_executavel(
     diretorio: str = "",
     iniciado: list[bool] | None = None,
 ) -> tuple[str | None, str]:
-    """Reserva pipx: ``<dono> fila nome LINK`` capturado, prazo curto.
+    """Reserva pipx/clone: ``<dono> fila nome LINK`` capturado, prazo curto.
 
-    Só quando o módulo não importa neste interpretador. A saída é o
+    Só quando o módulo não importa neste interpretador. Explícito
+    (ambiente) e PATH vencem; sem eles, o Deezer cai no clone
+    validado irmão/casa (``python -m deezer_dl.fila nome LINK`` com
+    ``PYTHONPATH`` clone+ultra, módulo leve sem importar a CLI
+    inteira), igual ao download pela rota clone. A saída é o
     texto puro do contrato (``[ QOBUZ · ÁLBUM ] Artista — Título`` ou
     tipo+id com ``Sem o nome: motivo``); qualquer desvio degrada com
     motivo curto, sem vazar stderr cru. ``ULTRA_DL_FILA_NOME_DELEGADO``
@@ -683,6 +688,11 @@ def _nome_pelo_executavel(
             if achado:
                 base = [achado]
                 break
+    clone = ""
+    if not base and not configurado and programa == DEEZER:
+        clone = clone_deezer()
+        if clone:
+            base = [sys.executable, "-m", "deezer_dl.fila"]
     if not base:
         return None, f"módulo do {_NOME_PROGRAMA[programa]} indisponível"
     # Lançador configurado pelo nome (qdl.cmd no PATH) resolve antes
@@ -695,11 +705,13 @@ def _nome_pelo_executavel(
     # CMD não interpretar pedaço do link como comando/expansão.
     link_limpo = link.split("?")[0].split("#")[0].replace("%", "%25").replace('"', "%22")
     ambiente = dict(os.environ)
+    if clone:
+        ambiente.update(ambiente_clone(clone, ambiente))
     ambiente[ENV_NOME_DELEGADO] = "1"
     ambiente["PYTHONIOENCODING"] = "utf-8"
     if diretorio:
         ambiente[ENV_FILA_DIR] = diretorio
-    argv: list[str] | str = [*base, "fila", "nome", link_limpo]
+    argv: list[str] | str = [*base, "nome", link_limpo] if clone else [*base, "fila", "nome", link_limpo]
     if eh_windows() and base[0].lower().endswith((".bat", ".cmd")):
         # CreateProcess não executa batch direto: via cmd, linha única.
         comando_batch = [os.path.abspath(base[0]), *base[1:], "fila", "nome", link_limpo]

@@ -7,7 +7,11 @@ ambiente (``ULTRA_DL_QOBUZ_CMD``/``ULTRA_DL_TIDAL_CMD``/
 (``qdl``/``qobuz-dl``, ``tdl``/``tidal-dl``, ``dzdl``/``deezer-dl``)
 -> módulo Python instalado (``python -m qobuz_dl``/``tidal_dl``/
 ``deezer_dl``), que é o caminho do a-Shell quando o script de
-entrada não está no PATH.
+entrada não está no PATH. Só o Deezer tem um último recurso: o
+clone validado irmão do ultra-core ou em ``~/deezer-dl-ultra``
+(ver ``clone.py``), porque ele ainda não está no PyPI e vive como
+clone editável ao lado do núcleo -- explícito, PATH e módulo
+instalado continuam vencendo o clone.
 """
 
 from __future__ import annotations
@@ -25,9 +29,11 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 from ultra_core.demora import vigia_padrao, vigiar
+from ultra_core.orquestrador.clone import ambiente_clone, clone_deezer
 from ultra_core.orquestrador.config import Config
 from ultra_core.orquestrador.exceptions import ProgramaAusente, ProgramaQuebrado
 from ultra_core.orquestrador.referencia import DEEZER, QOBUZ, TIDAL
@@ -71,6 +77,28 @@ def info(programa: str) -> dict[str, str | tuple[str, ...]]:
     return _INFO[programa]
 
 
+@dataclass(frozen=True)
+class Resolucao:
+    """Como o programa irmão foi encontrado (argv + origem).
+
+    ``origem``: ``configurado`` (config/ambiente), ``path`` (comando
+    no PATH), ``modulo`` (módulo instalado neste interpretador,
+    editável registrado inclusive) ou ``clone`` (clone validado do
+    deezer, último recurso). Na rota clone, ``clone`` é a pasta do
+    clone e o filho precisa do ``PYTHONPATH`` de :meth:`ambiente`
+    na sonda e na execução -- sem ele, ``python -m deezer_dl`` não
+    acha o módulo que não está instalado.
+    """
+
+    comando: list[str]
+    origem: str
+    clone: str = ""
+
+    def ambiente(self, base: Mapping[str, str] | None = None) -> dict[str, str]:
+        """Variáveis extras do filho (só a rota clone tem alguma)."""
+        return ambiente_clone(self.clone, base) if self.clone else {}
+
+
 def _spec_modulo(modulo: str) -> importlib.machinery.ModuleSpec | None:
     """``find_spec`` sem levantar: módulo com ``__spec__`` None em
     ``sys.modules`` (ou pai sem ``__path__``) levanta ``ValueError``/
@@ -97,8 +125,12 @@ def comandos_instalacao(
 
     Dentro de um ambiente virtual, o pip recusa ``--user`` e o programa
     precisa nascer no mesmo ambiente do orquestrador: o comando usa o
-    interpretador atual, sem ``--user``.
+    interpretador atual, sem ``--user``. O Deezer ainda não está no
+    PyPI: nenhum comando de pip o instala, então a lista é vazia e o
+    aviso dele aponta o clone (ver :func:`aviso_ausente`).
     """
+    if programa == DEEZER:
+        return []
     pacote = str(_INFO[programa]["pacote"])
     aparelho = dispositivo or detectar_dispositivo()
     if aparelho == "ios":
@@ -135,6 +167,22 @@ def aviso_ausente(
     """Aviso completo: o que falta, onde, e o comando exato para baixar."""
     dados = _INFO[programa]
     aparelho = dispositivo or detectar_dispositivo()
+    if programa == DEEZER:
+        # Sem PyPI não há pip que resolva: o caminho real é o clone
+        # ao lado do ultra-core (descoberto sozinho) ou o executável
+        # apontado na config.
+        return "\n".join(
+            [
+                f"{dados['nome']} não foi encontrado neste dispositivo "
+                f"({rotulo_dispositivo(aparelho)}): ele ainda não está no PyPI, "
+                "então não há comando de pip para instalá-lo.",
+                "Deixe o clone dele ao lado do clone do ultra-core "
+                "(~/deezer-dl-ultra ao lado de ~/ultra-core) que o udl o "
+                "reconhece sozinho, ou aponte o executável com: "
+                "udl config set executavel_deezer <caminho>",
+                "Depois confira com: udl doctor",
+            ]
+        )
     venv = _em_venv() if em_venv is None else em_venv
     linhas = [
         f"{dados['nome']} não está instalado neste dispositivo ({rotulo_dispositivo(aparelho)}).",
@@ -187,7 +235,7 @@ def diagnostico_ausente(programa: str, config: Config, dispositivo: str | None =
     return (
         f"O executável configurado para o {dados['nome']} não foi "
         f"encontrado: {explicito}\n{correcao}\n"
-        f"Se ele não estiver instalado, o caminho de instalação é:\n{aviso}"
+        f"Se ele não estiver disponível neste dispositivo:\n{aviso}"
     )
 
 
@@ -201,6 +249,17 @@ def motivo_ausente(programa: str, config: Config) -> str:
     """
     dados = _INFO[programa]
     explicito = configurado(programa, config)
+    if programa == DEEZER:
+        # Sem PyPI: o próximo passo gravado é o clone ao lado do
+        # ultra-core (reconhecido sozinho), nunca pip impossível.
+        if explicito:
+            caminho = explicito if len(explicito) <= 80 else explicito[:39] + "…" + explicito[-40:]
+            return (
+                f"{dados['nome']}: executável configurado não encontrado ({caminho}): "
+                f"corrija ou limpe executavel_{programa} p/ reconhecer o clone; "
+                f"depois `udl retry`"
+            )
+        return f"{dados['nome']} não encontrado (sem PyPI): clone em ~/deezer-dl-ultra; depois `udl retry`"
     comandos = comandos_instalacao(programa)
     # Termux tem duas etapas (pkg + pip): a que instala o programa
     # é a do pip; sem ela a instrução gravada não resolve.
@@ -215,13 +274,17 @@ def motivo_ausente(programa: str, config: Config) -> str:
     return f"{dados['nome']} não instalado: rode `{instalacao}` e depois `udl retry`"
 
 
-def resolver(programa: str, config: Config) -> list[str] | None:
-    """Argv do programa irmão, ou ``None`` se não encontrado.
+def resolver_detalhado(programa: str, config: Config) -> Resolucao | None:
+    """Argv + origem do programa irmão, ou ``None`` se não encontrado.
 
     Executável explícito (config/ambiente) é dividido na regra do
     sistema -- caminho entre aspas com espaço e ``%USERPROFILE%``/``~``
     funcionam, e ``qdl`` pelado acha o ``qdl.exe``/``.bat``/``.cmd``
-    pelo ``PATHEXT``.
+    pelo ``PATHEXT``. Explícito que não resolve não cai para as
+    outras rotas (nem para o clone): o caminho configurado é a
+    escolha do usuário e o erro precisa nomeá-lo. Sem explícito,
+    PATH vence módulo instalado (editável registrado inclusive), que
+    vence o clone validado do Deezer -- último recurso, só dele.
     """
     dados = _INFO[programa]
     explicito = configurado(programa, config)
@@ -234,27 +297,46 @@ def resolver(programa: str, config: Config) -> list[str] | None:
             return None
         achado = resolver_executavel(partes[0])
         if achado:
-            return [achado, *partes[1:]]
+            return Resolucao([achado, *partes[1:]], "configurado")
         expandido = expandir_caminho(partes[0])
         if os.path.isfile(expandido):
-            return [expandido, *partes[1:]]
+            return Resolucao([expandido, *partes[1:]], "configurado")
         return None
     comandos = dados["comandos"]
     assert isinstance(comandos, tuple)
     for comando in comandos:
         caminho = resolver_executavel(str(comando)) or shutil.which(str(comando))
         if caminho:
-            return [caminho]
+            return Resolucao([caminho], "path")
     if _spec_modulo(str(dados["modulo"])) is not None:
-        return [sys.executable, "-m", str(dados["modulo"])]
+        return Resolucao([sys.executable, "-m", str(dados["modulo"])], "modulo")
+    if programa == DEEZER:
+        clone = clone_deezer()
+        if clone:
+            return Resolucao([sys.executable, "-m", str(dados["modulo"])], "clone", clone)
     return None
 
 
-def exigir(programa: str, config: Config) -> list[str]:
-    comando = resolver(programa, config)
-    if comando is None:
+def resolver(programa: str, config: Config) -> list[str] | None:
+    """Argv do programa irmão, ou ``None`` (ver :func:`resolver_detalhado`).
+
+    Quem executa o filho usa a forma detalhada: na rota clone do
+    Deezer o argv sozinho não basta, o ``PYTHONPATH`` da
+    :class:`Resolucao` precisa ir junto na sonda e na execução.
+    """
+    resolucao = resolver_detalhado(programa, config)
+    return resolucao.comando if resolucao else None
+
+
+def exigir_detalhado(programa: str, config: Config) -> Resolucao:
+    resolucao = resolver_detalhado(programa, config)
+    if resolucao is None:
         raise ProgramaAusente(diagnostico_ausente(programa, config))
-    return comando
+    return resolucao
+
+
+def exigir(programa: str, config: Config) -> list[str]:
+    return exigir_detalhado(programa, config).comando
 
 
 # Cache da sonda de importação, pela vida do processo: chave ->
@@ -424,14 +506,31 @@ def _sondar(argv: list[str], pasta: str, ambiente: Mapping[str, str] | None) -> 
     return (False, linhas[-1] if linhas else "", "")
 
 
-def _extra_modulo(modulo: str) -> tuple[object, ...]:
-    """Assinatura da origem do módulo irmão, para a chave do cache."""
+def _extra_modulo(modulo: str, ambiente: Mapping[str, str] | None = None) -> tuple[object, ...]:
+    """Assinatura da origem do módulo irmão, para a chave do cache.
+
+    Na rota clone o módulo não está instalado: a origem é o
+    ``__init__.py`` dentro do primeiro ``PYTHONPATH`` extra que o
+    contém, e o próprio ``PYTHONPATH`` entra na chave -- clone
+    atualizado ou trocado sonda de novo, cache não esconde.
+    """
+    pythonpath = (ambiente or {}).get("PYTHONPATH", "")
+    if pythonpath:
+        for entrada in pythonpath.split(os.pathsep):
+            inicio = os.path.join(entrada, modulo, "__init__.py") if entrada else ""
+            if inicio and os.path.isfile(inicio):
+                return (pythonpath, _assinatura_arquivo(inicio))
+        return (pythonpath,)
     especificacao = _spec_modulo(modulo)
     origem = getattr(especificacao, "origin", None) if especificacao else None
     return (_assinatura_arquivo(origem),) if origem else ()
 
 
-def falha_importacao(programa: str, comando: list[str] | None = None) -> str:
+def falha_importacao(
+    programa: str,
+    comando: list[str] | None = None,
+    ambiente: Mapping[str, str] | None = None,
+) -> str:
     """Última linha do erro se o programa irmão não importa; "" se importa.
 
     Pré-verificação capturada do executável que será chamado de
@@ -446,12 +545,17 @@ def falha_importacao(programa: str, comando: list[str] | None = None) -> str:
     herdado -- exatamente como a execução real roda -- e só bloqueia
     se falhar lá também, com o erro de lá. Só a linha do erro é
     mostrada; resultado bom fica em cache por caminho/mtime.
+    ``ambiente`` são as variáveis extras do filho de verdade (na rota
+    clone, o ``PYTHONPATH`` clone+ultra): a sonda roda com elas, ou
+    reprovaria o clone que a execução real importaria.
     """
     extra: tuple[object, ...] = ()
     if comando:
         base = list(comando)
         argv = [*comando, "--version"]
         dependente = _depende_da_pasta(comando)
+        if len(comando) >= 3 and comando[1] == "-m":
+            extra = _extra_modulo(comando[2], ambiente)
     else:
         modulo = str(_INFO[programa]["modulo"])
         if _spec_modulo(modulo) is None:
@@ -482,9 +586,9 @@ def falha_importacao(programa: str, comando: list[str] | None = None) -> str:
         else arg
         for arg in argv
     ]
-    ambiente = {**os.environ, "PYTHONSAFEPATH": "1"}
+    ambiente_sonda = {**os.environ, **(ambiente or {}), "PYTHONSAFEPATH": "1"}
     with tempfile.TemporaryDirectory(prefix="udl-sonda-") as sonda:
-        resultado = _sondar(argv_isolada, sonda, ambiente)
+        resultado = _sondar(argv_isolada, sonda, ambiente_sonda)
     if resultado is None:
         return ""
     importou, detalhe, linha_versao = resultado
@@ -496,7 +600,7 @@ def falha_importacao(programa: str, comando: list[str] | None = None) -> str:
         # não depende da pasta atual bloqueia com o erro da sonda
         # isolada, sem executar nada plantado no cwd.
         return detalhe
-    confirmacao = _sondar([*comando, "--version"], pasta_atual, None)
+    confirmacao = _sondar([*comando, "--version"], pasta_atual, {**os.environ, **(ambiente or {})})
     if confirmacao is None:
         return ""
     importou, detalhe_pasta, linha_versao = confirmacao
@@ -609,6 +713,19 @@ def _pip_editavel() -> str:
 
 def _aviso_quebrado(programa: str, detalhe: str, comando: list[str] | None = None) -> str:
     dados = _INFO[programa]
+    if programa == DEEZER:
+        # Sem PyPI, pip não repara o Deezer: clone e núcleo se
+        # atualizam juntos, no clone/editável de cada um.
+        return "\n".join(
+            [
+                f"{dados['nome']} foi encontrado, mas falhou ao importar: {detalhe}",
+                "Provável dessincronia entre o clone do deezer-dl-ultra e o "
+                "ultra-core. Atualize os dois clones juntos (ele ainda não "
+                "está no PyPI, então pip não o repara).",
+                f"Em modo editável: git pull nos dois clones e {_pip_editavel()} em cada um.",
+                "Depois confira com: udl doctor",
+            ]
+        )
     pacote = str(dados["pacote"])
     python_irmao = _python_do_comando(comando or [])
     if python_irmao:
@@ -759,7 +876,7 @@ def executar(
     global _CANCELADO_POR_SINAL
     _CANCELADO_POR_SINAL = False
     if programa:
-        detalhe = falha_importacao(programa, base or comando)
+        detalhe = falha_importacao(programa, base or comando, ambiente)
         if detalhe:
             raise ProgramaQuebrado(_aviso_quebrado(programa, detalhe, base or comando))
     try:
@@ -810,7 +927,7 @@ def executar_capturado(
     global _CANCELADO_POR_SINAL
     _CANCELADO_POR_SINAL = False
     if programa:
-        detalhe = falha_importacao(programa, base or comando)
+        detalhe = falha_importacao(programa, base or comando, ambiente)
         if detalhe:
             raise ProgramaQuebrado(_aviso_quebrado(programa, detalhe, base or comando))
     # A saída capturada é decodificada como UTF-8 (contrato do JSON
@@ -877,13 +994,15 @@ def executar_capturado(
     return _codigo_saida(codigo), saida or "", erro_texto or ""
 
 
-def versao(comando: list[str]) -> str:
+def versao(comando: list[str], ambiente: Mapping[str, str] | None = None) -> str:
     # A sonda de importação já rodou --version neste comando: a linha
     # dela sai do cache (mesma chave caminho/mtime), sem subprocesso
     # novo. Sem cache, roda como antes e guarda o resultado bom na
-    # chave da pasta atual, que é onde esta chamada executa.
+    # chave da pasta atual, que é onde esta chamada executa. Na rota
+    # clone, ``ambiente`` traz o PYTHONPATH sem o qual o --version
+    # nem importa o módulo.
     extra = (
-        _extra_modulo(comando[2])
+        _extra_modulo(comando[2], ambiente)
         if len(comando) >= 3 and comando[0] == sys.executable and comando[1] == "-m"
         else ()
     )
@@ -907,7 +1026,7 @@ def versao(comando: list[str]) -> str:
                 errors="replace",
                 timeout=15,
                 check=False,
-                env=_com_utf8(None),
+                env=_com_utf8({**os.environ, **(ambiente or {})}),
             )
     except (OSError, subprocess.TimeoutExpired):
         return ""

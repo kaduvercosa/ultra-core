@@ -2,6 +2,19 @@
 
 ## Em desenvolvimento
 
+- **Deezer editável/clone reconhecido em toda porta (master, não
+  lançado):** sem PyPI, PATH nem módulo instalado, o `udl` agora
+  descobre o clone validado do deezer-dl-ultra irmão do clone do
+  ultra-core ou em `~/deezer-dl-ultra` (marcadores + nome no
+  `pyproject.toml`, nunca a pasta atual; explícito/PATH/módulo
+  instalado vencem) e o chama com `PYTHONPATH` clone+ultra na
+  sonda e no filho -- direto, Atalho, fila (adicionar/nome/
+  listar/baixar delegado), retry, busca, comando compartilhado e
+  doctor iguais ao instalado. Doctor/home/rotear mostram a origem
+  (`clone em ~/deezer-dl-ultra`; JSON com `origem`/`clone`), os
+  avisos de ausência/quebrado e o `.falhou` do Deezer não mandam
+  mais `pip install` impossível, e `udl update --check` não
+  consulta o PyPI por ele. Sem bump/tag/release nesta fatia.
 - **Deezer no orquestrador e na fila única (master, não lançado):**
   depois da 0.10.6 publicada no PyPI (que ainda não conhece o
   Deezer), o `udl` reconhece e roteia o deezer-dl-ultra direto

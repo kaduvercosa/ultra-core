@@ -335,8 +335,12 @@ def comando_do_item(
     atalho: bool = False,
     atalho_json: bool = False,
     flags_extras: Iterable[str] = (),
-) -> tuple[list[str], list[str]] | None:
-    """``(argv completo, base)`` da delegação, ou ``None`` se ausente.
+) -> tuple[list[str], list[str], dict[str, str]] | None:
+    """``(argv completo, base, ambiente extra)`` da delegação, ou ``None``.
+
+    O ambiente extra é o da resolução (rota clone do Deezer: o
+    ``PYTHONPATH`` clone+ultra); quem executa funde ele no ambiente
+    do filho, na sonda e na delegação.
 
     Executável e flags extras são os da config efetiva do item
     (perfil gravado nele), não os da rodada: retry sem ``--perfil``
@@ -349,9 +353,10 @@ def comando_do_item(
     if not programa:
         return None
     efetiva = config_do_item(config, item)
-    base = programas.resolver(programa, efetiva)
-    if base is None:
+    resolucao = programas.resolver_detalhado(programa, efetiva)
+    if resolucao is None:
         return None
+    base = resolucao.comando
     # Argumento normalizado pelo roteamento com o dono resolvido:
     # prefixo sai (tidal:123 -> 123), ISRC normaliza e URL sem
     # esquema ganha https://, igual ao download direto do udl.
@@ -370,8 +375,8 @@ def comando_do_item(
     if perfil and programa == DEEZER:
         # No dzdl o --perfil é do parser principal: vai entre o
         # executável e o subcomando, senão o dl rejeita o pedido.
-        return [*base, "--perfil", perfil, *args, *efetiva.flags(programa)], base
-    return [*base, *args, *efetiva.flags(programa)], base
+        return [*base, "--perfil", perfil, *args, *efetiva.flags(programa)], base, resolucao.ambiente()
+    return [*base, *args, *efetiva.flags(programa)], base, resolucao.ambiente()
 
 
 def _json_da_saida(saida: str) -> dict[str, object] | None:
@@ -1067,8 +1072,13 @@ def _baixar_fila_impl(
                 atalho=atalho,
             )
             return 1
-        comando, base = montado
-        ambiente = {ENV_SESSAO: "1", ENV_POSICAO: posicao, **anel.ambiente(indice, total)}
+        comando, base, ambiente_resolucao = montado
+        ambiente = {
+            ENV_SESSAO: "1",
+            ENV_POSICAO: posicao,
+            **anel.ambiente(indice, total),
+            **ambiente_resolucao,
+        }
         if somente_iniciais:
             ambiente[ENV_MODO] = MODO_DIRETO
         codigo = 1
