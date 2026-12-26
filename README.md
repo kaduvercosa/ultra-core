@@ -432,8 +432,11 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
 
 Entry point opcional do pacote: `udl`/`ultra-dl` reconhece pela URL
 qual programa usar e repassa comandos/flags fiéis ao qobuz-dl-ultra,
-ao tidal-dl-ultra ou ao deezer-dl-ultra instalado, sem duplicar
-lógica de download.
+ao tidal-dl-ultra ou ao deezer-dl-ultra instalado -- ou, sem PyPI
+nem instalação, ao clone validado do Deezer irmão do ultra-core ou
+em `~/deezer-dl-ultra` (último recurso, `PYTHONPATH` clone+ultra;
+explícito/PATH/módulo vencem; doctor mostra a origem) --, sem
+duplicar lógica de download.
 Desde a 0.10.2 publicada no PyPI, URL de
 **mix do Tidal** -- `tidal.com/mix/<id>`,
 `tidal.com/browse/mix/<id>`, `listen.tidal.com/mix/<id>/u`,

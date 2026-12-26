@@ -546,11 +546,12 @@ def _retry_fila_impl(
             avisar_antes_resumo(f"[!] {motivos[id(item)]}", atalho=atalho)
             duracoes[id(item)] = time.monotonic() - comeco
             return 1
-        comando, base = montado
+        comando, base, ambiente_resolucao = montado
         ambiente = {
             ENV_SESSAO: "1",
             ENV_POSICAO: f"{posicao}/{total_falhos}",
             ENV_MODO: MODO_RETRY,
+            **ambiente_resolucao,
             # Reserva conta os falhos selecionados da rodada.
             **anel.ambiente(posicao if somente is None else 1, len(selecionados)),
         }

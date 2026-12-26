@@ -324,8 +324,19 @@ Chaves: `accent_color`, `programa_padrao`, `isrc_padrao`,
 1. `executavel_qobuz`/`executavel_tidal`/`executavel_deezer` do config;
 2. `ULTRA_DL_QOBUZ_CMD`/`ULTRA_DL_TIDAL_CMD`/`ULTRA_DL_DEEZER_CMD` do ambiente;
 3. `qdl`/`qobuz-dl` ou `tdl`/`tidal-dl` ou `dzdl`/`deezer-dl` no PATH;
-4. módulo Python instalado (`python -m qobuz_dl`/`tidal_dl`/`deezer_dl`), caminho
-   do a-Shell quando o script de entrada não está no PATH.
+4. módulo Python instalado (`python -m qobuz_dl`/`tidal_dl`/`deezer_dl`, editável
+   registrado inclusive), caminho do a-Shell quando o script de entrada não
+   está no PATH;
+5. só o Deezer, último recurso: clone validado irmão do clone do ultra-core
+   (`<pai do ultra-core>/deezer-dl-ultra`) ou em `~/deezer-dl-ultra`, porque ele
+   ainda não está no PyPI e vive como clone editável ao lado do núcleo. O clone
+   só vale com `pyproject.toml` (`name = "deezer-dl-ultra"` em `[project]`) e os
+   marcadores `deezer_dl/__init__.py`, `__main__.py` e `fila.py`; nunca a pasta
+   atual. O filho (sonda e execução, direto/fila/Atalho/retry/nome/doctor) roda
+   `python -m deezer_dl` com `PYTHONPATH` = clone + raiz do ultra-core, então
+   funciona sem instalação editável registrada, igual ao instalado em toda
+   porta. Explícito, PATH e módulo instalado continuam vencendo o clone, e
+   explícito quebrado não cai para ele.
 
 No Windows, nome sem extensão só casa via `PATHEXT`: um arquivo
 pelado `qdl`/`tdl` não sombreia mais o `qdl.exe`/`tdl.exe` (PR #36;
@@ -351,11 +362,16 @@ instalado baixa e só o grupo ausente falha, com o aviso.
 | macOS | `python3 -m pip install -U qobuz-dl-ultra` |
 | Linux | `python3 -m pip install --user -U qobuz-dl-ultra` (ou `pipx install qobuz-dl-ultra`) |
 
-Para o tidal/deezer, troque o pacote por
-`tidal-dl-ultra`/`deezer-dl-ultra`. Depois de instalar, confira
-com `udl doctor`. Se o programa já estiver instalado fora do
-PATH, aponte com `udl config set executavel_qobuz <caminho>` (ou
-`executavel_tidal`/`executavel_deezer`).
+Para o tidal, troque o pacote por `tidal-dl-ultra`. O Deezer ainda
+não está no PyPI: nenhum aviso manda `pip install deezer-dl-ultra`;
+sem clone reconhecido, o aviso aponta deixar o clone em
+`~/deezer-dl-ultra` ao lado do ultra-core (ou apontar
+`executavel_deezer`), e o `.falhou` grava esse próximo passo com
+`udl retry`. Depois de instalar, confira com `udl doctor` -- ele
+mostra a origem de cada programa (`configurado`/`path`/`modulo`/
+`clone`, com a pasta do clone). Se o programa já estiver instalado
+fora do PATH, aponte com `udl config set executavel_qobuz <caminho>`
+(ou `executavel_tidal`/`executavel_deezer`).
 
 ## Novidades sugeridas (não implementadas)
 
@@ -383,8 +399,12 @@ têm pip próprio.
 ## Doctor, completion, hooks e fila com retry
 
 - `udl doctor [--completo] [--json]`: dispositivo, Python, config,
-  downloads padrão, cache, terminal e os três programas; `--json`
-  entrega estruturado e `--completo` roda o doctor de cada programa.
+  downloads padrão, cache, terminal e os três programas, cada um com
+  a origem da resolução (`origem`/`clone` no JSON; `clone em
+  ~/deezer-dl-ultra` no painel/home/rotear); `--json` entrega
+  estruturado e `--completo` roda o doctor de cada programa (pela
+  rota clone inclusive). `udl update --check` não consulta o PyPI
+  pelo Deezer, que ainda não está lá.
 - `udl completion bash|zsh|fish|powershell`: PowerShell sai como
   `Register-ArgumentCompleter` para colar no `$PROFILE`.
 - `udl hooks exemplos`: hook por shell (PowerShell/CMD/bash/Termux),

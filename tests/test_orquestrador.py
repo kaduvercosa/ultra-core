@@ -548,10 +548,10 @@ def test_doctor_avisa_ausente_sem_bloquear_o_outro(ambiente, monkeypatch, capsys
     import ultra_core.orquestrador.cli as cli
     import ultra_core.orquestrador.programas as programas
 
-    resolver_real = programas.resolver
+    resolver_real = programas.resolver_detalhado
     monkeypatch.setattr(
         programas,
-        "resolver",
+        "resolver_detalhado",
         lambda programa, config: None if programa == "tidal" else resolver_real(programa, config),
     )
     monkeypatch.setattr(programas, "detectar_dispositivo", lambda: "windows")
@@ -566,7 +566,7 @@ def test_doctor_avisa_ausente_sem_bloquear_o_outro(ambiente, monkeypatch, capsys
 def test_rotear_e_simular_avisam_ausente(ambiente, monkeypatch, capsys):
     import ultra_core.orquestrador.programas as programas
 
-    monkeypatch.setattr(programas, "resolver", lambda programa, config: None)
+    monkeypatch.setattr(programas, "resolver_detalhado", lambda programa, config: None)
     monkeypatch.setattr(programas, "detectar_dispositivo", lambda: "termux")
     assert main(["rotear", "https://tidal.com/album/1"]) == 0
     saida = capsys.readouterr().out
@@ -581,10 +581,10 @@ def test_rotear_e_simular_avisam_ausente(ambiente, monkeypatch, capsys):
 def test_ausente_nao_bloqueia_o_outro_no_lote(ambiente, monkeypatch, capsys):
     import ultra_core.orquestrador.programas as programas
 
-    resolver_real = programas.resolver
+    resolver_real = programas.resolver_detalhado
     monkeypatch.setattr(
         programas,
-        "resolver",
+        "resolver_detalhado",
         lambda programa, config: None if programa == "qobuz" else resolver_real(programa, config),
     )
     monkeypatch.setattr(programas, "detectar_dispositivo", lambda: "macos")
@@ -728,7 +728,7 @@ def test_correcao_mira_origem_do_caminho(ambiente, monkeypatch, capsys):
 def test_comando_longo_sai_sem_quebra_no_rotear(ambiente, monkeypatch, capsys):
     import ultra_core.orquestrador.programas as programas
 
-    monkeypatch.setattr(programas, "resolver", lambda programa, config: None)
+    monkeypatch.setattr(programas, "resolver_detalhado", lambda programa, config: None)
     monkeypatch.setattr(programas, "detectar_dispositivo", lambda: "linux")
     monkeypatch.setattr(programas, "_em_venv", lambda: True)
     longo = "/home/ana/projetos/musica/ambiente-virtual-longo/.venv/bin/python"
@@ -833,7 +833,7 @@ def test_programa_quebrado_nao_bloqueia_o_outro(ambiente, monkeypatch, capsys):
     monkeypatch.setattr(
         programas,
         "falha_importacao",
-        lambda programa, comando=None: (
+        lambda programa, comando=None, ambiente=None: (
             "ImportError: cannot import name 'Optional'" if programa == "tidal" else ""
         ),
     )

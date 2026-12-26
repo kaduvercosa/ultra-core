@@ -124,7 +124,7 @@ def test_fila_delega_base_cumulativa_e_adota_anel_do_dono(tmp_path, monkeypatch,
     monkeypatch.setattr(
         consumo,
         "comando_do_item",
-        lambda config, item, **kw: (["tdl", "dl", item.link], ["tdl"]),
+        lambda config, item, **kw: (["tdl", "dl", item.link], ["tdl"], {}),
     )
     codigo = baixar_fila(_config(tmp_path, monkeypatch), fila=fila, atalho=True)
     assert codigo == 0
@@ -156,7 +156,7 @@ def test_retry_multiplo_base_cumulativa(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(
         retry,
         "comando_do_item",
-        lambda config, item, **kw: (["tdl", "dl", item.link], ["tdl"]),
+        lambda config, item, **kw: (["tdl", "dl", item.link], ["tdl"], {}),
     )
     codigo = retry.retry_fila(_config(tmp_path, monkeypatch), fila=fila, atalho=True)
     assert codigo == 0
@@ -181,7 +181,7 @@ def test_terminal_sem_heartbeat_processando(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(
         consumo,
         "comando_do_item",
-        lambda config, item, **kw: (["tdl", "dl", item.link], ["tdl"]),
+        lambda config, item, **kw: (["tdl", "dl", item.link], ["tdl"], {}),
     )
     codigo = baixar_fila(_config(tmp_path, monkeypatch), fila=fila)
     assert codigo == 0
@@ -242,7 +242,7 @@ def test_nova_tentativa_recebe_piso_da_anterior(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(
         consumo,
         "comando_do_item",
-        lambda config, item, **kw: (["tdl", "dl", item.link], ["tdl"]),
+        lambda config, item, **kw: (["tdl", "dl", item.link], ["tdl"], {}),
     )
     codigo = baixar_fila(
         _config(tmp_path, monkeypatch),

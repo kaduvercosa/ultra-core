@@ -434,7 +434,7 @@ def test_direto_misto_delegado_escalonado_sem_duplicar(tmp_path, monkeypatch, ca
     monkeypatch.setattr(
         consumo,
         "comando_do_item",
-        lambda config, item, **kw: (["dono", "dl", item.link, "--atalho", "--atalho-json"], ["dono"]),
+        lambda config, item, **kw: (["dono", "dl", item.link, "--atalho", "--atalho-json"], ["dono"], {}),
     )
     from ultra_core.fila import Item
 
@@ -479,7 +479,7 @@ def test_retry_delegado_escalonado_sem_sobrescrever(tmp_path, monkeypatch, capsy
     monkeypatch.setattr(
         retry,
         "comando_do_item",
-        lambda config, item, **kw: (["dono", "dl", item.link, "--atalho", "--atalho-json"], ["dono"]),
+        lambda config, item, **kw: (["dono", "dl", item.link, "--atalho", "--atalho-json"], ["dono"], {}),
     )
     codigo = retry.retry_fila(_config(tmp_path, monkeypatch), fila=fila, atalho=True)
     assert codigo == 0
@@ -512,7 +512,7 @@ def test_terminal_delegado_sem_atalho_nem_heartbeat(tmp_path, monkeypatch, capsy
 
     def comando_do_item(config, item, **kw):
         pedidos.append(dict(kw))
-        return ["dono", "dl", item.link], ["dono"]
+        return ["dono", "dl", item.link], ["dono"], {}
 
     monkeypatch.setattr(consumo, "comando_do_item", comando_do_item)
     codigo = baixar_fila(_config(tmp_path, monkeypatch), fila=fila)
