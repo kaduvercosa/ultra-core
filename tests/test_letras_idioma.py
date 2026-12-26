@@ -187,3 +187,97 @@ def test_traducao_automatica_nao_traduz_pt_rotulada_en(monkeypatch):
     assert chamou == []  # já está em PT: Google nem é chamado
     assert resultado.language == "pt"
     assert resultado.bilingual is False
+
+
+# ------------------------------------------------------------ TTML xml:lang
+def test_ttml_pt_rotulada_en_sai_pt_br():
+    from ultra_core.letras.ttml import renderizar_ttml
+
+    estruturada = letra_de_lrcs(PT_LRC, idioma_original="en")
+    ttml = renderizar_ttml(estruturada)
+    assert 'xml:lang="pt-BR"' in ttml
+    assert 'xml:lang="en"' not in ttml
+
+
+def test_ttml_en_real_continua_en_e_pt_sem_regiao_vira_pt_br():
+    from ultra_core.letras.ttml import renderizar_ttml
+
+    assert 'xml:lang="en"' in renderizar_ttml(letra_de_lrcs(EN_LRC, idioma_original="en"))
+    assert 'xml:lang="pt-BR"' in renderizar_ttml(letra_de_lrcs(PT_LRC, idioma_original="pt"))
+    assert 'xml:lang="pt-PT"' in renderizar_ttml(letra_de_lrcs(PT_LRC, idioma_original="pt-PT"))
+
+
+def test_ttml_bilingue_xml_lang_original_e_traducao_separados():
+    from ultra_core.letras.ttml import renderizar_ttml
+
+    estruturada = letra_de_lrcs(
+        EN_LRC, PT_LRC, idioma_original="en", idioma_traducao="en", tipo_traducao="humana"
+    )
+    ttml = renderizar_ttml(estruturada)
+    assert 'itunes:timing="Line" xml:lang="en"' in ttml
+    assert '<ttm:translation type="subtitle" xml:lang="pt-BR"' in ttml
+
+
+def test_ttml_unknown_sem_evidencia_sem_xml_lang():
+    from ultra_core.letras.ttml import renderizar_ttml
+
+    estruturada = letra_de_lrcs("[00:01.000]la la la\n[00:02.000]oh oh oh", idioma_original="")
+    assert "xml:lang" not in renderizar_ttml(estruturada)
+    # Unknown com texto PT confiante: detecta e sai pt-BR.
+    assert 'xml:lang="pt-BR"' in renderizar_ttml(letra_de_lrcs(PT_LRC, idioma_original=""))
+
+
+# ------------------------------------------------------- duração da candidata
+def _consultar_com_duracao(engine, candidata, duracao):
+    engine._provider_teste = lambda query: candidata
+    return engine._consultar_fonte(
+        "_provider_teste", LyricsQuery(artist="A", track="T", album="", duration=duracao), None
+    )
+
+
+def test_candidata_duracao_divergente_rejeitada():
+    # Último verso aos 3:30 numa faixa de 3:00: outra versão, não grava.
+    longa = LyricsCandidate(
+        text="[00:01.000]começo\n[03:30.000]verso depois do fim",
+        source="Teste",
+        synchronized=True,
+        language="pt",
+    )
+    assert _consultar_com_duracao(_engine(), longa, 180) is None
+
+
+def test_candidata_dentro_da_tolerancia_aceita():
+    # Fade/intro: último verso 4 s depois do fim nominal (folga de 5 s).
+    dentro = LyricsCandidate(
+        text=PT_LRC + "\n[03:04.000]eu não quero mais ficar sem você",
+        source="Teste",
+        synchronized=True,
+        language="pt",
+    )
+    aceita = _consultar_com_duracao(_engine(), dentro, 180)
+    assert aceita is not None
+    # Mais curta que a faixa (outro longo) também não é rejeitada.
+    curta = LyricsCandidate(text=PT_LRC, source="Teste", synchronized=True, language="pt")
+    assert _consultar_com_duracao(_engine(), curta, 300) is not None
+    # Sem duração conhecida, nada a checar.
+    assert _consultar_com_duracao(_engine(), dentro, None) is not None
+
+
+def test_candidata_ttml_fim_alem_da_faixa_rejeitada():
+    from ultra_core.letras.ttml import LetraEstruturada, LinhaLetra
+
+    estruturada = LetraEstruturada(
+        linhas=(
+            LinhaLetra(texto="começo", inicio_ms=1000, fim_ms=3000),
+            LinhaLetra(texto="verso tardio", inicio_ms=179000, fim_ms=210000),
+        ),
+        idioma_original="pt",
+    )
+    candidata = LyricsCandidate(
+        text="[00:01.000]começo\n[02:59.000]verso tardio",
+        source="Teste",
+        synchronized=True,
+        language="pt",
+        estruturada=estruturada,
+    )
+    assert _consultar_com_duracao(_engine(), candidata, 180) is None

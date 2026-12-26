@@ -1810,6 +1810,37 @@ class LyricsEngine:
                 self._somente_sincronizadas(),
             )
             return None
+        # Duração incompatível não vence nem grava como certa, de
+        # qualquer fonte (TTML inclusive): último verso/fim além da
+        # faixa + folga provada (_LAST_LINE_SLACK_S=5 s, a mesma do
+        # LRC/Musixmatch/LRCLIB; duração reportada pelo provedor já
+        # tem tolerância de 4 s na seleção). Diferença pequena de
+        # fade/intro dentro da folga continua aceita; candidata mais
+        # curta que a faixa não é rejeitada (outro instrumental longo
+        # é comum e não prova versão errada).
+        duracao = getattr(query, "duration", None)
+        if duracao and not lrc_fits_duration(candidate.text, duracao):
+            logger.debug(
+                "candidata %s rejeitada: duração incompatível com a faixa (%ss)",
+                getattr(candidate, "source", provider_name),
+                duracao,
+            )
+            return None
+        estruturada = getattr(candidate, "estruturada", None)
+        if duracao and estruturada is not None:
+            try:
+                limite_ms = (float(duracao) + _LAST_LINE_SLACK_S) * 1000
+            except (TypeError, ValueError):
+                limite_ms = None
+            if limite_ms is not None and any(
+                (linha.fim_ms or linha.inicio_ms or 0) > limite_ms for linha in estruturada.linhas
+            ):
+                logger.debug(
+                    "candidata %s rejeitada: TTML além da duração da faixa (%ss)",
+                    getattr(candidate, "source", provider_name),
+                    duracao,
+                )
+                return None
         candidate = self._reconciliar_idioma(candidate)
         candidate.text = self._inject_instrumental_pauses(candidate.text)
         return candidate

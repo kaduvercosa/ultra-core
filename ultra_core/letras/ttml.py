@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
-from ultra_core.letras import binilyrics
+from ultra_core.letras import binilyrics, mxm_traducao
 from ultra_core.letras.idiomas import uslt_lang
 
 # Extensões de sidecar de letra que acompanham a faixa no `organize`
@@ -58,10 +58,16 @@ def normalizar_idioma(valor: object) -> str:
 
 
 def idioma_para_xml(valor: object) -> str:
-    """Idioma para ``xml:lang`` com caixa BCP 47 (``pt-BR``, ``zh-Hans``)."""
+    """Idioma para ``xml:lang`` com caixa BCP 47 (``pt-BR``, ``zh-Hans``).
+
+    Português sem região sai ``pt-BR`` (é o PT entregue pelos
+    programas); ``pt-PT`` explícito fica como veio.
+    """
     idioma = normalizar_idioma(valor)
     if not idioma:
         return ""
+    if idioma == "pt":
+        idioma = "pt-br"
     partes = idioma.split("-")
     saida = [partes[0]]
     for parte in partes[1:]:
@@ -593,13 +599,33 @@ def _render_linha(letra: LetraEstruturada, indice: int) -> str:
     return f"{abertura}{''.join(pedacos)}</p>"
 
 
+def _idioma_xml_do_texto(idioma: str, textos: list[str]) -> str:
+    """``xml:lang`` reconciliado com o texto que vai no TTML.
+
+    Detecção confiante (evidência mínima) vence o rótulo do
+    provedor: letra em português com ``idioma_original="en"`` sai
+    ``pt-BR``, nunca ``en``. Sem evidência, vale o rótulo como veio
+    (desconhecido continua sem ``xml:lang``, sem chute).
+    """
+    detectado, evidencia = mxm_traducao.detect_language(textos)
+    if (
+        detectado
+        and evidencia >= mxm_traducao.MIN_EVIDENCIA_IDIOMA
+        and mxm_traducao.lang_base(idioma) != detectado
+    ):
+        return idioma_para_xml(detectado)
+    return idioma_para_xml(idioma)
+
+
 def renderizar_ttml(letra: LetraEstruturada) -> str:
     """TTML do modelo: raiz no idioma original, tradução no ``<head>``.
 
     Tradução incompleta/ambígua não entra (só o original); tradução
     parcial completa entra só nas linhas que a têm (``for`` aponta a
     linha certa). Determinístico: mesma entrada, mesmo arquivo
-    (idempotência do retroativo e do sidecar).
+    (idempotência do retroativo e do sidecar). O ``xml:lang`` da
+    raiz e da tradução é reconciliado com o texto (PT rotulada EN
+    sai ``pt-BR``; bilíngue detecta original e tradução separados).
     """
     if any(p.inicio_ms is not None for linha in letra.linhas for p in linha.palavras):
         timing = "Word"
@@ -607,7 +633,9 @@ def renderizar_ttml(letra: LetraEstruturada) -> str:
         timing = "Line"
     else:
         timing = "None"
-    idioma_raiz = idioma_para_xml(letra.idioma_original)
+    idioma_raiz = _idioma_xml_do_texto(
+        letra.idioma_original, [linha.texto for linha in letra.linhas if linha.texto]
+    )
     raiz = (
         '<tt xmlns="http://www.w3.org/ns/ttml" '
         'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" '
@@ -620,11 +648,14 @@ def renderizar_ttml(letra: LetraEstruturada) -> str:
     partes = ['<?xml version="1.0" encoding="UTF-8"?>', raiz, "<head><metadata>"]
     for agente_id, tipo in sorted(letra.agentes.items()):
         partes.append(f"<ttm:agent type={quoteattr(tipo or 'person')} xml:id={quoteattr(agente_id)}/>")
-    if letra.bilingue and letra.idioma_traducao:
+    idioma_traducao_xml = _idioma_xml_do_texto(
+        letra.idioma_traducao, [linha.traducao for linha in letra.linhas if linha.traducao]
+    )
+    if letra.bilingue and idioma_traducao_xml:
         automatica = "true" if letra.tipo_traducao == "automatica" else "false"
         partes.append(
             f'<ttm:translation type="subtitle" '
-            f'xml:lang="{idioma_para_xml(letra.idioma_traducao)}" '
+            f'xml:lang="{idioma_traducao_xml}" '
             f'automaticallyCreated="{automatica}">'
         )
         for indice, linha in enumerate(letra.linhas):

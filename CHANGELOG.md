@@ -12,7 +12,15 @@
   (fica `unknown` até a detecção decidir); sem evidência,
   `unknown` continua `unknown` e parte desconhecida não vira
   rótulo no COMMENT. Tradução automática não traduz PT rotulada
-  EN (reconcilia antes de decidir).
+  EN (reconcilia antes de decidir). No TTML, `xml:lang` da raiz e
+  da tradução também é reconciliado com o texto (PT sai `pt-BR`,
+  inclusive campo `LYRICS_TTML`/sidecar/retroativo; `pt-PT`
+  explícito fica). Candidata com duração incompatível (último
+  verso/fim do TTML além da faixa + folga provada de 5 s; duração
+  reportada pelo provedor segue com tolerância de 4 s na seleção)
+  é rejeitada na barreira da cascata, de qualquer fonte, sem
+  descartar sincronizada boa por fade/intro dentro da folga nem
+  por ser mais curta que a faixa (outro longo).
 - **Atalho: atual nunca maior que total (master, não lançado):**
   as primitivas de `ultra_core/atalho.py` não renderizam mais par
   inconsistente tipo `08/01` (faixa 8 do álbum contra total 1 da
