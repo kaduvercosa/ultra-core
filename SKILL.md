@@ -211,6 +211,18 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   `mesmo_conteudo_fora_de_ordem`, segunda execução sem mudança).
   Ninguém anexa linha de COMMENT no fim à mão em nenhum caminho.
 - Só letra sincronizada é gravada; letra plana é sempre descartada.
+  Contrato `only_synced_lyrics=true` (aprovado 2026-12-26, `master`
+  não lançada; PyPI 0.10.6): chave comum na tabela +
+  `OpcoesLetra.only_synced_lyrics=True`, motor lê
+  `getattr(settings, "only_synced_lyrics", True)` (objeto antigo sem
+  o atributo = padrão ligado). `false` explícito no config nunca é
+  sobrescrito pelo `completar` (só acrescenta faltante com `true`) e
+  libera a plana nativa do programa que a tem; a cascata do núcleo
+  continua só sincronizada mesmo com `false` -- não inventar suporte
+  a plana no motor. TTML sem tempos não vira `LYRICS_TTML`, sidecar
+  nem derivado (`gravar_sidecar_ttml`/`aplicar_derivados_letra` com
+  `only_synced_lyrics=True` padrão; `False` explícito só para a
+  plana já gravada). Não achar sincronizada nunca apaga a existente.
   Gravar a letra no MP3 apaga só os frames USLT alvo (letra antiga de
   outra fonte); o frame `UNSYNCEDLYRICS` é preservado (mesma
   semântica de `ultra_core.tags`).
@@ -550,7 +562,11 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   como tela-casa (metade do tempo; falha 8 s/espera/travamento
   preemptam), `prefixo_fila` só com mais de 1 link (sem
   `Fila 1/1`/`Álbum 1/1`), `prefixo_download` idem p/ o direto
-  (`Download i/N ·` só com mais de 1 link), `nome_curto`
+  (`Download i/N ·` só com mais de 1 link); atual nunca maior que
+  total em nenhuma primitiva -- par inconsistente (`08/01`: faixa
+  do álbum contra total da fila/link único) perde total/prefixo e
+  mostra `[08]`/`08`, sem clamp, inclusive título de andamento já
+  gravado; `nome_curto`
   artista--título com
   orçamento dividido e corte no meio, `etapa_curta` de mapa curto
   (desconhecida = fase genérica, nunca linha crua), sequencial
@@ -856,3 +872,4 @@ de release são as do changelog automático, sem descrição manual.
 | 2026-12-25 | **Integração Deezer no orquestrador/fila (master, sem publicar):** exceção aprovada por Eduardo ao congelamento do núcleo só p/ o necessário ao Deezer; reconhecimento direto já estava na `master` pós-0.10.6 (host/`deezer.page.link`/`dzr.page.link`/`deezer:<id>`/`--em deezer`/aliases/config `executavel_deezer`/`flags_deezer`/home/doctor) e esta fatia liga fila/Atalho/nome no contrato do deezer PR #3 (`deezer_dl.fila.buscar_nome`, reserva `dzdl fila nome`, `--atalho-json` por faixa `baixadas`/`existentes`/`falhas`/`itens` estado/`anel`): `chave_do_link` Deezer (idioma opcional, `deezer://`, link curto tipo `link` incl. `link.deezer.com`), `_MODULOS_DONO`/`_COMANDOS_DONO`/`_ENV_CMD_DONO` com `ULTRA_DL_DEEZER_CMD`, destrava `udl dl --atalho/@fila` e `udl adicionar`, detalhe do JSON por faixa (faltaram do `estado: falha`, prontas por estado), migração do `fila.json` antigo do Deezer (config própria/iOS `Documents/.deezer-dl-ultra`, perfis, falho preservado, baixado não volta; corrige `fontes_migracao` que quebrava com `KeyError: 'deezer'`), busca `--type`->`--tipo`/`-l`->`--limit`, mensagens/home/docs de dois p/ três programas; merge só depois do deezer PR #3, sem bump/tag/release/PyPI (instalado segue 0.10.6 só Qobuz/Tidal) | `ultra_core/fila.py`, `ultra_core/orquestrador/`, `ultra_core/atalho.py`, `tests/test_deezer_integracao.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Fila compartilhada.md`, `pyproject.toml` |
 | 2026-12-25 | **Deezer editável/clone reconhecido em toda porta (master, sem publicar):** Eduardo autorizou processar os clones ciente do risco e mandou reconhecer Deezer editável e instalado igual qobuz/tidal em fila/Atalho/nome/doctor/direto/retry/delegado; diagnóstico: `programas.resolver()` só tentava explícito/PATH/módulo instalado e o clone `~/deezer-dl-ultra` ao lado do `~/ultra-core` (sem PyPI/PATH/instalado) caía ausente com `pip install` impossível no `.falhou` e nome tipo+id; correção mínima no núcleo congelado (necessária ao Deezer): `orquestrador/clone.py` leve (só stdlib) descobre clone validado irmão do clone do ultra-core ou `~/deezer-dl-ultra` (nome `[project]` do pyproject + marcadores `deezer_dl/__init__`/`__main__`/`fila`, nunca cwd) como último recurso (explícito/PATH/módulo instalado-editável vencem, explícito quebrado não cai p/ clone), `Resolucao` com origem/clone e `PYTHONPATH` clone+ultra na sonda e no filho em direto/busca/compartilhado, consumo delegado, retry, doctor completo e nome da fila (`python -m deezer_dl.fila nome`); doctor JSON ganha `origem`/`clone`, painel/home/rotear mostram `clone em ~/deezer-dl-ultra`, avisos/motivo/quebrado do Deezer sem pip/PyPI e `update --check` sem consultar PyPI por ele; testes por modo/porta em `tests/test_deezer_clone.py` (validação/prioridade/cwd/textos + direto/Atalho/fila nome-listar-baixar/retry/busca/login/simulação/doctor/home/rotear/update/quebrado); sem bump/tag/release/PyPI, validação iPhone/a-Shell com clone real pendente com Eduardo | `ultra_core/orquestrador/clone.py`, `ultra_core/orquestrador/programas.py`, `ultra_core/orquestrador/cli.py`, `ultra_core/orquestrador/consumo.py`, `ultra_core/orquestrador/retry.py`, `ultra_core/fila.py`, `tests/test_deezer_clone.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/ORQUESTRADOR.md` |
 | 2026-12-26 | **Pasta `skills/` do projeto (sem publicar):** skill curta `skills/ultra-core/` + `skills/ultra-compartilhado/` como fonte única das regras comuns (paridade/design/Atalho/fila/tags/COMMENT/letras/capa Apple/qualidade real/a-Shell/CI/Ruff/Codecov/devin/gates/release changelog integral/wiki pós-lançamento/segredos/DRM), que qobuz/tidal/deezer apontam em vez de copiar; README/CHANGELOG/SKILL apontando para ela, links relativos e âncoras validados por script local; sem mudança de comportamento/versão, sem tag/release/wiki, congelamento do núcleo respeitado (só documentação) | `skills/`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
+| 2026-12-26 | **Letras só sincronizadas como padrão (master, sem publicar):** Eduardo autorizou `only_synced_lyrics=true` padrão em qobuz/tidal/deezer/ultra-core (exceção nomeada ao congelamento do núcleo); chave comum na tabela + `OpcoesLetra.only_synced_lyrics=True`, motor lê `getattr(settings, "only_synced_lyrics", True)`; `completar` só acrescenta faltante com `true`, `false` explícito preservado e liberando só a plana nativa do programa (cascata do núcleo segue sincronizada); fechados TTML sem tempos na entrega/`LYRICS_TTML`/sidecar/retroativo (`gravar_sidecar_ttml`/`aplicar_derivados_letra` com `only_synced_lyrics=True` padrão), existente nunca apagada sem sincronizada; testes em `tests/test_letras_so_sincronizadas.py`; sem bump/tag/release/PyPI/wiki (PyPI segue 0.10.6), validação aparelho/conta real pendente com Eduardo | `ultra_core/configuracao.py`, `ultra_core/letras/provedores.py`, `ultra_core/letras/engine.py`, `ultra_core/letras/ttml.py`, `tests/test_letras_so_sincronizadas.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `skills/` |

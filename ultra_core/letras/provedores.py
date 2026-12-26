@@ -173,6 +173,11 @@ class OpcoesLetra:
     lyrics_providers: tuple[str, ...] = ()
     # Gravar sincronização por palavra quando a fonte a oferece.
     lyrics_word_sync: bool = False
+    # Só letra sincronizada (padrão compartilhado, aprovado 2026-12-26):
+    # plana/TTML sem tempos é descartada e nunca apaga a existente.
+    # False explícito libera a plana nativa do programa que a tem; a
+    # cascata do núcleo continua só sincronizada mesmo com False.
+    only_synced_lyrics: bool = True
     # Idioma da tradução pedida ("pt", "en"...); "" = sem tradução.
     lyrics_translation_lang: str = "pt"
     # Tradução automática opt-in (padrão desligado): sem tradução humana de

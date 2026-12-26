@@ -684,6 +684,7 @@ def gravar_sidecar_ttml(
     letra: LetraEstruturada,
     *,
     substituir: bool = True,
+    only_synced_lyrics: bool = True,
 ) -> bool:
     """Grava o ``.ttml`` ao lado do áudio (escrita atômica do núcleo).
 
@@ -691,7 +692,13 @@ def gravar_sidecar_ttml(
     apagado nem sobrescrito, devolve False sem tocar nele. Conteúdo
     idêntico também não reescreve (idempotência). Falha de disco
     devolve False -- sidecar opcional nunca derruba a letra principal.
+    ``only_synced_lyrics`` (padrão ligado, contrato compartilhado):
+    letra sem tempos não vira sidecar TTML e o existente fica;
+    ``False`` explícito preserva o comportamento anterior para quem
+    já tem a plana gravada e pede o derivado dela.
     """
+    if only_synced_lyrics and not letra.sincronizada:
+        return False
     destino = caminho_sidecar(caminho_audio)
     conteudo = renderizar_ttml(letra)
     try:
@@ -879,6 +886,7 @@ def aplicar_derivados_letra(
     campo_traducao_padrao: bool = True,
     formato: object = None,
     local: object = None,
+    only_synced_lyrics: bool = True,
 ) -> ResultadoDerivadosLetra:
     """Retroativo sem rede: acrescenta destinos formato x local que faltam.
 
@@ -906,6 +914,11 @@ def aplicar_derivados_letra(
     campo de tradução é o padrão aprovado e só sai com
     ``campo_traducao_padrao=False`` explícito. Sem principal ou com
     derivação ambígua, devolve o motivo e não toca no arquivo.
+    ``only_synced_lyrics`` (padrão ligado): principal/TTML existente
+    sem tempos não gera derivado novo (TTML embutido/arquivo, campo
+    de tradução plano) e nada existente é apagado; ``False``
+    explícito preserva o comportamento anterior sobre a plana já
+    gravada.
     """
     from ultra_core.letras import comentario as letra_comentario
     from ultra_core.letras.provedores import destinos_letra
@@ -975,6 +988,17 @@ def aplicar_derivados_letra(
     quer_ttml_embutido = bool(destinos and destinos.ttml_embutida)
     quer_lrc_arquivo = bool(destinos and destinos.lrc_arquivo)
     quer_principal = bool(destinos and destinos.lrc_embutida and not principal)
+    # Só sincronizada (padrão): sem tempos, nenhum derivado novo de
+    # TTML/campo nasce da plana já gravada -- e ela fica intacta.
+    derivados_bloqueados = bool(
+        only_synced_lyrics
+        and not estruturada.sincronizada
+        and (quer_campo or quer_ttml_arquivo or quer_ttml_embutido)
+    )
+    if derivados_bloqueados:
+        quer_campo = False
+        quer_ttml_arquivo = False
+        quer_ttml_embutido = False
     campo = campo_existente
     campo_acrescentado = False
     novas_tags: dict[str, str] = {}
@@ -1002,7 +1026,10 @@ def aplicar_derivados_letra(
     ttml_acrescentado = False
     if quer_ttml_arquivo and not ttml_presente:
         try:
-            ttml_valido = bool(ttml_embutido_existente and letra_de_ttml(ttml_embutido_existente) is not None)
+            do_embutido = letra_de_ttml(ttml_embutido_existente) if ttml_embutido_existente else None
+            ttml_valido = bool(
+                do_embutido is not None and (do_embutido.sincronizada or not only_synced_lyrics)
+            )
         except Exception:
             ttml_valido = False
         if ttml_valido:
@@ -1016,7 +1043,9 @@ def aplicar_derivados_letra(
             except OSError:
                 ttml_acrescentado = False
         else:
-            ttml_acrescentado = gravar_sidecar_ttml(caminho, estruturada, substituir=False)
+            ttml_acrescentado = gravar_sidecar_ttml(
+                caminho, estruturada, substituir=False, only_synced_lyrics=only_synced_lyrics
+            )
         ttml_presente = ttml_presente or ttml_acrescentado
     lrc_presente = destino_lrc.is_file()
     lrc_acrescentado = False
@@ -1102,6 +1131,8 @@ def aplicar_derivados_letra(
     if novas_tags:
         gravar_tags(caminho, novas_tags)
     motivos = []
+    if derivados_bloqueados:
+        motivos.append("derivados sem tempos não gravados (only_synced_lyrics)")
     if quer_campo and campo is None and any(linha.traducao for linha in estruturada.linhas):
         motivos.append("tradução sem campo aplicável (idioma/plana parcial)")
     if quer_ttml_arquivo and not ttml_presente:

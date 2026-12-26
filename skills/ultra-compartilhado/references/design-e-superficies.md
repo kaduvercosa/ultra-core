@@ -44,6 +44,9 @@ está na skill de cada programa.
   provedor real da letra com sincronia, ex. `LRCRED - sincronizada`,
   Letra sync, Tags, Pronta). Nome cortado com `…` mantendo a etapa
   inteira; provedor e sincronia reais substituem o rótulo genérico.
+  Atual nunca maior que total: posição no álbum e posição/total do
+  lote/fila são contagens separadas; par inconsistente (`08/01`) perde
+  o total/prefixo e mostra `[08]`, sem clamp.
 - Mesmo baixando em paralelo, mostrar em ordem o passo a passo de cada
   item: uma faixa/vídeo por vez, todas as etapas antes do próximo,
   faixas e vídeos na ordem correta do álbum com numeração geral (22
@@ -106,7 +109,11 @@ está na skill de cada programa.
 - Cascata de provedores do núcleo (sincronizadas primeiro), com teto de
   tempo por fonte e total para a letra nunca travar o download; a etapa
   mostra o provedor real e a sincronia, e ausência de letra é dita, não
-  silenciosa.
+  silenciosa. `only_synced_lyrics=true` é o padrão compartilhado
+  (qobuz/tidal/deezer/ultra-core): plana/TTML sem tempos descartada sem
+  apagar a existente; `false` explícito no config fica preservado
+  (completar só acrescenta faltante com `true`) e libera a plana nativa
+  do programa, com a cascata do núcleo seguindo só sincronizada.
 - Tradução automática é opt-in via Google web (padrão desligado, aviso de
   que linhas vão ao Google, original e tradução no mesmo timestamp,
   COMMENT marcando "tradução automática"); tradução humana de qualquer

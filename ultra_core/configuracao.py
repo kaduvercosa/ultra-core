@@ -216,6 +216,17 @@ CHAVES_COMUNS: tuple[ChaveConfig, ...] = (
         antigas=(("no_lrc_files", True),),
         descricao="gravar arquivo .lrc",
     ),
+    # Só sincronizada é o padrão compartilhado (aprovado 2026-12-26):
+    # letra plana/TTML sem tempos é descartada e nunca apaga a existente.
+    # `false` explícito fica preservado (completar só acrescenta a chave
+    # faltante) e libera a plana nativa do programa que a tem; a cascata
+    # do núcleo continua só sincronizada mesmo com false.
+    ChaveConfig(
+        "only_synced_lyrics",
+        "bool",
+        "true",
+        descricao="só letra sincronizada (false libera plana nativa do programa)",
+    ),
     ChaveConfig("lyrics_providers", "texto", ""),
     ChaveConfig("lyrics_word_sync", "bool", "false"),
     ChaveConfig("lyrics_translation_lang", "texto", "pt"),

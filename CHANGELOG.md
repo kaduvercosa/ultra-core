@@ -2,6 +2,35 @@
 
 ## Em desenvolvimento
 
+- **Atalho: atual nunca maior que total (master, não lançado):**
+  as primitivas de `ultra_core/atalho.py` não renderizam mais par
+  inconsistente tipo `08/01` (faixa 8 do álbum contra total 1 da
+  fila/link único): cabeçalho escalonado, faixa atual, progresso,
+  vários álbuns, etapa, espera e prefixos `Fila`/`Download`/`Retry`
+  perdem o total/prefixo inconsistente e mostram só o atual
+  (`[08]`, `08 · nome`, `Buscando letra · faixa 08`), sem clampar
+  o atual para o total; título de andamento já gravado com
+  `08/01` normaliza igual. Posição no álbum e posição/total do
+  lote/fila seguem contagens separadas de quem emite.
+- **Letras só sincronizadas como padrão (master, não lançado):**
+  `only_synced_lyrics=true` vira a chave comum da tabela de
+  configuração e o campo `OpcoesLetra.only_synced_lyrics=True`
+  (motor lê `getattr(settings, "only_synced_lyrics", True)`, objeto
+  antigo sem o atributo cai no padrão). A cascata do núcleo já
+  descartava plana/TTML sem tempos e continua descartando mesmo
+  com `false` explícito -- o `false` fica preservado no config
+  (`completar` só acrescenta a chave faltante com `true`, nunca
+  sobrescreve) e libera a letra plana nativa do programa que a
+  tem. Fechados os caminhos que gravavam TTML sem tempos sob o
+  padrão: estruturada plana não alimenta campo/TTML da entrega,
+  `_inject_metadata` recusa `LYRICS_TTML` sem tempos sem tocar no
+  existente, e `gravar_sidecar_ttml`/`aplicar_derivados_letra`
+  ganham `only_synced_lyrics=True` (padrão) sem gerar derivado de
+  plana já gravada. Não achar sincronizada nunca apaga letra
+  existente. Sem mudança nos padrões de tradução
+  automática/formato/local/word-sync e sem bump/tag/release: PyPI
+  segue a 0.10.6.
+
 - **Pasta `skills/` do projeto (sem mudança de comportamento nem de versão):**
   skill curta do ultra-core e skill compartilhada dos programas ultra
   (paridade, design, Atalho, fila, tags/COMMENT, letras, capa Apple,
