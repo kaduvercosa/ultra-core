@@ -322,6 +322,7 @@ def test_google_compartilha_o_prazo_total(tmp_path):
     # Original entregue sem tradução: o Google só teve o restante.
     assert resultado["success"] is True
     assert resultado["bilingual"] is False
+    assert resultado["deadline_exceeded"] is True
     assert sessao.timeouts and 0 < sessao.timeouts[0] <= 0.15
     assert "Olá" not in ler_tags(arquivo)["LYRICS"][0]
 
@@ -352,7 +353,7 @@ def test_dedup_espera_da_outra_thread_respeita_o_prazo(tmp_path):
 
     def lrclib_lento(query):
         entrou.set()
-        time.sleep(0.6)
+        time.sleep(1.0)
         return candidata(fonte="LRCLIB")
 
     engine._provider_lrclib = lrclib_lento
@@ -370,8 +371,113 @@ def test_dedup_espera_da_outra_thread_respeita_o_prazo(tmp_path):
     )
     decorrido = time.monotonic() - inicio
     lider.join(5)
-    assert decorrido < 0.55  # não esperou a consulta do líder terminar
+    assert decorrido < 0.8  # não esperou a consulta do líder terminar
     assert seguidor["success"] is False
     assert seguidor["deadline_exceeded"] is True
     assert caixa["lider"]["success"] is True
     assert caixa["lider"]["deadline_exceeded"] is False
+
+
+# ------------------------------------------- resposta parcelada lenta
+class ClienteParcelado:
+    """Cliente httpx real (MockTransport) com corpo parcelado lento."""
+
+    def __init__(self, pedacos, intervalo):
+        self.pedacos = pedacos
+        self.intervalo = intervalo
+        self.fechada = False
+        dono = self
+
+        class Fluxo(httpx.SyncByteStream):
+            def __iter__(self):
+                for pedaco in dono.pedacos:
+                    time.sleep(dono.intervalo)
+                    yield pedaco
+
+            def close(self):
+                dono.fechada = True
+
+        def handler(request):
+            return httpx.Response(200, stream=Fluxo(), headers={"content-type": "application/json"})
+
+        self._cliente = httpx.Client(transport=httpx.MockTransport(handler))
+
+    def stream(self, method, url, **kwargs):
+        return self._cliente.stream(method, url, **kwargs)
+
+
+def test_resposta_parcelada_lenta_respeita_prazo_de_parede():
+    http_resiliente._reset_state_for_tests()
+    cliente = ClienteParcelado([b'{"a":', b"1", b"}"], intervalo=0.15)
+    inicio = time.monotonic()
+    with http_budget(0.3, limitar_timeout=True), pytest.raises(HttpBudgetExceeded):
+        request_sync(cliente, "GET", "https://exemplo.test/x", timeout=8)
+    # Não esperou a resposta inteira (0.45 s de pedaços) nem o timeout.
+    assert time.monotonic() - inicio < 0.9
+    assert cliente.fechada is True
+
+
+def test_streaming_dentro_do_prazo_preserva_conteudo():
+    http_resiliente._reset_state_for_tests()
+    cliente = ClienteParcelado([b'{"a":', b"1}"], intervalo=0.01)
+    with http_budget(5, limitar_timeout=True):
+        resposta = request_sync(cliente, "GET", "https://exemplo.test/x", timeout=8)
+    assert resposta.status_code == 200
+    assert resposta.json() == {"a": 1}
+
+
+# ------------------------------------------------ trava do Musixmatch
+def test_trava_do_token_musixmatch_respeita_o_prazo(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    engine = engine_com_fontes(
+        ("_provider_binilyrics", "_provider_musixmatch"),
+        settings=OpcoesLetra(lyrics_translation_lang="pt"),
+    )
+    engine._provider_binilyrics = lambda query: candidata()
+    # Outra faixa segurando a trava do token durante o prazo inteiro.
+    assert engine._mxm_lock.acquire(timeout=1)
+    try:
+        inicio = time.monotonic()
+        resultado = engine.fetch_and_inject(
+            arquivo, "Artista", "Faixa", "Álbum", quiet=True, total_budget=0.3
+        )
+        decorrido = time.monotonic() - inicio
+    finally:
+        engine._mxm_lock.release()
+    assert decorrido < 2
+    assert resultado["success"] is True
+    assert resultado["source"] == "BiniLyrics"
+    assert resultado["deadline_exceeded"] is True
+
+
+# --------------------------------------- candidata interrompida/cache
+def test_candidata_interrompida_nao_vira_cache_completo(tmp_path):
+    arquivo1 = flac_minimo(tmp_path / "um.flac")
+    arquivo2 = flac_minimo(tmp_path / "dois.flac")
+    engine = engine_com_fontes(("_provider_lrclib",), settings=OpcoesLetra(lyrics_translation_lang="pt"))
+    chamadas = []
+
+    def lrclib(query):
+        chamadas.append(1)
+        if len(chamadas) == 1:
+            time.sleep(0.4)  # retorna depois do prazo: reserva local
+            return candidata(fonte="LRCLIB")
+        return candidata(BILINGUE, "LRCLIB", bilingual=True, translation_kind="humana")
+
+    engine._provider_lrclib = lrclib
+    primeiro = engine.fetch_and_inject(arquivo1, "Artista", "Faixa", "Álbum", quiet=True, total_budget=0.3)
+    assert primeiro["success"] is True and primeiro["bilingual"] is False
+    # Mesma faixa de novo, com tempo: consulta a fonte, não herda o cache.
+    segundo = engine.fetch_and_inject(arquivo2, "Artista", "Faixa", "Álbum", quiet=True)
+    assert len(chamadas) == 2
+    assert segundo["success"] is True and segundo["bilingual"] is True
+
+
+def test_ultima_fonte_retornando_sem_letra_apos_prazo_marca_tempo_esgotado(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    engine = engine_com_fontes(("_provider_lrclib",))
+    engine._provider_lrclib = lambda query: time.sleep(0.4)
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True, total_budget=0.3)
+    assert resultado["success"] is False
+    assert resultado["deadline_exceeded"] is True
+    assert resultado["error"] == "letra: tempo esgotado (0.3s)"

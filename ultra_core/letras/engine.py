@@ -804,6 +804,28 @@ class LyricsEngine:
         """
         return lrc_text
 
+    @contextlib.contextmanager
+    def _trava_mxm(self) -> Any:
+        """Trava do token do Musixmatch respeitando o prazo total.
+
+        Em downloads paralelos outra faixa pode segurar a trava durante
+        a obtenção do token; com prazo total aberto, esperar a trava
+        também cabe no prazo -- vencido, ``HttpBudgetExceeded`` e a
+        reserva é entregue em vez de ficar retida na trava. Sem prazo
+        total, espera como sempre.
+        """
+        restante = tempo_restante_requisicao()
+        if restante is None:
+            with self._mxm_lock:
+                yield
+            return
+        if restante <= 0 or not self._mxm_lock.acquire(timeout=restante):
+            raise HttpBudgetExceeded("", 0.0, "tempo")
+        try:
+            yield
+        finally:
+            self._mxm_lock.release()
+
     def _fetch_musixmatch_lyrics(
         self,
         artist: Any,
@@ -824,7 +846,7 @@ class LyricsEngine:
         self._mxm_local.meta = None  # so' vale para a consulta que acabar bem
 
         try:
-            with self._mxm_lock:
+            with self._trava_mxm():
                 if not self._mxm_token:
                     resp_token = request_sync(
                         self.session,
@@ -1701,52 +1723,75 @@ class LyricsEngine:
         )
 
     def _consultar_fonte_dedup(self, provider_name: str, query: Any, network_budget: Any) -> Any:
-        """``_consultar_fonte`` com dedup por track_id/ISRC e em voo."""
+        """``_consultar_fonte`` com dedup por track_id/ISRC e em voo.
+
+        Candidata obtida com o prazo total já vencido (ex.: tradução do
+        Musixmatch cortada pelo prazo, letra sincronizada sem tradução)
+        vale como reserva desta chamada, mas não é publicada no cache
+        como resultado completo: a próxima cópia da faixa, com tempo,
+        consulta a fonte de novo. Seguidor em voo que ainda tem prazo
+        também reconsulta em vez de herdar a versão interrompida.
+        """
         chave = self._chave_dedup(provider_name, query, network_budget)
         trava, cache, em_voo = self._dedup_estado()
-        with trava:
-            pronta = cache.get(chave)
-            if pronta is not None:
-                cache.move_to_end(chave)
-                return copy.copy(pronta)
-            espera = em_voo.get(chave)
-            if espera is None:
-                espera = [threading.Event(), None, None]
-                em_voo[chave] = espera
-                lider = True
-            else:
-                lider = False
-        if not lider:
-            # Com prazo total aberto, esperar a consulta da outra thread
-            # também cabe no prazo: vencido, desiste sem tocar na entrada
-            # em voo (o líder conclui e cacheia como sempre). Sem prazo
-            # total, espera como sempre.
+        reconsultou = False
+        while True:
+            with trava:
+                pronta = cache.get(chave)
+                if pronta is not None:
+                    cache.move_to_end(chave)
+                    return copy.copy(pronta)
+                espera = em_voo.get(chave)
+                if espera is None:
+                    espera = [threading.Event(), None, None]
+                    em_voo[chave] = espera
+                    lider = True
+                else:
+                    lider = False
+            if not lider:
+                # Com prazo total aberto, esperar a consulta da outra thread
+                # também cabe no prazo: vencido, desiste sem tocar na entrada
+                # em voo (o líder conclui como sempre). Sem prazo total,
+                # espera como sempre.
+                restante = tempo_restante_requisicao()
+                if restante is None:
+                    espera[0].wait()
+                elif restante <= 0 or not espera[0].wait(restante):
+                    raise HttpBudgetExceeded("", 0.0, "tempo")
+                if espera[2] is not None:
+                    raise espera[2]
+                candidata = espera[1]
+                if (
+                    candidata is not None
+                    and getattr(candidata, "_prazo_interrompeu", False)
+                    and not reconsultou
+                    and (restante is None or restante > 0)
+                ):
+                    reconsultou = True
+                    continue
+                return copy.copy(candidata) if candidata is not None else None
+            try:
+                candidata = self._consultar_fonte(provider_name, query, network_budget)
+            except BaseException as exc:
+                with trava:
+                    em_voo.pop(chave, None)
+                    espera[2] = exc
+                    espera[0].set()
+                raise
             restante = tempo_restante_requisicao()
-            if restante is None:
-                espera[0].wait()
-            elif restante <= 0 or not espera[0].wait(restante):
-                raise HttpBudgetExceeded("", 0.0, "tempo")
-            if espera[2] is not None:
-                raise espera[2]
-            return copy.copy(espera[1]) if espera[1] is not None else None
-        try:
-            candidata = self._consultar_fonte(provider_name, query, network_budget)
-        except BaseException as exc:
+            interrompida = candidata is not None and restante is not None and restante <= 0
+            if interrompida:
+                candidata._prazo_interrompeu = True
             with trava:
                 em_voo.pop(chave, None)
-                espera[2] = exc
+                if candidata is not None and not interrompida:
+                    cache[chave] = copy.copy(candidata)
+                    cache.move_to_end(chave)
+                    while len(cache) > self._DEDUP_MAXIMO:
+                        cache.popitem(last=False)
+                espera[1] = candidata
                 espera[0].set()
-            raise
-        with trava:
-            em_voo.pop(chave, None)
-            if candidata is not None:
-                cache[chave] = copy.copy(candidata)
-                cache.move_to_end(chave)
-                while len(cache) > self._DEDUP_MAXIMO:
-                    cache.popitem(last=False)
-            espera[1] = candidata
-            espera[0].set()
-        return candidata
+            return candidata
 
     def _somente_sincronizadas(self) -> bool:
         """``only_synced_lyrics`` das opções (ausente = True, padrão).
@@ -2396,7 +2441,11 @@ class LyricsEngine:
 
         def _prazo_vencido() -> bool:
             nonlocal prazo_vencido
-            if prazo_total is not None and time.monotonic() >= prazo_total:
+            # Tolerância curta: requisição limitada ao restante termina
+            # no prazo, mas a resolução do relógio monotônico (Windows)
+            # pode mostrar o instante ainda um tick antes dele.
+            tolerancia = min(0.025, (total_budget or 0) * 0.1)
+            if prazo_total is not None and time.monotonic() >= prazo_total - tolerancia:
                 prazo_vencido = True
                 result["deadline_exceeded"] = True
             return prazo_vencido
@@ -2413,6 +2462,9 @@ class LyricsEngine:
             # e a gravação local segue mesmo depois do prazo.
             _prazo_vencido()
             candidate = self._com_traducao_automatica(candidate, network_budget)
+            # Google pode consumir o restante e devolver a original sem
+            # erro: o resultado marca o prazo vencido do mesmo jeito.
+            _prazo_vencido()
             # Só TTML: candidata sem estruturada derivável não entrega
             # nada -- cascata continua p/ fonte compatível.
             if (
@@ -2514,6 +2566,9 @@ class LyricsEngine:
                 if entrega is not None:
                     return entrega
 
+        # Última fonte pode retornar normalmente (sem letra) já depois
+        # do prazo: confere o relógio antes de decidir o aviso.
+        _prazo_vencido()
         if prazo_vencido:
             # Sem reserva para entregar: o motivo é o prazo total, não
             # erro/limite de uma fonte isolada.

@@ -70,6 +70,9 @@ class _Budget:
     # (só espera) aninhado num prazo total não pode encurtar a requisição
     # além do que o prazo total manda.
     prazo_requisicao: float | None = None
+    # Duração do prazo total ao abrir (teto do restante, contra o
+    # epsilon da subtração de floats do relógio monotônico no Windows).
+    prazo_requisicao_duracao: float | None = None
 
 
 # ContextVar: vale para a thread/tarefa que abriu o ``with`` e é independente
@@ -102,18 +105,18 @@ def http_budget(
     deadline = time.monotonic() + total
     cap = max(0.0, float(max_cooldown_wait))
     prazo_requisicao = deadline if limitar_timeout else None
+    prazo_duracao = total if limitar_timeout else None
     atual = _budget.get()
     if atual is not None:
         deadline = min(deadline, atual.deadline)
         cap = min(cap, atual.max_cooldown_wait)
         total = min(total, atual.total)
-        if atual.prazo_requisicao is not None:
-            prazo_requisicao = (
-                atual.prazo_requisicao
-                if prazo_requisicao is None
-                else min(prazo_requisicao, atual.prazo_requisicao)
-            )
-    token = _budget.set(_Budget(deadline, cap, total, prazo_requisicao))
+        if atual.prazo_requisicao is not None and (
+            prazo_requisicao is None or atual.prazo_requisicao <= prazo_requisicao
+        ):
+            prazo_requisicao = atual.prazo_requisicao
+            prazo_duracao = atual.prazo_requisicao_duracao
+    token = _budget.set(_Budget(deadline, cap, total, prazo_requisicao, prazo_duracao))
     try:
         yield
     finally:
@@ -147,7 +150,10 @@ def tempo_restante_requisicao() -> float | None:
     budget = _budget.get()
     if budget is None or budget.prazo_requisicao is None:
         return None
-    return budget.prazo_requisicao - time.monotonic()
+    restante = budget.prazo_requisicao - time.monotonic()
+    if budget.prazo_requisicao_duracao is not None:
+        restante = min(budget.prazo_requisicao_duracao, restante)
+    return restante
 
 
 def _kwargs_com_timeout_limitado(host: str, kwargs: dict[str, Any]) -> dict[str, Any]:
@@ -248,6 +254,69 @@ async def _await_host(host: str, espera: EsperaDemora | None = None) -> None:
         await vigia_padrao().dormir_async(delay, espera)
 
 
+def _exigir_prazo_requisicao(host: str) -> None:
+    restante = tempo_restante_requisicao()
+    if restante is not None and restante <= 0:
+        raise HttpBudgetExceeded(host, 0.0, "tempo")
+
+
+def _executar_sync(client, method, url, host, kwargs):
+    """Uma tentativa síncrona; com prazo total, lê em streaming.
+
+    O timeout do httpx limita cada espera por dados, não a duração da
+    requisição: resposta parcelada lenta (um pedaço a cada poucos
+    segundos) passaria do prazo total sem nenhum timeout estourar.
+    Lendo em streaming e conferindo o prazo a cada pedaço, o prazo de
+    parede vale: vencido, a resposta é fechada e
+    ``HttpBudgetExceeded`` sobe. Sem prazo total (ou cliente sem
+    ``stream``, como mocks), a chamada é a de sempre.
+    """
+    kwargs_limitado = _kwargs_com_timeout_limitado(host, kwargs)
+    if tempo_restante_requisicao() is None or not hasattr(client, "stream"):
+        return getattr(client, method.lower())(url, **kwargs_limitado)
+    with client.stream(method, url, **kwargs_limitado) as response:
+        pedacos = []
+        for pedaco in response.iter_bytes():
+            pedacos.append(pedaco)
+            _exigir_prazo_requisicao(host)
+        _exigir_prazo_requisicao(host)
+        if isinstance(response, httpx.Response):
+            return httpx.Response(
+                response.status_code,
+                headers=response.headers,
+                content=b"".join(pedacos),
+                request=response.request,
+                extensions=response.extensions,
+            )
+        return response
+
+
+async def _executar_async(client, method, url, host, kwargs):
+    """``_executar_sync`` assíncrono, com a mesma leitura em streaming."""
+    kwargs_limitado = _kwargs_com_timeout_limitado(host, kwargs)
+    if tempo_restante_requisicao() is None or not hasattr(client, "stream"):
+        # O endpoint assinado do Qobuz historicamente usa .request() no projeto;
+        # manter essa interface também preserva clientes e mocks compatíveis.
+        if "track/lyricsUrl" in url:
+            return await client.request(method.lower(), url, **kwargs_limitado)
+        return await getattr(client, method.lower())(url, **kwargs_limitado)
+    async with client.stream(method, url, **kwargs_limitado) as response:
+        pedacos = []
+        async for pedaco in response.aiter_bytes():
+            pedacos.append(pedaco)
+            _exigir_prazo_requisicao(host)
+        _exigir_prazo_requisicao(host)
+        if isinstance(response, httpx.Response):
+            return httpx.Response(
+                response.status_code,
+                headers=response.headers,
+                content=b"".join(pedacos),
+                request=response.request,
+                extensions=response.extensions,
+            )
+        return response
+
+
 def request_sync(
     client: httpx.Client,
     method: str,
@@ -286,7 +355,7 @@ def _request_sync_vigiado(client, method, url, host, attempts, espera, kwargs):
         espera.atualizar(tentativa=attempt, motivo="rede")
         _wait_host(host, espera)
         try:
-            response = getattr(client, method.lower())(url, **_kwargs_com_timeout_limitado(host, kwargs))
+            response = _executar_sync(client, method, url, host, kwargs)
             status = getattr(response, "status_code", 200)
             retryable = isinstance(status, int) and (status in {408, 425, 429} or status >= 500)
             if not retryable:
@@ -371,13 +440,7 @@ async def _request_async_vigiado(client, method, url, host, attempts, espera, kw
         espera.atualizar(tentativa=attempt, motivo="rede")
         await _await_host(host, espera)
         try:
-            # O endpoint assinado do Qobuz historicamente usa .request() no projeto;
-            # manter essa interface também preserva clientes e mocks compatíveis.
-            kwargs_tentativa = _kwargs_com_timeout_limitado(host, kwargs)
-            if "track/lyricsUrl" in url:
-                response = await client.request(method.lower(), url, **kwargs_tentativa)
-            else:
-                response = await getattr(client, method.lower())(url, **kwargs_tentativa)
+            response = await _executar_async(client, method, url, host, kwargs)
             status = getattr(response, "status_code", 200)
             retryable = isinstance(status, int) and (status in {408, 425, 429} or status >= 500)
             if not retryable:
