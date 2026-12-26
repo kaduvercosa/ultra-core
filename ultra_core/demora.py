@@ -132,6 +132,7 @@ __all__ = [
     "dormir_async",
     "dormir_sync",
     "formatar_espera",
+    "limpar_linha_viva",
     "motivo_de_status",
     "postfix_sem_dados",
     "reiniciar_demora_para_testes",
@@ -218,6 +219,54 @@ def motivo_de_status(status: int) -> str:
     if status in (408, 425):
         return "sem_resposta"
     return "servidor_erro"
+
+
+def _largura_celulas(texto: str) -> int:
+    """Largura visível aproximada (CJK=2, combinante=0), sem ANSI."""
+    total = 0
+    for caractere in _ANSI.sub("", texto):
+        if unicodedata.combining(caractere):
+            continue
+        total += 2 if unicodedata.east_asian_width(caractere) in {"W", "F"} else 1
+    return total
+
+
+def _truncar_celulas(texto: str, limite: int, *, unicode: bool = True) -> str:
+    """Trunca p/ caber em ``limite`` células, com reticências no fim."""
+    if limite <= 0:
+        return ""
+    if _largura_celulas(texto) <= limite:
+        return texto
+    reticencias = "…" if unicode else "."
+    # Pelo meio: o fim carrega contagem/motivo ("próxima tentativa
+    # em 30s · há 12s", "% · velocidade") e não pode ser o cortado.
+    cabeca_limite = max(1, (limite - 1) * 3 // 5)
+    cauda_limite = max(1, limite - 1 - cabeca_limite)
+    corte: list[str] = []
+    largura = 0
+    for caractere in texto:
+        celulas = (
+            0
+            if unicodedata.combining(caractere)
+            else (2 if unicodedata.east_asian_width(caractere) in {"W", "F"} else 1)
+        )
+        if largura + celulas > cabeca_limite:
+            break
+        corte.append(caractere)
+        largura += celulas
+    cauda: list[str] = []
+    largura = 0
+    for caractere in reversed(texto):
+        celulas = (
+            0
+            if unicodedata.combining(caractere)
+            else (2 if unicodedata.east_asian_width(caractere) in {"W", "F"} else 1)
+        )
+        if largura + celulas > cauda_limite:
+            break
+        cauda.append(caractere)
+        largura += celulas
+    return "".join(corte).rstrip() + reticencias + "".join(reversed(cauda)).lstrip()
 
 
 def _duracao(segundos: float) -> str:
@@ -557,9 +606,6 @@ class VigiaDemora:
         return texto
 
     def _decorar(self, texto: str, *, permanente: bool) -> str:
-        largura = self._largura()
-        if len(texto) > largura:
-            texto = texto[: max(1, largura - 1)].rstrip() + "…"
         if not self._unicode():
             texto = _sem_acento(texto)
         if permanente:
@@ -575,6 +621,13 @@ class VigiaDemora:
             rotulo = f"[*] {cabeca}: "
         else:
             rotulo, resto = "[*] ", texto
+        # A linha viva NUNCA pode ocupar a última coluna: terminal que
+        # avança ao escrever nela (a-Shell) quebra a linha, o próximo
+        # "\r" cai na linha seguinte e cada redesenho vira uma linha
+        # permanente repetida de "Aguardando" (foto 2026-12-26). O
+        # prefixo "[*] " conta na largura -- era ele que estourava.
+        limite = max(1, self._largura() - 1)
+        resto = _truncar_celulas(resto, max(1, limite - _largura_celulas(rotulo)), unicode=self._unicode())
         if self._cor() and self._tty():
             escape = _escape_accent(self.config.accent)
             if escape:
@@ -585,6 +638,20 @@ class VigiaDemora:
         if self._linha_viva and self._tty() and not self.config.json_modo:
             self._escrever("\r\033[K")
         self._linha_viva = False
+        # Redesenho imediato no próximo tick: quem limpa p/ imprimir
+        # linha permanente não pode deixar a espera muda por ~1 s.
+        self._ultima_viva_em = 0.0
+
+    def limpar_linha_viva(self) -> None:
+        """Limpa a linha transitória antes de uma linha permanente.
+
+        Sem isto, o print permanente (stdout) cola no fim da linha
+        viva (stderr, sem "\n") e confirma as duas na mesma linha
+        física -- o "[10/20] Baixando" grudado no "Aguardando" da
+        foto. A espera continua registrada e redesenha no tick
+        seguinte, abaixo da linha permanente: uma linha só, sempre.
+        """
+        self._limpar_viva()
 
     def _linha_permanente(
         self, registro: _Registro, agora: float, *, rotulo: str = "", tipo: str = "permanente"
@@ -634,6 +701,11 @@ class VigiaDemora:
         permanente = self.config.limiar_quiet if self.config.quiet else self.config.limiar_permanente
         devidos: list[_Registro] = []
         for registro in ativos:
+            # Bytes fluindo não é demora: a árvore/barra já é o
+            # progresso (desenho aprovado). Só stall/retry -- sem
+            # byte novo há >= limiar -- ganha linha "Aguardando".
+            if registro.ultimo_byte is not None and instante - registro.ultimo_byte < self.config.limiar_viva:
+                continue
             decorrido = instante - registro.inicio
             conhecida = (
                 registro.espera_total >= self.config.limiar_conhecida
@@ -644,7 +716,13 @@ class VigiaDemora:
                 devidos.append(registro)
         # Permanente: aos 30 s (60 no quiet), depois <= 1/min -- um
         # aviso só para o grupo paralelo, com limite compartilhado.
-        atrasados = [r for r in ativos if not r.aguardando_usuario and instante - r.inicio >= permanente]
+        atrasados = [
+            r
+            for r in ativos
+            if not r.aguardando_usuario
+            and instante - r.inicio >= permanente
+            and not (r.ultimo_byte is not None and instante - r.ultimo_byte < self.config.limiar_viva)
+        ]
         if atrasados and (
             self._ultimo_permanente_em is None
             or instante - self._ultimo_permanente_em >= _INTERVALO_PERMANENTE_S
@@ -663,6 +741,9 @@ class VigiaDemora:
                     rotulo=f"{len(atrasados)} esperas longas, mais antiga",
                 )
         if not devidos:
+            # Nada devido (ex.: bytes voltaram a fluir): a linha viva
+            # anterior some em vez de ficar velha na tela.
+            self._limpar_viva()
             return
         if self.config.json_modo:
             # Evento só no canal de eventos, no máximo 1x/s no agregado.
@@ -939,6 +1020,11 @@ def tela_espera_atalho(
         tentativas=total_tentativas,
         segundos=0,
     )
+
+
+def limpar_linha_viva() -> None:
+    """Limpa a linha viva do vigia padrão (antes de linha permanente)."""
+    vigia_padrao().limpar_linha_viva()
 
 
 def resumo_esperas() -> list[str]:
