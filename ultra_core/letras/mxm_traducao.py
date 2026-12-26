@@ -187,6 +187,24 @@ def detect_language(texts: list[str]) -> tuple[str | None, int]:
     return best, best_score
 
 
+def detectar_idioma_confiante(texts: list[str]) -> str | None:
+    """Idioma detectado com evidência para vencer um rótulo, ou None.
+
+    Vocalização ("na na na") não conta como evidência -- refrão sem
+    palavras não rotula a faixa -- e o alfabeto do idioma detectado
+    precisa ser o da maior parte do texto: refrão em inglês dentro
+    de letra coreana/japonesa não vira EN/PT.
+    """
+    versos = [texto for texto in texts if texto and not is_vocable_only(texto)]
+    idioma, evidencia = detect_language(versos)
+    if not idioma or evidencia < MIN_EVIDENCIA_IDIOMA:
+        return None
+    participacao = script_share(versos, idioma)
+    if participacao is not None and participacao <= 0.5:
+        return None
+    return idioma
+
+
 def _is_cjk(texts: list[str]) -> bool:
     """True se a maior parte das letras e' japones, chines ou coreano."""
     return any((script_share(texts, lang) or 0.0) > 0.5 for lang in ("ja", "zh", "ko"))

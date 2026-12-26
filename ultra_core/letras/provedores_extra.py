@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 USER_AGENT = f"ultra-core/{__version__} (https://github.com/kaduvercosa/ultra-core)"
 _LRC_STAMP = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
+_LRC_WORD_STAMP = re.compile(r"<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>")
 _ISRC = re.compile(r"^[A-Z]{2}[A-Z0-9]{3}\d{7}$", re.I)
 
 
@@ -112,7 +113,7 @@ class ExtraLyricsProviders:
         if seconds <= 0:
             return True
         stamps = []
-        for match in _LRC_STAMP.finditer(text or ""):
+        for match in list(_LRC_STAMP.finditer(text or "")) + list(_LRC_WORD_STAMP.finditer(text or "")):
             minute, sec, fraction = match.groups()
             # LRC's 1–2 digits mean centiseconds, 3 digits mean milliseconds.
             fraction = fraction or "0"
@@ -126,6 +127,29 @@ class ExtraLyricsProviders:
         except (ValueError, TypeError):
             return None
         if doc.timing == "plain":
+            return None
+        # Duração incompatível rejeita aqui, antes do retorno
+        # antecipado: a alternativa da mesma fonte (QQ depois do
+        # Apple, busca depois do ISRC) ainda é tentada. Mesma folga
+        # de 5 s da barreira da cascata, versos e palavras.
+        try:
+            limite_ms = (float(query.duration) + 5) * 1000
+        except (TypeError, ValueError):
+            limite_ms = None
+        if (
+            limite_ms is not None
+            and float(query.duration) > 0
+            and any(
+                tempo > limite_ms
+                for linha in doc.lines
+                for tempo in (
+                    linha.begin or 0,
+                    linha.end or 0,
+                    *(span.begin or 0 for span in linha.spans),
+                    *(span.end or 0 for span in linha.spans),
+                )
+            )
+        ):
             return None
         use_words = doc.timing == "word" and bool(getattr(self.settings, "lyrics_word_sync", False))
         original = binilyrics.to_word_lrc(doc) if use_words else binilyrics.to_line_lrc(doc)

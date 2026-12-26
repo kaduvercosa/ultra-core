@@ -176,7 +176,7 @@ _TITLE_VERSION_PAREN_RE = re.compile(
     r"|single version|album version)\b[^\)\]]*[\)\]]",
     re.IGNORECASE,
 )
-_LRC_TS_CAPTURE_RE = re.compile(r"\[(\d{2,}):(\d{2})(?:\.(\d+))?\]")
+_LRC_TS_CAPTURE_RE = re.compile(r"[\[<](\d{1,}):(\d{2})(?:[.:](\d+))?[\]>]")
 # Folga entre o ultimo verso e a duracao da faixa (arredondamentos, silencio).
 _LAST_LINE_SLACK_S = 5
 MAX_QUERY_VARIANTS = 5  # as 4 de sempre + a variante "A & B" (so' p/ listas com virgula)
@@ -237,9 +237,11 @@ def _artist_with_ampersand(artist: Any) -> str:
 
 
 def lrc_fits_duration(text: Any, duration: Any) -> bool:
-    """False se o ultimo verso comeca DEPOIS do fim da faixa (versao errada).
+    """False se o ultimo verso/palavra comeca DEPOIS do fim da faixa.
 
-    Sem duracao conhecida ou sem timestamps, nao ha o que checar: True.
+    Versão errada: conta também as marcas de palavra do LRC
+    estendido (``<mm:ss.xx>``), com a mesma folga de 5 s. Sem
+    duracao conhecida ou sem timestamps, nao ha o que checar: True.
     """
     try:
         duration = float(duration)
@@ -1739,12 +1741,8 @@ class LyricsEngine:
             originais = [linha for linha in originais if linha]
             traducoes = []
 
-        def _detectar(textos: list[str]) -> str | None:
-            idioma, evidencia = mxm_traducao.detect_language(textos)
-            return idioma if idioma and evidencia >= mxm_traducao.MIN_EVIDENCIA_IDIOMA else None
-
-        detectado_original = _detectar(originais)
-        detectado_traducao = _detectar(traducoes) if traducoes else None
+        detectado_original = mxm_traducao.detectar_idioma_confiante(originais)
+        detectado_traducao = mxm_traducao.detectar_idioma_confiante(traducoes) if traducoes else None
         if detectado_original is None and detectado_traducao is None:
             return candidate
 
@@ -1833,7 +1831,14 @@ class LyricsEngine:
             except (TypeError, ValueError):
                 limite_ms = None
             if limite_ms is not None and any(
-                (linha.fim_ms or linha.inicio_ms or 0) > limite_ms for linha in estruturada.linhas
+                tempo > limite_ms
+                for linha in estruturada.linhas
+                for tempo in (
+                    linha.inicio_ms or 0,
+                    linha.fim_ms or 0,
+                    *(palavra.inicio_ms or 0 for palavra in linha.palavras),
+                    *(palavra.fim_ms or 0 for palavra in linha.palavras),
+                )
             ):
                 logger.debug(
                     "candidata %s rejeitada: TTML além da duração da faixa (%ss)",

@@ -607,12 +607,8 @@ def _idioma_xml_do_texto(idioma: str, textos: list[str]) -> str:
     ``pt-BR``, nunca ``en``. Sem evidência, vale o rótulo como veio
     (desconhecido continua sem ``xml:lang``, sem chute).
     """
-    detectado, evidencia = mxm_traducao.detect_language(textos)
-    if (
-        detectado
-        and evidencia >= mxm_traducao.MIN_EVIDENCIA_IDIOMA
-        and mxm_traducao.lang_base(idioma) != detectado
-    ):
+    detectado = mxm_traducao.detectar_idioma_confiante(textos)
+    if detectado and mxm_traducao.lang_base(idioma) != detectado:
         return idioma_para_xml(detectado)
     return idioma_para_xml(idioma)
 
@@ -1021,6 +1017,16 @@ def aplicar_derivados_letra(
     quer_principal = bool(destinos and destinos.lrc_embutida and not principal)
     # Só sincronizada (padrão): sem tempos, nenhum derivado novo de
     # TTML/campo nasce da plana já gravada -- e ela fica intacta.
+    # Exceção por destino: copiar o TTML embutido sincronizado para
+    # arquivo continua valendo mesmo com principal plana (a fonte
+    # desse destino é o próprio TTML, que tem tempos).
+    embutido_sincronizado = False
+    if ttml_embutido_existente:
+        try:
+            doc_embutido = letra_de_ttml(ttml_embutido_existente)
+            embutido_sincronizado = bool(doc_embutido and doc_embutido.sincronizada)
+        except Exception:
+            embutido_sincronizado = False
     derivados_bloqueados = bool(
         only_synced_lyrics
         and not estruturada.sincronizada
@@ -1028,8 +1034,9 @@ def aplicar_derivados_letra(
     )
     if derivados_bloqueados:
         quer_campo = False
-        quer_ttml_arquivo = False
         quer_ttml_embutido = False
+        if not embutido_sincronizado:
+            quer_ttml_arquivo = False
     campo = campo_existente
     campo_acrescentado = False
     novas_tags: dict[str, str] = {}

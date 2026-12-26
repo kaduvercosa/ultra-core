@@ -281,3 +281,116 @@ def test_candidata_ttml_fim_alem_da_faixa_rejeitada():
         estruturada=estruturada,
     )
     assert _consultar_com_duracao(_engine(), candidata, 180) is None
+
+
+# ---------------------------------------------- apontamentos do devin (PR #85)
+def test_opcoes_letra_posicional_publicado_preservado():
+    # Terceiro posicional continua lyrics_translation_lang.
+    opcoes = OpcoesLetra((), False, "")
+    assert opcoes.lyrics_translation_lang == ""
+    assert opcoes.only_synced_lyrics is True
+    assert OpcoesLetra(only_synced_lyrics=False).only_synced_lyrics is False
+
+
+def test_refrao_vocalizacao_nao_rotula_pt():
+    # Versos japoneses + "na na na" não viram PT (nem pulam tradução).
+    texto = (
+        "[00:01.000]君の声が聞こえる夜に\n"
+        "[00:05.000]星空の下で待っている\n"
+        "[00:09.000]Na na na na na na\n"
+        "[00:13.000]Na na na na na na"
+    )
+    candidata = LyricsCandidate(text=texto, source="LRCLIB", synchronized=True, language="unknown")
+    assert _engine()._reconciliar_idioma(candidata).language == "unknown"
+
+
+def test_traducao_coreana_refrao_ingles_nao_vira_en_no_ttml():
+    from ultra_core.letras.ttml import LetraEstruturada, LinhaLetra, letra_de_ttml, renderizar_ttml
+
+    estruturada = LetraEstruturada(
+        linhas=(
+            LinhaLetra(
+                texto="Hello world again",
+                inicio_ms=1000,
+                traducao="너의 목소리가 들리는 밤에 별빛 아래에서 기다리고 있어",
+            ),
+            LinhaLetra(
+                texto="I love you and I will always be with you",
+                inicio_ms=5000,
+                traducao="I love you and I will always be with you",
+            ),
+            LinhaLetra(
+                texto="Stay with me tonight",
+                inicio_ms=9000,
+                traducao="오늘 밤 내 곁에 있어 줘 영원히 함께하고 싶어",
+            ),
+        ),
+        idioma_original="en",
+        idioma_traducao="ko",
+        tipo_traducao="humana",
+    )
+    ttml = renderizar_ttml(estruturada)
+    assert '<ttm:translation type="subtitle" xml:lang="ko"' in ttml
+    relida = letra_de_ttml(ttml, idioma_traducao="ko")
+    assert relida is not None and relida.bilingue
+
+
+def test_palavra_alem_do_fim_rejeitada():
+    candidata = LyricsCandidate(
+        text="[02:59.000]<02:59.000>verso <03:10.000>tardio",
+        source="Teste",
+        synchronized=True,
+        language="pt",
+    )
+    assert _consultar_com_duracao(_engine(), candidata, 180) is None
+
+
+def test_ttml_incompativel_nao_bloqueia_alternativa_da_fonte():
+    # BetterLyrics: Apple devolve TTML longo demais, QQ tem o certo.
+    from ultra_core.letras.provedores_extra import ExtraLyricsProviders
+
+    ttml_longo = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" xml:lang="pt"><body><div>'
+        '<p begin="1.000" end="3.000">começo</p>'
+        '<p begin="209.000" end="210.000">verso de outra versão</p>'
+        "</div></body></tt>"
+    )
+    lrc_certo = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" xml:lang="pt"><body><div>'
+        '<p begin="1.000" end="3.000">eu não quero mais ficar sem você aqui</p>'
+        '<p begin="5.000" end="8.000">meu amor eu estou com você para sempre</p>'
+        "</div></body></tt>"
+    )
+
+    class Resposta:
+        def __init__(self, texto):
+            self.status_code = 200
+            self.text = texto
+
+    class Sessao:
+        def get(self, url, **kwargs):
+            return Resposta(ttml_longo if "/qq/" not in url else lrc_certo)
+
+    provedores = ExtraLyricsProviders(
+        session=Sessao(),
+        settings=OpcoesLetra(),
+        candidate_factory=lambda text, source, synced, **kw: LyricsCandidate(text, source, synced, **kw),
+        bilingual_builder=lambda original, traducao: original,
+    )
+    candidata = provedores.betterlyrics(LyricsQuery(artist="A", track="T", album="", duration=180))
+    assert candidata is not None
+    assert "outra versão" not in candidata.text
+
+
+def test_retroativo_principal_plana_exporta_ttml_embutido_sincronizado(tmp_path):
+    from ultra_core.letras.ttml import aplicar_derivados_letra, renderizar_ttml
+    from ultra_core.tags.escrita import gravar_tags
+
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    ttml = renderizar_ttml(letra_de_lrcs(PT_LRC, idioma_original="pt"))
+    gravar_tags(arquivo, {"LYRICS": "eu não quero mais ficar sem você", "LYRICS_TTML": ttml})
+    resultado = aplicar_derivados_letra(arquivo, formato="ttml", local="arquivo")
+    assert resultado.ttml_acrescentado is True
+    assert (tmp_path / "faixa.ttml").read_text(encoding="utf-8").strip() == ttml.strip()
+    # Principal plana continua intacta, sem campo derivado dela.
+    assert ler_tags(arquivo)["LYRICS"] == ["eu não quero mais ficar sem você"]
