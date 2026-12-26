@@ -2,6 +2,17 @@
 
 ## Em desenvolvimento
 
+- **Idioma da letra é o do texto entregue (master, não lançado):**
+  detecção confiante pelo texto (palavras comuns, evidência mínima)
+  vence o metadado do provedor -- letra em português rotulada EN
+  vira PT no `language`, na estruturada (campo `LYRICS-<LANG>`/
+  TTML), no COMMENT slot 07 e no `LYRICS_LANG`; bilíngue detecta
+  original e tradução separados (EN+PT continua EN+PT, rótulo
+  trocado corrige o campo); Qobuz sem `lang` não chuta mais `en`
+  (fica `unknown` até a detecção decidir); sem evidência,
+  `unknown` continua `unknown` e parte desconhecida não vira
+  rótulo no COMMENT. Tradução automática não traduz PT rotulada
+  EN (reconcilia antes de decidir).
 - **Atalho: atual nunca maior que total (master, não lançado):**
   as primitivas de `ultra_core/atalho.py` não renderizam mais par
   inconsistente tipo `08/01` (faixa 8 do álbum contra total 1 da

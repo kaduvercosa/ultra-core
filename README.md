@@ -409,6 +409,11 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
   vira campo `LYRICS_TTML`, sidecar nem derivado do retroativo
   (`aplicar_derivados_letra`/`gravar_sidecar_ttml` aceitam
   `only_synced_lyrics=False` explícito para a plana já gravada).
+  O idioma rotulado é o da letra entregue: detecção confiante pelo
+  texto vence o metadado do provedor (PT rotulada EN vira PT no
+  COMMENT/`LYRICS_LANG`/campo `LYRICS-<LANG>`; bilíngue detecta
+  original e tradução separados; sem evidência, `unknown` fica
+  `unknown`, sem chute).
 - Traduções TTML associadas às linhas (BiniLyrics e afins) e tradução do
   Musixmatch com checagens de completude, versão e idioma.
 - Tradução automática **opt-in** (`lyrics_auto_translation`, desligada por

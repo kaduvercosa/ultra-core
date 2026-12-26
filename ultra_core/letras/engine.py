@@ -658,7 +658,9 @@ class LyricsEngine:
             "synced": synced,
             "plain": plain,
             "source": "qobuz",
-            "lang": original.get("lang", "en"),
+            # Sem lang da fonte é desconhecido, nunca chute "en":
+            # a reconciliação pelo texto decide (ou fica unknown).
+            "lang": original.get("lang") or "unknown",
             "translation_langs": lyrics_response.get("translation_langs", []),
             "translations": [],
         }
@@ -1423,6 +1425,7 @@ class LyricsEngine:
                 formato=destinos.formato,
                 local=destinos.local,
             )
+        candidate = self._reconciliar_idioma(candidate)
         result["synchronized"] = candidate.synchronized
         result["bilingual"] = candidate.bilingual
         result["translation_kind"] = getattr(candidate, "translation_kind", "") or ""
@@ -1702,6 +1705,82 @@ class LyricsEngine:
         """
         return bool(getattr(getattr(self, "settings", None), "only_synced_lyrics", True))
 
+    def _reconciliar_idioma(self, candidate: Any) -> Any:
+        """Idioma rotulado = idioma da letra entregue, não chute da fonte.
+
+        Detecção confiante pelo texto (palavras comuns, evidência
+        mínima do ``mxm_traducao``) vence o metadado do provedor:
+        letra em português rotulada EN vira PT no ``language``, na
+        estruturada (campo ``LYRICS-<LANG>``/TTML) e, por consequência,
+        no COMMENT slot 07, resumo e ``LYRICS_LANG``. Bilíngue detecta
+        original e tradução separados (EN+PT continua EN+PT). Sem
+        evidência suficiente, o rótulo da fonte fica como veio e
+        ``unknown`` continua ``unknown`` -- nada é inventado.
+        """
+        if candidate is None:
+            return candidate
+        estruturada = getattr(candidate, "estruturada", None)
+        if estruturada is not None and not estruturada.sincronizada:
+            estruturada = None
+        if estruturada is not None:
+            originais = [linha.texto for linha in estruturada.linhas if linha.texto]
+            traducoes = [linha.traducao for linha in estruturada.linhas if linha.traducao]
+        elif getattr(candidate, "bilingual", False):
+            derivada = self._estruturada_da_candidata(candidate)
+            if derivada is None:
+                return candidate
+            originais = [linha.texto for linha in derivada.linhas if linha.texto]
+            traducoes = [linha.traducao for linha in derivada.linhas if linha.traducao]
+        else:
+            originais = [
+                re.sub(r"<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>", "", _LRC_TIMESTAMP_RE.sub("", linha)).strip()
+                for linha in str(candidate.text or "").splitlines()
+            ]
+            originais = [linha for linha in originais if linha]
+            traducoes = []
+
+        def _detectar(textos: list[str]) -> str | None:
+            idioma, evidencia = mxm_traducao.detect_language(textos)
+            return idioma if idioma and evidencia >= mxm_traducao.MIN_EVIDENCIA_IDIOMA else None
+
+        detectado_original = _detectar(originais)
+        detectado_traducao = _detectar(traducoes) if traducoes else None
+        if detectado_original is None and detectado_traducao is None:
+            return candidate
+
+        partes = [parte.strip() for parte in str(candidate.language or "").split("+")]
+        while len(partes) < 2:
+            partes.append("")
+        # Mesma base detectada preserva a região da fonte (pt-BR);
+        # base diferente troca pelo detectado, sem região inventada.
+        if detectado_original and mxm_traducao.lang_base(partes[0]) != detectado_original:
+            partes[0] = detectado_original
+        if detectado_traducao and mxm_traducao.lang_base(partes[1]) != detectado_traducao:
+            partes[1] = detectado_traducao
+        if getattr(candidate, "bilingual", False):
+            candidate.language = "+".join(parte or "unknown" for parte in partes[:2])
+        else:
+            candidate.language = partes[0] or "unknown"
+        if estruturada is not None:
+            from dataclasses import replace as _replace
+
+            candidate.estruturada = _replace(
+                estruturada,
+                idioma_original=(
+                    detectado_original
+                    if detectado_original
+                    and mxm_traducao.lang_base(estruturada.idioma_original) != detectado_original
+                    else estruturada.idioma_original
+                ),
+                idioma_traducao=(
+                    detectado_traducao
+                    if detectado_traducao
+                    and mxm_traducao.lang_base(estruturada.idioma_traducao) != detectado_traducao
+                    else estruturada.idioma_traducao
+                ),
+            )
+        return candidate
+
     def _consultar_fonte(self, provider_name: str, query: Any, network_budget: Any) -> Any:
         """Consulta uma fonte e devolve a candidata (ou None).
 
@@ -1731,6 +1810,7 @@ class LyricsEngine:
                 self._somente_sincronizadas(),
             )
             return None
+        candidate = self._reconciliar_idioma(candidate)
         candidate.text = self._inject_instrumental_pauses(candidate.text)
         return candidate
 
@@ -1871,6 +1951,9 @@ class LyricsEngine:
         """
         if candidate is None or getattr(candidate, "bilingual", False):
             return candidate
+        # PT rotulada EN não pode disparar tradução PT->PT: o idioma
+        # real do texto manda antes de decidir traduzir.
+        candidate = self._reconciliar_idioma(candidate)
         if not getattr(self.settings, "lyrics_auto_translation", False):
             return candidate
         destino = normalizar_idioma_destino(getattr(self.settings, "lyrics_translation_lang", ""))

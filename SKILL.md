@@ -211,6 +211,12 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   `mesmo_conteudo_fora_de_ordem`, segunda execução sem mudança).
   Ninguém anexa linha de COMMENT no fim à mão em nenhum caminho.
 - Só letra sincronizada é gravada; letra plana é sempre descartada.
+  Idioma rotulado é o da letra entregue: detecção confiante pelo
+  texto vence o metadado do provedor (PT rotulada EN vira PT em
+  `language`/estruturada/campo `LYRICS-<LANG>`/COMMENT 07/
+  `LYRICS_LANG`; bilíngue original e tradução separados; Qobuz sem
+  `lang` é `unknown`, nunca chute `en`; sem evidência, `unknown`
+  fica `unknown`).
   Contrato `only_synced_lyrics=true` (aprovado 2026-12-26, `master`
   não lançada; PyPI 0.10.6): chave comum na tabela +
   `OpcoesLetra.only_synced_lyrics=True`, motor lê

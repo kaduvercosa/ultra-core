@@ -114,6 +114,9 @@ está na skill de cada programa.
   apagar a existente; `false` explícito no config fica preservado
   (completar só acrescenta faltante com `true`) e libera a plana nativa
   do programa, com a cascata do núcleo seguindo só sincronizada.
+  Idioma exibido/gravado é o da letra entregue (detecção confiante
+  pelo texto vence rótulo errado do provedor; `unknown` sem evidência
+  não vira chute EN).
 - Tradução automática é opt-in via Google web (padrão desligado, aviso de
   que linhas vão ao Google, original e tradução no mesmo timestamp,
   COMMENT marcando "tradução automática"); tradução humana de qualquer
