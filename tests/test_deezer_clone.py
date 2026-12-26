@@ -462,9 +462,27 @@ def test_cwd_com_modulo_plantado_nao_substitui_clone(ambiente, tmp_path, monkeyp
     saida = capfd.readouterr().out
     assert "deezer-dl-ultra 0.1.0-clone" in saida and "PLANTADO" not in saida
     assert FilaCompartilhada().nomes_dos_links([D_ALBUM], reserva=True) == [NOME]
-    # Bootstrap do 3.10 (sem -P) tem o mesmo efeito.
+    # Bootstrap do 3.10 (sem -P) tem o mesmo efeito, inclusive
+    # rodando da raiz do clone (a raiz explícita do PYTHONPATH não
+    # pode ser removida junto com a entrada implícita do cwd).
+    import subprocess
+
     comando = clone_mod.comando_clone("deezer_dl", versao=(3, 10))
     assert comando[1] == "-c" and "run_module" in comando[2]
+    ambiente_filho = {**os.environ, **clone_mod.ambiente_clone(str(ambiente["clone"]))}
+    for pasta in (ambiente["clone"], trabalho):
+        resultado = subprocess.run(
+            [*comando, "--version"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            cwd=pasta,
+            env=ambiente_filho,
+            check=False,
+        )
+        assert resultado.returncode == 0, resultado.stderr
+        assert "deezer-dl-ultra 0.1.0-clone" in resultado.stdout
+        assert "PLANTADO" not in resultado.stdout
 
 
 def test_nome_respeita_executavel_configurado_e_perfil(ambiente, capsys):

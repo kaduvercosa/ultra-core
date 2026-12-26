@@ -143,13 +143,14 @@ def ambiente_clone(clone: str, base: Mapping[str, str] | None = None) -> dict[st
     return {"PYTHONPATH": os.pathsep.join(partes), "PYTHONSAFEPATH": "1"}
 
 
-# Bootstrap do Python 3.10 (sem -P/PYTHONSAFEPATH): tira a pasta
-# atual do sys.path antes de rodar o módulo do clone, com o mesmo
-# argv que o dono veria em ``python -m modulo ...``.
+# Bootstrap do Python 3.10 (sem -P/PYTHONSAFEPATH): tira só a
+# entrada implícita vazia (a pasta atual) do sys.path antes de
+# rodar o módulo do clone -- as raízes explícitas do PYTHONPATH
+# ficam, mesmo quando o cwd é a raiz do clone --, com o mesmo argv
+# que o dono veria em ``python -m modulo ...``.
 _BOOTSTRAP = (
-    "import os,runpy,sys;"
-    "cwd=os.getcwd();"
-    "sys.path=[p for p in sys.path if p not in ('',cwd)];"
+    "import runpy,sys;"
+    "sys.path=[p for p in sys.path if p!=''];"
     "sys.argv=sys.argv[1:];"
     "runpy.run_module(sys.argv[0],run_name='__main__',alter_sys=True)"
 )
