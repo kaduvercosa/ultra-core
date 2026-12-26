@@ -537,9 +537,9 @@ def test_ramos_da_descoberta_e_reparo(ambiente, tmp_path, monkeypatch, capsys):
     assert programas._extra_modulo("deezer_dl", {"PYTHONPATH": "/nada"}) == ("/nada",)
     # Reparo Deezer: Windows com Python do irmão e sem Python conhecido.
     monkeypatch.setattr(programas, "detectar_dispositivo", lambda: "windows")
-    aviso_win = programas._aviso_quebrado(
-        "deezer", "ImportError: x", [r"C:\venv\Scripts\python.exe", "-m", "deezer_dl"]
-    )
+    python_exe = tmp_path / "python.exe"
+    python_exe.write_text("", encoding="utf-8")
+    aviso_win = programas._aviso_quebrado("deezer", "ImportError: x", [str(python_exe), "-m", "deezer_dl"])
     assert "CMD:" in aviso_win and "PowerShell:" in aviso_win
     monkeypatch.setattr(programas, "detectar_dispositivo", lambda: "linux")
     aviso_sem_python = programas._aviso_quebrado("deezer", "ImportError: x", ["dzdl"])
