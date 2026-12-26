@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ultra_core.demora import vigia_padrao, vigiar
-from ultra_core.orquestrador.clone import ambiente_clone, clone_deezer
+from ultra_core.orquestrador.clone import ambiente_clone, clone_deezer, comando_clone
 from ultra_core.orquestrador.config import Config
 from ultra_core.orquestrador.exceptions import ProgramaAusente, ProgramaQuebrado
 from ultra_core.orquestrador.referencia import DEEZER, QOBUZ, TIDAL
@@ -313,7 +313,7 @@ def resolver_detalhado(programa: str, config: Config) -> Resolucao | None:
     if programa == DEEZER:
         clone = clone_deezer()
         if clone:
-            return Resolucao([sys.executable, "-m", str(dados["modulo"])], "clone", clone)
+            return Resolucao(comando_clone(str(dados["modulo"])), "clone", clone)
     return None
 
 
@@ -440,6 +440,17 @@ def _chave_sonda(comando: list[str], contexto: str, extra: tuple[object, ...] = 
     return tuple(partes)
 
 
+def _modulo_do_comando(comando: list[str]) -> str:
+    """Módulo de ``python [-P] -m modulo``/bootstrap do clone; "" se não."""
+    if len(comando) >= 3 and comando[1] == "-m":
+        return comando[2]
+    if len(comando) >= 4 and comando[1] == "-P" and comando[2] == "-m":
+        return comando[3]
+    if len(comando) >= 4 and comando[1] == "-c" and "run_module" in comando[2]:
+        return comando[3]
+    return ""
+
+
 def _depende_da_pasta(comando: list[str]) -> bool:
     """O lançador é relativo à pasta atual (ou pode depender dela)?
 
@@ -448,7 +459,11 @@ def _depende_da_pasta(comando: list[str]) -> bool:
     pelado do PATH (módulo pode vir do clone na pasta atual, sem
     instalação) só têm o significado certo rodando na pasta atual.
     """
+    modulo = _modulo_do_comando(comando)
+    sem_pasta = bool(modulo) and (comando[1] == "-P" or "run_module" in comando[2])
     for indice, arg in enumerate(comando):
+        if sem_pasta and arg == modulo:
+            continue  # nome do módulo não é arquivo da pasta atual
         expandido = os.path.expanduser(arg)
         if os.path.isabs(expandido):
             continue
@@ -456,7 +471,9 @@ def _depende_da_pasta(comando: list[str]) -> bool:
             return True
         if os.path.isfile(expandido) and (indice > 0 or not shutil.which(expandido)):
             return True
-    if len(comando) >= 3 and comando[1] == "-m":
+    if _modulo_do_comando(comando) and comando[1] != "-P" and "run_module" not in comando[2]:
+        # -P/bootstrap do clone já tiram a pasta atual do sys.path:
+        # a sonda isolada e a execução real enxergam o mesmo módulo.
         primeiro = os.path.expanduser(comando[0])
         if not os.path.isabs(primeiro) and os.path.sep not in primeiro:
             return True
@@ -554,8 +571,9 @@ def falha_importacao(
         base = list(comando)
         argv = [*comando, "--version"]
         dependente = _depende_da_pasta(comando)
-        if len(comando) >= 3 and comando[1] == "-m":
-            extra = _extra_modulo(comando[2], ambiente)
+        modulo_comando = _modulo_do_comando(comando)
+        if modulo_comando:
+            extra = _extra_modulo(modulo_comando, ambiente)
     else:
         modulo = str(_INFO[programa]["modulo"])
         if _spec_modulo(modulo) is None:
@@ -635,7 +653,9 @@ def _python_do_comando(comando: list[str]) -> str:
         _eh_python(primeiro)
         and len(comando) > 1
         and (
-            comando[1] == "-m" or comando[1].endswith(".py") or os.path.isfile(os.path.expanduser(comando[1]))
+            bool(_modulo_do_comando(comando))
+            or comando[1].endswith(".py")
+            or os.path.isfile(os.path.expanduser(comando[1]))
         )
     ):
         if os.path.sep in primeiro or os.path.isfile(primeiro):
@@ -715,14 +735,23 @@ def _aviso_quebrado(programa: str, detalhe: str, comando: list[str] | None = Non
     dados = _INFO[programa]
     if programa == DEEZER:
         # Sem PyPI, pip não repara o Deezer: clone e núcleo se
-        # atualizam juntos, no clone/editável de cada um.
+        # atualizam juntos, no clone/editável de cada um -- com o
+        # Python do irmão quando ele é conhecido (venv dele), senão
+        # o reparo instalaria no ambiente errado.
+        python_irmao = _python_do_comando(comando or [])
+        if python_irmao and (detectar_dispositivo() == "windows" or python_irmao.lower().endswith(".exe")):
+            comando_editavel = _editavel_windows(citar_argumento(python_irmao, windows=True))
+        elif python_irmao:
+            comando_editavel = f"{shlex.quote(python_irmao)} -m pip install -e . --no-deps"
+        else:
+            comando_editavel = _pip_editavel()
         return "\n".join(
             [
                 f"{dados['nome']} foi encontrado, mas falhou ao importar: {detalhe}",
                 "Provável dessincronia entre o clone do deezer-dl-ultra e o "
                 "ultra-core. Atualize os dois clones juntos (ele ainda não "
                 "está no PyPI, então pip não o repara).",
-                f"Em modo editável: git pull nos dois clones e {_pip_editavel()} em cada um.",
+                f"Em modo editável: git pull nos dois clones e {comando_editavel} em cada um.",
                 "Depois confira com: udl doctor",
             ]
         )
@@ -1001,11 +1030,8 @@ def versao(comando: list[str], ambiente: Mapping[str, str] | None = None) -> str
     # chave da pasta atual, que é onde esta chamada executa. Na rota
     # clone, ``ambiente`` traz o PYTHONPATH sem o qual o --version
     # nem importa o módulo.
-    extra = (
-        _extra_modulo(comando[2], ambiente)
-        if len(comando) >= 3 and comando[0] == sys.executable and comando[1] == "-m"
-        else ()
-    )
+    modulo_comando = _modulo_do_comando(comando)
+    extra = _extra_modulo(modulo_comando, ambiente) if modulo_comando and comando[0] == sys.executable else ()
     chave_isolada = _chave_sonda(comando, "isolado", extra)
     if chave_isolada in _IMPORT_OK:
         return _IMPORT_OK[chave_isolada]

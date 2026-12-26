@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from collections.abc import Mapping
 
 _PACOTE_DEEZER = "deezer-dl-ultra"
@@ -125,16 +126,44 @@ def clone_deezer() -> str:
 
 
 def ambiente_clone(clone: str, base: Mapping[str, str] | None = None) -> dict[str, str]:
-    """``PYTHONPATH`` do filho da rota clone: clone + ultra na frente.
+    """Ambiente do filho da rota clone: ``PYTHONPATH`` clone+ultra.
 
     O herdado continua depois (sem duplicar clone/raiz): o
     ``deezer_dl`` resolve no clone e o ``ultra_core`` na mesma raiz
     deste processo, mesmo com ``PYTHONPATH`` herdado apontando para
-    outra cópia.
+    outra cópia. ``PYTHONSAFEPATH=1`` tira a pasta atual da frente do
+    ``sys.path`` do filho (Python 3.11+): módulo plantado no cwd não
+    substitui o clone validado que a sonda aprovou fora dele.
     """
     herdado = (os.environ if base is None else base).get("PYTHONPATH", "")
     partes = [clone, raiz_ultra_core()]
     for parte in herdado.split(os.pathsep):
         if parte and parte not in partes:
             partes.append(parte)
-    return {"PYTHONPATH": os.pathsep.join(partes)}
+    return {"PYTHONPATH": os.pathsep.join(partes), "PYTHONSAFEPATH": "1"}
+
+
+# Bootstrap do Python 3.10 (sem -P/PYTHONSAFEPATH): tira a pasta
+# atual do sys.path antes de rodar o módulo do clone, com o mesmo
+# argv que o dono veria em ``python -m modulo ...``.
+_BOOTSTRAP = (
+    "import os,runpy,sys;"
+    "cwd=os.getcwd();"
+    "sys.path=[p for p in sys.path if p not in ('',cwd)];"
+    "sys.argv=sys.argv[1:];"
+    "runpy.run_module(sys.argv[0],run_name='__main__',alter_sys=True)"
+)
+
+
+def comando_clone(modulo: str, versao: tuple[int, ...] | None = None) -> list[str]:
+    """Argv base da rota clone sem a pasta atual no ``sys.path``.
+
+    ``python -P -m modulo`` no 3.11+; no 3.10, bootstrap equivalente
+    via ``-c``. Sem isso, ``deezer_dl`` plantado no cwd executaria no
+    lugar do clone validado (a sonda roda isolada e aprovaria o
+    clone, a execução real rodaria o plantado).
+    """
+    atual = sys.version_info if versao is None else versao
+    if tuple(atual[:2]) >= (3, 11):
+        return [sys.executable, "-P", "-m", modulo]
+    return [sys.executable, "-c", _BOOTSTRAP, modulo]

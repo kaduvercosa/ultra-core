@@ -595,10 +595,15 @@ def _dados_doctor(config: Config) -> tuple[dict[str, object], int, list[str]]:
 
 
 def _caminho_curto(caminho: str) -> str:
-    """Caminho com ``~`` quando está na casa (painel conciso)."""
-    casa = os.path.expanduser("~")
-    if casa and caminho.startswith(casa + os.sep):
-        return "~" + caminho[len(casa) :]
+    """Caminho com ``~`` quando está na casa (painel conciso).
+
+    Compara caminho real dos dois lados (Windows mistura caixa e
+    nome curto 8.3 entre ``USERPROFILE`` e o clone resolvido).
+    """
+    casa = os.path.realpath(os.path.expanduser("~"))
+    real = os.path.realpath(caminho)
+    if casa and real.casefold().startswith((casa + os.sep).casefold()):
+        return "~/" + real[len(casa) + 1 :].replace(os.sep, "/")
     return caminho
 
 
@@ -815,7 +820,7 @@ def _fila(config: Config, args: list[str]) -> int:
         # Link sem esquema entra normalizado: o nome é procurado na
         # referência roteada, não no texto original.
         normalizadas = [referencia.valor for referencia in referencias]
-        nomes = fila.nomes_dos_links(normalizadas, reserva=True)
+        nomes = fila.nomes_dos_links(normalizadas, reserva=True, perfil=config.perfil)
         for ref, nome in zip(normalizadas, nomes, strict=True):
             print(rotulo_com_nome(ref, nome))
         if ultimo_erro():
@@ -826,7 +831,7 @@ def _fila(config: Config, args: list[str]) -> int:
             raise ErroUso("uso: udl fila listar (sem argumentos)")
         itens = fila.todos()
         linhas = []
-        nomes_itens = fila.nomes_dos_itens(itens, reserva=True)
+        nomes_itens = fila.nomes_dos_itens(itens, reserva=True, perfil_padrao=config.perfil)
         for i, (item, nome) in enumerate(zip(itens, nomes_itens, strict=True), 1):
             sufixo = ""
             if item.estado == "andamento":
@@ -860,7 +865,7 @@ def _fila(config: Config, args: list[str]) -> int:
     if acao == "nome":
         if not resto:
             raise ErroUso("uso: udl fila nome <url> [url...]")
-        nomes = fila.nomes_dos_links(resto, reserva=True)
+        nomes = fila.nomes_dos_links(resto, reserva=True, perfil=config.perfil)
         for link, nome in zip(resto, nomes, strict=True):
             print(rotulo_com_nome(link, nome))
         if ultimo_erro():

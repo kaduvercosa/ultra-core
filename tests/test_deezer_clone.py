@@ -177,7 +177,8 @@ def test_clone_da_casa_resolve_com_origem_e_pythonpath(ambiente):
     assert resolucao is not None
     assert resolucao.origem == "clone"
     assert resolucao.clone == str(ambiente["clone"])
-    assert resolucao.comando == [sys.executable, "-m", "deezer_dl"]
+    assert resolucao.comando == clone_mod.comando_clone("deezer_dl")
+    assert resolucao.ambiente()["PYTHONSAFEPATH"] == "1"
     partes = resolucao.ambiente()["PYTHONPATH"].split(os.pathsep)
     assert partes[:2] == [str(ambiente["clone"]), str(ambiente["raiz"])]
     assert programas.resolver("deezer", Config(valores={})) == resolucao.comando
@@ -440,3 +441,56 @@ def test_clone_quebrado_doctor_e_direto_sem_pip(ambiente, capsys):
     assert main(["deezer", "--version"]) == 1
     erro = capsys.readouterr().err
     assert "pip install -U deezer" not in erro and "udl doctor" in erro
+
+
+def test_cwd_com_modulo_plantado_nao_substitui_clone(ambiente, tmp_path, monkeypatch, capfd):
+    # devin PR #83: sonda isolada aprova o clone, mas a execução real
+    # no cwd plantado rodaria o deezer_dl de lá sem -P/PYTHONSAFEPATH.
+    trabalho = tmp_path / "trabalho"
+    plantado = trabalho / "deezer_dl"
+    plantado.mkdir(parents=True)
+    (plantado / "__init__.py").write_text("", encoding="utf-8")
+    (plantado / "__main__.py").write_text("print('PLANTADO')\n", encoding="utf-8")
+    (plantado / "fila.py").write_text(
+        "def buscar_nome(link, timeout=4.0):\n    return 'Plantado — Nome'\n"
+        "if __name__ == '__main__':\n    print('Plantado — Nome')\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(trabalho)
+    programas._IMPORT_OK.clear()
+    assert main(["deezer", "--version"]) == 0
+    saida = capfd.readouterr().out
+    assert "deezer-dl-ultra 0.1.0-clone" in saida and "PLANTADO" not in saida
+    assert FilaCompartilhada().nomes_dos_links([D_ALBUM], reserva=True) == [NOME]
+    # Bootstrap do 3.10 (sem -P) tem o mesmo efeito.
+    comando = clone_mod.comando_clone("deezer_dl", versao=(3, 10))
+    assert comando[1] == "-c" and "run_module" in comando[2]
+
+
+def test_nome_respeita_executavel_configurado_e_perfil(ambiente, capsys):
+    # devin PR #83: explícito quebrado na config não pode cair p/ o
+    # clone na consulta de nome (download rejeitaria o explícito).
+    from ultra_core.orquestrador.config import gravar
+
+    gravar("executavel_deezer", "/nao/existe/dzdl-antigo")
+    assert main(["adicionar", D_ALBUM]) == 0
+    saida = capsys.readouterr()
+    assert NOME not in saida.out
+    assert not any(r["argv"][:2] == ["fila", "nome"] for r in chamadas(ambiente))
+    # Perfil com explícito quebrado idem, mesmo com o geral limpo.
+    gravar("executavel_deezer", "")
+    gravar("executavel_deezer", "/nao/existe/dzdl-casa", perfil="casa")
+    fila = FilaCompartilhada()
+    assert fila.nomes_dos_links([D_FAIXA], reserva=True, perfil="casa") == [""]
+
+
+def test_aviso_quebrado_deezer_usa_python_do_irmao(ambiente, tmp_path, monkeypatch):
+    # devin PR #83: reparo editável no Python do venv do irmão.
+    venv = tmp_path / ".venv-deezer"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "pyvenv.cfg").write_text("home = /usr\n", encoding="utf-8")
+    python_venv = venv / "bin" / "python"
+    python_venv.write_text("", encoding="utf-8")
+    aviso = programas._aviso_quebrado("deezer", "ImportError: x", [str(python_venv), "-m", "deezer_dl"])
+    assert f"{python_venv} -m pip install -e . --no-deps" in aviso
+    assert "pip install -U deezer" not in aviso

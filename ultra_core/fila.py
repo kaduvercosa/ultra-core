@@ -83,7 +83,7 @@ from typing import Any
 
 from ultra_core.demora import vigia_padrao
 from ultra_core.executores import isolada, thread_isolada
-from ultra_core.orquestrador.clone import ambiente_clone, clone_deezer
+from ultra_core.orquestrador.clone import ambiente_clone, clone_deezer, comando_clone
 from ultra_core.orquestrador.referencia import DEEZER, PROGRAMAS, QOBUZ, TIDAL, rotear
 from ultra_core.plataforma import (
     detectar_dispositivo,
@@ -652,17 +652,34 @@ def _com_prazo(
     return nome
 
 
+def _explicito_config(programa: str, perfil: str = "") -> str:
+    """``executavel_<programa>`` da config efetiva (perfil inclusive).
+
+    Import tardio: a fila leve só lê a config do orquestrador quando
+    a reserva de nome precisa dela. Falha de leitura degrada p/ ""
+    (nome é extra, nunca trava a fila).
+    """
+    try:
+        from ultra_core.orquestrador.config import ler_config
+
+        return ler_config(perfil)[f"executavel_{programa}"].strip()
+    except Exception:
+        return ""
+
+
 def _nome_pelo_executavel(
     programa: str,
     link: str,
     prazo: float,
     diretorio: str = "",
     iniciado: list[bool] | None = None,
+    perfil: str = "",
 ) -> tuple[str | None, str]:
     """Reserva pipx/clone: ``<dono> fila nome LINK`` capturado, prazo curto.
 
     Só quando o módulo não importa neste interpretador. Explícito
-    (ambiente) e PATH vencem; sem eles, o Deezer cai no clone
+    (config efetiva/perfil ou ambiente, mesma precedência do
+    resolvedor de download) e PATH vencem; sem eles, o Deezer cai no clone
     validado irmão/casa (``python -m deezer_dl.fila nome LINK`` com
     ``PYTHONPATH`` clone+ultra, módulo leve sem importar a CLI
     inteira), igual ao download pela rota clone. A saída é o
@@ -673,7 +690,7 @@ def _nome_pelo_executavel(
     """
     if os.environ.get(ENV_NOME_DELEGADO):
         return None, f"módulo do {_NOME_PROGRAMA[programa]} indisponível"
-    configurado = os.environ.get(_ENV_CMD_DONO[programa], "").strip()
+    configurado = _explicito_config(programa, perfil) or os.environ.get(_ENV_CMD_DONO[programa], "").strip()
     if configurado:
         try:
             # Regra do sistema alvo: no Windows aspa dupla agrupa e
@@ -692,7 +709,7 @@ def _nome_pelo_executavel(
     if not base and not configurado and programa == DEEZER:
         clone = clone_deezer()
         if clone:
-            base = [sys.executable, "-m", "deezer_dl.fila"]
+            base = comando_clone("deezer_dl.fila")
     if not base:
         return None, f"módulo do {_NOME_PROGRAMA[programa]} indisponível"
     # Lançador configurado pelo nome (qdl.cmd no PATH) resolve antes
@@ -757,6 +774,7 @@ def _buscar_nome_do_dono(
     *,
     diretorio: str = "",
     reserva: bool = False,
+    perfil: str = "",
 ) -> str | None:
     """Nome legível perguntado ao dono do link (nunca inventado aqui).
 
@@ -808,7 +826,7 @@ def _buscar_nome_do_dono(
                         sobra = restante()
                         if sobra <= 0:
                             return None, "tempo esgotado ao consultar o nome"
-                        return _nome_pelo_executavel(programa, link, sobra, diretorio, iniciado)
+                        return _nome_pelo_executavel(programa, link, sobra, diretorio, iniciado, perfil)
                     return None, f"módulo do {_NOME_PROGRAMA[programa]} indisponível"
                 if not achado:
                     # O dono registra o motivo dele (rede/API/timeout).
@@ -2448,6 +2466,7 @@ class FilaCompartilhada:
             buscar=buscar,
             usar_slug=usar_slug,
             reserva=reserva,
+            perfil=item.perfil,
         )
         return nome or (exibicao if usar_slug else "")
 
@@ -2460,6 +2479,7 @@ class FilaCompartilhada:
         buscar: Callable[[str, float], str | None] | None = None,
         usar_slug: bool = True,
         reserva: bool = False,
+        perfil: str = "",
     ) -> str:
         """Nome legível: cache compartilhado -> dono do link -> slug.
 
@@ -2477,7 +2497,9 @@ class FilaCompartilhada:
         if guardado:
             return guardado
         if rede and _rede_ligada():
-            achado = _buscar_nome_do_dono(link, timeout, buscar, diretorio=self.dir, reserva=reserva)
+            achado = _buscar_nome_do_dono(
+                link, timeout, buscar, diretorio=self.dir, reserva=reserva, perfil=perfil
+            )
             if achado:
                 self.guardar_nome(f"{chave[0]}:{chave[1]}:{chave[2]}", achado)
                 return achado
@@ -2495,6 +2517,7 @@ class FilaCompartilhada:
         orcamento_s: float | None = LISTAR_ORCAMENTO_S,
         buscar: Callable[[str, float], str | None] | None = None,
         reserva: bool = False,
+        perfil: str = "",
     ) -> list[str]:
         """Nomes legíveis de vários links, alinhados com ``links``.
 
@@ -2533,7 +2556,9 @@ class FilaCompartilhada:
                     restante = min(restante, fim - time.monotonic())
                 if restante > 0:
                     nome = (
-                        _buscar_nome_do_dono(link, restante, buscar, diretorio=self.dir, reserva=reserva)
+                        _buscar_nome_do_dono(
+                            link, restante, buscar, diretorio=self.dir, reserva=reserva, perfil=perfil
+                        )
                         or ""
                     )
                     if nome:
@@ -2557,6 +2582,7 @@ class FilaCompartilhada:
         orcamento_s: float | None = LISTAR_ORCAMENTO_S,
         buscar: Callable[[str, float], str | None] | None = None,
         reserva: bool = False,
+        perfil_padrao: str = "",
     ) -> list[str]:
         """Nomes dos itens p/ listar: aprendido real > cache/dono > slug.
 
@@ -2585,14 +2611,24 @@ class FilaCompartilhada:
         if aprendidos:
             self.guardar_nomes(aprendidos)
         if consultar:
-            nomes = self.nomes_dos_links(
-                [lista[posicao].link for posicao in consultar],
-                orcamento_s=orcamento_s,
-                buscar=buscar,
-                reserva=reserva,
-            )
-            for posicao, nome in zip(consultar, nomes, strict=True):
-                resultado[posicao] = nome
+            # Perfil efetivo por item (o gravado, senão o da rodada):
+            # o explícito da config que vale p/ baixar é o que vale
+            # p/ consultar o nome, grupo a grupo no mesmo orçamento.
+            fim = None if orcamento_s is None else time.monotonic() + orcamento_s
+            grupos: dict[str, list[int]] = {}
+            for posicao in consultar:
+                grupos.setdefault(lista[posicao].perfil or perfil_padrao, []).append(posicao)
+            for perfil, posicoes in grupos.items():
+                restante = None if fim is None else max(0.0, fim - time.monotonic())
+                nomes = self.nomes_dos_links(
+                    [lista[posicao].link for posicao in posicoes],
+                    orcamento_s=restante,
+                    buscar=buscar,
+                    reserva=reserva,
+                    perfil=perfil,
+                )
+                for posicao, nome in zip(posicoes, nomes, strict=True):
+                    resultado[posicao] = nome
         return resultado
 
     def guardar_detalhe(self, item: Item, detalhe: Mapping[str, Any]) -> None:
@@ -3898,13 +3934,14 @@ def _comando_adicionar(fila: FilaCompartilhada, links: list[str], perfil: str = 
         [a.link if a.resultado != "invalido" else "" for a in adicoes],
         orcamento_s=LISTAR_ORCAMENTO_S,
         reserva=True,
+        perfil=perfil,
     )
     textos = [_texto_adicao(a, nome) for a, nome in zip(adicoes, nomes, strict=True)]
     print("\n\n".join(textos) + _aviso_sem_nome())
     return 2 if any(a.resultado == "invalido" for a in adicoes) else 0
 
 
-def _comando_listar(fila: FilaCompartilhada) -> int:
+def _comando_listar(fila: FilaCompartilhada, perfil: str = "") -> int:
     _ultimo_erro.clear()
     todos = fila.todos()
     pendentes = [item for item in todos if item.estado == "pendente"]
@@ -3929,7 +3966,9 @@ def _comando_listar(fila: FilaCompartilhada) -> int:
         if nome_vivo and titulo_vivo:
             linhas.append(f"       {titulo_vivo}")
     posicao_de = {id(item): posicao for posicao, item in enumerate(todos, start=1)}
-    nome_de = dict(zip(map(id, todos), fila.nomes_dos_itens(todos, reserva=True), strict=True))
+    nome_de = dict(
+        zip(map(id, todos), fila.nomes_dos_itens(todos, reserva=True, perfil_padrao=perfil), strict=True)
+    )
     for titulo, itens in (("Baixando", andamento), ("Esperando", pendentes), ("Falharam", falhos)):
         if not itens:
             continue
@@ -3948,7 +3987,7 @@ def _comando_listar(fila: FilaCompartilhada) -> int:
     return 0
 
 
-def _comando_nome(fila: FilaCompartilhada, links: list[str]) -> int:
+def _comando_nome(fila: FilaCompartilhada, links: list[str], perfil: str = "") -> int:
     """``[ QOBUZ · ÁLBUM ] Artista — Título`` por link (texto puro).
 
     Sem cache/slug pergunta ao dono (prazo/orçamento curtos) e grava
@@ -3956,7 +3995,7 @@ def _comando_nome(fila: FilaCompartilhada, links: list[str]) -> int:
     ``Sem o nome: <motivo curto>``, sem travar nem inventar.
     """
     _ultimo_erro.clear()
-    nomes = fila.nomes_dos_links(links, orcamento_s=LISTAR_ORCAMENTO_S, reserva=True)
+    nomes = fila.nomes_dos_links(links, orcamento_s=LISTAR_ORCAMENTO_S, reserva=True, perfil=perfil)
     linhas = []
     for link, nome in zip(links, nomes, strict=True):
         if chave_do_link(link) is None:
@@ -3995,7 +4034,7 @@ def executar(
             return _uso(f"Uso: python3 -m ultra_core.fila {acao} LINK [LINK ...]")
         if acao == "adicionar":
             return _comando_adicionar(f, itens, perfil)
-        return _comando_nome(f, itens)
+        return _comando_nome(f, itens, perfil)
     if acao == "limpar":
         o_que = itens[0] if itens else "tudo"
         if len(itens) > 1 or o_que not in LIMPAR_OPCOES:
@@ -4007,7 +4046,7 @@ def executar(
         if itens:
             return _uso(f"Uso: python3 -m ultra_core.fila {acao} (sem argumentos)")
         if acao == "listar":
-            return _comando_listar(f)
+            return _comando_listar(f, perfil)
         print(f"{f.repetir()} link(s) voltaram para a fila.")
         return 0
     if acao == "remover":
