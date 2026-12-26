@@ -687,6 +687,8 @@ mypy ultra_core
 vulture ultra_core --min-confidence 80
 ```
 
+Para acelerar atualizações, as skills do projeto ficam em [`skills/`](skills/README.md): a do núcleo e a compartilhada dos programas ultra (fonte única das regras comuns, que qobuz, tidal e deezer apontam em vez de copiar).
+
 O Ruff mora num workflow só (`.github/workflows/ruff.yml`, modelo
 em `docs/ci-colavel/ruff.yml`): em push/PR ele confere
 `ruff check .` + `ruff format --check .`; o disparo manual com
