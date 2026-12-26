@@ -268,7 +268,9 @@ def _executar_sync(client, method, url, host, kwargs):
     segundos) passaria do prazo total sem nenhum timeout estourar.
     Lendo em streaming e conferindo o prazo a cada pedaço, o prazo de
     parede vale: vencido, a resposta é fechada e
-    ``HttpBudgetExceeded`` sobe. Sem prazo total (ou cliente sem
+    ``HttpBudgetExceeded`` sobe. Os pedaços são os bytes brutos
+    (``iter_raw``): a resposta reconstruída aplica o
+    ``Content-Encoding`` uma vez só, como a chamada comum. Sem prazo total (ou cliente sem
     ``stream``, como mocks), a chamada é a de sempre.
     """
     kwargs_limitado = _kwargs_com_timeout_limitado(host, kwargs)
@@ -276,7 +278,7 @@ def _executar_sync(client, method, url, host, kwargs):
         return getattr(client, method.lower())(url, **kwargs_limitado)
     with client.stream(method, url, **kwargs_limitado) as response:
         pedacos = []
-        for pedaco in response.iter_bytes():
+        for pedaco in response.iter_raw():
             pedacos.append(pedaco)
             _exigir_prazo_requisicao(host)
         _exigir_prazo_requisicao(host)
@@ -302,7 +304,7 @@ async def _executar_async(client, method, url, host, kwargs):
         return await getattr(client, method.lower())(url, **kwargs_limitado)
     async with client.stream(method, url, **kwargs_limitado) as response:
         pedacos = []
-        async for pedaco in response.aiter_bytes():
+        async for pedaco in response.aiter_raw():
             pedacos.append(pedaco)
             _exigir_prazo_requisicao(host)
         _exigir_prazo_requisicao(host)

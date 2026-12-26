@@ -2439,12 +2439,14 @@ class LyricsEngine:
         # resultado marca `deadline_exceeded`.
         prazo_vencido = False
 
-        def _prazo_vencido() -> bool:
+        def _prazo_vencido(com_tolerancia: bool = False) -> bool:
             nonlocal prazo_vencido
-            # Tolerância curta: requisição limitada ao restante termina
-            # no prazo, mas a resolução do relógio monotônico (Windows)
-            # pode mostrar o instante ainda um tick antes dele.
-            tolerancia = min(0.025, (total_budget or 0) * 0.1)
+            # Prazo exato decide continuar a cascata e avalia respostas
+            # normais. A tolerância curta só reconhece o timeout
+            # limitado ao restante: ele termina no prazo, mas a
+            # resolução do relógio monotônico (Windows) pode mostrar o
+            # instante ainda um tick antes dele.
+            tolerancia = min(0.025, (total_budget or 0) * 0.1) if com_tolerancia else 0.0
             if prazo_total is not None and time.monotonic() >= prazo_total - tolerancia:
                 prazo_vencido = True
                 result["deadline_exceeded"] = True
@@ -2461,10 +2463,21 @@ class LyricsEngine:
             # Google abaixo é limitado ao restante (vencido, nem chama)
             # e a gravação local segue mesmo depois do prazo.
             _prazo_vencido()
+            original = candidate
             candidate = self._com_traducao_automatica(candidate, network_budget)
             # Google pode consumir o restante e devolver a original sem
-            # erro: o resultado marca o prazo vencido do mesmo jeito.
-            _prazo_vencido()
+            # erro: marca o prazo vencido (com a tolerância do timeout)
+            # só quando a tradução automática estava ligada e não entrou;
+            # entrega normal dentro do prazo não é marcada.
+            destino_google = normalizar_idioma_destino(getattr(self.settings, "lyrics_translation_lang", ""))
+            idioma_original = str(getattr(original, "language", "") or "").strip().lower()
+            tentou_google = bool(
+                getattr(self.settings, "lyrics_auto_translation", False)
+                and destino_google
+                and not getattr(original, "bilingual", False)
+                and idioma_original.split("-")[0] != destino_google.split("-")[0]
+            )
+            _prazo_vencido(com_tolerancia=tentou_google and candidate is original)
             # Só TTML: candidata sem estruturada derivável não entrega
             # nada -- cascata continua p/ fonte compatível.
             if (
@@ -2492,7 +2505,7 @@ class LyricsEngine:
             try:
                 return self._consultar_fonte_dedup(provider_name, query, network_budget)
             except HttpBudgetExceeded as e:
-                if _prazo_vencido():
+                if _prazo_vencido(com_tolerancia=True):
                     # Prazo total vencido no meio da fonte: não é limite
                     # de requisições nem erro da faixa -- a cascata para
                     # e a reserva (se houver) é entregue.
@@ -2506,7 +2519,7 @@ class LyricsEngine:
                 logger.debug(f"fonte {provider_name} pulada para {track}: {e}")
                 return None
             except Exception as e:
-                if _prazo_vencido():
+                if _prazo_vencido(com_tolerancia=True):
                     # Timeout limitado ao restante do prazo total (ou
                     # fonte que só respondeu depois dele): idem acima.
                     logger.debug(f"prazo total vencido em {provider_name} para {track}: {e}")

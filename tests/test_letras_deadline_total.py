@@ -481,3 +481,60 @@ def test_ultima_fonte_retornando_sem_letra_apos_prazo_marca_tempo_esgotado(tmp_p
     assert resultado["success"] is False
     assert resultado["deadline_exceeded"] is True
     assert resultado["error"] == "letra: tempo esgotado (0.3s)"
+
+
+def test_gzip_no_streaming_decodifica_uma_vez_so():
+    import gzip
+
+    http_resiliente._reset_state_for_tests()
+    corpo = gzip.compress(b'{"a": 1}')
+
+    class Fluxo(httpx.SyncByteStream):
+        def __iter__(self):
+            yield corpo
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            stream=Fluxo(),
+            headers={"content-type": "application/json", "content-encoding": "gzip"},
+        )
+
+    cliente = httpx.Client(transport=httpx.MockTransport(handler))
+    with http_budget(5, limitar_timeout=True):
+        resposta = request_sync(cliente, "GET", "https://exemplo.test/x", timeout=8)
+    assert resposta.json() == {"a": 1}
+
+    class FluxoAsync(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield corpo
+
+    def handler_async(request):
+        return httpx.Response(
+            200,
+            stream=FluxoAsync(),
+            headers={"content-type": "application/json", "content-encoding": "gzip"},
+        )
+
+    async def consultar():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler_async)) as cliente_async:
+            with http_budget(5, limitar_timeout=True):
+                return await request_async(cliente_async, "GET", "https://exemplo.test/x", timeout=8)
+
+    assert asyncio.run(consultar()).json() == {"a": 1}
+
+
+def test_fonte_sem_letra_perto_do_prazo_nao_pula_a_proxima(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    engine = engine_com_fontes(("_provider_lrclib", "_provider_kugou"))
+
+    def lrclib(query):
+        time.sleep(0.28)
+        return
+
+    engine._provider_lrclib = lrclib
+    engine._provider_kugou = lambda query: candidata(fonte="KuGou")
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True, total_budget=0.6)
+    assert resultado["success"] is True
+    assert resultado["source"] == "KuGou"
+    assert resultado["deadline_exceeded"] is False
