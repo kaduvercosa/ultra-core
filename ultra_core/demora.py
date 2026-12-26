@@ -243,15 +243,16 @@ def _truncar_celulas(texto: str, limite: int, *, unicode: bool = True) -> str:
     if _largura_celulas(texto) <= limite:
         return texto
     reticencias = "…" if unicode else "."
-    segmentos = texto.split(" · ")
+    sep = " · " if unicode else " | "
+    segmentos = texto.split(sep)
     # Operação/item cedem primeiro; motivo/tentativa/contagem ficam.
     cortou = False
-    while len(segmentos) > 3 and _largura_celulas(" · ".join(segmentos)) > limite:
+    while len(segmentos) > 3 and _largura_celulas(sep.join(segmentos)) > limite:
         segmentos.pop(0)
         cortou = True
     if cortou:
         segmentos.insert(0, reticencias)
-    texto = " · ".join(segmentos)
+    texto = sep.join(segmentos)
     if _largura_celulas(texto) > limite:
         # Último recurso: cauda (contagem/motivo) intacta, cabeça corta.
         cauda = segmentos[-1] if segmentos else texto
@@ -269,10 +270,10 @@ def _truncar_celulas(texto: str, limite: int, *, unicode: bool = True) -> str:
                 corte.append(caractere)
                 largura += celulas
             return "".join(corte).rstrip() + reticencias
-        cabeca = " · ".join(segmentos[:-1])
+        cabeca = sep.join(segmentos[:-1])
         if _largura_celulas(cauda) + 4 > limite:
             return reticencias + cauda
-        cabe = max(1, limite - _largura_celulas(cauda) - 4)
+        cabe = limite - _largura_celulas(cauda) - 4
         corte = []
         largura = 0
         for caractere in cabeca:
@@ -285,7 +286,7 @@ def _truncar_celulas(texto: str, limite: int, *, unicode: bool = True) -> str:
                 break
             corte.append(caractere)
             largura += celulas
-        texto = "".join(corte).rstrip() + reticencias + " · " + cauda
+        texto = "".join(corte).rstrip() + reticencias + sep + cauda
     return texto
 
 

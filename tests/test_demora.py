@@ -557,3 +557,15 @@ def test_stall_observado_continua_no_fechamento_mesmo_apos_retomar():
     espera.concluir()
     assert "Demora encerrada" in saida[-1]
     assert vigia.resumo()
+
+
+def test_ascii_32_preserva_contagem_e_47_nao_ocupa_ultima_coluna():
+    from ultra_core.demora import _truncar_celulas
+
+    ascii_cortado = _truncar_celulas("aguardando | 0s | tenta em 5s", 14, unicode=False)
+    assert "tenta em 5s" in ascii_cortado and len(ascii_cortado) <= 14
+    estreita = _truncar_celulas(
+        "aguardando nova tentativa: aguardando · 0s · tenta em 5s",
+        46,
+    )
+    assert len(estreita) <= 46 and "tenta em 5s" in estreita
