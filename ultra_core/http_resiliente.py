@@ -11,6 +11,13 @@ capaz de segurar a faixa (e um worker) por minutos. Dentro de
 ``with http_budget(segundos, max_cooldown_wait=...)`` a requisição, em vez de
 dormir além do combinado, levanta ``HttpBudgetExceeded`` na hora e quem chamou
 segue para outra fonte. Fora do ``with`` nada muda.
+
+Prazo total (``http_budget(..., limitar_timeout=True)``): além de limitar a
+espera, o ``timeout`` de cada requisição é limitado ao tempo que resta do
+prazo -- uma cascata de fontes (provedores de letra + tradução) compartilha
+um teto só, em vez de cada requisição poder gastar o timeout cheio depois
+que o teto venceu. Sem ``limitar_timeout`` o timeout da requisição não é
+tocado: quem já usava ``http_budget`` só para espera segue igual.
 """
 
 from __future__ import annotations
@@ -54,9 +61,18 @@ class HttpBudgetExceeded(Exception):
 
 @dataclass(frozen=True)
 class _Budget:
-    deadline: float  # time.monotonic() em que o orçamento acaba
+    deadline: float  # time.monotonic() em que o orçamento de espera acaba
     max_cooldown_wait: float  # maior pausa de cooldown aceita (s)
     total: float  # duração do orçamento ao abrir (teto do restante)
+    # Prazo que também limita o timeout da requisição (só com
+    # ``limitar_timeout=True``); None = timeout da requisição intocado.
+    # Separado do ``deadline`` de espera: orçamento interno por fonte
+    # (só espera) aninhado num prazo total não pode encurtar a requisição
+    # além do que o prazo total manda.
+    prazo_requisicao: float | None = None
+    # Duração do prazo total ao abrir (teto do restante, contra o
+    # epsilon da subtração de floats do relógio monotônico no Windows).
+    prazo_requisicao_duracao: float | None = None
 
 
 # ContextVar: vale para a thread/tarefa que abriu o ``with`` e é independente
@@ -73,20 +89,34 @@ _budget: contextvars.ContextVar[_Budget | None] = contextvars.ContextVar(
 
 
 @contextlib.contextmanager
-def http_budget(seconds: float, *, max_cooldown_wait: float = 5.0) -> Iterator[None]:
-    """Limita quanto as requisições deste bloco podem ESPERAR (não o tempo de rede).
+def http_budget(
+    seconds: float, *, max_cooldown_wait: float = 5.0, limitar_timeout: bool = False
+) -> Iterator[None]:
+    """Limita quanto as requisições deste bloco podem ESPERAR.
 
     Combina com um orçamento já aberto pegando o mais restrito dos dois.
+    Com ``limitar_timeout=True`` o prazo vira teto total do bloco: o
+    ``timeout`` de cada requisição (inclusive retries) é limitado ao
+    tempo restante, e requisição nova com o prazo vencido levanta
+    ``HttpBudgetExceeded`` sem tocar a rede. Sem ele, o tempo de rede da
+    requisição não é limitado (comportamento histórico).
     """
     total = max(0.0, float(seconds))
     deadline = time.monotonic() + total
     cap = max(0.0, float(max_cooldown_wait))
+    prazo_requisicao = deadline if limitar_timeout else None
+    prazo_duracao = total if limitar_timeout else None
     atual = _budget.get()
     if atual is not None:
         deadline = min(deadline, atual.deadline)
         cap = min(cap, atual.max_cooldown_wait)
         total = min(total, atual.total)
-    token = _budget.set(_Budget(deadline, cap, total))
+        if atual.prazo_requisicao is not None and (
+            prazo_requisicao is None or atual.prazo_requisicao <= prazo_requisicao
+        ):
+            prazo_requisicao = atual.prazo_requisicao
+            prazo_duracao = atual.prazo_requisicao_duracao
+    token = _budget.set(_Budget(deadline, cap, total, prazo_requisicao, prazo_duracao))
     try:
         yield
     finally:
@@ -107,6 +137,56 @@ def tempo_restante_orcamento() -> float | None:
     # devolver 60.00000000000003 para um orçamento de 60 s (visto no
     # Windows), e restante maior que o orçamento não faz sentido.
     return min(budget.total, budget.deadline - time.monotonic())
+
+
+def tempo_restante_requisicao() -> float | None:
+    """Segundos até o prazo total que limita o timeout da requisição.
+
+    None sem prazo total aberto (``limitar_timeout=True``): orçamento só
+    de espera não entra aqui. Pode voltar <= 0 com o prazo vencido. Para
+    quem espera fora da rede dentro do prazo (ex.: dedup de fonte de
+    letra aguardando outra thread) não passar do teto esperando.
+    """
+    budget = _budget.get()
+    if budget is None or budget.prazo_requisicao is None:
+        return None
+    restante = budget.prazo_requisicao - time.monotonic()
+    if budget.prazo_requisicao_duracao is not None:
+        restante = min(budget.prazo_requisicao_duracao, restante)
+    return restante
+
+
+def _kwargs_com_timeout_limitado(host: str, kwargs: dict[str, Any]) -> dict[str, Any]:
+    """Cópia de ``kwargs`` com o timeout limitado ao restante do prazo total.
+
+    Sem prazo total devolve ``kwargs`` como veio (mesmo objeto, timeout
+    intocado). Com prazo: timeout ausente/None vira o restante, número
+    vira ``min(timeout, restante)`` e ``httpx.Timeout`` tem cada fase
+    limitada ao restante. Prazo vencido levanta ``HttpBudgetExceeded``
+    antes de tocar a rede.
+    """
+    restante = tempo_restante_requisicao()
+    if restante is None:
+        return kwargs
+    if restante <= 0:
+        raise HttpBudgetExceeded(host, 0.0, "tempo")
+    limitado = dict(kwargs)
+    timeout = limitado.get("timeout")
+    if timeout is None:
+        limitado["timeout"] = restante
+    elif isinstance(timeout, httpx.Timeout):
+        limitado["timeout"] = httpx.Timeout(
+            connect=min(timeout.connect, restante) if timeout.connect is not None else restante,
+            read=min(timeout.read, restante) if timeout.read is not None else restante,
+            write=min(timeout.write, restante) if timeout.write is not None else restante,
+            pool=min(timeout.pool, restante) if timeout.pool is not None else restante,
+        )
+    else:
+        try:
+            limitado["timeout"] = min(float(timeout), restante)
+        except (TypeError, ValueError):
+            limitado["timeout"] = restante
+    return limitado
 
 
 def _check_budget(host: str, delay: float = 0.0) -> None:
@@ -174,6 +254,71 @@ async def _await_host(host: str, espera: EsperaDemora | None = None) -> None:
         await vigia_padrao().dormir_async(delay, espera)
 
 
+def _exigir_prazo_requisicao(host: str) -> None:
+    restante = tempo_restante_requisicao()
+    if restante is not None and restante <= 0:
+        raise HttpBudgetExceeded(host, 0.0, "tempo")
+
+
+def _executar_sync(client, method, url, host, kwargs):
+    """Uma tentativa síncrona; com prazo total, lê em streaming.
+
+    O timeout do httpx limita cada espera por dados, não a duração da
+    requisição: resposta parcelada lenta (um pedaço a cada poucos
+    segundos) passaria do prazo total sem nenhum timeout estourar.
+    Lendo em streaming e conferindo o prazo a cada pedaço, o prazo de
+    parede vale: vencido, a resposta é fechada e
+    ``HttpBudgetExceeded`` sobe. Os pedaços são os bytes brutos
+    (``iter_raw``): a resposta reconstruída aplica o
+    ``Content-Encoding`` uma vez só, como a chamada comum. Sem prazo total (ou cliente sem
+    ``stream``, como mocks), a chamada é a de sempre.
+    """
+    kwargs_limitado = _kwargs_com_timeout_limitado(host, kwargs)
+    if tempo_restante_requisicao() is None or not hasattr(client, "stream"):
+        return getattr(client, method.lower())(url, **kwargs_limitado)
+    with client.stream(method, url, **kwargs_limitado) as response:
+        pedacos = []
+        for pedaco in response.iter_raw():
+            pedacos.append(pedaco)
+            _exigir_prazo_requisicao(host)
+        _exigir_prazo_requisicao(host)
+        if isinstance(response, httpx.Response):
+            return httpx.Response(
+                response.status_code,
+                headers=response.headers,
+                content=b"".join(pedacos),
+                request=response.request,
+                extensions=response.extensions,
+            )
+        return response
+
+
+async def _executar_async(client, method, url, host, kwargs):
+    """``_executar_sync`` assíncrono, com a mesma leitura em streaming."""
+    kwargs_limitado = _kwargs_com_timeout_limitado(host, kwargs)
+    if tempo_restante_requisicao() is None or not hasattr(client, "stream"):
+        # O endpoint assinado do Qobuz historicamente usa .request() no projeto;
+        # manter essa interface também preserva clientes e mocks compatíveis.
+        if "track/lyricsUrl" in url:
+            return await client.request(method.lower(), url, **kwargs_limitado)
+        return await getattr(client, method.lower())(url, **kwargs_limitado)
+    async with client.stream(method, url, **kwargs_limitado) as response:
+        pedacos = []
+        async for pedaco in response.aiter_raw():
+            pedacos.append(pedaco)
+            _exigir_prazo_requisicao(host)
+        _exigir_prazo_requisicao(host)
+        if isinstance(response, httpx.Response):
+            return httpx.Response(
+                response.status_code,
+                headers=response.headers,
+                content=b"".join(pedacos),
+                request=response.request,
+                extensions=response.extensions,
+            )
+        return response
+
+
 def request_sync(
     client: httpx.Client,
     method: str,
@@ -212,7 +357,7 @@ def _request_sync_vigiado(client, method, url, host, attempts, espera, kwargs):
         espera.atualizar(tentativa=attempt, motivo="rede")
         _wait_host(host, espera)
         try:
-            response = getattr(client, method.lower())(url, **kwargs)
+            response = _executar_sync(client, method, url, host, kwargs)
             status = getattr(response, "status_code", 200)
             retryable = isinstance(status, int) and (status in {408, 425, 429} or status >= 500)
             if not retryable:
@@ -297,12 +442,7 @@ async def _request_async_vigiado(client, method, url, host, attempts, espera, kw
         espera.atualizar(tentativa=attempt, motivo="rede")
         await _await_host(host, espera)
         try:
-            # O endpoint assinado do Qobuz historicamente usa .request() no projeto;
-            # manter essa interface também preserva clientes e mocks compatíveis.
-            if "track/lyricsUrl" in url:
-                response = await client.request(method.lower(), url, **kwargs)
-            else:
-                response = await getattr(client, method.lower())(url, **kwargs)
+            response = await _executar_async(client, method, url, host, kwargs)
             status = getattr(response, "status_code", 200)
             retryable = isinstance(status, int) and (status in {408, 425, 429} or status >= 500)
             if not retryable:

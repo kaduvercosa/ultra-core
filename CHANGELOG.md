@@ -2,6 +2,19 @@
 
 ## Em desenvolvimento
 
+- **Prazo total opcional da cascata de letras (master, não lançado):**
+  `fetch_and_inject(total_budget=segundos)` compartilha um teto só
+  entre todos os provedores e a tradução automática (Google) da
+  entrega: o timeout de cada requisição é limitado ao tempo restante
+  (`http_budget(..., limitar_timeout=True)`), fonte nova não é
+  consultada com o prazo vencido, a espera do dedup entre threads
+  também cabe no prazo e, vencido o prazo, a letra sincronizada de
+  reserva já achada é entregue como está em vez de se perder; sem
+  reserva, o resultado marca `deadline_exceeded=True` com erro de
+  tempo esgotado. `on_provider` opcional avisa o rótulo da fonte
+  antes de cada consulta. Sem `total_budget`, nada muda: sem teto
+  total e timeout da requisição intocado (qobuz/tidal seguem iguais;
+  quem ganha é quem tinha teto externo, como o deezer).
 - **Linha viva única, sem "Aguardando" repetido (master, não
   lançado):** a linha transitória de demora nunca ocupa a última
   coluna (prefixo `[*] ` conta na largura; truncamento pelo meio

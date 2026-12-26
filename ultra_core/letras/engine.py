@@ -22,6 +22,7 @@ import logging
 import os
 import re
 import threading
+import time
 from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any, ClassVar, TypedDict
@@ -33,7 +34,12 @@ from tqdm import tqdm
 
 from ultra_core import __version__
 from ultra_core.http_cliente import make_sync_client
-from ultra_core.http_resiliente import HttpBudgetExceeded, http_budget, request_sync
+from ultra_core.http_resiliente import (
+    HttpBudgetExceeded,
+    http_budget,
+    request_sync,
+    tempo_restante_requisicao,
+)
 from ultra_core.letras import binilyrics, mxm_traducao
 from ultra_core.letras import comentario as lyrics_comment
 from ultra_core.letras import terminal as _ui_padrao
@@ -363,6 +369,9 @@ class LyricsResult(TypedDict):
     lyrics_location: str
     translation_field: str | None
     error: str | None
+    # True só quando o prazo total opcional (`total_budget`) cortou a
+    # consulta de fontes: reserva sincronizada entregue ou sem letra.
+    deadline_exceeded: bool
 
 
 @dataclass(frozen=True)
@@ -795,6 +804,28 @@ class LyricsEngine:
         """
         return lrc_text
 
+    @contextlib.contextmanager
+    def _trava_mxm(self) -> Any:
+        """Trava do token do Musixmatch respeitando o prazo total.
+
+        Em downloads paralelos outra faixa pode segurar a trava durante
+        a obtenção do token; com prazo total aberto, esperar a trava
+        também cabe no prazo -- vencido, ``HttpBudgetExceeded`` e a
+        reserva é entregue em vez de ficar retida na trava. Sem prazo
+        total, espera como sempre.
+        """
+        restante = tempo_restante_requisicao()
+        if restante is None:
+            with self._mxm_lock:
+                yield
+            return
+        if restante <= 0 or not self._mxm_lock.acquire(timeout=restante):
+            raise HttpBudgetExceeded("", 0.0, "tempo")
+        try:
+            yield
+        finally:
+            self._mxm_lock.release()
+
     def _fetch_musixmatch_lyrics(
         self,
         artist: Any,
@@ -815,7 +846,7 @@ class LyricsEngine:
         self._mxm_local.meta = None  # so' vale para a consulta que acabar bem
 
         try:
-            with self._mxm_lock:
+            with self._trava_mxm():
                 if not self._mxm_token:
                     resp_token = request_sync(
                         self.session,
@@ -1506,6 +1537,8 @@ class LyricsEngine:
         current_translation_kind: Any = "",
         buffer_output: bool = False,
         network_budget: Any = None,
+        total_budget: Any = None,
+        on_provider: Any = None,
         dry_run: bool = False,
         upc: Any = None,
         video_id: Any = None,
@@ -1562,6 +1595,22 @@ class LyricsEngine:
         ESPERAR (cooldown de 429, novas tentativas). Passando do combinado, a
         fonte e' pulada e a proxima e' tentada, em vez de dormir ate 60 s.
         `None` (padrao) mantem o comportamento de esperar o cooldown inteiro.
+
+        `total_budget` (segundos, opcional): prazo total da cascata inteira,
+        compartilhado por todos os provedores e pela tradução automática
+        (Google) da entrega. O timeout de cada requisição é limitado ao
+        tempo restante, fonte nova não é consultada com o prazo vencido e,
+        vencido o prazo, a letra sincronizada de reserva já achada é
+        entregue como está (sem esperar tradução humana/automática) em vez
+        de se perder; sem reserva, devolve sem letra com
+        ``deadline_exceeded=True`` e erro de tempo esgotado. A gravação
+        local da entrega não é cortada pelo prazo. `None` (padrão) mantém
+        o comportamento histórico, sem teto total.
+
+        `on_provider` (opcional): chamado com o rótulo da fonte
+        (``"LRCLIB"``, ``"Musixmatch"``...) logo antes de cada consulta
+        de provedor, para quem chama mostrar a etapa atual; exceção do
+        callback é ignorada e nunca derruba a cascata.
         """
         saida = []
 
@@ -1572,32 +1621,49 @@ class LyricsEngine:
             for linha in linhas:
                 tqdm.write(linha)
 
-        try:
-            return self._fetch_and_inject(
-                _escrever,
-                network_budget,
-                file_path,
-                artist,
-                track,
-                album,
-                save_lrc=save_lrc,
-                embed_lyrics=embed_lyrics,
-                save_ttml=save_ttml,
-                lyrics_format=lyrics_format,
-                lyrics_location=lyrics_location,
-                qobuz_lyrics_response=qobuz_lyrics_response,
-                qobuz_translation_response=qobuz_translation_response,
-                track_number=track_number,
-                isrc=isrc,
-                duration=duration,
-                quiet=quiet,
-                better_than=better_than,
-                current_translation_kind=current_translation_kind,
-                dry_run=dry_run,
-                upc=upc,
-                video_id=video_id,
-                track_id=track_id,
+        # Prazo total da cascata: um orçamento só, com timeout de
+        # requisição limitado ao restante, aberto aqui para valer nos
+        # provedores e no Google da entrega (os orçamentos internos por
+        # fonte/tradução aninham pegando o mais restrito, sem afrouxar).
+        total_valor = None if total_budget is None else max(0.0, float(total_budget))
+        prazo_total = None if total_valor is None else time.monotonic() + total_valor
+        orcamento_total: Any = contextlib.nullcontext()
+        if total_valor is not None:
+            orcamento_total = http_budget(
+                total_valor,
+                max_cooldown_wait=min(LYRICS_MAX_COOLDOWN_WAIT, total_valor),
+                limitar_timeout=True,
             )
+        try:
+            with orcamento_total:
+                return self._fetch_and_inject(
+                    _escrever,
+                    network_budget,
+                    file_path,
+                    artist,
+                    track,
+                    album,
+                    save_lrc=save_lrc,
+                    embed_lyrics=embed_lyrics,
+                    save_ttml=save_ttml,
+                    lyrics_format=lyrics_format,
+                    lyrics_location=lyrics_location,
+                    qobuz_lyrics_response=qobuz_lyrics_response,
+                    qobuz_translation_response=qobuz_translation_response,
+                    track_number=track_number,
+                    isrc=isrc,
+                    duration=duration,
+                    quiet=quiet,
+                    better_than=better_than,
+                    current_translation_kind=current_translation_kind,
+                    dry_run=dry_run,
+                    upc=upc,
+                    video_id=video_id,
+                    track_id=track_id,
+                    total_budget=total_valor,
+                    prazo_total=prazo_total,
+                    on_provider=on_provider,
+                )
         finally:
             if saida:
                 # Um bloco so' por faixa: o lock e' tomado por um instante, so'
@@ -1657,44 +1723,75 @@ class LyricsEngine:
         )
 
     def _consultar_fonte_dedup(self, provider_name: str, query: Any, network_budget: Any) -> Any:
-        """``_consultar_fonte`` com dedup por track_id/ISRC e em voo."""
+        """``_consultar_fonte`` com dedup por track_id/ISRC e em voo.
+
+        Candidata obtida com o prazo total já vencido (ex.: tradução do
+        Musixmatch cortada pelo prazo, letra sincronizada sem tradução)
+        vale como reserva desta chamada, mas não é publicada no cache
+        como resultado completo: a próxima cópia da faixa, com tempo,
+        consulta a fonte de novo. Seguidor em voo que ainda tem prazo
+        também reconsulta em vez de herdar a versão interrompida.
+        """
         chave = self._chave_dedup(provider_name, query, network_budget)
         trava, cache, em_voo = self._dedup_estado()
-        with trava:
-            pronta = cache.get(chave)
-            if pronta is not None:
-                cache.move_to_end(chave)
-                return copy.copy(pronta)
-            espera = em_voo.get(chave)
-            if espera is None:
-                espera = [threading.Event(), None, None]
-                em_voo[chave] = espera
-                lider = True
-            else:
-                lider = False
-        if not lider:
-            espera[0].wait()
-            if espera[2] is not None:
-                raise espera[2]
-            return copy.copy(espera[1]) if espera[1] is not None else None
-        try:
-            candidata = self._consultar_fonte(provider_name, query, network_budget)
-        except BaseException as exc:
+        reconsultou = False
+        while True:
+            with trava:
+                pronta = cache.get(chave)
+                if pronta is not None:
+                    cache.move_to_end(chave)
+                    return copy.copy(pronta)
+                espera = em_voo.get(chave)
+                if espera is None:
+                    espera = [threading.Event(), None, None]
+                    em_voo[chave] = espera
+                    lider = True
+                else:
+                    lider = False
+            if not lider:
+                # Com prazo total aberto, esperar a consulta da outra thread
+                # também cabe no prazo: vencido, desiste sem tocar na entrada
+                # em voo (o líder conclui como sempre). Sem prazo total,
+                # espera como sempre.
+                restante = tempo_restante_requisicao()
+                if restante is None:
+                    espera[0].wait()
+                elif restante <= 0 or not espera[0].wait(restante):
+                    raise HttpBudgetExceeded("", 0.0, "tempo")
+                if espera[2] is not None:
+                    raise espera[2]
+                candidata = espera[1]
+                if (
+                    candidata is not None
+                    and getattr(candidata, "_prazo_interrompeu", False)
+                    and not reconsultou
+                    and (restante is None or restante > 0)
+                ):
+                    reconsultou = True
+                    continue
+                return copy.copy(candidata) if candidata is not None else None
+            try:
+                candidata = self._consultar_fonte(provider_name, query, network_budget)
+            except BaseException as exc:
+                with trava:
+                    em_voo.pop(chave, None)
+                    espera[2] = exc
+                    espera[0].set()
+                raise
+            restante = tempo_restante_requisicao()
+            interrompida = candidata is not None and restante is not None and restante <= 0
+            if interrompida:
+                candidata._prazo_interrompeu = True
             with trava:
                 em_voo.pop(chave, None)
-                espera[2] = exc
+                if candidata is not None and not interrompida:
+                    cache[chave] = copy.copy(candidata)
+                    cache.move_to_end(chave)
+                    while len(cache) > self._DEDUP_MAXIMO:
+                        cache.popitem(last=False)
+                espera[1] = candidata
                 espera[0].set()
-            raise
-        with trava:
-            em_voo.pop(chave, None)
-            if candidata is not None:
-                cache[chave] = copy.copy(candidata)
-                cache.move_to_end(chave)
-                while len(cache) > self._DEDUP_MAXIMO:
-                    cache.popitem(last=False)
-            espera[1] = candidata
-            espera[0].set()
-        return candidata
+            return candidata
 
     def _somente_sincronizadas(self) -> bool:
         """``only_synced_lyrics`` das opções (ausente = True, padrão).
@@ -2000,6 +2097,9 @@ class LyricsEngine:
             return candidate  # música já no idioma de destino: não duplicar
         orcamento_valor = network_budget or LYRICS_NETWORK_BUDGET
         try:
+            # Aninhado no prazo total (`total_budget`), se houver: o
+            # Google compartilha o mesmo teto dos provedores e o timeout
+            # dele é limitado ao restante; prazo vencido nem chama.
             with http_budget(
                 orcamento_valor,
                 max_cooldown_wait=min(LYRICS_MAX_COOLDOWN_WAIT, orcamento_valor),
@@ -2215,6 +2315,9 @@ class LyricsEngine:
         upc: Any = None,
         video_id: Any = None,
         track_id: Any = None,
+        total_budget: Any = None,
+        prazo_total: Any = None,
+        on_provider: Any = None,
     ) -> Any:
         """Corpo de `fetch_and_inject`; `_escrever(linhas)` e' o destino das linhas."""
         # "[NN] título": identifica a faixa em cada linha (modo paralelo).
@@ -2293,6 +2396,7 @@ class LyricsEngine:
             ),
             "translation_field": None,
             "error": None,
+            "deadline_exceeded": False,
         }
 
         if destinos is not None:
@@ -2330,6 +2434,23 @@ class LyricsEngine:
         # retoma daqui, sem repetir consulta já feita.
         descartadas: list[Any] = []
         puladas: list[str] = []
+        # Prazo total opcional vencido cortou a consulta de fontes: a
+        # reserva sincronizada (se houver) é entregue como está e o
+        # resultado marca `deadline_exceeded`.
+        prazo_vencido = False
+
+        def _prazo_vencido(com_tolerancia: bool = False) -> bool:
+            nonlocal prazo_vencido
+            # Prazo exato decide continuar a cascata e avalia respostas
+            # normais. A tolerância curta só reconhece o timeout
+            # limitado ao restante: ele termina no prazo, mas a
+            # resolução do relógio monotônico (Windows) pode mostrar o
+            # instante ainda um tick antes dele.
+            tolerancia = min(0.025, (total_budget or 0) * 0.1) if com_tolerancia else 0.0
+            if prazo_total is not None and time.monotonic() >= prazo_total - tolerancia:
+                prazo_vencido = True
+                result["deadline_exceeded"] = True
+            return prazo_vencido
 
         def _entregar(candidate: Any) -> Any:
             # Tradução automática opt-in só aqui, no ponto de entrega: a
@@ -2338,7 +2459,25 @@ class LyricsEngine:
             # Devolve None quando o desempate do retroativo não se confirma
             # com o tipo real (automática assumida que não entrou): nada é
             # gravado e a busca pode continuar nas fontes seguintes.
+            # Entrega com prazo total já vencido marca o resultado; o
+            # Google abaixo é limitado ao restante (vencido, nem chama)
+            # e a gravação local segue mesmo depois do prazo.
+            _prazo_vencido()
+            original = candidate
             candidate = self._com_traducao_automatica(candidate, network_budget)
+            # Google pode consumir o restante e devolver a original sem
+            # erro: marca o prazo vencido (com a tolerância do timeout)
+            # só quando a tradução automática estava ligada e não entrou;
+            # entrega normal dentro do prazo não é marcada.
+            destino_google = normalizar_idioma_destino(getattr(self.settings, "lyrics_translation_lang", ""))
+            idioma_original = str(getattr(original, "language", "") or "").strip().lower()
+            tentou_google = bool(
+                getattr(self.settings, "lyrics_auto_translation", False)
+                and destino_google
+                and not getattr(original, "bilingual", False)
+                and idioma_original.split("-")[0] != destino_google.split("-")[0]
+            )
+            _prazo_vencido(com_tolerancia=tentou_google and candidate is original)
             # Só TTML: candidata sem estruturada derivável não entrega
             # nada -- cascata continua p/ fonte compatível.
             if (
@@ -2358,9 +2497,20 @@ class LyricsEngine:
 
         def _consultar(provider_name: str) -> Any:
             nonlocal last_error
+            if on_provider is not None:
+                try:
+                    on_provider(self.PROVIDER_LABELS.get(provider_name, provider_name))
+                except Exception:  # evento é só aviso: nunca derruba a cascata
+                    logger.debug("on_provider falhou para %s", provider_name, exc_info=True)
             try:
                 return self._consultar_fonte_dedup(provider_name, query, network_budget)
             except HttpBudgetExceeded as e:
+                if _prazo_vencido(com_tolerancia=True):
+                    # Prazo total vencido no meio da fonte: não é limite
+                    # de requisições nem erro da faixa -- a cascata para
+                    # e a reserva (se houver) é entregue.
+                    logger.debug(f"prazo total vencido em {provider_name} para {track}: {e}")
+                    return None
                 # Fonte em cooldown (429) ou sem prazo: pula para a proxima em
                 # vez de esperar. Nao conta como erro da faixa.
                 rotulo = self.PROVIDER_LABELS.get(provider_name, provider_name)
@@ -2369,12 +2519,19 @@ class LyricsEngine:
                 logger.debug(f"fonte {provider_name} pulada para {track}: {e}")
                 return None
             except Exception as e:
+                if _prazo_vencido(com_tolerancia=True):
+                    # Timeout limitado ao restante do prazo total (ou
+                    # fonte que só respondeu depois dele): idem acima.
+                    logger.debug(f"prazo total vencido em {provider_name} para {track}: {e}")
+                    return None
                 # Uma fonte com problema nao pode impedir as seguintes.
                 last_error = e
                 logger.debug(f"fonte {provider_name} falhou para {track}: {e}", exc_info=True)
                 return None
 
         for provider_name in self._provedores_ativos():
+            if _prazo_vencido():
+                break  # prazo total vencido: entrega a reserva, sem consultar mais
             if not self._provedor_pode_melhorar(provider_name, better_than, tipo_atual):
                 continue
             if reserva is not None and provider_name not in self.TRANSLATING_PROVIDERS:
@@ -2411,6 +2568,8 @@ class LyricsEngine:
                 if entrega is not None:
                     return entrega
             for provider_name in puladas:
+                if _prazo_vencido():
+                    break
                 candidate = _consultar(provider_name)
                 if candidate is None or not self._candidata_melhor(
                     candidate, provider_name, better_than, tipo_atual
@@ -2420,6 +2579,21 @@ class LyricsEngine:
                 if entrega is not None:
                     return entrega
 
+        # Última fonte pode retornar normalmente (sem letra) já depois
+        # do prazo: confere o relógio antes de decidir o aviso.
+        _prazo_vencido()
+        if prazo_vencido:
+            # Sem reserva para entregar: o motivo é o prazo total, não
+            # erro/limite de uma fonte isolada.
+            result["error"] = f"letra: tempo esgotado ({total_budget:g}s)"
+            _tw(
+                "warn",
+                self.terminal.tail(
+                    f" {self.terminal.tree_last()} Nenhuma letra encontrada: {_ident}",
+                    f"tempo esgotado ({total_budget:g}s)",
+                ),
+            )
+            return result
         self._avisar_sem_letra(result, _tw, _ident, last_error, limitadas)
         return result
 
