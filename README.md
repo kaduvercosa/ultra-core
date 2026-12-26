@@ -675,6 +675,11 @@ engine = LyricsEngine(
     # only_synced_lyrics=True é o padrão (só sincronizada); False libera a
     # plana nativa do programa, a cascata do núcleo segue sincronizada.
     settings=OpcoesLetra(lyrics_translation_lang="pt"),
+    # fetch_and_inject(..., total_budget=45) põe um prazo total opcional
+    # na cascata (provedores + tradução automática): timeout de cada
+    # requisição limitado ao restante e reserva sincronizada entregue
+    # ao vencer o prazo. Sem total_budget, sem teto (padrão).
+    # on_provider=callback avisa o rótulo da fonte antes de consultar.
     user_agent="meu-programa/1.0 (https://exemplo.invalid)",
     # terminal=meu_modulo_de_ui,  # opcional; padrão é um terminal neutro
     # session=meu_cliente_httpx,  # opcional
