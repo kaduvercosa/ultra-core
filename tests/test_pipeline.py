@@ -300,3 +300,66 @@ def test_fatal_propaga_e_vazio_e_validacao():
     assert rodar(executar_pipeline([], GanchosPipeline())) == []
     with pytest.raises(ValueError):
         rodar(executar_pipeline([ItemPlano(1)], GanchosPipeline(), workers=0))
+
+
+def test_fatal_no_pos_encerra_lote():
+    baixados: list[int] = []
+
+    async def baixar(item):
+        baixados.append(item.indice)
+
+    async def tags(item):
+        raise OSError("disco cheio")
+
+    with pytest.raises(OSError, match="disco cheio"):
+        rodar(
+            executar_pipeline(
+                [ItemPlano(1), ItemPlano(2)],
+                GanchosPipeline(baixar=baixar, tags=tags),
+                is_fatal=lambda e: isinstance(e, OSError),
+            )
+        )
+    assert baixados == [1]
+
+
+def test_base_exception_cancela_pre_busca_sem_orfa():
+    canceladas: list[str] = []
+
+    async def pre_letra(item):
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            canceladas.append("letra")
+            raise
+
+    async def baixar(item):
+        raise KeyboardInterrupt
+
+    async def cenario():
+        with pytest.raises(KeyboardInterrupt):
+            await executar_pipeline(
+                [ItemPlano(1)],
+                GanchosPipeline(pre_letra=pre_letra, baixar=baixar),
+            )
+        pendentes = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+        assert pendentes == []
+
+    rodar(cenario())
+    assert canceladas == ["letra"]
+
+
+def test_classificador_que_levanta_e_fatal():
+    async def baixar(item):
+        raise RuntimeError("rede caiu")
+
+    def classificador(erro):
+        raise ValueError("classificador quebrado")
+
+    with pytest.raises(ValueError, match="classificador quebrado"):
+        rodar(
+            executar_pipeline(
+                [ItemPlano(1), ItemPlano(2)],
+                GanchosPipeline(baixar=baixar),
+                is_fatal=classificador,
+            )
+        )

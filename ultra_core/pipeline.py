@@ -174,6 +174,20 @@ class GanchosPipeline:
     ao_evento: Callable[[int, str, str], None] | None = None
 
 
+class _ErroFatalPipeline(Exception):
+    """Marca interna: erro que o chamador classificou como fatal.
+
+    O pool recebe só esta marca como ``is_fatal``; assim erro fatal
+    do download e do pós encerram o lote igual, e exceção levantada
+    pelo próprio classificador também é fatal (contrato do pool),
+    sem o pool reclassificar o erro original uma segunda vez.
+    """
+
+    def __init__(self, original: BaseException) -> None:
+        super().__init__(str(original))
+        self.original = original
+
+
 def _texto_erro(erro: BaseException) -> str:
     texto = str(erro).strip()
     return texto or type(erro).__name__
@@ -202,6 +216,17 @@ async def executar_pipeline(
     plano = list(itens)
     if not plano:
         return []
+
+    def classificar_fatal(erro: BaseException) -> None:
+        """Levanta ``_ErroFatalPipeline`` se ``erro`` for fatal."""
+        if is_fatal is None:
+            return
+        try:
+            fatal = is_fatal(erro)
+        except BaseException as erro_classificador:
+            raise _ErroFatalPipeline(erro_classificador) from erro_classificador
+        if fatal:
+            raise _ErroFatalPipeline(erro)
 
     vaga_download = asyncio.Semaphore(workers)
     vaga_pos = asyncio.Semaphore(pos)
@@ -259,6 +284,7 @@ async def executar_pipeline(
             except asyncio.CancelledError:
                 raise
             except Exception as erro:
+                classificar_fatal(erro)  # disco cheio etc. encerra o lote
                 # Áudio já entregue: parcial, segue para os próximos
                 # estágios (organizar não fica refém de tags) e o
                 # retry refaz o que faltou.
@@ -311,7 +337,10 @@ async def executar_pipeline(
             resultado.etapas.append("resumo")
             evento(item, "resumo", resultado.estado)
             return resultado
-        except asyncio.CancelledError:
+        except BaseException as erro:
+            # Qualquer saída anormal cancela e aguarda as pré-buscas
+            # do item: nada fica órfão após falha, fatal, Ctrl+C ou
+            # cancelamento externo.
             for tarefa in (tarefa_capa, tarefa_letra):
                 if tarefa is not None and not tarefa.done():
                     tarefa.cancel()
@@ -319,19 +348,9 @@ async def executar_pipeline(
                 if tarefa is not None:
                     with contextlib.suppress(BaseException):
                         await tarefa
-            raise
-        except Exception as erro:
-            # Falha do download (ou fatal marcado pelo chamador):
-            # cancela pré-buscas do item e isola o erro nele.
-            for tarefa in (tarefa_capa, tarefa_letra):
-                if tarefa is not None and not tarefa.done():
-                    tarefa.cancel()
-            for tarefa in (tarefa_capa, tarefa_letra):
-                if tarefa is not None:
-                    with contextlib.suppress(BaseException):
-                        await tarefa
-            if is_fatal is not None and is_fatal(erro):
+            if not isinstance(erro, Exception) or isinstance(erro, _ErroFatalPipeline):
                 raise
+            classificar_fatal(erro)
             resultado.estado = "falha"
             resultado.erro = _texto_erro(erro)
             resultado.etapas.append("resumo")
@@ -342,7 +361,15 @@ async def executar_pipeline(
     # de rede do próximo. Sequencial (workers=1) é um só, sem
     # sobreposição, igual à barra sequencial.
     consumidores = 1 if workers == 1 else workers + pos
-    resultados = await run_pool(plano, executar_item, workers=consumidores, is_fatal=is_fatal)
+    try:
+        resultados = await run_pool(
+            plano,
+            executar_item,
+            workers=consumidores,
+            is_fatal=lambda erro: isinstance(erro, _ErroFatalPipeline),
+        )
+    except _ErroFatalPipeline as fatal:
+        raise fatal.original from fatal.original.__cause__
     finais: list[ResultadoPipeline] = []
     for item, resultado in zip(plano, resultados, strict=True):
         if isinstance(resultado, ResultadoPipeline):
