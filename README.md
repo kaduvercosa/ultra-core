@@ -656,27 +656,40 @@ notas regeradas pelo botão manual).
 
 ## Aviso de demora (`ultra_core.demora`, desde a 0.10.0 publicada no PyPI)
 
-Nenhuma espera possível fica muda. O vigia do núcleo (sem thread
-nova: tarefa no laço principal no caminho assíncrono, fatias de
-sono no síncrono, executor existente para o bloqueante) avisa
-com operação, serviço, item, decorrido, tentativa, motivo em
-vocabulário fechado pt-BR e contagem para a próxima tentativa —
-nunca token, URL com código/query ou segredo:
+Nenhuma espera possível fica muda — e nenhuma linha de estado é
+longa. O vigia do núcleo (sem thread nova: tarefa no laço
+principal no caminho assíncrono, fatias de sono no síncrono,
+executor existente para o bloqueante) avisa curto, sem repetir o
+que a tela já mostra: o título/item da largada nunca volta,
+etapa e provedor aparecem uma vez só (`Capa: Apple · 5s`,
+`Aguardando: MusicBrainz · 17s`, `Letra: Musixmatch · 6s`) e
+motivo/tentativa só quando informam algo novo (`limite (429)`,
+`2/4`). Nunca token, URL com código/query ou segredo. As linhas
+curtas estão na `master` ainda não lançada; quem instala do PyPI
+(0.10.6) ainda recebe o formato anterior:
 
-- 0–4 s: nada. Aos 5 s: linha viva sobrescritível em TTY,
-  1x/s, rótulo em `accent_color` e resto na cor padrão.
+- 0–4 s: nada. Aos 5 s: linha viva transitória sobrescritível em
+  TTY, 1x/s, com flush, some ao terminar; rótulo antes de `:` em
+  `accent_color`, resto na cor padrão.
 - Espera conhecida >= 4 s (Retry-After/cooldown/pausa): aviso
-  imediato com contagem regressiva.
-- Aos 30 s: linha permanente `[!]`; depois no máximo 1/min,
-  fechamento curto ao terminar e resumo das esperas >= 30 s.
-- Paralelo: um aviso agregado; barra sem bytes há 5 s ganha
-  `sem dados há Xs` (`postfix_sem_dados`).
-- iPhone (< 60 colunas): uma linha abreviada. Não-TTY: só
-  permanentes, sem ANSI. JSON: stdout intocado, evento só no
-  canal de eventos. `quiet`: nada até 60 s. `NO_COLOR`/sem
-  Unicode: ASCII. Login/QR: espera do usuário não é demora
-  incomum, com contagem de validade quando informada. Atalho:
-  heartbeat em texto puro <= 32 caracteres, sem linha extra.
+  imediato com regressiva curta (`tenta em 20s`), sem somar o
+  decorrido na mesma linha.
+- Aos 30 s: linha permanente `[!]` no mesmo formato curto;
+  depois no máximo 1/min, fechamento curto (`Encerrada: ...`) e
+  resumo das esperas >= 30 s, também curto.
+- Paralelo: um aviso agregado (`2 esperas: MusicBrainz · 17s`);
+  barra sem bytes há 5 s ganha `sem dados · Xs`
+  (`postfix_sem_dados`).
+- Qualquer largura, inclusive iPhone estreito: uma linha física
+  só, sem ocupar a última coluna; truncamento por células
+  contando o prefixo derruba motivo/tentativa primeiro e preserva
+  etapa, provedor e tempo. Não-TTY: só permanentes, sem ANSI.
+  JSON: stdout intocado, evento estruturado (item/motivo
+  completos) só no canal de eventos. `quiet`: nada até 60 s.
+  `NO_COLOR`/sem Unicode: ASCII. Login/QR: espera do usuário não
+  é demora incomum, com validade curta (`válido 3min`) quando
+  informada. Atalho: heartbeat em texto puro <= 32 caracteres,
+  sem linha extra nem vazamento para o terminal.
 
 O núcleo já instrumenta o que controla: HTTP resiliente
 (retry/429/503/cooldown, inclusive letras/Apple/MusicBrainz que

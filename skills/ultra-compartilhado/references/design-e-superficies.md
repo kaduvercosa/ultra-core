@@ -174,11 +174,20 @@ está na skill de cada programa.
 - Onde pode travar (rede, serviço externo, conversão, lote), avisar o
   motivo: linha viva aos 5 s, espera conhecida de 4 s ou mais avisa de
   imediato, linha permanente aos 30 s e depois no máximo uma por minuto,
-  com operação, serviço/item, tempo, tentativa e motivo, sem token nem
-  URL com código. No terminal do deezer, só linha transitória.
-- Linha temporária ("buscando Letra", "Aguardando" e afins) só em demora
-  real, com flush imediato, e some depois: nunca vira linha permanente
-  nem aparece quando não houve espera.
+  sem token nem URL com código. No terminal do deezer, só linha
+  transitória.
+- Linha de estado é curta sempre (`Capa: Apple · 5s`,
+  `Aguardando: MusicBrainz · 17s`, `2 esperas: MusicBrainz · 17s`):
+  nunca repetir título/item já visível na largada nem etapa/provedor/
+  motivo redundante; motivo/tentativa só quando informam algo novo
+  (`limite (429)`, `2/4`), espera conhecida só com a regressiva
+  (`tenta em 20s`). Vale p/ viva, permanente, fechamento, resumo e
+  postfix. Rótulo antes de `:` em `accent_color`, resto padrão.
+- Linha temporária só em demora real, com flush imediato, e some
+  depois: nunca vira linha permanente nem aparece quando não houve
+  espera. Nunca ocupar a última coluna: truncamento por células
+  contando o prefixo, derrubando motivo/tentativa primeiro e
+  preservando etapa, provedor e tempo (conferir 79/60/48/40/37).
 
 ## a-Shell e plataformas
 

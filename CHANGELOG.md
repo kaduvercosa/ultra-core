@@ -2,6 +2,24 @@
 
 ## Em desenvolvimento
 
+- **Linhas de demora concisas (master, não lançado):** a linha
+  viva/permanente do aviso de demora encurtou para
+  `Rótulo: provedor · tempo` (`Capa: Apple · 5s`,
+  `Aguardando: MusicBrainz · 17s`, `2 esperas: MusicBrainz · 17s`
+  no paralelo), sem repetir título/item já visível na largada nem
+  etapa/provedor/motivo redundante (`consultando MusicBrainz ·
+  MusicBrainz · ... · aguardando vaga · há 17s` da foto no
+  a-Shell/iPad vira a linha acima); espera conhecida mostra só a
+  regressiva (`tenta em 20s`), motivo/tentativa só quando informam
+  (`limite (429) · 2/4`), fechamento `Encerrada: ...`, resumo e
+  postfix (`sem dados · Xs`) no mesmo tamanho. Truncamento por
+  células contando o prefixo, sem última coluna em 79/60/48/40/37,
+  derrubando motivo/tentativa antes de etapa/provedor/tempo;
+  rótulo antes de `:` em `accent_color` também na permanente.
+  Evento JSON segue completo (item/motivo) e o Atalho não muda.
+  PyPI segue a 0.10.6 com o formato anterior; validação no
+  aparelho pendente.
+
 - **Limpeza automática da lixeira do a-Shell/iOS (master, não
   lançado):** novo `ultra_core.lixeira`
   (`limpar_lixeira_automatica`/`inspecionar_lixeira`/
