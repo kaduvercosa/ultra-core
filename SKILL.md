@@ -128,17 +128,23 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
 ## 2. Regras que não se quebram
 
 - **Nenhuma espera possível fica muda** (`ultra_core.demora`,
-  desenho aprovado em 2026-12-23): 0--4 s nada, linha viva TTY
-  aos 5 s (1x/s, operação/serviço/item/decorrido/tentativa/
-  motivo/próxima tentativa, rótulo em accent e resto padrão),
-  espera conhecida >= 4 s imediata com regressiva, permanente
-  `[!]` aos 30 s e depois <= 1/min, fechamento/resumo >= 30 s,
-  paralelo agregado, barra sem bytes com `sem dados há Xs`,
-  estreita < 60 colunas abreviada, não-TTY só permanentes sem
-  ANSI, JSON só evento no canal de eventos, quiet nada até
-  60 s, `NO_COLOR`/ASCII, login/QR sem permanente mas com
-  validade, Atalho texto puro <= 32. Motivo é vocabulário
-  fechado pt-BR; nunca token/URL query/código. Sem thread nova
+  desenho aprovado em 2026-12-23, linhas encurtadas em
+  2026-12-27 na master não lançada): 0--4 s nada, linha viva TTY
+  aos 5 s (1x/s, curta `Rótulo: provedor · tempo`, sem repetir
+  título/item da largada nem etapa/provedor/motivo redundante,
+  rótulo antes de `:` em accent e resto padrão), espera
+  conhecida >= 4 s imediata só com a regressiva (`tenta em 20s`),
+  permanente `[!]` aos 30 s e depois <= 1/min no mesmo formato,
+  fechamento/resumo >= 30 s curtos, paralelo agregado
+  (`2 esperas: MusicBrainz · 17s`), barra sem bytes com
+  `sem dados · Xs`, qualquer largura sem última coluna
+  (truncamento por células com prefixo, motivo/tentativa caem
+  antes de etapa/provedor/tempo), não-TTY só permanentes sem
+  ANSI, JSON só evento completo no canal de eventos, quiet nada
+  até 60 s, `NO_COLOR`/ASCII, login/QR sem permanente mas com
+  validade curta, Atalho texto puro <= 32 sem vazar. Motivo é
+  vocabulário fechado pt-BR; nunca token/URL query/código. Sem
+  thread nova
   (tarefa no laço principal, fatias no síncrono, executor
   existente). O núcleo instrumenta HTTP resiliente, Apple,
   MusicBrainz, trava/relatório/SQLite, sonda/update do `udl`,
@@ -229,6 +235,26 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   nem derivado (`gravar_sidecar_ttml`/`aplicar_derivados_letra` com
   `only_synced_lyrics=True` padrão; `False` explícito só para a
   plana já gravada). Não achar sincronizada nunca apaga a existente.
+  Regra do `--force` (2026-12-27, master não lançada):
+  `decidir_substituicao_letra`/`letra_sincronizada_valida` +
+  `fetch_and_inject(forcar=True)` -- plana/vazia aceita sincronizada
+  válida (verso + duração), sem sincronizada que sirva a existente
+  fica (`kept_existing=True`, sem erro), vazia/plana nunca apaga nem
+  rebaixa boa (rank/tipo piores fora, humana não vira automática,
+  empate só no force, rank desconhecido = boa); sem `better_than`
+  o teto deriva da gravada (embutida/sidecar), destino só TTML
+  completa formato sem teto; irmãos passam `forcar` no `--force`.
+  Humana primeiro/Google por último + identidade (2026-12-27,
+  master não lançada): humana de provedor entrega sem Google;
+  Google só após a cascata humana completa (teto 15 s, anúncio só
+  na consulta real). `LyricsCandidate` carrega identidade declarada
+  (isrc/upc/duration/track/artist/album); barreira
+  `_identidade_compativel` rejeita ISRC divergente, UPC divergente
+  sem ISRC exato, duração ±4 s, título/versão, artista e álbum
+  divergentes; `select_candidate` (Bini/LrcRed) idem. Parâmetro só
+  onde a API aceita (Musixmatch `track_isrc`, LrcRed ISRC,
+  LyricsPlus `isrc`, Bini seleção com UPC); resto é validação
+  local, sem inventar campo.
   Gravar a letra no MP3 apaga só os frames USLT alvo (letra antiga de
   outra fonte); o frame `UNSYNCEDLYRICS` é preservado (mesma
   semântica de `ultra_core.tags`).
@@ -890,3 +916,7 @@ de release são as do changelog automático, sem descrição manual.
 | 2026-12-26 | **Prazo total opcional da cascata de letras (master, sem publicar):** exceção necessária ao deezer (teto externo de 45 s descartava a reserva sincronizada junto com o resultado tardio; qobuz/tidal sem teto); `fetch_and_inject(total_budget=segundos, on_provider=callback)` opt-in -- um prazo só compartilhado por provedores e tradução automática (Google), `http_budget(..., limitar_timeout=True)` limita o timeout de cada requisição (sync/async, retries e fases do `httpx.Timeout`) ao restante sem o orçamento interno por fonte encurtar além do total, fonte nova não é consultada com prazo vencido, dedup entre threads espera só até o prazo, reserva sincronizada entregue como está ao vencer (Google nem chama), sem reserva `deadline_exceeded=True` + erro `letra: tempo esgotado (Xs)`, gravação local fora do corte; `on_provider` recebe o rótulo da fonte antes de cada consulta e exceção dele é ignorada; sem `total_budget` padrão intocado (sem teto, timeout da requisição como veio); testes em `tests/test_letras_deadline_total.py`; sem bump/tag/release/PyPI/wiki (PyPI segue 0.10.6), adoção no deezer e validação aparelho/conta real pendentes | `ultra_core/http_resiliente.py`, `ultra_core/letras/engine.py`, `tests/test_letras_deadline_total.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-26 | **Limpeza automática da lixeira do a-Shell/iOS (master, sem publicar):** necessária aos três programas (`.Trash` do iPad com 13 GB); novo `ultra_core/lixeira.py` (`limpar_lixeira_automatica`/`inspecionar_lixeira`/`ResultadoLimpezaLixeira`) só no iOS detectado, candidatos `~/Documents/.Trash`+`~/.Trash` validados (symlink recusado, pai resolvido), só primeiro nível, symlink interno só o link, retenção/teto com graça de 1h, throttle 24h por marcador `Documents/.ultra-dl/.trash-auto-clean` (espaço < 2 GiB/força destravam), env `ULTRA_TRASH_AUTO_CLEAN`, chaves comuns `trash_auto_clean`/`trash_retention_days`/`trash_max_size_mb`; `udl` varre antes de delegar download/fila/retry e no doctor (item Lixeira, `trash` no JSON, `--fix`/`--dry-run`/`--quiet`); testes em `tests/test_lixeira.py`; sem bump/tag/release/PyPI/wiki (PyPI segue 0.10.6 sem a API -- irmãos usam fallback local), validação no aparelho pendente | `ultra_core/lixeira.py`, `ultra_core/configuracao.py`, `ultra_core/orquestrador/cli.py`, `tests/test_lixeira.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `skills/`, `docs/` |
 | 2026-12-27 | **Teto total da tradução automática do Google (master, sem publicar):** brecha fechada -- o orçamento de 15 s do `_com_traducao_automatica` só limitava esperas/cooldown porque o `http_budget` abria sem `limitar_timeout=True`, então semáforo (2 simultâneas) + lotes sequenciais de 8 s podiam passar do teto, sobretudo sem `total_budget`; agora teto total de 15 s (ou `network_budget` menor) compartilhado entre fila do semáforo e todos os lotes, lote seguinte só com o timeout restante, resposta tardia descartada e, aninhado no `total_budget` (45 s do deezer), vale o menor entre 15 s e o restante; prazo vencido entrega a original sem tradução (cache não fura); `on_provider` anuncia `"Google Tradutor"` só na consulta real (sem cache, linhas enviáveis, prazo vivo), antes do semáforo, exceção do callback ignorada, API aditiva sem quebra; testes de segundo lote com timeout reduzido, semáforo consumindo o orçamento, teto sem `total_budget`/com total maior/menor, vencido com cache e anúncio em `tests/test_letras_deadline_total.py` + `tests/test_lyrics_traducao_automatica.py`; sem bump/tag/release/PyPI/wiki (PyPI segue 0.10.6), validação no aparelho/conta real pendente | `ultra_core/letras/engine.py`, `ultra_core/letras/traducao_automatica.py`, `tests/test_letras_deadline_total.py`, `tests/test_lyrics_traducao_automatica.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `skills/ultra-compartilhado/references/design-e-superficies.md` |
+| 2026-12-27 | **Linhas de demora concisas (master, sem publicar):** foto do Eduardo no a-Shell/iPad (deezer) com `[*] Aguardando: 2 esperas · mais antiga: consultando MusicBrainz · MusicBrainz · hate that i made you love me · aguardando vaga · há 17s` -- título já na largada e etapa/provedor/motivo repetidos; correção necessária no núcleo (fonte compartilhada do aviso, exceção ao congelamento): `ultra_core/demora.py` monta só `Rótulo: provedor · tempo` (`Capa: Apple · 5s`, `Aguardando: MusicBrainz · 17s`, `Letra: Musixmatch · 6s`, agregado `2 esperas: MusicBrainz · 17s`), item nunca volta, motivo curto só quando informa (`limite (429)`, redundante some), tentativa `2/4`, conhecida só regressiva `tenta em 20s`, validade `válido 3min`, permanente/fechamento (`Encerrada:`)/resumo/postfix (`sem dados · Xs`) no mesmo tamanho, rótulo antes de `:` em accent também na permanente, `formatar_espera` sem fatiar por caractere; truncamento por células contando prefixo e sem última coluna em 79/60/48/40/37 (motivo/tentativa caem, etapa/provedor/tempo ficam, CJK conta 2), flush/some ao terminar, evento JSON completo e Atalho intocados; testes da foto/larguras/permanente-resumo-accent/flush em `tests/test_demora.py`; sem bump/tag/release/PyPI/wiki (PyPI segue 0.10.6 com formato anterior), validação no aparelho pendente | `ultra_core/demora.py`, `tests/test_demora.py`, `tests/conftest.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `skills/ultra-compartilhado/references/design-e-superficies.md` |
+| 2026-12-27 | **Ajuda completa do udl (master, sem publicar, mesmo PR das linhas concisas):** home/`--help` auditada contra o parser -- faltavam modos compartilhados além de tags/lucky, perfil/hooks/home/version, subcomandos e aliases (list/ls, rodar/run, remove/rm, clear, mostrar, pwsh) e flags por contexto (@fila/@lista, --atalho/--atalho-json, --tentativas/--espera, busca -t/--type/--tipo/-l/--limit/--filter-label/-sd/-sq, doctor --completo/--json/--fix/--dry-run/--quiet/-q, config --perfil, update --check, portas leves --dir/-o/--saida/--abrir); agora painéis Comandos/Modos compartilhados/Subcomandos/Flags por contexto, cada item uma vez com descrição concisa <=44 células, uso curto, exemplo só onde ajuda, comando/flag em accent e explicação padrão, separação entre itens, larguras 110/80/48/40/37 sem última coluna; `render_home` com painéis extras opcionais (irmãos intactos), completion com aliases/flags, portas leves (`ultra_core.fila` alias rodar, report_viewer) com --help pt-BR completo; teste de inventário parser x ajuda em `tests/test_ajuda_completa.py`; sem bump/tag/release/PyPI/wiki (PyPI segue 0.10.6), validação no aparelho pendente | `ultra_core/orquestrador/home.py`, `ultra_core/orquestrador/cli.py`, `ultra_core/ui/paineis.py`, `ultra_core/fila.py`, `ultra_core/auxiliares/report_viewer.py`, `tests/test_ajuda_completa.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/ORQUESTRADOR.md`, `skills/ultra-compartilhado/references/design-e-superficies.md` |
+| 2026-12-27 | **Letra no `--force` sem rebaixar (master, sem publicar, mesmo PR das linhas concisas/ajuda):** regra compartilhada necessária aos irmãos -- `decidir_substituicao_letra`/`letra_sincronizada_valida` exportados de `ultra_core.letras` e `fetch_and_inject(forcar=True)`: existente sem sincronia sobrescrita por sincronizada válida (timestamp+verso+duração cabível), sem sincronizada que sirva a existente fica (`kept_existing=True`, sem erro/aviso de sem letra), vazia/plana nunca apaga nem rebaixa sincronizada boa (rank/tipo piores fora, humana não vira automática/sem tradução, empate renova só no force, rank desconhecido conta como boa); sem `better_than` o teto é derivado da letra já gravada (embutida FLAC/MP3/M4A ou sidecar `.lrc`), destino só TTML completa o formato faltante sem teto; testes de contrato/matriz/integração em `tests/test_letra_force_contrato.py`; sem bump/tag/release/PyPI/wiki (PyPI segue 0.10.6), adoção dos irmãos passando `forcar` e validação no aparelho pendentes | `ultra_core/letras/engine.py`, `ultra_core/letras/__init__.py`, `tests/test_letra_force_contrato.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `skills/ultra-compartilhado/references/design-e-superficies.md` |
+| 2026-12-27 | **Letra certa, humana primeiro/Google por último (master, sem publicar, mesmo PR):** humana de provedor vence sem chamar Google e Google Tradutor só após a cascata sincronizada humana completa (teto total 15 s e `on_provider` só na consulta real já valiam, agora provados por teste de ordem); ISRC/UPC como prova -- `select_candidate` rejeita ISRC/UPC conhecido divergente (antes caía no fallback por nome e podia trazer outra gravação/edição), ISRC exato aceita mesmo com UPC de outra edição, UPC exato + título aceita; `LyricsCandidate` ganhou identidade declarada (isrc/upc/duration/track/artist/album) preenchida onde a resposta declara (BiniLyrics, LrcRed, LRCLIB, Musixmatch `matcher.track`, LyricsPlus/Unison/SimpMusic/KuGou se vier) e barreira local `_identidade_compativel` na cascata (ISRC/UPC, duração ±4 s, título-base/versão, artista, álbum prefixo de edição); parâmetro só onde a API aceita (Musixmatch `track_isrc`, LrcRed por ISRC, LyricsPlus `isrc`, Bini seleção), sem inventar campo nos demais; testes em `tests/test_letras_identidade_humana.py`; sem bump/tag/release/PyPI/wiki (PyPI segue 0.10.6), validação aparelho/conta real pendente | `ultra_core/letras/engine.py`, `ultra_core/letras/binilyrics.py`, `ultra_core/letras/provedores_extra.py`, `tests/test_letras_identidade_humana.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `skills/ultra-compartilhado/references/design-e-superficies.md` |

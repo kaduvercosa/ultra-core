@@ -613,7 +613,7 @@ def _idioma_xml_do_texto(idioma: str, textos: list[str]) -> str:
     return idioma_para_xml(idioma)
 
 
-def renderizar_ttml(letra: LetraEstruturada) -> str:
+def renderizar_ttml(letra: LetraEstruturada, fonte: str = "") -> str:
     """TTML do modelo: raiz no idioma original, tradução no ``<head>``.
 
     Tradução incompleta/ambígua não entra (só o original); tradução
@@ -642,6 +642,11 @@ def renderizar_ttml(letra: LetraEstruturada) -> str:
         raiz += f' xml:lang="{idioma_raiz}"'
     raiz += ">"
     partes = ['<?xml version="1.0" encoding="UTF-8"?>', raiz, "<head><metadata>"]
+    if str(fonte or "").strip():
+        # Fonte do sidecar (comentário XML, player ignora): sem ela a
+        # próxima atualização não sabe o rank e bloqueia tudo.
+        fonte_limpa = str(fonte).replace("--", "-").strip()
+        partes.append(f"<!-- ultra-core:fonte={fonte_limpa} -->")
     for agente_id, tipo in sorted(letra.agentes.items()):
         partes.append(f"<ttm:agent type={quoteattr(tipo or 'person')} xml:id={quoteattr(agente_id)}/>")
     idioma_traducao_xml = _idioma_xml_do_texto(
@@ -712,6 +717,7 @@ def gravar_sidecar_ttml(
     *,
     substituir: bool = True,
     only_synced_lyrics: bool = True,
+    fonte: str = "",
 ) -> bool:
     """Grava o ``.ttml`` ao lado do áudio (escrita atômica do núcleo).
 
@@ -727,7 +733,7 @@ def gravar_sidecar_ttml(
     if only_synced_lyrics and not letra.sincronizada:
         return False
     destino = caminho_sidecar(caminho_audio)
-    conteudo = renderizar_ttml(letra)
+    conteudo = renderizar_ttml(letra, fonte=fonte)
     try:
         if destino.is_file():
             if not substituir:

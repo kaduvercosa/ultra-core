@@ -6,7 +6,7 @@ que traduz ``--atalho``/``--quiet``/``--json`` e ``ULTRA_CORE_DEMORA``
 para ``atalho``/``quiet``/``json_modo``/``ativo``) muda a superfície de
 quem vier depois no mesmo processo. Sem reset, um teste que ligou
 Atalho/quiet ou desligou o vigia fazia a linha de espera -- e o
-postfix ``sem dados há Xs`` de uma espera do vigia padrão, se o limiar
+postfix ``sem dados · Xs`` de uma espera do vigia padrão, se o limiar
 também vazasse -- sumir no teste seguinte que pressupõe o padrão.
 Com ``pytest-randomly`` a ordem muda a cada rodada, então a falha
 aparecia e sumia sem motivo aparente (classe provada no tidal).

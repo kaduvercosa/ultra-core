@@ -442,12 +442,30 @@ def renderizar_html(report: dict) -> str:
 </html>"""
 
 
+class _ParserAjuda(argparse.ArgumentParser):
+    """ArgumentParser com o cabeçalho em pt-BR (``uso:``, não ``usage:``)."""
+
+    def format_usage(self) -> str:
+        return super().format_usage().replace("usage:", "uso:", 1)
+
+    def format_help(self) -> str:
+        return super().format_help().replace("usage:", "uso:", 1)
+
+
 def main() -> None:
-    """Main entry point for report viewer."""
-    parser = argparse.ArgumentParser(description="Gera uma pagina HTML a partir de um .report.json.")
-    parser.add_argument("caminho", help="Caminho do .report.json ou da pasta que o contem")
-    parser.add_argument("-o", "--saida", help="Arquivo .html de saida (padrao: ao lado do .report.json)")
-    parser.add_argument("--abrir", action="store_true", help="Abre o resultado no navegador padrao")
+    """Gera o HTML do relatório (porta leve)."""
+    parser = _ParserAjuda(
+        prog="python3 -m ultra_core.auxiliares.report_viewer",
+        add_help=False,
+        description="Gera o HTML de um .report.json.",
+        epilog="Ex.: python3 -m ultra_core.auxiliares.report_viewer pasta -o saida.html",
+    )
+    parser.add_argument("-h", "--help", action="help", help="mostra esta ajuda e sai")
+    parser.add_argument("caminho", help=".report.json ou pasta que o contém")
+    parser.add_argument("-o", "--saida", metavar="HTML", help="saída (padrão: report.html ao lado)")
+    parser.add_argument("--abrir", action="store_true", help="abre o HTML no navegador")
+    parser._positionals.title = "posicionais"
+    parser._optionals.title = "opções"
     args = parser.parse_args()
 
     try:

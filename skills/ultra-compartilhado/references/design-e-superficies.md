@@ -6,9 +6,13 @@ está na skill de cada programa.
 
 ## Terminal e design unificado
 
-- Home/ajuda: logo em `accent_color`, versão em cinza logo abaixo do nome
-  do programa; só comandos e rótulos antes de `:` coloridos, explicações
-  na cor padrão do terminal, nada cinza no conteúdo.
+- Home/ajuda completa: logo em `accent_color`, versão em cinza logo
+  abaixo do nome do programa; só comandos/flags e rótulos antes de `:`
+  coloridos, explicações na cor padrão do terminal, nada cinza no
+  conteúdo. Nenhum comando/subcomando/alias/flag escondido: cada item
+  uma vez, descrição concisa, uso curto, exemplo só onde ajuda,
+  separação entre itens e largura conferida no iPhone estreito;
+  inventário parser x ajuda em teste prova a completude.
 - Painel de conteúdo (faixa, álbum, playlist, artista) com informações do
   conteúdo antes de baixar, no mesmo desenho em todos; painel de 72
   colunas, resumo em `min(72, terminal - 1)`, bloco por item
@@ -137,7 +141,13 @@ está na skill de cada programa.
   do programa, com a cascata do núcleo seguindo só sincronizada.
   Idioma exibido/gravado é o da letra entregue (detecção confiante
   pelo texto vence rótulo errado do provedor; `unknown` sem evidência
-  não vira chute EN).
+  não vira chute EN). No `--force`, plana é sobrescrita por
+  sincronizada válida; sem sincronizada que sirva, a existente fica
+  e sincronizada boa nunca é rebaixada (regra do núcleo:
+  `decidir_substituicao_letra`/`fetch_and_inject(forcar=True)`).
+  Tradução humana/de provedor primeiro, Google só por último após a
+  cascata humana completa; ISRC/UPC provam a gravação (divergente
+  rejeita, certo aceita, sem inventar parâmetro que a API não tem).
 - Tradução automática é opt-in via Google web (padrão desligado no
   núcleo, aviso de que linhas vão ao Google, original e tradução no
   mesmo timestamp, COMMENT marcando "tradução automática"); tradução
@@ -174,11 +184,20 @@ está na skill de cada programa.
 - Onde pode travar (rede, serviço externo, conversão, lote), avisar o
   motivo: linha viva aos 5 s, espera conhecida de 4 s ou mais avisa de
   imediato, linha permanente aos 30 s e depois no máximo uma por minuto,
-  com operação, serviço/item, tempo, tentativa e motivo, sem token nem
-  URL com código. No terminal do deezer, só linha transitória.
-- Linha temporária ("buscando Letra", "Aguardando" e afins) só em demora
-  real, com flush imediato, e some depois: nunca vira linha permanente
-  nem aparece quando não houve espera.
+  sem token nem URL com código. No terminal do deezer, só linha
+  transitória.
+- Linha de estado é curta sempre (`Capa: Apple · 5s`,
+  `Aguardando: MusicBrainz · 17s`, `2 esperas: MusicBrainz · 17s`):
+  nunca repetir título/item já visível na largada nem etapa/provedor/
+  motivo redundante; motivo/tentativa só quando informam algo novo
+  (`limite (429)`, `2/4`), espera conhecida só com a regressiva
+  (`tenta em 20s`). Vale p/ viva, permanente, fechamento, resumo e
+  postfix. Rótulo antes de `:` em `accent_color`, resto padrão.
+- Linha temporária só em demora real, com flush imediato, e some
+  depois: nunca vira linha permanente nem aparece quando não houve
+  espera. Nunca ocupar a última coluna: truncamento por células
+  contando o prefixo, derrubando motivo/tentativa primeiro e
+  preservando etapa, provedor e tempo (conferir 79/60/48/40/37).
 
 ## a-Shell e plataformas
 

@@ -1,0 +1,236 @@
+"""Contrato ``--force`` da letra: sincronizada válida vence a plana.
+
+Regra compartilhada (2026-12-27): no force, existente sem sincronia é
+sobrescrita por sincronizada válida; sem sincronizada que sirva, a
+existente fica; nunca apagar com vazio nem rebaixar sincronizada boa
+(rank/tipo piores fora, empate renova só no force).
+"""
+
+from __future__ import annotations
+
+import struct
+from unittest.mock import MagicMock
+
+import pytest
+
+from ultra_core.letras import decidir_substituicao_letra, letra_sincronizada_valida
+from ultra_core.letras.engine import LyricsCandidate, LyricsEngine
+from ultra_core.letras.provedores import OpcoesLetra
+from ultra_core.tags.escrita import gravar_tags, ler_tags
+
+pytestmark = pytest.mark.unit
+
+SINCRONIZADA = "[00:01.000]Hello world\n[00:03.000]Again"
+OUTRA = "[00:02.000]Hello world\n[00:04.000]Again"
+PLANA = "Hello world\nAgain"
+
+
+def flac_minimo(caminho):
+    info = (
+        struct.pack(">HH", 4096, 4096)
+        + (0).to_bytes(3, "big")
+        + (0).to_bytes(3, "big")
+        + ((44100 << 44) | (1 << 41) | (15 << 36)).to_bytes(8, "big")
+        + bytes(16)
+    )
+    caminho.write_bytes(b"fLaC" + bytes([0x80, 0, 0, 34]) + info)
+    return str(caminho)
+
+
+def candidata(texto=SINCRONIZADA, source="LRCLIB", **kw):
+    return LyricsCandidate(text=texto, source=source, synchronized=True, **kw)
+
+
+# ------------------------------------------------------------- validade
+def test_sincronizada_valida_exige_verso_e_duracao():
+    assert letra_sincronizada_valida(SINCRONIZADA)
+    assert not letra_sincronizada_valida(PLANA)
+    assert not letra_sincronizada_valida("")
+    assert not letra_sincronizada_valida("[00:01.000]\n[00:03.000]  ")
+    assert not letra_sincronizada_valida("[09:59.000]Longe", duracao=180)
+    assert letra_sincronizada_valida(SINCRONIZADA, duracao=180)
+
+
+# --------------------------------------------------------------- matriz
+@pytest.mark.parametrize("forcar", [False, True])
+def test_plana_ou_vazia_aceita_sincronizada_valida(forcar):
+    assert decidir_substituicao_letra(PLANA, candidata(), forcar=forcar)
+    assert decidir_substituicao_letra("", candidata(), forcar=forcar)
+    assert decidir_substituicao_letra(None, candidata(), forcar=forcar)
+
+
+@pytest.mark.parametrize("forcar", [False, True])
+@pytest.mark.parametrize("existente", [PLANA, SINCRONIZADA, ""])
+def test_vazia_e_plana_nunca_apagam_nem_rebaixam(forcar, existente):
+    assert not decidir_substituicao_letra(existente, "", forcar=forcar)
+    assert not decidir_substituicao_letra(existente, None, forcar=forcar)
+    assert not decidir_substituicao_letra(existente, PLANA, forcar=forcar)
+    # Timestamp sem verso / além da duração também não serve.
+    assert not decidir_substituicao_letra(existente, "[00:01.000]", forcar=forcar)
+    assert not decidir_substituicao_letra(existente, "[09:59.000]Longe", forcar=forcar, duracao=180)
+
+
+def test_boa_nao_rebaixa_e_empate_so_no_force():
+    boa = candidata(source="Qobuz")  # rank 2
+    pior = candidata(source="LRCLIB")  # rank 5
+    igual = candidata(texto=OUTRA, source="Qobuz")
+    melhor = candidata(source="Qobuz", bilingual=True)  # rank 1 humana
+    assert not decidir_substituicao_letra(boa, pior, forcar=True)
+    assert not decidir_substituicao_letra(boa, pior)
+    assert not decidir_substituicao_letra(boa, igual)
+    assert decidir_substituicao_letra(boa, igual, forcar=True)
+    assert decidir_substituicao_letra(boa, melhor)
+
+
+def test_humana_nao_vira_automatica_nem_sem_traducao():
+    humana = candidata(source="Musixmatch", bilingual=True)  # rank 3
+    automatica = candidata(source="Musixmatch", bilingual=True, translation_kind="automatica")
+    sem = candidata(source="Qobuz")  # rank melhor, mas sem tradução
+    assert not decidir_substituicao_letra(humana, automatica, forcar=True)
+    assert not decidir_substituicao_letra(humana, sem, forcar=True)
+
+
+def test_rank_desconhecido_conta_como_boa():
+    assert not decidir_substituicao_letra(SINCRONIZADA, candidata(), forcar=True)
+    assert not decidir_substituicao_letra(SINCRONIZADA, candidata(), forcar=True, rank_existente=None)
+
+
+def test_plana_liberada_so_preenche_vazio_ou_renova_plana():
+    assert decidir_substituicao_letra("", PLANA, only_synced_lyrics=False)
+    assert not decidir_substituicao_letra(PLANA, PLANA, only_synced_lyrics=False)
+    assert decidir_substituicao_letra(PLANA, PLANA, forcar=True, only_synced_lyrics=False)
+    assert not decidir_substituicao_letra(SINCRONIZADA, PLANA, forcar=True, only_synced_lyrics=False)
+
+
+# ------------------------------------------------------------ integração
+def _engine(candidata_lrclib):
+    engine = LyricsEngine(session=MagicMock(), settings=OpcoesLetra(lyrics_providers=("lrclib",)))
+    engine._provider_lrclib = MagicMock(return_value=candidata_lrclib)
+    return engine
+
+
+def test_force_sobrescreve_plana_com_sincronizada(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    gravar_tags(arquivo, {"LYRICS": PLANA})
+    resultado = _engine(candidata()).fetch_and_inject(
+        arquivo, "Artista", "Faixa", "Álbum", quiet=True, forcar=True
+    )
+    assert resultado["success"] is True
+    assert resultado["kept_existing"] is False
+    assert ler_tags(arquivo)["LYRICS"] == [SINCRONIZADA]
+
+
+def test_force_sem_sincronizada_mantem_existente_sem_erro(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    gravar_tags(arquivo, {"LYRICS": PLANA})
+    resultado = _engine(None).fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True, forcar=True)
+    assert resultado["success"] is False
+    assert resultado["kept_existing"] is True
+    assert resultado["error"] is None
+    assert resultado["synchronized"] is False
+    assert ler_tags(arquivo)["LYRICS"] == [PLANA]
+
+
+def test_force_nao_rebaixa_boa(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    gravar_tags(
+        arquivo,
+        {"LYRICS": SINCRONIZADA, "LYRICS_SOURCE": "Qobuz", "LYRICS_BILINGUAL": "0"},
+    )
+    engine = _engine(candidata(texto=OUTRA))  # LRCLIB, rank pior
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True, forcar=True)
+    assert resultado["kept_existing"] is True
+    assert resultado["synchronized"] is True
+    assert resultado["source"] == "Qobuz"
+    assert ler_tags(arquivo)["LYRICS"] == [SINCRONIZADA]
+    # Fonte pior nem é consultada: o teto vem da existente.
+    engine._provider_lrclib.assert_not_called()
+
+
+def test_force_empate_renova_e_sem_force_mantem(tmp_path):
+    for forcar, esperado in ((False, SINCRONIZADA), (True, OUTRA)):
+        arquivo = flac_minimo(tmp_path / f"faixa-{forcar}.flac")
+        gravar_tags(
+            arquivo,
+            {"LYRICS": SINCRONIZADA, "LYRICS_SOURCE": "LRCLIB", "LYRICS_BILINGUAL": "0"},
+        )
+        resultado = _engine(candidata(texto=OUTRA)).fetch_and_inject(
+            arquivo, "Artista", "Faixa", "Álbum", quiet=True, forcar=forcar
+        )
+        assert ler_tags(arquivo)["LYRICS"] == [esperado]
+        assert resultado["kept_existing"] is (not forcar)
+
+
+def test_existente_desconhecida_nao_e_sobrescrita(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    gravar_tags(arquivo, {"LYRICS": SINCRONIZADA})  # sem fonte: conta boa
+    resultado = _engine(candidata(texto=OUTRA)).fetch_and_inject(
+        arquivo, "Artista", "Faixa", "Álbum", quiet=True, forcar=True
+    )
+    assert resultado["kept_existing"] is True
+    assert ler_tags(arquivo)["LYRICS"] == [SINCRONIZADA]
+
+
+def test_force_destino_arquivo_protege_sidecar_bom(tmp_path):
+    # Embutida plana não esconde o .lrc sincronizado da Qobuz:
+    # gravando só em arquivo, LRCLIB pior não sobrescreve o sidecar.
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    gravar_tags(arquivo, {"LYRICS": PLANA})
+    (tmp_path / "faixa.lrc").write_text(f"[by:Qobuz]\n[la:en]\n{SINCRONIZADA}\n", encoding="utf-8")
+    engine = LyricsEngine(
+        session=MagicMock(),
+        settings=OpcoesLetra(lyrics_providers=("lrclib",), lyrics_location="arquivo"),
+    )
+    engine._provider_lrclib = MagicMock(return_value=candidata(texto=OUTRA))
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True, forcar=True)
+    assert resultado["kept_existing"] is True
+    assert SINCRONIZADA in (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
+
+
+def test_force_sidecar_bilingue_nao_perde_traducao(tmp_path):
+    # [la:en+pt] no sidecar = bilíngue existente; monolíngue de
+    # mesmo rank não sobrescreve no force.
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    bilingue = "[00:01.000]Hello world\n[00:01.000]Olá mundo\n[00:03.000]Again\n[00:03.000]De novo"
+    (tmp_path / "faixa.lrc").write_text(f"[by:LRCLIB]\n[la:en+pt]\n{bilingue}\n", encoding="utf-8")
+    engine = LyricsEngine(
+        session=MagicMock(),
+        settings=OpcoesLetra(lyrics_providers=("lrclib",), lyrics_location="arquivo"),
+    )
+    engine._provider_lrclib = MagicMock(return_value=candidata(texto=OUTRA))
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True, forcar=True)
+    assert resultado["kept_existing"] is True
+    assert resultado["bilingual"] is True
+    assert "Olá mundo" in (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
+
+
+def test_sidecar_ttml_fonte_persistida_e_plano_sem_tempo_inventado(tmp_path):
+    from ultra_core.letras.engine import letra_sincronizada_valida
+    from ultra_core.letras.ttml import LetraEstruturada, LinhaLetra, gravar_sidecar_ttml
+
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    estruturada = LetraEstruturada(
+        linhas=(LinhaLetra(texto="Hello world", inicio_ms=1000),),
+        idioma_original="en",
+    )
+    assert gravar_sidecar_ttml(arquivo, estruturada, fonte="LRCLIB")
+    existente = LyricsEngine._letra_existente(arquivo, {"ttml_arquivo"})
+    assert existente is not None and existente["source"] == "LRCLIB"
+    # TTML plano: leitura não inventa timestamp zero.
+    plano = LetraEstruturada(linhas=(LinhaLetra(texto="Hello world"),), idioma_original="en")
+    assert gravar_sidecar_ttml(arquivo, plano, fonte="Qobuz", only_synced_lyrics=False)
+    existente = LyricsEngine._letra_existente(arquivo, {"ttml_arquivo"})
+    assert existente is not None
+    assert not letra_sincronizada_valida(existente["texto"])
+
+
+def test_sidecar_lrc_tipo_automatica_nao_vira_humana(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    bilingue = "[00:01.000]Hello world\n[00:01.000]Olá mundo"
+    (tmp_path / "faixa.lrc").write_text(
+        f"[by:LRCLIB]\n[la:en+pt]\n[tr:automatica]\n{bilingue}\n", encoding="utf-8"
+    )
+    existente = LyricsEngine._letra_existente(arquivo, {"lrc_arquivo"})
+    assert existente is not None
+    assert existente["bilingual"] is True
+    assert existente["tipo"] == "automatica"

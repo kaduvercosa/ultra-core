@@ -1,6 +1,12 @@
 """Pilha de letras sincronizadas compartilhada (extraída do qobuz-dl-ultra)."""
 
-from ultra_core.letras.engine import LyricsCandidate, LyricsEngine, LyricsQuery
+from ultra_core.letras.engine import (
+    LyricsCandidate,
+    LyricsEngine,
+    LyricsQuery,
+    decidir_substituicao_letra,
+    letra_sincronizada_valida,
+)
 from ultra_core.letras.provedores import (
     ORDEM_PROVEDORES_LETRA,
     PROVEDORES_DE_LETRA,
@@ -52,6 +58,7 @@ __all__ = [
     "caminho_sidecar",
     "campo_traducao",
     "com_traducao",
+    "decidir_substituicao_letra",
     "derivar_de_principal",
     "destino_relacionado",
     "destinos_letra",
@@ -59,6 +66,7 @@ __all__ = [
     "gravar_sidecar_ttml",
     "letra_de_lrcs",
     "letra_de_ttml",
+    "letra_sincronizada_valida",
     "normalizar_formato_letra",
     "normalizar_local_letra",
     "ordem_provedores_de_letra",

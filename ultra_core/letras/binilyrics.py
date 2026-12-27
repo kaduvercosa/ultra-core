@@ -121,10 +121,15 @@ def _word_tag(ms: int) -> str:
 # Escolha da gravacao
 # ---------------------------------------------------------------------------
 def _normalize(text) -> str:
-    """minusculas, sem acentos nem pontuacao, espacos colapsados."""
+    """minusculas, sem acentos nem pontuacao, espacos colapsados.
+
+    Letras/números Unicode ficam (kanji, kana, hangul, cirílico):
+    apagar não-latino fazia títulos japoneses diferentes colidirem
+    no vazio e artistas idênticos não se reconhecerem.
+    """
     decomposed = unicodedata.normalize("NFKD", str(text or ""))
     plain = "".join(c for c in decomposed if not unicodedata.combining(c))
-    return re.sub(r"[^a-z0-9]+", " ", plain.lower()).strip()
+    return " ".join("".join(c if c.isalnum() else " " for c in plain.lower()).split())
 
 
 _VERSION_PATTERNS = {
@@ -170,33 +175,57 @@ def select_candidate(
     """Escolhe a gravacao certa entre os `results` da API (ou None).
 
     1. ISRC exato vence na hora (se houver mais de um, word > line > plain).
-       Sem ISRC (ou sem casar), o UPC exato do album vale da mesma forma, desde
-       que o titulo-base bata (um UPC identifica o album, nao a faixa).
-    2. Sem ISRC: so entram candidatos com o MESMO titulo-base e as MESMAS
-       marcas de versao (live/remix/...), artista em comum e duracao dentro de
-       +-4 s. Entre eles ganha quem combina mais artista/album/duracao e, no
-       empate, o tipo de sincronizacao mais rico.
+       Candidato com ISRC conhecido e diferente é outra gravação e sai,
+       mesmo com título/artista/duração parecidos. Sem ISRC exato, o UPC
+       exato do album vale da mesma forma, desde que o titulo-base bata
+       (um UPC identifica o album, nao a faixa); UPC conhecido e
+       diferente também sai (edição errada), salvo ISRC exato provando
+       a mesma gravação em outra edição.
+    2. Sem prova de identidade: so entram candidatos com o MESMO
+       titulo-base e as MESMAS marcas de versao (live/remix/...),
+       artista em comum e duracao dentro de +-4 s. Entre eles ganha
+       quem combina mais artista/album/duracao e, no empate, o tipo
+       de sincronizacao mais rico.
     Preferir nenhuma letra a uma letra de outra gravacao.
     """
     cands = [r for r in (results or []) if isinstance(r, dict) and r.get("lyricsUrl")]
 
+    def _isrc_norm(valor) -> str:
+        return re.sub(r"[\s-]", "", str(valor or "")).upper()
+
+    def _upc_norm(valor) -> str:
+        return re.sub(r"\D", "", str(valor or "")).lstrip("0")
+
     if isrc:
-        wanted = str(isrc).strip().upper()
-        exact = [r for r in cands if str(r.get("isrc", "")).strip().upper() == wanted]
+        wanted = _isrc_norm(isrc)
+        exact = [r for r in cands if _isrc_norm(r.get("isrc")) == wanted]
         if exact:
             return max(exact, key=_timing_rank)
+        # ISRC conhecido divergente = outra gravação: nunca entra no
+        # fallback por nome. Sem ISRC no candidato, o nome ainda prova.
+        cands = [r for r in cands if not _isrc_norm(r.get("isrc"))]
+
+    if upc:
+        wanted_upc = _upc_norm(upc)
+        if wanted_upc:
+            cands = [
+                r
+                for r in cands
+                if not _upc_norm(r.get("upc") or r.get("barcode"))
+                or _upc_norm(r.get("upc") or r.get("barcode")) == wanted_upc
+            ]
 
     want_base, want_flags = _title_parts(title)
     if not want_base:
         return None
 
     if upc:
-        wanted_upc = str(upc).strip().lstrip("0")
+        wanted_upc = _upc_norm(upc)
         same_album = [
             r
             for r in cands
             if wanted_upc
-            and str(r.get("upc") or r.get("barcode") or "").strip().lstrip("0") == wanted_upc
+            and _upc_norm(r.get("upc") or r.get("barcode")) == wanted_upc
             and _title_parts(r.get("track_name", "")) == (want_base, want_flags)
         ]
         if same_album:
@@ -237,6 +266,63 @@ def select_candidate(
     if not ranked:
         return None
     return max(ranked, key=lambda item: (item[0], item[1]))[2]
+
+
+def identidade_compativel(candidata: dict, consulta: dict) -> bool:
+    """Prova local: a identidade declarada é da mesma gravação?
+
+    ISRC conhecido divergente rejeita sempre; UPC divergente rejeita
+    sem ISRC exato (mesma gravação em outra edição vale pelo ISRC);
+    duração declarada além de +-4 s, título-base/versão diferente,
+    artista sem nada em comum e álbum divergente (prefixo de edição
+    vale) também. Campo não declarado não prova nem rejeita.
+    """
+
+    def isrc_norm(valor) -> str:
+        codigo = re.sub(r"[\s-]", "", str(valor or "")).upper()
+        return codigo if re.fullmatch(r"[A-Z]{2}[A-Z0-9]{3}\d{7}", codigo) else ""
+
+    def upc_norm(valor) -> str:
+        return re.sub(r"\D", "", str(valor or "")).lstrip("0")
+
+    isrc_consulta = isrc_norm(consulta.get("isrc"))
+    isrc_cand = isrc_norm(candidata.get("isrc"))
+    if isrc_consulta and isrc_cand and isrc_consulta != isrc_cand:
+        return False
+    isrc_exato = bool(isrc_consulta and isrc_consulta == isrc_cand)
+    upc_consulta = upc_norm(consulta.get("upc"))
+    upc_cand = upc_norm(candidata.get("upc"))
+    if upc_consulta and upc_cand and upc_consulta != upc_cand and not isrc_exato:
+        return False
+    try:
+        dur_consulta = float(consulta.get("duration") or 0)
+        dur_cand = float(candidata.get("duration") or 0)
+    except (TypeError, ValueError):
+        dur_consulta = dur_cand = 0.0
+    if dur_consulta > 0 and dur_cand > 0 and abs(dur_cand - dur_consulta) > DURATION_TOLERANCE_S:
+        return False
+    if isrc_exato:
+        return True
+    titulo_cand = str(candidata.get("track") or "")
+    if titulo_cand and consulta.get("track") and _title_parts(titulo_cand) != _title_parts(consulta["track"]):
+        return False
+    artista_cand = str(candidata.get("artist") or "")
+    if (
+        artista_cand
+        and consulta.get("artist")
+        and not (_artist_set(artista_cand) & _artist_set(consulta["artist"]))
+    ):
+        return False
+    album_cand = _normalize(candidata.get("album"))
+    album_consulta = _normalize(consulta.get("album"))
+    album_divergente = bool(
+        album_cand
+        and album_consulta
+        and album_cand != album_consulta
+        and not album_cand.startswith(album_consulta + " ")
+        and not album_consulta.startswith(album_cand + " ")
+    )
+    return not album_divergente
 
 
 # ---------------------------------------------------------------------------

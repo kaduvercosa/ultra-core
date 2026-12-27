@@ -2,6 +2,64 @@
 
 ## Em desenvolvimento
 
+- **Letra certa, humana primeiro (master, não lançado):** tradução
+  humana/de provedor vence sem chamar o Google; Google Tradutor só
+  último recurso, após a cascata sincronizada humana completa
+  (teto total de 15 s e anúncio só na consulta real, como já era).
+  ISRC da faixa e UPC do álbum provam a gravação: divergente
+  conhecido rejeita (seleção BiniLyrics/LrcRed e barreira local da
+  cascata com título/versão, artista, álbum e duração ±4 s), certo
+  aceita, ISRC exato vale mesmo em outra edição; parâmetro só onde
+  a API aceita (Musixmatch `track_isrc`, LrcRed por ISRC,
+  LyricsPlus `isrc`, BiniLyrics na seleção), nos demais validação
+  local da identidade declarada, sem inventar campo. PyPI segue a
+  0.10.6; validação no aparelho pendente.
+- **Letra no `--force` sem rebaixar (master, não lançado):** regra
+  compartilhada `decidir_substituicao_letra` +
+  `fetch_and_inject(forcar=True)` -- existente sem sincronia é
+  sobrescrita por sincronizada válida (verso + duração cabível);
+  sem sincronizada que sirva, a existente fica
+  (`kept_existing=True`, sem erro); vazia/plana nunca apaga nem
+  rebaixa sincronizada boa (rank/tipo piores fora, humana não vira
+  automática, empate renova só no force, rank desconhecido conta
+  como boa). Sem `better_than`, o teto é derivado da letra já
+  gravada (embutida/sidecar); destino só TTML completa o formato
+  sem teto. PyPI segue a 0.10.6; validação no aparelho pendente.
+- **Ajuda completa do udl (master, não lançado):** a home/`--help`
+  mostra tudo, sem esconder nada -- comandos, todos os modos
+  compartilhados (não só tags/lyrics/library), subcomandos de
+  fila/config/completion/hooks com aliases e todas as flags por
+  contexto (download/fila `@fila`/`--atalho`/`--tentativas`, busca
+  `-t/-l/--filter-label/-sd/-sq`, doctor
+  `--completo/--json/--fix/--dry-run/--quiet`, config/update e
+  portas leves), cada item uma vez com descrição concisa (<= 44
+  células), uso curto e exemplo só onde ajuda; comando/flag em
+  `accent_color`, explicação na cor padrão, separação entre itens e
+  largura conferida em 110/80/48/40/37. `render_home` ganhou
+  painéis extras opcionais (irmãos intactos); completion lista
+  aliases e flags do orquestrador; portas leves
+  (`python3 -m ultra_core.fila` com alias `rodar`, `report_viewer`)
+  com `--help` em pt-BR (`uso:`, toda flag/posicional descrito).
+  Teste de inventário parser x ajuda prova a completude. PyPI segue
+  a 0.10.6 com a home anterior; validação no aparelho pendente.
+- **Linhas de demora concisas (master, não lançado):** a linha
+  viva/permanente do aviso de demora encurtou para
+  `Rótulo: provedor · tempo` (`Capa: Apple · 5s`,
+  `Aguardando: MusicBrainz · 17s`, `2 esperas: MusicBrainz · 17s`
+  no paralelo), sem repetir título/item já visível na largada nem
+  etapa/provedor/motivo redundante (`consultando MusicBrainz ·
+  MusicBrainz · ... · aguardando vaga · há 17s` da foto no
+  a-Shell/iPad vira a linha acima); espera conhecida mostra só a
+  regressiva (`tenta em 20s`), motivo/tentativa só quando informam
+  (`limite (429) · 2/4`), fechamento `Encerrada: ...`, resumo e
+  postfix (`sem dados · Xs`) no mesmo tamanho. Truncamento por
+  células contando o prefixo, sem última coluna em 79/60/48/40/37,
+  derrubando motivo/tentativa antes de etapa/provedor/tempo;
+  rótulo antes de `:` em `accent_color` também na permanente.
+  Evento JSON segue completo (item/motivo) e o Atalho não muda.
+  PyPI segue a 0.10.6 com o formato anterior; validação no
+  aparelho pendente.
+
 - **Limpeza automática da lixeira do a-Shell/iOS (master, não
   lançado):** novo `ultra_core.lixeira`
   (`limpar_lixeira_automatica`/`inspecionar_lixeira`/

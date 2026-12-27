@@ -438,7 +438,17 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
   `true`, nunca sobrescreve `false` explícito -- e esse `false`
   libera a letra plana nativa do programa que a tem, enquanto a
   cascata do núcleo continua só sincronizada. Não achar
-  sincronizada nunca apaga letra já gravada; TTML sem tempos não
+  sincronizada nunca apaga letra já gravada; no `--force`
+  (`fetch_and_inject(forcar=True)`, master não lançada) a plana é
+  sobrescrita por sincronizada válida, sem sincronizada que sirva
+  a existente fica (`kept_existing=True`) e sincronizada boa nunca
+  é rebaixada (empate renova só no force) --
+  `decidir_substituicao_letra` é a regra compartilhada. Tradução
+  humana/de provedor vence sem Google; o Google Tradutor é só
+  último recurso após a cascata humana completa (teto de 15 s).
+  ISRC/UPC provam a gravação: divergente conhecido rejeita, certo
+  aceita, parâmetro só onde a API aceita e validação local nos
+  demais. TTML sem tempos não
   vira campo `LYRICS_TTML`, sidecar nem derivado do retroativo
   (`aplicar_derivados_letra`/`gravar_sidecar_ttml` aceitam
   `only_synced_lyrics=False` explícito para a plana já gravada).
@@ -550,12 +560,15 @@ caça a bugs do PR #36. Filho morto por sinal entrega `128 + sinal`
 (143/137), nunca código de saída negativo.
 Chega junto porque os três programas já dependem do
 núcleo; `import ultra_core` não carrega a CLI. Sem argumentos ou com
-`--help`, abre a home inicial da família: logo em bloco
+`--help`, abre a home/ajuda completa da família (master não
+lançada; PyPI 0.10.6 ainda traz a home anterior): logo em bloco
 `ULTRA`/`CORE` em `accent_color`, versão em cinza logo abaixo,
-`Uso: udl ...`, início rápido, comandos, flags globais e dicas (com
-o estado dos três programas) — só comandos e rótulos antes de `:`
-em accent, explicações na cor padrão, sem ANSI com `NO_COLOR`/sem
-TTY e legível em terminal estreito. Detalhes em
+`Uso: udl ...`, início rápido, comandos, modos compartilhados,
+subcomandos, todas as flags por contexto e dicas (com o estado dos
+três programas) — nenhum comando/alias/flag escondido, descrição
+concisa em cada item, só comandos/flags e rótulos antes de `:` em
+accent, explicações na cor padrão, sem ANSI com `NO_COLOR`/sem TTY
+e legível no iPhone estreito. Detalhes em
 [`docs/ORQUESTRADOR.md`](docs/ORQUESTRADOR.md).
 
 ```text
@@ -656,27 +669,40 @@ notas regeradas pelo botão manual).
 
 ## Aviso de demora (`ultra_core.demora`, desde a 0.10.0 publicada no PyPI)
 
-Nenhuma espera possível fica muda. O vigia do núcleo (sem thread
-nova: tarefa no laço principal no caminho assíncrono, fatias de
-sono no síncrono, executor existente para o bloqueante) avisa
-com operação, serviço, item, decorrido, tentativa, motivo em
-vocabulário fechado pt-BR e contagem para a próxima tentativa —
-nunca token, URL com código/query ou segredo:
+Nenhuma espera possível fica muda — e nenhuma linha de estado é
+longa. O vigia do núcleo (sem thread nova: tarefa no laço
+principal no caminho assíncrono, fatias de sono no síncrono,
+executor existente para o bloqueante) avisa curto, sem repetir o
+que a tela já mostra: o título/item da largada nunca volta,
+etapa e provedor aparecem uma vez só (`Capa: Apple · 5s`,
+`Aguardando: MusicBrainz · 17s`, `Letra: Musixmatch · 6s`) e
+motivo/tentativa só quando informam algo novo (`limite (429)`,
+`2/4`). Nunca token, URL com código/query ou segredo. As linhas
+curtas estão na `master` ainda não lançada; quem instala do PyPI
+(0.10.6) ainda recebe o formato anterior:
 
-- 0–4 s: nada. Aos 5 s: linha viva sobrescritível em TTY,
-  1x/s, rótulo em `accent_color` e resto na cor padrão.
+- 0–4 s: nada. Aos 5 s: linha viva transitória sobrescritível em
+  TTY, 1x/s, com flush, some ao terminar; rótulo antes de `:` em
+  `accent_color`, resto na cor padrão.
 - Espera conhecida >= 4 s (Retry-After/cooldown/pausa): aviso
-  imediato com contagem regressiva.
-- Aos 30 s: linha permanente `[!]`; depois no máximo 1/min,
-  fechamento curto ao terminar e resumo das esperas >= 30 s.
-- Paralelo: um aviso agregado; barra sem bytes há 5 s ganha
-  `sem dados há Xs` (`postfix_sem_dados`).
-- iPhone (< 60 colunas): uma linha abreviada. Não-TTY: só
-  permanentes, sem ANSI. JSON: stdout intocado, evento só no
-  canal de eventos. `quiet`: nada até 60 s. `NO_COLOR`/sem
-  Unicode: ASCII. Login/QR: espera do usuário não é demora
-  incomum, com contagem de validade quando informada. Atalho:
-  heartbeat em texto puro <= 32 caracteres, sem linha extra.
+  imediato com regressiva curta (`tenta em 20s`), sem somar o
+  decorrido na mesma linha.
+- Aos 30 s: linha permanente `[!]` no mesmo formato curto;
+  depois no máximo 1/min, fechamento curto (`Encerrada: ...`) e
+  resumo das esperas >= 30 s, também curto.
+- Paralelo: um aviso agregado (`2 esperas: MusicBrainz · 17s`);
+  barra sem bytes há 5 s ganha `sem dados · Xs`
+  (`postfix_sem_dados`).
+- Qualquer largura, inclusive iPhone estreito: uma linha física
+  só, sem ocupar a última coluna; truncamento por células
+  contando o prefixo derruba motivo/tentativa primeiro e preserva
+  etapa, provedor e tempo. Não-TTY: só permanentes, sem ANSI.
+  JSON: stdout intocado, evento estruturado (item/motivo
+  completos) só no canal de eventos. `quiet`: nada até 60 s.
+  `NO_COLOR`/sem Unicode: ASCII. Login/QR: espera do usuário não
+  é demora incomum, com validade curta (`válido 3min`) quando
+  informada. Atalho: heartbeat em texto puro <= 32 caracteres,
+  sem linha extra nem vazamento para o terminal.
 
 O núcleo já instrumenta o que controla: HTTP resiliente
 (retry/429/503/cooldown, inclusive letras/Apple/MusicBrainz que

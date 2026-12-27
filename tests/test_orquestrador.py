@@ -319,13 +319,13 @@ def test_home_logo_uso_inicio_rapido_e_comandos(largura):
     for trecho in (
         "Início rápido",
         "udl dl <url>",
-        "reconhece Qobuz/Tidal/Deezer pela URL",
+        "baixa no programa certo pelo link",
         "udl doctor",
         "udl rotear <url>",
         "udl search <termo>",
         "Comandos",
         "uso udl dl <url> [url...]",
-        "uso udl fila",
+        "uso udl fila <ação> [args]",
         "Flags globais",
         "--em qobuz|tidal|deezer|ambos",
         "--simular",
@@ -357,12 +357,12 @@ def test_home_so_logo_comandos_e_rotulos_em_accent_versao_cinza():
     trechos = re.findall(r"\033\[([0-9;]*)m([^\033]*)", texto)
     accent = [trecho for codigo, trecho in trechos if codigo == "38;2;255;100;100"]
     # Logo, Uso:, comandos e rótulo curto antes de ":" em accent...
-    for esperado in ("█", "Uso:", "udl", "udl dl <url>", "udl doctor", "baixa direto:"):
+    for esperado in ("█", "Uso:", "udl", "udl dl <url>", "udl doctor", "--atalho"):
         assert any(esperado in trecho for trecho in accent), esperado
     # ...explicações, bordas e títulos na cor padrão...
     for proibido in (
-        "reconhece Qobuz/Tidal pela URL e baixa",
-        "diagnóstico dos dois programas",
+        "baixa direto pelo link do serviço",
+        "diagnóstico dos programas e do udl",
         "Início rápido",
         "Comandos",
         "não instalado",
