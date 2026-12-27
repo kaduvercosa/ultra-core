@@ -363,3 +363,63 @@ def test_classificador_que_levanta_e_fatal():
                 is_fatal=classificador,
             )
         )
+
+
+def test_fatal_preserva_contexto_original():
+    async def baixar(item):
+        try:
+            raise OSError("origem")
+        except OSError:
+            raise RuntimeError("fatal")  # noqa: B904 - contexto é o teste
+
+    async def cenario():
+        with pytest.raises(RuntimeError, match="fatal") as info:
+            await executar_pipeline(
+                [ItemPlano(1)],
+                GanchosPipeline(baixar=baixar),
+                is_fatal=lambda e: isinstance(e, RuntimeError),
+            )
+        assert isinstance(info.value.__context__, OSError)
+        assert info.value.__cause__ is None
+        assert info.value.__suppress_context__ is False
+
+    rodar(cenario())
+
+
+def test_interrupcao_nao_comeca_download_novo_durante_limpeza():
+    baixados: list[int] = []
+    limpeza_comecou = asyncio.Event()
+    liberar_limpeza = asyncio.Event()
+
+    async def pre_letra(item):
+        if item.indice != 1:
+            return
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            limpeza_comecou.set()
+            await liberar_limpeza.wait()
+            raise
+
+    async def baixar(item):
+        baixados.append(item.indice)
+        if item.indice == 1:
+            raise KeyboardInterrupt
+        await asyncio.sleep(0.05)
+
+    async def cenario():
+        tarefa = asyncio.ensure_future(
+            executar_pipeline(
+                [ItemPlano(i) for i in (1, 2, 3)],
+                GanchosPipeline(pre_letra=pre_letra, baixar=baixar),
+                workers=2,
+            )
+        )
+        await asyncio.wait_for(limpeza_comecou.wait(), timeout=1)
+        await asyncio.sleep(0.05)
+        liberar_limpeza.set()
+        with pytest.raises(KeyboardInterrupt):
+            await tarefa
+
+    rodar(cenario())
+    assert 3 not in baixados

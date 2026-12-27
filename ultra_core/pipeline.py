@@ -217,15 +217,23 @@ async def executar_pipeline(
     if not plano:
         return []
 
+    # Porta do lote: fatal/interrupção fecha sincronamente, antes de
+    # qualquer limpeza assíncrona, para nenhum worker começar
+    # download novo enquanto o pool ainda não foi avisado.
+    encerrando = False
+
     def classificar_fatal(erro: BaseException) -> None:
         """Levanta ``_ErroFatalPipeline`` se ``erro`` for fatal."""
+        nonlocal encerrando
         if is_fatal is None:
             return
         try:
             fatal = is_fatal(erro)
         except BaseException as erro_classificador:
+            encerrando = True
             raise _ErroFatalPipeline(erro_classificador) from erro_classificador
         if fatal:
+            encerrando = True
             raise _ErroFatalPipeline(erro)
 
     vaga_download = asyncio.Semaphore(workers)
@@ -294,6 +302,7 @@ async def executar_pipeline(
                 resultado.avisos.append(f"{etapa}: {_texto_erro(erro)}")
 
     async def executar_item(_posicao: int, item: ItemPlano) -> ResultadoPipeline:
+        nonlocal encerrando
         resultado = ResultadoPipeline(indice=item.indice, nome=item.nome)
         decisao = decisao_existente(item)
         if decisao == "pular":
@@ -315,7 +324,17 @@ async def executar_pipeline(
                 # passaria na frente do primeiro passo delas.
                 await asyncio.sleep(0)
             if decisao == "baixar" and ganchos.baixar is not None:
+                if encerrando:
+                    # Lote abortando: não começa download novo; o
+                    # erro fatal original é quem propaga pelo pool.
+                    resultado.estado = "falha"
+                    resultado.erro = "lote interrompido"
+                    return resultado
                 async with vaga_download:
+                    if encerrando:
+                        resultado.estado = "falha"
+                        resultado.erro = "lote interrompido"
+                        return resultado
                     evento(item, "download")
                     resultado.etapas.append("download")
                     await ganchos.baixar(item)
@@ -338,6 +357,8 @@ async def executar_pipeline(
             evento(item, "resumo", resultado.estado)
             return resultado
         except BaseException as erro:
+            if not isinstance(erro, Exception) or isinstance(erro, _ErroFatalPipeline):
+                encerrando = True
             # Qualquer saída anormal cancela e aguarda as pré-buscas
             # do item: nada fica órfão após falha, fatal, Ctrl+C ou
             # cancelamento externo.
@@ -361,6 +382,7 @@ async def executar_pipeline(
     # de rede do próximo. Sequencial (workers=1) é um só, sem
     # sobreposição, igual à barra sequencial.
     consumidores = 1 if workers == 1 else workers + pos
+    erro_fatal: BaseException | None = None
     try:
         resultados = await run_pool(
             plano,
@@ -369,7 +391,11 @@ async def executar_pipeline(
             is_fatal=lambda erro: isinstance(erro, _ErroFatalPipeline),
         )
     except _ErroFatalPipeline as fatal:
-        raise fatal.original from fatal.original.__cause__
+        erro_fatal = fatal.original
+    if erro_fatal is not None:
+        # Fora do ``except`` do marcador: relançar aqui preserva
+        # ``__context__``/``__cause__`` originais do erro fatal.
+        raise erro_fatal
     finais: list[ResultadoPipeline] = []
     for item, resultado in zip(plano, resultados, strict=True):
         if isinstance(resultado, ResultadoPipeline):
