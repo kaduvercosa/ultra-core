@@ -427,3 +427,43 @@ def test_resultado_agrega_formatos_de_candidata_e_reserva(tmp_path):
     tags = ler_tags(arquivo)
     assert tags["LYRICS"] == [OUTRA]  # reserva renovou o LRC
     assert "ultra-core:fonte=BiniLyrics" in tags["LYRICS_TTML"][0]
+
+
+def test_ttml_m4a_utf16_preservado_ao_marcar_utf8(tmp_path):
+    # M4A com TTML vazio + UTF-16 + UTF-8 sem marca: preencher o
+    # LRC marca só o UTF-8; o UTF-16 fica byte a byte intacto.
+    from mutagen.mp4 import MP4, AtomDataType, MP4FreeForm
+
+    from ultra_core.letras.ttml import LetraEstruturada, LinhaLetra, renderizar_ttml
+
+    def _box(tipo, payload):
+        return struct.pack(">I", 8 + len(payload)) + tipo + payload
+
+    caminho = tmp_path / "faixa.m4a"
+    caminho.write_bytes(_box(b"ftyp", b"M4A \x00\x00\x00\x00M4A mp42") + _box(b"moov", b""))
+    arquivo = str(caminho)
+    ttml_utf8 = renderizar_ttml(
+        LetraEstruturada(linhas=(LinhaLetra(texto="Hello world", inicio_ms=1000),), idioma_original="en")
+    )
+    ttml_utf16 = renderizar_ttml(
+        LetraEstruturada(linhas=(LinhaLetra(texto="Outra versão", inicio_ms=1000),), idioma_original="en")
+    )
+    audio = MP4(arquivo)
+    audio.add_tags()
+    audio["----:com.apple.iTunes:LYRICS_TTML"] = [
+        MP4FreeForm(b""),
+        MP4FreeForm(ttml_utf16.encode("utf-16"), dataformat=AtomDataType.UTF16),
+        MP4FreeForm(ttml_utf8.encode("utf-8")),
+    ]
+    audio["----:com.apple.iTunes:LYRICS_SOURCE"] = [MP4FreeForm(b"Qobuz")]
+    audio.save()
+
+    engine = _engine_destinos(candidata(texto=OUTRA), lyrics_format="ambos", lyrics_location="embutida")
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True, forcar=True)
+    assert resultado["success"] is True
+    valores = MP4(arquivo)["----:com.apple.iTunes:LYRICS_TTML"]
+    assert len(valores) == 3
+    assert bytes(valores[0]) == b""
+    assert valores[1].dataformat == AtomDataType.UTF16
+    assert bytes(valores[1]) == ttml_utf16.encode("utf-16")  # intacto
+    assert b"ultra-core:fonte=Qobuz" in bytes(valores[2])  # UTF-8 marcado

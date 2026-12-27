@@ -29,7 +29,7 @@ from typing import Any, ClassVar, TypedDict
 
 from mutagen.flac import FLAC
 from mutagen.id3 import COMM, ID3, TXXX, USLT, ID3NoHeaderError
-from mutagen.mp4 import MP4, MP4FreeForm
+from mutagen.mp4 import MP4, AtomDataType, MP4FreeForm
 from tqdm import tqdm
 
 from ultra_core import __version__
@@ -3045,7 +3045,7 @@ class LyricsEngine:
         sidecar sem marca é origem desconhecida (conservador).
         """
         embutida: dict[str, Any] | None = None
-        ttml_embutido = ""
+        ttml_embutido_valores: list[str] = []
         source = ""
         bilingual = False
         tipo = ""
@@ -3054,7 +3054,7 @@ class LyricsEngine:
             if ext == ".flac":
                 audio = FLAC(file_path)
                 texto = str((audio.get("LYRICS") or [""])[0] or "")
-                ttml_embutido = str((audio.get("LYRICS_TTML") or [""])[0] or "")
+                ttml_embutido_valores = [str(v or "") for v in (audio.get("LYRICS_TTML") or [])]
                 source = str((audio.get("LYRICS_SOURCE") or [""])[0] or "")
                 bilingual = str((audio.get("LYRICS_BILINGUAL") or [""])[0]) == "1"
                 tipo = lyrics_comment.tipo_traducao_da_linha(audio.get("COMMENT"))
@@ -3083,7 +3083,7 @@ class LyricsEngine:
                     elif frame.desc == "LYRICS_BILINGUAL" and frame.text:
                         bilingual = str(frame.text[0]) == "1"
                     elif frame.desc == "LYRICS_TTML" and frame.text:
-                        ttml_embutido = str(frame.text[0])
+                        ttml_embutido_valores.extend(str(v) for v in frame.text)
                 comm = next(
                     (f for f in audio_id3.getall("COMM") if any(str(t).strip() for t in (f.text or []))),
                     None,
@@ -3117,7 +3117,14 @@ class LyricsEngine:
 
                 source = _livre("LYRICS_SOURCE")
                 bilingual = _livre("LYRICS_BILINGUAL") == "1"
-                ttml_embutido = _livre("LYRICS_TTML")
+                for objeto in tags.get("----:com.apple.iTunes:LYRICS_TTML") or []:
+                    formato = getattr(objeto, "dataformat", AtomDataType.UTF8)
+                    codificacao = "utf-16" if formato == AtomDataType.UTF16 else "utf-8"
+                    ttml_embutido_valores.append(
+                        bytes(objeto).decode(codificacao, "replace")
+                        if isinstance(objeto, (bytes, bytearray))
+                        else str(objeto)
+                    )
                 tipo = lyrics_comment.tipo_traducao_da_linha(tags.get("\xa9cmt"))
                 if not source:
                     source = lyrics_comment.source_from_comment(tags.get("\xa9cmt")) or ""
@@ -3131,7 +3138,7 @@ class LyricsEngine:
         except Exception:
             logger.debug("letra existente ilegível em %s", file_path, exc_info=True)
             embutida = None
-            ttml_embutido = ""
+            ttml_embutido_valores = []
 
         def _sidecar_lrc() -> dict[str, Any] | None:
             if not file_path:
@@ -3234,10 +3241,19 @@ class LyricsEngine:
             except OSError:
                 return None
 
+        def _ttml_embutido() -> dict[str, Any] | None:
+            # Multivalor: a melhor versão protege o destino; valor
+            # vazio/ilegível na frente não esconde a boa seguinte.
+            candidatas = [_de_ttml(valor) for valor in ttml_embutido_valores]
+            validas = [c for c in candidatas if c and c["texto"].strip()]
+            if not validas:
+                return None
+            return min(validas, key=LyricsEngine._chave_letra_existente)
+
         leitores = {
             "lrc_embutida": lambda: embutida,
             "lrc_arquivo": _sidecar_lrc,
-            "ttml_embutida": lambda: _de_ttml(ttml_embutido),
+            "ttml_embutida": _ttml_embutido,
             "ttml_arquivo": _sidecar_ttml,
         }
         nomes = sorted(escrita) if escrita is not None else ["lrc_arquivo", "lrc_embutida"]
@@ -3257,6 +3273,21 @@ class LyricsEngine:
         return LyricsEngine._melhor_existente(por_destino, escrita)
 
     @staticmethod
+    def _chave_letra_existente(candidata: dict[str, Any]) -> tuple:
+        sincronizada = letra_sincronizada_valida(candidata["texto"])
+        rank = lyrics_source_rank(
+            candidata["source"],
+            bilingual=candidata["bilingual"],
+            translation_kind=candidata["tipo"],
+        )
+        # Sincronizada primeiro; rank desconhecido conta como boa
+        # (0); tipo humana < automática < nenhuma.
+        penalidade = {"humana": 0, "automatica": 1}.get(candidata["tipo"], 2)
+        if candidata["bilingual"] and not candidata["tipo"]:
+            penalidade = 0
+        return (not sincronizada, rank if rank is not None else 0, penalidade)
+
+    @staticmethod
     def _melhor_existente(
         por_destino: dict[str, dict[str, Any] | None], escrita: Any = None
     ) -> dict[str, Any] | None:
@@ -3267,22 +3298,7 @@ class LyricsEngine:
         validas = [c for c in candidatas if c and c["texto"].strip()]
         if not validas:
             return None
-
-        def _chave(candidata: dict[str, Any]) -> tuple:
-            sincronizada = letra_sincronizada_valida(candidata["texto"])
-            rank = lyrics_source_rank(
-                candidata["source"],
-                bilingual=candidata["bilingual"],
-                translation_kind=candidata["tipo"],
-            )
-            # Sincronizada primeiro; rank desconhecido conta como boa
-            # (0); tipo humana < automática < nenhuma.
-            penalidade = {"humana": 0, "automatica": 1}.get(candidata["tipo"], 2)
-            if candidata["bilingual"] and not candidata["tipo"]:
-                penalidade = 0
-            return (not sincronizada, rank if rank is not None else 0, penalidade)
-
-        melhor = min(validas, key=_chave)
+        melhor = min(validas, key=LyricsEngine._chave_letra_existente)
         if melhor["bilingual"] and not melhor["tipo"]:
             melhor = {**melhor, "tipo": "humana"}
         return melhor
@@ -3573,7 +3589,7 @@ class LyricsEngine:
                     valores = _ler_freeform_valores(chave)
                     return valores[0] if valores else ""
 
-                ttml_valores_mp4 = _ler_freeform_valores("LYRICS_TTML")
+                ttml_objetos_mp4 = list((audio_mp4.tags or {}).get("----:com.apple.iTunes:LYRICS_TTML") or [])
                 fonte_antiga_mp4 = _ler_freeform("LYRICS_SOURCE") or (
                     lyrics_comment.source_from_comment(audio_mp4.get("\xa9cmt")) or ""
                 )
@@ -3588,14 +3604,30 @@ class LyricsEngine:
                         _freeform(campo, texto_traducao)
                 if tem_ttml:
                     _freeform("LYRICS_TTML", texto_ttml)
-                elif tem_lrc and ttml_valores_mp4:
-                    marcados_mp4 = [
-                        self._ttml_com_fonte(valor, fonte_antiga_mp4) for valor in ttml_valores_mp4
-                    ]
-                    if marcados_mp4 != ttml_valores_mp4:
-                        audio_mp4["----:com.apple.iTunes:LYRICS_TTML"] = [
-                            MP4FreeForm(valor.encode("utf-8")) for valor in marcados_mp4
-                        ]
+                elif tem_lrc and ttml_objetos_mp4:
+                    # Só valor UTF-8/XML válido é decodificado e
+                    # marcado; os demais (ex.: UTF-16) ficam com os
+                    # bytes e o tipo originais, sem recodificação.
+                    marcados_mp4: list[Any] = []
+                    mudou_mp4 = False
+                    for objeto in ttml_objetos_mp4:
+                        formato = getattr(objeto, "dataformat", AtomDataType.UTF8)
+                        if formato not in (AtomDataType.UTF8, AtomDataType.XML):
+                            marcados_mp4.append(objeto)
+                            continue
+                        try:
+                            texto_objeto = bytes(objeto).decode("utf-8")
+                        except (TypeError, ValueError):
+                            marcados_mp4.append(objeto)
+                            continue
+                        marcado = self._ttml_com_fonte(texto_objeto, fonte_antiga_mp4)
+                        if marcado == texto_objeto:
+                            marcados_mp4.append(objeto)
+                        else:
+                            mudou_mp4 = True
+                            marcados_mp4.append(MP4FreeForm(marcado.encode("utf-8"), dataformat=formato))
+                    if mudou_mp4:
+                        audio_mp4["----:com.apple.iTunes:LYRICS_TTML"] = marcados_mp4
                 preservar_meta = not tem_lrc and bool(audio_mp4.get("\xa9lyr"))
                 if not preservar_meta:
                     if source:
