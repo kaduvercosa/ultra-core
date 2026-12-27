@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 
 import pytest
 
@@ -336,15 +337,28 @@ def test_base_exception_cancela_pre_busca_sem_orfa():
         raise KeyboardInterrupt
 
     async def cenario():
-        with pytest.raises(KeyboardInterrupt):
+        try:
             await executar_pipeline(
                 [ItemPlano(1)],
                 GanchosPipeline(pre_letra=pre_letra, baixar=baixar),
             )
+        except KeyboardInterrupt:
+            pass
+        else:
+            raise AssertionError("KeyboardInterrupt não propagou")
         pendentes = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
         assert pendentes == []
 
-    rodar(cenario())
+    def alvo() -> None:
+        try:
+            rodar(cenario())
+        except KeyboardInterrupt:
+            pass
+
+    fio = threading.Thread(target=alvo)
+    fio.start()
+    fio.join(timeout=10)
+    assert not fio.is_alive()
     assert canceladas == ["letra"]
 
 
@@ -418,8 +432,24 @@ def test_interrupcao_nao_comeca_download_novo_durante_limpeza():
         await asyncio.wait_for(limpeza_comecou.wait(), timeout=1)
         await asyncio.sleep(0.05)
         liberar_limpeza.set()
-        with pytest.raises(KeyboardInterrupt):
+        try:
             await tarefa
+        except KeyboardInterrupt:
+            return "interrompido"
+        return "sem interrupção"
 
-    rodar(cenario())
+    # KeyboardInterrupt fora da thread principal: no runner do
+    # pytest ele abortaria a suíte inteira em vez de ser o desfecho.
+    desfecho: list[str] = []
+
+    def alvo() -> None:
+        try:
+            desfecho.append(rodar(cenario()))
+        except KeyboardInterrupt:
+            desfecho.append("interrompido")
+
+    fio = threading.Thread(target=alvo)
+    fio.start()
+    fio.join(timeout=10)
+    assert desfecho == ["interrompido"]
     assert 3 not in baixados
