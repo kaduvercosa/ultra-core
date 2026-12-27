@@ -759,3 +759,43 @@ def test_settings_antigo_sem_o_atributo_continua_servindo():
     resultado = _rodar(eng)
     assert resultado["bilingual"] is False  # sem opt-in, sem Google
     assert sessao.chamadas == []
+
+
+def test_cabecalhos_lentos_mantem_vaga_ate_thread_terminar():
+    # Cabeçalhos que demoram além do prazo: quem chamou recebe a
+    # original no vencimento, mas a vaga do semáforo continua ocupada
+    # até a consulta realmente acabar -- traduções vencidas não furam
+    # o limite de duas simultâneas.
+    import contextlib
+
+    class SessaoCabecalhoLento:
+        def stream(self, method, url, **kwargs):
+            @contextlib.contextmanager
+            def _fluxo():
+                time.sleep(0.6)  # cabeçalhos parcelados além do prazo
+                yield _Resposta(dados=[[[], None, "en"]])
+
+            return _fluxo()
+
+    inicio = time.monotonic()
+    with http_budget(0.2, limitar_timeout=True):
+        resultado = traduzir_lrc_automatico(SessaoCabecalhoLento(), ORIGINAL, "pt")
+    assert resultado is None
+    assert time.monotonic() - inicio < 0.45  # original no vencimento
+    # Uma vaga ocupada pela thread vencida: sobra só a outra.
+    assert traducao_mod._semaforo.acquire(timeout=0.05) is True
+    try:
+        assert traducao_mod._semaforo.acquire(timeout=0.05) is False
+    finally:
+        traducao_mod._semaforo.release()
+    # Terminada a consulta, a vaga volta.
+    limite = time.monotonic() + 2
+    while time.monotonic() < limite:
+        if traducao_mod._semaforo.acquire(timeout=0.05):
+            traducao_mod._semaforo.release()
+            if traducao_mod._semaforo.acquire(timeout=0.05):
+                traducao_mod._semaforo.release()
+                break
+        time.sleep(0.02)
+    else:
+        raise AssertionError("vaga do semáforo não voltou")

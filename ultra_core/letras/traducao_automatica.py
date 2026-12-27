@@ -22,6 +22,7 @@ entre threads, por hash da letra + idioma de destino.
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import logging
 import re
@@ -32,6 +33,7 @@ from typing import Any
 from urllib.parse import quote
 
 from ultra_core.http_resiliente import (
+    aguardar_requisicoes_abandonadas,
     request_sync,
     tempo_restante_orcamento,
     tempo_restante_requisicao,
@@ -324,95 +326,134 @@ def traduzir_lrc_automatico(
         espera = tempo_restante_orcamento()
         if espera is not None and espera <= 0:
             return None
-    adquiriu = _semaforo.acquire(timeout=espera) if espera is not None else _semaforo.acquire()
-    if not adquiriu:
-        logger.debug("tradução automática: sem vaga no prazo; mantendo a original")
-        return None
-    try:
-        # Outra thread pode ter traduzido a mesma letra enquanto esta
-        # esperava o semáforo: não repetir a consulta. Se a espera
-        # consumiu o prazo total, nem o cache entra: original sozinha.
-        em_cache = _cache_buscar(chave)
-        if em_cache is not None:
-            restante = tempo_restante_requisicao()
-            return em_cache if restante is None or restante > 0 else None
-        for lote in lotes:
-            resposta = request_sync(
-                session,
-                "GET",
-                URL_GOOGLE_TRADUTOR,
-                params={
-                    "client": "dict-chrome-ex",
-                    "sl": "auto",
-                    "tl": destino,
-                    "dt": "t",
-                    "q": _payload(lote),
-                },
-                headers=headers,
-                timeout=timeout,
-                max_attempts=1,  # 429/erro: manter a original, sem insistir
-            )
-            restante = tempo_restante_requisicao()
-            if restante is not None and restante <= 0:
-                # Cliente sem streaming pode devolver sucesso depois do
-                # prazo de parede: tradução tardia não entra.
-                logger.debug("tradução automática: resposta depois do prazo; descartada")
-                return None
-            if getattr(resposta, "status_code", None) != 200:
-                logger.debug(
-                    "tradução automática: Google respondeu HTTP %s; mantendo a original",
-                    getattr(resposta, "status_code", "?"),
-                )
-                return None
-            extraido = _extrair_lote(resposta.json(), lote)
-            if extraido is None:
-                logger.debug("tradução automática: resposta fora do formato; descartada")
-                return None
-            textos, detectado = extraido
-            detectados.append(detectado)
-            traducoes.update(zip(lote, textos, strict=True))
-    except Exception as erro:  # fail-open total: rede, orçamento, formato...
-        logger.debug("tradução automática falhou (%s); mantendo a original", type(erro).__name__)
-        return None
-    finally:
-        _semaforo.release()
 
-    base_destino = _base_idioma(destino)
-    if all(_base_idioma(detectado) == base_destino for detectado in detectados):
-        return None  # a música já está no idioma de destino: não duplicar
-    estrangeiros = [d for d in detectados if _base_idioma(d) != base_destino]
-    idioma_origem = Counter(estrangeiros).most_common(1)[0][0]
-
-    contaveis = [texto for texto in unicos if not so_secao[texto]]
-    if contaveis:
-        inalteradas = sum(1 for texto in contaveis if _comparavel(traducoes[texto]) == _comparavel(texto))
-        if inalteradas / len(contaveis) >= _PROPORCAO_INALTERADA_MAXIMA:
-            logger.debug("tradução automática: linhas demais inalteradas; descartada")
+    def _executar() -> TraducaoAutomatica | None:
+        # Dona da vaga do semáforo do início ao fim: só libera quando
+        # a consulta realmente termina, mesmo se quem chamou já
+        # desistiu no vencimento do prazo (cabeçalhos lentos não
+        # furam o limite de duas consultas simultâneas).
+        espera_vaga = tempo_restante_orcamento()
+        if espera_vaga is not None and espera_vaga <= 0:
             return None
+        adquiriu = _semaforo.acquire(timeout=espera_vaga) if espera_vaga is not None else _semaforo.acquire()
+        if not adquiriu:
+            logger.debug("tradução automática: sem vaga no prazo; mantendo a original")
+            return None
+        try:
+            # Outra thread pode ter traduzido a mesma letra enquanto esta
+            # esperava o semáforo: não repetir a consulta. Se a espera
+            # consumiu o prazo total, nem o cache entra: original sozinha.
+            em_cache = _cache_buscar(chave)
+            if em_cache is not None:
+                restante = tempo_restante_requisicao()
+                return em_cache if restante is None or restante > 0 else None
+            for lote in lotes:
+                resposta = request_sync(
+                    session,
+                    "GET",
+                    URL_GOOGLE_TRADUTOR,
+                    params={
+                        "client": "dict-chrome-ex",
+                        "sl": "auto",
+                        "tl": destino,
+                        "dt": "t",
+                        "q": _payload(lote),
+                    },
+                    headers=headers,
+                    timeout=timeout,
+                    max_attempts=1,  # 429/erro: manter a original, sem insistir
+                )
+                restante = tempo_restante_requisicao()
+                if restante is not None and restante <= 0:
+                    # Cliente sem streaming pode devolver sucesso depois do
+                    # prazo de parede: tradução tardia não entra.
+                    logger.debug("tradução automática: resposta depois do prazo; descartada")
+                    return None
+                if getattr(resposta, "status_code", None) != 200:
+                    logger.debug(
+                        "tradução automática: Google respondeu HTTP %s; mantendo a original",
+                        getattr(resposta, "status_code", "?"),
+                    )
+                    return None
+                extraido = _extrair_lote(resposta.json(), lote)
+                if extraido is None:
+                    logger.debug("tradução automática: resposta fora do formato; descartada")
+                    return None
+                textos, detectado = extraido
+                detectados.append(detectado)
+                traducoes.update(zip(lote, textos, strict=True))
+        except Exception as erro:  # fail-open total: rede, orçamento, formato...
+            logger.debug("tradução automática falhou (%s); mantendo a original", type(erro).__name__)
+            return None
+        finally:
+            # Vaga só volta quando a consulta realmente acabou: fio
+            # HTTP abandonado no vencimento (cabeçalhos lentos) segue
+            # contando no limite de duas simultâneas. Quem chamou já
+            # foi liberado no prazo pela thread dona desta execução.
+            if espera is not None:
+                aguardar_requisicoes_abandonadas("translate.googleapis.com")
+            _semaforo.release()
 
-    linhas: list[str] = []
-    for entrada in entradas:
-        if entrada.enviavel is None:
-            continue
-        traduzido = traducoes[entrada.enviavel]
-        # Verso que voltou igual ao texto limpo que o originou não entra:
-        # comparando aqui, com a origem conhecida, a sincronia por palavra
-        # da original (<00:05.000>Maria) não esconde a duplicata, e nenhuma
-        # tolerância de horário é aplicada a verso diferente próximo.
-        if _comparavel(traduzido) == _comparavel(entrada.enviavel):
-            continue
-        if entrada.secao and not (traduzido.startswith("[") and traduzido.endswith("]")):
-            traduzido = f"[{traduzido}]"
-        linhas.extend(f"{tag}{traduzido}" for tag in entrada.tags)
-    if not linhas:
-        return None
-    resultado = TraducaoAutomatica(
-        lrc="\n".join(linhas),
-        idioma_origem=idioma_origem,
-        idioma_destino=destino,
+        base_destino = _base_idioma(destino)
+        if all(_base_idioma(detectado) == base_destino for detectado in detectados):
+            return None  # a música já está no idioma de destino: não duplicar
+        estrangeiros = [d for d in detectados if _base_idioma(d) != base_destino]
+        idioma_origem = Counter(estrangeiros).most_common(1)[0][0]
+
+        contaveis = [texto for texto in unicos if not so_secao[texto]]
+        if contaveis:
+            inalteradas = sum(1 for texto in contaveis if _comparavel(traducoes[texto]) == _comparavel(texto))
+            if inalteradas / len(contaveis) >= _PROPORCAO_INALTERADA_MAXIMA:
+                logger.debug("tradução automática: linhas demais inalteradas; descartada")
+                return None
+
+        linhas: list[str] = []
+        for entrada in entradas:
+            if entrada.enviavel is None:
+                continue
+            traduzido = traducoes[entrada.enviavel]
+            # Verso que voltou igual ao texto limpo que o originou não entra:
+            # comparando aqui, com a origem conhecida, a sincronia por palavra
+            # da original (<00:05.000>Maria) não esconde a duplicata, e nenhuma
+            # tolerância de horário é aplicada a verso diferente próximo.
+            if _comparavel(traduzido) == _comparavel(entrada.enviavel):
+                continue
+            if entrada.secao and not (traduzido.startswith("[") and traduzido.endswith("]")):
+                traduzido = f"[{traduzido}]"
+            linhas.extend(f"{tag}{traduzido}" for tag in entrada.tags)
+        if not linhas:
+            return None
+        resultado = TraducaoAutomatica(
+            lrc="\n".join(linhas),
+            idioma_origem=idioma_origem,
+            idioma_destino=destino,
+        )
+        _cache_guardar(chave, resultado)
+        return resultado
+
+    if espera is None:
+        return _executar()
+    # Com orçamento, quem chamou espera no máximo o restante: vencido,
+    # entrega a original na hora e a thread segue dona da vaga até a
+    # consulta acabar; o resultado tardio é descartado (e nem entra
+    # no cache, pela conferência de prazo dentro de _executar).
+    caixa: dict[str, TraducaoAutomatica | None] = {}
+
+    def _alvo() -> None:
+        caixa["resultado"] = _executar()
+
+    fio = threading.Thread(
+        target=contextvars.copy_context().run,
+        args=(_alvo,),
+        daemon=True,
+        name="ultra-traducao-google",
     )
-    _cache_guardar(chave, resultado)
-    return resultado
+    fio.start()
+    fio.join(espera)
+    if fio.is_alive():
+        logger.debug("tradução automática: prazo vencido; mantendo a original")
+        return None
+    return caixa.get("resultado")
 
 
 __all__ = [

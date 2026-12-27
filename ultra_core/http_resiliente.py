@@ -47,6 +47,25 @@ _MAX_ATTEMPTS = 4
 _MAX_RETRY_AFTER = 60.0
 _lock = threading.Lock()
 _cooldowns: dict[str, float] = {}
+# Fios de leitura abandonados no vencimento do prazo, por host: quem
+# tem limite de consultas simultâneas (ex.: semáforo da tradução)
+# espera estes fios terminarem antes de liberar a vaga, senão
+# consultas vencidas furam o limite enquanto a conexão segue ativa.
+_abandonados: dict[str, set[threading.Thread]] = {}
+
+
+def aguardar_requisicoes_abandonadas(host: str) -> int:
+    """Espera os fios abandonados de ``host`` terminarem; devolve quantos.
+
+    Para quem segura uma vaga de concorrência e só pode liberá-la
+    quando a requisição realmente acabou, mesmo já tendo desistido
+    dela no vencimento do prazo. Sem abandonados, volta na hora.
+    """
+    with _lock:
+        fios = list(_abandonados.get(host, ()))
+    for fio in fios:
+        fio.join()
+    return len(fios)
 
 
 class HttpBudgetExceeded(Exception):
@@ -317,6 +336,13 @@ def _executar_sync(client, method, url, host, kwargs):
             caixa["resposta"] = _ler_stream_sync(client, method, url, host, kwargs_limitado, resposta_ref)
         except BaseException as erro:  # entregue a quem chamou, sem vazar
             caixa["erro"] = erro
+        finally:
+            with _lock:
+                fios = _abandonados.get(host)
+                if fios is not None:
+                    fios.discard(threading.current_thread())
+                    if not fios:
+                        del _abandonados[host]
 
     # Contexto copiado de propósito: o orçamento (ContextVar) tem de
     # valer dentro da thread, senão a conferência entre pedaços some.
@@ -329,6 +355,19 @@ def _executar_sync(client, method, url, host, kwargs):
     fio.start()
     fio.join(restante)
     if fio.is_alive():
+        # Registra antes de desistir: quem limita concorrência espera
+        # este fio em aguardar_requisicoes_abandonadas antes de
+        # liberar a vaga. Se ele terminar no meio do registro, o
+        # finally do alvo já limpou e a conferência abaixo desfaz.
+        with _lock:
+            _abandonados.setdefault(host, set()).add(fio)
+        if not fio.is_alive():
+            with _lock:
+                fios = _abandonados.get(host)
+                if fios is not None:
+                    fios.discard(fio)
+                    if not fios:
+                        del _abandonados[host]
         for resposta in resposta_ref:
             with contextlib.suppress(Exception):
                 resposta.close()
