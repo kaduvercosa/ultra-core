@@ -368,7 +368,11 @@ async def executar_pipeline(
                 concluidas, _pendentes = await asyncio.wait(
                     (tarefa_capa,), timeout=max(0.0, float(prazo_capa_s))
                 )
-                if not concluidas:
+                if concluidas:
+                    # Cancelamento da busca propaga antes do áudio
+                    # (erro comum já virou aviso em pre_buscar).
+                    tarefa_capa.result()
+                else:
                     resultado.avisos.append(
                         f"pre_capa: demorou mais de {float(prazo_capa_s):g}s; áudio começou sem esperar"
                     )
