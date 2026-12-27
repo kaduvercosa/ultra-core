@@ -621,6 +621,57 @@ def test_resposta_parcelada_lenta_respeita_prazo_de_parede():
     assert cliente.fechada is True
 
 
+def test_parcelada_abaixo_do_timeout_libera_no_vencimento():
+    # Pedaços a cada 0,2 s com timeout de leitura de 8 s: nenhum
+    # timeout estoura, mas o prazo total de 0,45 s tem de liberar
+    # quem chamou no vencimento -- não no pedaço seguinte (0,6 s)
+    # nem no fim da resposta (1,0 s). É o caso do Google respondendo
+    # aos poucos além do teto de 15 s.
+    http_resiliente._reset_state_for_tests()
+    cliente = ClienteParcelado([b"a", b"b", b"c", b"d", b"e"], intervalo=0.2)
+    inicio = time.monotonic()
+    with http_budget(0.45, limitar_timeout=True), pytest.raises(HttpBudgetExceeded):
+        request_sync(cliente, "GET", "https://exemplo.test/x", timeout=8)
+    decorrido = time.monotonic() - inicio
+    assert 0.4 <= decorrido < 0.58
+    # A resposta é fechada (no socket real isso encerra a leitura);
+    # no mock o fio termina no pedaço seguinte e fecha o fluxo.
+    limite = time.monotonic() + 2
+    while not cliente.fechada and time.monotonic() < limite:
+        time.sleep(0.02)
+    assert cliente.fechada is True
+
+
+def test_parcelada_async_cancela_e_fecha_no_vencimento():
+    # Mesmo caso no assíncrono: cancelamento real no vencimento e
+    # resposta fechada antes de HttpBudgetExceeded subir.
+    http_resiliente._reset_state_for_tests()
+    fechada = []
+
+    class FluxoAsync(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for pedaco in (b"a", b"b", b"c", b"d", b"e"):
+                await asyncio.sleep(0.2)
+                yield pedaco
+
+        async def aclose(self):
+            fechada.append(True)
+
+    def handler(request):
+        return httpx.Response(200, stream=FluxoAsync())
+
+    async def consultar():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as cliente:
+            with http_budget(0.45, limitar_timeout=True):
+                return await request_async(cliente, "GET", "https://exemplo.test/x", timeout=8)
+
+    inicio = time.monotonic()
+    with pytest.raises(HttpBudgetExceeded):
+        asyncio.run(consultar())
+    assert 0.4 <= time.monotonic() - inicio < 0.58
+    assert fechada == [True]
+
+
 def test_streaming_dentro_do_prazo_preserva_conteudo():
     http_resiliente._reset_state_for_tests()
     cliente = ClienteParcelado([b'{"a":', b"1}"], intervalo=0.01)
