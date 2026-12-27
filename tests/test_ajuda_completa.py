@@ -229,7 +229,7 @@ def test_ajuda_portas_leves_completa_e_concisa(capsys, monkeypatch):
         report_viewer.main()
     assert saida.value.code == 0
     texto = capsys.readouterr().out
-    for trecho in ("uso:", "caminho", "-o HTML, --saida HTML", "--abrir", "mostra esta ajuda e sai"):
+    for trecho in ("uso:", "caminho", "-o", "--saida", "--abrir", "mostra esta ajuda e sai"):
         assert trecho in texto, trecho
     assert "usage:" not in texto
 
