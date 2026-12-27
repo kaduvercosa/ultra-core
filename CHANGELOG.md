@@ -2,6 +2,20 @@
 
 ## Em desenvolvimento
 
+- **Capa uma vez por grupo e `--force` por destino (master, não
+  lançado):** `ItemPlano.grupo_capa` (aditivo) agrupa a pré-busca
+  de capa do pipeline -- álbum busca uma vez e reaproveita em todas
+  as faixas, playlist agrupa pelo álbum de cada faixa (mesmo
+  intercalada/parcial), avulsa busca só a dela, pulado não dispara
+  e aviso de falha é único. Na letra, o teto do `--force` é por
+  destino gravado: destino vazio é preenchido sem ganhar teto da
+  letra boa de outro destino, e a candidata grava só onde não
+  rebaixa a existente (ambos preserva a melhor de cada destino);
+  a fonte do TTML (arquivo e embutido) vai gravada no próprio XML
+  (`ultra-core:fonte=`), então `.ttml` externo monolíngue renova
+  no force sem herdar a origem da embutida -- sem marca, origem
+  desconhecida segue conservadora. PyPI segue a 0.10.6; validação
+  no aparelho pendente.
 - **Letra certa, humana primeiro (master, não lançado):** tradução
   humana/de provedor vence sem chamar o Google; Google Tradutor só
   último recurso, após a cascata sincronizada humana completa

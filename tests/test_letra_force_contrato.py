@@ -234,3 +234,81 @@ def test_sidecar_lrc_tipo_automatica_nao_vira_humana(tmp_path):
     assert existente is not None
     assert existente["bilingual"] is True
     assert existente["tipo"] == "automatica"
+
+
+def _engine_destinos(candidata_lrclib, **opcoes):
+    engine = LyricsEngine(
+        session=MagicMock(),
+        settings=OpcoesLetra(lyrics_providers=("lrclib",), **opcoes),
+    )
+    engine._provider_lrclib = MagicMock(return_value=candidata_lrclib)
+    return engine
+
+
+def test_force_ambos_preenche_vazio_sem_rebaixar_destino_bom(tmp_path):
+    # Embutida Qobuz boa + .lrc vazio, gravando nos dois: a LRCLIB
+    # pior preenche o destino vazio e não sobrescreve a embutida.
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    gravar_tags(
+        arquivo,
+        {"LYRICS": SINCRONIZADA, "LYRICS_SOURCE": "Qobuz", "LYRICS_BILINGUAL": "0"},
+    )
+    engine = _engine_destinos(candidata(texto=OUTRA), lyrics_location="ambos")
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True, forcar=True)
+    assert resultado["success"] is True
+    assert resultado["saved_external"] is True
+    assert ler_tags(arquivo)["LYRICS"] == [SINCRONIZADA]  # destino bom preservado
+    assert OUTRA in (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
+    engine._provider_lrclib.assert_called()  # destino vazio não ganha teto
+
+
+def test_force_ambos_sidecar_bom_preservado_e_embutida_plana_corrigida(tmp_path):
+    # Inverso: .lrc Qobuz bom + embutida plana, gravando nos dois:
+    # corrige a embutida sem tocar o sidecar.
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    gravar_tags(arquivo, {"LYRICS": PLANA})
+    (tmp_path / "faixa.lrc").write_text(f"[by:Qobuz]\n[la:en]\n{SINCRONIZADA}\n", encoding="utf-8")
+    engine = _engine_destinos(candidata(texto=OUTRA), lyrics_location="ambos")
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True, forcar=True)
+    assert resultado["success"] is True
+    assert ler_tags(arquivo)["LYRICS"] == [OUTRA]
+    sidecar = (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
+    assert SINCRONIZADA in sidecar and OUTRA not in sidecar
+
+
+def test_force_ttml_externo_so_arquivo_consulta_e_renova(tmp_path):
+    # Prova da thread TTML: .ttml externo monolíngue gravado pelo
+    # motor (fonte persistida no XML), sem letra embutida; no
+    # --force só-TTML-arquivo a fonte é consultada e o empate renova.
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    opcoes = {"lyrics_format": "ttml", "lyrics_location": "arquivo"}
+    primeiro = _engine_destinos(candidata(), **opcoes).fetch_and_inject(
+        arquivo, "Artista", "Faixa", "Álbum", quiet=True
+    )
+    assert primeiro["success"] is True and primeiro["saved_ttml"] is True
+    assert "ultra-core:fonte=LRCLIB" in (tmp_path / "faixa.ttml").read_text(encoding="utf-8")
+    engine = _engine_destinos(candidata(texto=OUTRA), **opcoes)
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True, forcar=True)
+    engine._provider_lrclib.assert_called()  # origem conhecida não bloqueia
+    assert resultado["success"] is True and resultado["kept_existing"] is False
+    assert "Hello world" in (tmp_path / "faixa.ttml").read_text(encoding="utf-8")
+    existente = LyricsEngine._letra_existente(arquivo, {"ttml_arquivo"})
+    assert existente is not None and existente["source"] == "LRCLIB"
+    assert "[00:02.000]" in existente["texto"]  # renovou para a OUTRA
+
+
+def test_force_ttml_externo_sem_fonte_continua_conservador(tmp_path):
+    # .ttml de outro programa, sem marca de fonte: origem
+    # desconhecida conta como boa e nada sobrescreve.
+    from ultra_core.letras.ttml import LetraEstruturada, LinhaLetra, renderizar_ttml
+
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    estruturada = LetraEstruturada(
+        linhas=(LinhaLetra(texto="Hello world", inicio_ms=1000),),
+        idioma_original="en",
+    )
+    (tmp_path / "faixa.ttml").write_text(renderizar_ttml(estruturada), encoding="utf-8")
+    engine = _engine_destinos(candidata(texto=OUTRA), lyrics_format="ttml", lyrics_location="arquivo")
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True, forcar=True)
+    assert resultado["kept_existing"] is True
+    engine._provider_lrclib.assert_not_called()

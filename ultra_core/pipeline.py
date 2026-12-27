@@ -20,6 +20,14 @@ paralela ``workers>1`` -- a superfície é de quem chama, via
   entregues depois dele; falha de pré-busca vira aviso do item,
   nunca derruba o item nem o lote (letra/capa ausente é desfecho
   normal, não erro);
+- capa é uma busca por grupo: itens com o mesmo ``grupo_capa``
+  (álbum; playlist agrupa pelo álbum de cada faixa, mesmo
+  intercalada ou parcial) reaproveitam a pré-busca do primeiro
+  item do grupo que precisa dela -- material e aviso únicos, sem
+  repetir busca nem nota por faixa; ``grupo_capa=None`` (faixa
+  avulsa) busca só a dela. Item pulado não dispara a busca do
+  grupo nem conta para ela; falha/cancelamento de um item não
+  cancela a busca que os demais do grupo ainda vão usar;
 - falha do download marca o item ``falha``, cancela as pré-buscas
   dele e não impede os demais itens (erro isolado por item, ordem
   do plano preservada no resultado);
@@ -47,7 +55,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Hashable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -101,17 +109,33 @@ EXISTENTES = ("ausente", "completo", "incompleto")
 
 @dataclass
 class ItemPlano:
-    """Um item do plano (faixa/vídeo), já com índice e nome de exibição."""
+    """Um item do plano (faixa/vídeo), já com índice e nome de exibição.
+
+    ``grupo_capa`` identifica a capa compartilhada (ex.: id do
+    álbum): itens do mesmo grupo reaproveitam uma única pré-busca
+    de capa; ``None`` é faixa avulsa, com busca própria. Playlist
+    usa o grupo do álbum de cada faixa, então faixas do mesmo
+    álbum agrupam mesmo intercaladas com outros álbuns ou numa
+    playlist parcial (só parte da tracklist no plano).
+    """
 
     indice: int
     nome: str = ""
     existente: str = "ausente"  # ausente | completo | incompleto
     forcar: bool = False
     dados: Any = None  # payload da plataforma, opaco para o núcleo
+    grupo_capa: Hashable | None = None
 
     def __post_init__(self) -> None:
         if self.existente not in EXISTENTES:
             raise ValueError(f"existente deve ser um de {EXISTENTES}, recebido: {self.existente!r}")
+        if self.grupo_capa is not None:
+            try:
+                hash(self.grupo_capa)
+            except TypeError as erro:
+                raise ValueError(
+                    f"grupo_capa deve ser hashável ou None, recebido: {self.grupo_capa!r}"
+                ) from erro
 
 
 def decisao_existente(item: ItemPlano) -> str:
@@ -262,6 +286,76 @@ async def executar_pipeline(
             resultado.avisos.append(f"{etapa}: {_texto_erro(erro)}")
             return None
 
+    # Agrupador de capa: uma pré-busca por ``grupo_capa``. ``restantes``
+    # conta os itens do grupo que ainda vão usar o material (pulado não
+    # conta); a busca compartilhada só é cancelada quando o último uso
+    # termina ou no encerramento do lote -- falha de um item não a
+    # cancela se outro item do grupo ainda vem aí (sequencial ou não).
+    grupos_capa: dict[Hashable, dict[str, Any]] = {}
+    if ganchos.pre_capa is not None:
+        for item_plano in plano:
+            if item_plano.grupo_capa is None or decisao_existente(item_plano) == "pular":
+                continue
+            entrada = grupos_capa.setdefault(item_plano.grupo_capa, {"tarefa": None, "restantes": 0})
+            entrada["restantes"] += 1
+
+    async def _aguardar_tarefa(tarefa: asyncio.Task[Any]) -> Any:
+        # Shield: cancelar a espera deste item não cancela a busca
+        # compartilhada que os demais itens do grupo ainda usam.
+        return await asyncio.shield(tarefa)
+
+    def adquirir_capa(item: ItemPlano, resultado: ResultadoPipeline) -> asyncio.Task[Any]:
+        if item.grupo_capa is None or ganchos.pre_capa is None:
+            return asyncio.ensure_future(pre_buscar(item, resultado, "pre_capa", ganchos.pre_capa))
+        entrada = grupos_capa[item.grupo_capa]
+        if entrada["tarefa"] is None:
+            # Primeiro item do grupo que precisa da capa dispara a
+            # busca (e fica com o aviso único, se ela falhar).
+            entrada["tarefa"] = asyncio.ensure_future(
+                pre_buscar(item, resultado, "pre_capa", ganchos.pre_capa)
+            )
+        else:
+            evento(item, "pre_capa")
+        return asyncio.ensure_future(_aguardar_tarefa(entrada["tarefa"]))
+
+    async def _aguardar_encerramento(tarefa: asyncio.Task[Any]) -> None:
+        """Aguarda a busca compartilhada terminar, mesmo sob cancelamento."""
+        cancelamento_externo = False
+        while not tarefa.done():
+            try:
+                await asyncio.shield(tarefa)
+            except asyncio.CancelledError:
+                if tarefa.done():
+                    break
+                cancelamento_externo = True
+            except BaseException:
+                break
+        if cancelamento_externo:
+            raise asyncio.CancelledError
+
+    async def liberar_capa(item: ItemPlano) -> None:
+        if item.grupo_capa is None or ganchos.pre_capa is None:
+            return
+        entrada = grupos_capa[item.grupo_capa]
+        entrada["restantes"] -= 1
+        tarefa = entrada["tarefa"]
+        if entrada["restantes"] <= 0 and tarefa is not None and not tarefa.done():
+            tarefa.cancel()
+            await _aguardar_encerramento(tarefa)
+
+    async def encerrar_grupos_capa() -> None:
+        # Itens que nunca começaram (fatal/cancelamento) não liberam:
+        # nenhuma busca compartilhada fica órfã ao sair do lote.
+        pendentes = [
+            entrada["tarefa"]
+            for entrada in grupos_capa.values()
+            if entrada["tarefa"] is not None and not entrada["tarefa"].done()
+        ]
+        for tarefa in pendentes:
+            tarefa.cancel()
+        for tarefa in pendentes:
+            await _aguardar_encerramento(tarefa)
+
     async def pos_processar(item: ItemPlano, resultado: ResultadoPipeline, capa: Any, letra: Any) -> None:
         passos: list[tuple[str, Callable[[], Awaitable[Any]] | None]] = [
             (
@@ -313,6 +407,13 @@ async def executar_pipeline(
 
         tarefa_capa: asyncio.Task[Any] | None = None
         tarefa_letra: asyncio.Task[Any] | None = None
+        capa_liberada = False
+
+        async def liberar_capa_item() -> None:
+            nonlocal capa_liberada
+            if tarefa_capa is not None and not capa_liberada:
+                capa_liberada = True
+                await liberar_capa(item)
 
         async def limpar_pre_buscas() -> None:
             for tarefa in (tarefa_capa, tarefa_letra):
@@ -334,13 +435,17 @@ async def executar_pipeline(
                         cancelamento_externo = True
                     except BaseException:
                         break
+            # Só depois da espera deste item: se era o último uso do
+            # grupo, a busca compartilhada é cancelada e aguardada;
+            # com uso futuro restante, ela segue para o próximo item.
+            await liberar_capa_item()
             if cancelamento_externo:
                 raise asyncio.CancelledError
 
         try:
             # Pré-busca começa já, em paralelo com a espera da vaga
             # e com o download; entrega só depois do áudio.
-            tarefa_capa = asyncio.ensure_future(pre_buscar(item, resultado, "pre_capa", ganchos.pre_capa))
+            tarefa_capa = adquirir_capa(item, resultado)
             tarefa_letra = asyncio.ensure_future(pre_buscar(item, resultado, "pre_letra", ganchos.pre_letra))
             if ganchos.pre_capa is not None or ganchos.pre_letra is not None:
                 # Deixa as pré-buscas partirem antes do download:
@@ -366,6 +471,7 @@ async def executar_pipeline(
                     resultado.etapas.append("download")
                     await ganchos.baixar(item)
             capa, letra = await asyncio.gather(tarefa_capa, tarefa_letra)
+            await liberar_capa_item()
             resultado.capa = capa
             resultado.letra = letra
             if isinstance(letra, dict):
@@ -413,6 +519,8 @@ async def executar_pipeline(
         )
     except _ErroFatalPipeline as fatal:
         erro_fatal = fatal.original
+    finally:
+        await encerrar_grupos_capa()
     if erro_fatal is not None:
         # Fora do ``except`` do marcador: relançar aqui preserva
         # ``__context__``/``__cause__`` originais do erro fatal.
