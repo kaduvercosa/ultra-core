@@ -454,3 +454,76 @@ def test_interrupcao_nao_comeca_download_novo_durante_limpeza():
     fio.join(timeout=10)
     assert desfecho == ["interrompido"]
     assert 3 not in baixados
+
+
+def test_capa_primeiro_antes_do_audio_e_letra_paralela():
+    ordem = []
+
+    async def pre_capa(item):
+        await asyncio.sleep(0.03)
+        ordem.append("capa")
+        return b"capa"
+
+    async def pre_letra(item):
+        ordem.append("letra-inicio")
+        await asyncio.sleep(0.01)
+        ordem.append("letra")
+        return {"provedor": "LRCLIB", "sincronizada": True}
+
+    async def baixar(item):
+        ordem.append("audio")
+
+    [resultado] = rodar(
+        executar_pipeline(
+            [ItemPlano(1)],
+            GanchosPipeline(pre_capa=pre_capa, pre_letra=pre_letra, baixar=baixar),
+        )
+    )
+    assert resultado.estado == "pronta"
+    # Capa conclui antes do primeiro byte; letra não serializa atrás dela.
+    assert ordem.index("capa") < ordem.index("audio")
+    assert ordem.index("letra") < ordem.index("capa")
+
+
+def test_capa_demorada_prazo_libera_audio_e_avisa():
+    ordem = []
+
+    async def pre_capa(item):
+        await asyncio.sleep(0.3)
+        ordem.append("capa")
+        return b"capa"
+
+    async def baixar(item):
+        ordem.append("audio")
+
+    [resultado] = rodar(
+        executar_pipeline(
+            [ItemPlano(1)],
+            GanchosPipeline(pre_capa=pre_capa, baixar=baixar),
+            prazo_capa_s=0.05,
+        )
+    )
+    assert resultado.estado == "pronta"
+    assert ordem[0] == "audio"  # prazo nomeado: lote não trava
+    assert any("áudio começou sem esperar" in a for a in resultado.avisos)
+    assert resultado.capa == b"capa"  # busca seguiu e entregou no pós
+
+
+def test_existente_completo_nao_busca_capa_nem_baixa():
+    chamadas = []
+
+    async def pre_capa(item):
+        chamadas.append("capa")
+        return b"capa"
+
+    async def baixar(item):
+        chamadas.append("audio")
+
+    [resultado] = rodar(
+        executar_pipeline(
+            [ItemPlano(1, existente="completo")],
+            GanchosPipeline(pre_capa=pre_capa, baixar=baixar),
+        )
+    )
+    assert resultado.estado == "ja_existia"
+    assert chamadas == []

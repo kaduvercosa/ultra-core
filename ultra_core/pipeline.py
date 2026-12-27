@@ -4,7 +4,7 @@ Um único contrato de estágios para qobuz-dl-ultra, tidal-dl-ultra e
 deezer-dl-ultra; cada programa injeta só o que é da plataforma (API,
 login, formato entregue) como ganchos assíncronos:
 
-    plano/índice -> pré-busca capa+letra (paralelas ao áudio)
+    plano/índice -> capa (antes do áudio) + letra (paralela)
     -> download -> entrega capa/letra -> tags/COMMENT -> organizar
     -> resumo/Atalho (``resumir_pipeline``/eventos por etapa)
 
@@ -16,10 +16,13 @@ paralela ``workers>1`` -- a superfície é de quem chama, via
 - item já existente e completo é pulado sem pré-busca nem download
   (``ja_existia``); existente incompleto só completa o que falta
   (sem rebaixar o áudio); ``forcar=True`` (``--force``) rebaixa;
-- capa e letra são pré-buscadas em paralelo com o download e só
-  entregues depois dele; falha de pré-busca vira aviso do item,
-  nunca derruba o item nem o lote (letra/capa ausente é desfecho
-  normal, não erro);
+- capa primeiro: a pré-busca da capa resolve (e a informação dela
+  sai) antes da largada do áudio, com prazo nomeado
+  (``prazo_capa_s``) -- vencido, o áudio começa sem esperar e a
+  busca segue em paralelo; a letra pré-busca em paralelo com capa
+  e áudio, sem serializar. Entrega de capa/letra só depois do
+  download; falha de pré-busca vira aviso do item, nunca derruba
+  o item nem o lote (letra/capa ausente é desfecho normal);
 - falha do download marca o item ``falha``, cancela as pré-buscas
   dele e não impede os demais itens (erro isolado por item, ordem
   do plano preservada no resultado);
@@ -56,6 +59,7 @@ from ultra_core.pool import run_pool
 __all__ = [
     "ETAPAS_PIPELINE",
     "ETAPA_ATALHO",
+    "PRAZO_CAPA_ANTES_AUDIO_S",
     "GanchosPipeline",
     "ItemPlano",
     "ResultadoPipeline",
@@ -94,6 +98,9 @@ ETAPA_ATALHO: dict[str, str] = {
     "organizar": "pos",
     "resumo": "pronta",
 }
+
+# Prazo da capa antes do áudio: capa demorada não trava o lote.
+PRAZO_CAPA_ANTES_AUDIO_S = 30.0
 
 ESTADOS = ("pronta", "ja_existia", "parcial", "falha")
 EXISTENTES = ("ausente", "completo", "incompleto")
@@ -199,6 +206,7 @@ async def executar_pipeline(
     *,
     workers: int = 1,
     vagas_pos: int | None = None,
+    prazo_capa_s: float = PRAZO_CAPA_ANTES_AUDIO_S,
     is_fatal: Callable[[BaseException], bool] | None = None,
 ) -> list[ResultadoPipeline]:
     """Executa o plano inteiro e devolve um resultado por item, na ordem.
@@ -347,6 +355,27 @@ async def executar_pipeline(
                 # sem este respiro, download síncrono no início
                 # passaria na frente do primeiro passo delas.
                 await asyncio.sleep(0)
+            if decisao == "baixar" and ganchos.pre_capa is not None:
+                # Capa primeiro, informação primeiro: o áudio só
+                # larga depois de a capa resolver, até o prazo
+                # nomeado; vencido, avisa uma vez e o áudio começa
+                # sem esperar (busca segue, entrega no pós). Letra
+                # continua em paralelo, sem serializar.
+                # asyncio.wait (não wait_for+shield): no Python 3.10
+                # a capa concluir durante o cancelamento do worker
+                # fazia o wait_for descartar o cancelamento e o
+                # download começava mesmo assim (devin PR #93).
+                concluidas, _pendentes = await asyncio.wait(
+                    (tarefa_capa,), timeout=max(0.0, float(prazo_capa_s))
+                )
+                if concluidas:
+                    # Cancelamento da busca propaga antes do áudio
+                    # (erro comum já virou aviso em pre_buscar).
+                    tarefa_capa.result()
+                else:
+                    resultado.avisos.append(
+                        f"pre_capa: demorou mais de {float(prazo_capa_s):g}s; áudio começou sem esperar"
+                    )
             if decisao == "baixar" and ganchos.baixar is not None:
                 if encerrando:
                     # Lote abortando: não começa download novo; o
