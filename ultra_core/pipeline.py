@@ -318,10 +318,24 @@ async def executar_pipeline(
             for tarefa in (tarefa_capa, tarefa_letra):
                 if tarefa is not None and not tarefa.done():
                     tarefa.cancel()
+            cancelamento_externo = False
             for tarefa in (tarefa_capa, tarefa_letra):
-                if tarefa is not None:
-                    with contextlib.suppress(BaseException):
-                        await tarefa
+                if tarefa is None:
+                    continue
+                # Shield: cancelamento do worker pelo pool durante a
+                # limpeza não interrompe a limpeza da pré-busca; ela
+                # completa uma vez e só então o cancelamento propaga.
+                while not tarefa.done():
+                    try:
+                        await asyncio.shield(tarefa)
+                    except asyncio.CancelledError:
+                        if tarefa.done():
+                            break
+                        cancelamento_externo = True
+                    except BaseException:
+                        break
+            if cancelamento_externo:
+                raise asyncio.CancelledError
 
         try:
             # Pré-busca começa já, em paralelo com a espera da vaga
