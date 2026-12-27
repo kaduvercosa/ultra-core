@@ -16,6 +16,14 @@
   no force sem herdar a origem da embutida -- sem marca, origem
   desconhecida segue conservadora. PyPI segue a 0.10.6; validação
   no aparelho pendente.
+- **Capa primeiro no pipeline (master, não lançado):** a pré-busca
+  da capa resolve antes da largada do áudio (informação da capa
+  primeiro), com prazo nomeado `prazo_capa_s` (padrão 30 s) --
+  vencido, aviso único e o áudio começa sem esperar, com a busca
+  seguindo em paralelo e a entrega no pós; letra continua paralela
+  sem serializar, existente completo não busca capa nem baixa.
+  PyPI segue a 0.10.6; validação no aparelho pendente.
+
 - **Letra certa, humana primeiro (master, não lançado):** tradução
   humana/de provedor vence sem chamar o Google; Google Tradutor só
   último recurso, após a cascata sincronizada humana completa

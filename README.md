@@ -330,8 +330,8 @@ for faixa, resultado in zip(faixas, resultados):
 
 O **pipeline de download compartilhado** (`ultra_core.pipeline`, na
 `master`, ainda não lançado -- PyPI segue a 0.10.6): contrato único
-dos três programas, plano/índice -> pré-busca capa+letra em paralelo
-com o áudio -> download -> entrega capa/letra -> tags/COMMENT ->
+dos três programas, plano/índice -> capa antes do áudio (prazo de 30 s, informação
+primeiro) + letra em paralelo -> download -> entrega capa/letra -> tags/COMMENT ->
 organizar -> resumo/Atalho, com ganchos da plataforma
 (`GanchosPipeline`) sobre o pool acima. Existente completo pula sem
 pré-busca, incompleto só completa e `--force` rebaixa; capa é uma

@@ -628,3 +628,94 @@ def test_capa_dois_grupos_cancelamento_na_limpeza_sem_orfa():
         assert pendentes == []
 
     rodar(cenario())
+
+
+def test_capa_primeiro_antes_do_audio_e_letra_paralela():
+    ordem = []
+
+    async def pre_capa(item):
+        await asyncio.sleep(0.03)
+        ordem.append("capa")
+        return b"capa"
+
+    async def pre_letra(item):
+        ordem.append("letra-inicio")
+        await asyncio.sleep(0.01)
+        ordem.append("letra")
+        return {"provedor": "LRCLIB", "sincronizada": True}
+
+    async def baixar(item):
+        ordem.append("audio")
+
+    [resultado] = rodar(
+        executar_pipeline(
+            [ItemPlano(1)],
+            GanchosPipeline(pre_capa=pre_capa, pre_letra=pre_letra, baixar=baixar),
+        )
+    )
+    assert resultado.estado == "pronta"
+    # Capa conclui antes do primeiro byte; letra não serializa atrás dela.
+    assert ordem.index("capa") < ordem.index("audio")
+    assert ordem.index("letra") < ordem.index("capa")
+
+
+def test_capa_demorada_prazo_libera_audio_e_avisa():
+    ordem = []
+
+    async def pre_capa(item):
+        await asyncio.sleep(0.3)
+        ordem.append("capa")
+        return b"capa"
+
+    async def baixar(item):
+        ordem.append("audio")
+
+    [resultado] = rodar(
+        executar_pipeline(
+            [ItemPlano(1)],
+            GanchosPipeline(pre_capa=pre_capa, baixar=baixar),
+            prazo_capa_s=0.05,
+        )
+    )
+    assert resultado.estado == "pronta"
+    assert ordem[0] == "audio"  # prazo nomeado: lote não trava
+    assert any("áudio começou sem esperar" in a for a in resultado.avisos)
+    assert resultado.capa == b"capa"  # busca seguiu e entregou no pós
+
+
+def test_existente_completo_nao_busca_capa_nem_baixa():
+    chamadas = []
+
+    async def pre_capa(item):
+        chamadas.append("capa")
+        return b"capa"
+
+    async def baixar(item):
+        chamadas.append("audio")
+
+    [resultado] = rodar(
+        executar_pipeline(
+            [ItemPlano(1, existente="completo")],
+            GanchosPipeline(pre_capa=pre_capa, baixar=baixar),
+        )
+    )
+    assert resultado.estado == "ja_existia"
+    assert chamadas == []
+
+
+def test_capa_grupo_prazo_aviso_unico():
+    buscas: list[int] = []
+
+    async def pre_capa(item):
+        buscas.append(item.indice)
+        await asyncio.sleep(0.2)
+        return b"capa"
+
+    itens = [ItemPlano(i, grupo_capa="album-1") for i in (1, 2, 3)]
+    resultados = rodar(
+        executar_pipeline(itens, GanchosPipeline(pre_capa=pre_capa), workers=3, prazo_capa_s=0.01)
+    )
+    assert buscas == [1]
+    avisos = [a for r in resultados for a in r.avisos if "demorou" in a]
+    assert len(avisos) == 1
+    assert [r.capa for r in resultados] == [b"capa"] * 3
