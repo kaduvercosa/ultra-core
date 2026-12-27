@@ -2747,7 +2747,7 @@ class LyricsEngine:
         # guardadas e a cascata segue aberta para os destinos
         # restantes (ex.: sem tradução, Unison preenche o .lrc e
         # LyricsPlus ainda pode melhorar a embutida).
-        parciais: list[tuple[Any, set[str]]] = []
+        parciais: list[tuple[Any, set[str], tuple[int, int]]] = []
         # O que a reserva fez pular/descartar: se ela for rejeitada na
         # entrega (desempate do retroativo não confirmado), a cascata
         # retoma daqui, sem repetir consulta já feita.
@@ -2873,6 +2873,32 @@ class LyricsEngine:
             if antes.get("translation_field") and not result.get("translation_field"):
                 result["translation_field"] = antes["translation_field"]
 
+        def _chave_candidata(candidate: Any, provider_name: str = "") -> tuple[int, int]:
+            rank = lyrics_source_rank(
+                candidate.source,
+                bilingual=candidate.bilingual,
+                translation_kind=getattr(candidate, "translation_kind", ""),
+            )
+            if rank is None:
+                rank = self.PROVIDER_RANKS.get(provider_name, RANK_PLAIN)
+            # Humana primeiro, depois rank: tradução humana de
+            # provedor vence monolíngue de rank melhor no destino.
+            return self._PENALIDADE_TIPO[self._tipo_assumido(candidate)], rank
+
+        def _permitidos_assumidos(candidate: Any, provider_name: str) -> set[str]:
+            permitidos = {
+                nome
+                for nome, (teto, tipo) in limites.items()
+                if self._candidata_melhor(candidate, provider_name, teto, tipo, forcar)
+            }
+            if permitidos & {"ttml_embutida", "ttml_arquivo"} and (
+                self._estruturada_da_candidata(candidate) is None
+            ):
+                # Sem estruturada derivável (ex.: LRC com offset),
+                # não cobre destino TTML nem faz pular fonte capaz.
+                permitidos -= {"ttml_embutida", "ttml_arquivo"}
+            return permitidos
+
         def _humana(candidate: Any) -> bool:
             return bool(
                 candidate is not None
@@ -2886,10 +2912,13 @@ class LyricsEngine:
             Mais recente primeiro (melhor para o destino dela);
             tradução humana já entregue proíbe Google nas demais.
             """
-            pendentes: list[tuple[Any, set[str]]] = list(reversed(parciais))
+            pendentes: list[tuple[Any, set[str], tuple[int, int]]] = list(parciais)
             if reserva is not None:
-                pendentes.append((reserva, set(reserva_destinos)))
-            for pendente, atendidos in pendentes:
+                pendentes.append((reserva, set(reserva_destinos), _chave_candidata(reserva)))
+            # Melhor prioridade primeiro por destino, não a mais
+            # recente: fonte pior não ocupa destino de fonte melhor.
+            pendentes.sort(key=lambda item: item[2])
+            for pendente, atendidos, _chave in pendentes:
                 restantes = atendidos - gravados
                 if not restantes:
                     continue
@@ -2901,14 +2930,27 @@ class LyricsEngine:
                     humana_entregue = humana_entregue or _humana(pendente)
             return gravados
 
-        def _entregar_e_completar(candidate: Any) -> Any:
+        def _entregar_e_completar(candidate: Any, provider_name: str = "") -> Any:
             """Entrega a candidata e completa com reserva/parciais.
 
             Candidata que melhora um destino não encerra deixando
             outro destino que só a reserva/parcial atendia sem
-            preencher.
+            preencher, nem ocupa destino em que uma pendente tem
+            prioridade melhor.
             """
-            entrega = _entregar(candidate)
+            chave = _chave_candidata(candidate, provider_name)
+            pendentes = list(parciais)
+            if reserva is not None and candidate is not reserva:
+                pendentes.append((reserva, set(reserva_destinos), _chave_candidata(reserva)))
+            restringir = {
+                nome
+                for nome in limites
+                if not any(
+                    nome in atendidos and chave_pendente < chave
+                    for _pendente, atendidos, chave_pendente in pendentes
+                )
+            }
+            entrega = _entregar(candidate, restringir=restringir)
             if entrega is None:
                 return None
             entregue, permitidos = entrega
@@ -2960,7 +3002,7 @@ class LyricsEngine:
             # reserva só preenche o .lrc vazio e a fonte seguinte
             # melhora a embutida).
             atendidos = set(reserva_destinos)
-            for _parcial, destinos_parcial in parciais:
+            for _parcial, destinos_parcial, _chave in parciais:
                 atendidos |= destinos_parcial
             if (
                 (reserva is not None or parciais)
@@ -2995,11 +3037,7 @@ class LyricsEngine:
                 acao = "entregar"
             if acao == "reserva":
                 reserva = candidate
-                reserva_destinos = {
-                    nome
-                    for nome, (teto, tipo) in limites.items()
-                    if self._candidata_melhor(candidate, provider_name, teto, tipo, forcar)
-                }
+                reserva_destinos = _permitidos_assumidos(candidate, provider_name)
             if acao != "entregar":
                 if acao == "seguir" and reserva is not None and candidate is not None:
                     descartadas.append(candidate)
@@ -3007,22 +3045,18 @@ class LyricsEngine:
             # Candidata parcial: guarda e mantém a cascata aberta
             # para os destinos que ela não atende, se alguma fonte
             # restante puder melhorá-los.
-            permitidos_assumidos = {
-                nome
-                for nome, (teto, tipo) in limites.items()
-                if self._candidata_melhor(candidate, provider_name, teto, tipo, forcar)
-            }
+            permitidos_assumidos = _permitidos_assumidos(candidate, provider_name)
             restantes = set(limites) - permitidos_assumidos - atendidos
             if restantes and any(
                 self._provedor_pode_melhorar(seguinte, limites[nome][0], limites[nome][1], forcar)
                 for seguinte in provedores[indice_provedor + 1 :]
                 for nome in restantes
             ):
-                parciais.append((candidate, permitidos_assumidos))
+                parciais.append((candidate, permitidos_assumidos, _chave_candidata(candidate, provider_name)))
                 continue
             # Achou: grava e encerra (nao tenta as fontes seguintes), salvo
             # se o desempate do retroativo não se confirmar na entrega.
-            entrega = _entregar_e_completar(candidate)
+            entrega = _entregar_e_completar(candidate, provider_name)
             if entrega is not None:
                 return entrega
 
@@ -3035,7 +3069,7 @@ class LyricsEngine:
                 # atendiam na seleção (tipo real não confirmou):
                 # retoma o pulado/descartado só para os faltantes.
                 atendidos = set(reserva_destinos)
-                for _parcial, destinos_parcial in parciais:
+                for _parcial, destinos_parcial, _chave in parciais:
                     atendidos |= destinos_parcial
                 faltantes = atendidos - gravados
                 if faltantes:
@@ -3078,25 +3112,27 @@ class LyricsEngine:
                     return entrega
 
         if parciais:
-            # Fim da cascata: entrega as parciais (mais recente
-            # primeiro) e retoma puladas só para o que faltar.
+            # Fim da cascata: entrega as parciais por prioridade e
+            # retoma puladas para o que faltar -- inclusive quando
+            # nenhuma parcial conseguiu gravar.
             gravados = _completar_pendentes(set(), False)
+            atendidos = set()
+            for _parcial, destinos_parcial, _chave in parciais:
+                atendidos |= destinos_parcial
+            faltantes = atendidos - gravados
+            if faltantes:
+                antes = dict(result)
+                for provider_name in puladas:
+                    if _prazo_vencido():
+                        break
+                    candidate = _consultar(provider_name)
+                    if candidate is None or not _candidata_vale(candidate, provider_name):
+                        continue
+                    if _entregar(candidate, restringir=faltantes) is not None:
+                        _agregar_indicadores(antes)
+                        gravados |= faltantes
+                        break
             if gravados:
-                atendidos = set()
-                for _parcial, destinos_parcial in parciais:
-                    atendidos |= destinos_parcial
-                faltantes = atendidos - gravados
-                if faltantes:
-                    antes = dict(result)
-                    for provider_name in puladas:
-                        if _prazo_vencido():
-                            break
-                        candidate = _consultar(provider_name)
-                        if candidate is None or not _candidata_vale(candidate, provider_name):
-                            continue
-                        if _entregar(candidate, restringir=faltantes) is not None:
-                            _agregar_indicadores(antes)
-                            break
                 return result
 
         # Última fonte pode retornar normalmente (sem letra) já depois

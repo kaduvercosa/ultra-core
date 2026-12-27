@@ -655,3 +655,58 @@ def test_ttml_m4a_utf16_legado_duas_execucoes(tmp_path):
     assert "Hello world" in bytes(valor).decode("utf-16")
     existente = LyricsEngine._letra_existente(arquivo, {"ttml_embutida"})
     assert existente is not None and existente["source"] == "Qobuz"
+
+
+def test_parcial_incompativel_ttml_nao_faz_pular_fonte_capaz(tmp_path):
+    # Unison com [offset:] não gera TTML: não cobre o destino nem
+    # faz pular a LRCLIB conversível que preenche o TTML vazio.
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    gravar_tags(
+        arquivo,
+        {"LYRICS": SINCRONIZADA, "LYRICS_SOURCE": "Musixmatch", "LYRICS_BILINGUAL": "0"},
+    )
+    engine = LyricsEngine(
+        session=MagicMock(),
+        settings=OpcoesLetra(
+            lyrics_providers=("unison", "lyricsplus", "lrclib"),
+            lyrics_format="ambos",
+            lyrics_location="embutida",
+            lyrics_translation_lang="",
+        ),
+    )
+    engine._provider_unison = MagicMock(
+        return_value=candidata(texto=f"[offset:250]\n{OUTRA}", source="Unison")
+    )
+    engine._provider_lyricsplus = MagicMock(return_value=None)
+    engine._provider_lrclib = MagicMock(return_value=candidata(texto=OUTRA))
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True, forcar=True)
+    engine._provider_lrclib.assert_called()
+    assert resultado["success"] is True
+    assert resultado["embedded_ttml"] is True
+    assert "LYRICS_TTML" in ler_tags(arquivo)
+
+
+def test_parcial_melhor_prioridade_ocupa_destino(tmp_path):
+    # BiniLyrics (3) e Musixmatch (4) só atendem o .lrc vazio
+    # (embutida humana protegida): grava a de melhor prioridade.
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    bilingue = "[00:01.000]Hello world\n[00:01.000]Olá mundo\n[00:03.000]Again\n[00:03.000]De novo"
+    gravar_tags(
+        arquivo,
+        {"LYRICS": bilingue, "LYRICS_SOURCE": "Musixmatch", "LYRICS_BILINGUAL": "1"},
+    )
+    engine = LyricsEngine(
+        session=MagicMock(),
+        settings=OpcoesLetra(
+            lyrics_providers=("binilyrics", "musixmatch"),
+            lyrics_location="ambos",
+            lyrics_translation_lang="",
+        ),
+    )
+    engine._provider_binilyrics = MagicMock(return_value=candidata(texto=OUTRA, source="BiniLyrics"))
+    engine._provider_musixmatch = MagicMock(return_value=candidata(texto=SINCRONIZADA, source="Musixmatch"))
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True, forcar=True)
+    assert resultado["success"] is True
+    sidecar = (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
+    assert "[by:BiniLyrics]" in sidecar
+    assert ler_tags(arquivo)["LYRICS"] == [bilingue]  # humana preservada
