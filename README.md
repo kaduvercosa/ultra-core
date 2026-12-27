@@ -550,12 +550,15 @@ caça a bugs do PR #36. Filho morto por sinal entrega `128 + sinal`
 (143/137), nunca código de saída negativo.
 Chega junto porque os três programas já dependem do
 núcleo; `import ultra_core` não carrega a CLI. Sem argumentos ou com
-`--help`, abre a home inicial da família: logo em bloco
+`--help`, abre a home/ajuda completa da família (master não
+lançada; PyPI 0.10.6 ainda traz a home anterior): logo em bloco
 `ULTRA`/`CORE` em `accent_color`, versão em cinza logo abaixo,
-`Uso: udl ...`, início rápido, comandos, flags globais e dicas (com
-o estado dos três programas) — só comandos e rótulos antes de `:`
-em accent, explicações na cor padrão, sem ANSI com `NO_COLOR`/sem
-TTY e legível em terminal estreito. Detalhes em
+`Uso: udl ...`, início rápido, comandos, modos compartilhados,
+subcomandos, todas as flags por contexto e dicas (com o estado dos
+três programas) — nenhum comando/alias/flag escondido, descrição
+concisa em cada item, só comandos/flags e rótulos antes de `:` em
+accent, explicações na cor padrão, sem ANSI com `NO_COLOR`/sem TTY
+e legível no iPhone estreito. Detalhes em
 [`docs/ORQUESTRADOR.md`](docs/ORQUESTRADOR.md).
 
 ```text

@@ -82,23 +82,49 @@ _COMPARTILHADOS = {
 
 _COMANDOS = (
     "dl",
+    "download",
+    "baixar",
     "search",
+    "buscar",
     "comparar",
+    "compare",
     "rotear",
     "qobuz",
+    "qdl",
     "tidal",
+    "tdl",
     "deezer",
+    "dzdl",
     "doctor",
     "config",
     "perfil",
     "perfis",
     "fila",
+    "queue",
     "adicionar",
+    "add",
     "retry",
     "completion",
     "hooks",
     "update",
+    "home",
+    "ajuda",
+    "help",
+    "version",
     *sorted(_COMPARTILHADOS),
+)
+
+# Flags do orquestrador p/ completion (as do dono vão repassadas).
+_FLAGS_COMPLETION = (
+    "--em",
+    "--simular",
+    "--perfil",
+    "--atalho",
+    "--atalho-json",
+    "--help",
+    "-h",
+    "--version",
+    "-V",
 )
 
 
@@ -1150,8 +1176,9 @@ def _fila(config: Config, args: list[str]) -> int:
 
 def _completion(shell: str) -> int:
     comandos = " ".join(_COMANDOS)
+    flags = " ".join(_FLAGS_COMPLETION)
     if shell == "bash":
-        print(f'complete -W "{comandos} --em --simular --perfil --help --version" udl ultra-dl')
+        print(f'complete -W "{comandos} {flags}" udl ultra-dl')
     elif shell == "zsh":
         print(f"#compdef udl ultra-dl\n_arguments '1:comando:({comandos})' '*::arg:_files'")
     elif shell == "fish":
@@ -1164,7 +1191,7 @@ def _completion(shell: str) -> int:
             "# udl completion powershell -- cole no $PROFILE\n"
             "Register-ArgumentCompleter -Native -CommandName udl, ultra-dl -ScriptBlock {\n"
             "    param($wordToComplete, $commandAst, $cursorPosition)\n"
-            f"    @({lista}, '--em', '--simular', '--perfil', '--help', '--version') |\n"
+            f"    @({lista}, {', '.join(repr(flag) for flag in _FLAGS_COMPLETION)}) |\n"
             '        Where-Object { $_ -like "$wordToComplete*" } |\n'
             "        ForEach-Object { [System.Management.Automation.CompletionResult]::new("
             "$_, $_, 'ParameterValue', $_) }\n"

@@ -149,7 +149,12 @@ def _juntar(paineis: list[list[str]], margem: str) -> str:
 
 
 def _painel_comandos_largo(
-    term: TerminalUI, programa: str, cmds: list[ComandoInfo], largura: int, st: _Estilo
+    term: TerminalUI,
+    programa: str,
+    cmds: list[ComandoInfo],
+    largura: int,
+    st: _Estilo,
+    titulo: str = "Comandos",
 ) -> list[str]:
     interno = largura - 4
     w_cmd = max(largura_celulas(c.nome) for c in [*cmds, ComandoInfo("COMANDO")]) + 1
@@ -179,11 +184,16 @@ def _painel_comandos_largo(
             col3 = direita[i] if i < len(direita) else ""
             bloco.append(f"{col1}  {texto_esq}{pad}  {col3}")
         blocos.append(bloco)
-    return _painel(term, "Comandos", [cab, BOX_RULE, *_com_separadores(blocos)], largura, neutro=True)
+    return _painel(term, titulo, [cab, BOX_RULE, *_com_separadores(blocos)], largura, neutro=True)
 
 
 def _painel_comandos_estreito(
-    term: TerminalUI, programa: str, cmds: list[ComandoInfo], largura: int, st: _Estilo
+    term: TerminalUI,
+    programa: str,
+    cmds: list[ComandoInfo],
+    largura: int,
+    st: _Estilo,
+    titulo: str = "Comandos",
 ) -> list[str]:
     interno = largura - 4
     recuo = 2 if interno >= 30 else 1
@@ -210,7 +220,7 @@ def _painel_comandos_estreito(
                 marca = preencher("ex", pre) if i == 0 else " " * pre
                 bloco.append(" " * recuo + marca + st.dest(linha))
         blocos.append(bloco)
-    return _painel(term, "Comandos", _com_separadores(blocos), largura, neutro=True)
+    return _painel(term, titulo, _com_separadores(blocos), largura, neutro=True)
 
 
 def _painel_passos(
@@ -308,6 +318,9 @@ def render_home(
     descricao_ajuda: str = "mostra a ajuda geral (ou de um comando)",
     inicio_rapido: Any = (),
     dicas: Any = (),
+    comandos_extras: Any = (),
+    grupos_flags: Any = (),
+    flags_separadores: bool = False,
     largura: int | None = None,
     terminal: TerminalUI | None = None,
 ) -> str:
@@ -316,7 +329,11 @@ def render_home(
 
     ``comandos`` aceita :class:`ComandoInfo`, dicts ou tuplas; ``flags`` e
     ``dicas`` são pares ``(texto, descrição)``; ``inicio_rapido`` são
-    triplas ``(número, comando, nota)``. A flag ``-h, --help`` é
+    triplas ``(número, comando, nota)``. ``comandos_extras`` e
+    ``grupos_flags`` são ``(título, itens)`` p/ ajuda completa sem
+    esconder modo/subcomando/flag (painéis próprios, mesmo desenho);
+    ``flags_separadores`` separa cada flag com regra também no largo.
+    A flag ``-h, --help`` é
     acrescentada ao painel de flags, como no qobuz; quem não tem
     ajuda por comando troca o texto com ``descricao_ajuda`` para não
     anunciar o que não existe.
@@ -347,14 +364,27 @@ def render_home(
     passos = [tuple(p) for p in inicio_rapido]
     if passos:
         paineis.append(_painel_passos(term, "Início rápido", passos, caixa, st))
-    if cmds:
+
+    def painel_comandos(titulo: str, lista: list[ComandoInfo]) -> list[str]:
         if caixa >= LARGURA_TABELA:
-            paineis.append(_painel_comandos_largo(term, programa, cmds, caixa, st))
-        else:
-            paineis.append(_painel_comandos_estreito(term, programa, cmds, caixa, st))
+            return _painel_comandos_largo(term, programa, lista, caixa, st, titulo)
+        return _painel_comandos_estreito(term, programa, lista, caixa, st, titulo)
+
+    if cmds:
+        paineis.append(painel_comandos("Comandos", cmds))
+    for titulo, itens in comandos_extras:
+        lista = [ComandoInfo.de(c) for c in itens]
+        if lista:
+            paineis.append(painel_comandos(str(titulo), lista))
     todas_flags = [(str(f), str(d)) for f, d in flags]
     todas_flags.append(("-h, --help", descricao_ajuda))
-    paineis.append(_painel_flags(term, todas_flags, caixa, st))
+    paineis.append(_painel_flags(term, todas_flags, caixa, st, separadores=flags_separadores))
+    for titulo, itens in grupos_flags:
+        lista_flags = [(str(f), str(d)) for f, d in itens]
+        if lista_flags:
+            paineis.append(
+                _painel_flags(term, lista_flags, caixa, st, titulo=str(titulo), separadores=flags_separadores)
+            )
     lista_dicas = [(str(c), str(d)) for c, d in dicas]
     if lista_dicas:
         paineis.append(_painel_dicas(term, lista_dicas, caixa, st))

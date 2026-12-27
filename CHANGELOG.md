@@ -2,6 +2,23 @@
 
 ## Em desenvolvimento
 
+- **Ajuda completa do udl (master, não lançado):** a home/`--help`
+  mostra tudo, sem esconder nada -- comandos, todos os modos
+  compartilhados (não só tags/lyrics/library), subcomandos de
+  fila/config/completion/hooks com aliases e todas as flags por
+  contexto (download/fila `@fila`/`--atalho`/`--tentativas`, busca
+  `-t/-l/--filter-label/-sd/-sq`, doctor
+  `--completo/--json/--fix/--dry-run/--quiet`, config/update e
+  portas leves), cada item uma vez com descrição concisa (<= 44
+  células), uso curto e exemplo só onde ajuda; comando/flag em
+  `accent_color`, explicação na cor padrão, separação entre itens e
+  largura conferida em 110/80/48/40/37. `render_home` ganhou
+  painéis extras opcionais (irmãos intactos); completion lista
+  aliases e flags do orquestrador; portas leves
+  (`python3 -m ultra_core.fila` com alias `rodar`, `report_viewer`)
+  com `--help` em pt-BR (`uso:`, toda flag/posicional descrito).
+  Teste de inventário parser x ajuda prova a completude. PyPI segue
+  a 0.10.6 com a home anterior; validação no aparelho pendente.
 - **Linhas de demora concisas (master, não lançado):** a linha
   viva/permanente do aviso de demora encurtou para
   `Rótulo: provedor · tempo` (`Capa: Apple · 5s`,

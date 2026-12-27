@@ -3905,7 +3905,7 @@ async def consumir_falhos(
 # ----------------------------------------------------------------------------
 # Linha de comando leve: python3 -m ultra_core.fila AÇÃO ...
 # ----------------------------------------------------------------------------
-ACOES = ("adicionar", "add", "listar", "nome", "repetir", "retry", "limpar", "baixar", "remover")
+ACOES = ("adicionar", "add", "listar", "nome", "repetir", "retry", "limpar", "baixar", "rodar", "remover")
 LIMPAR_OPCOES = ("tudo", "falhos", "pendentes")
 
 
@@ -4109,48 +4109,96 @@ def executar(
     return _uso(f"Ação desconhecida: {acao}. Use: {', '.join(ACOES)}.")
 
 
+class _ParserAjuda(argparse.ArgumentParser):
+    """ArgumentParser com o cabeçalho em pt-BR (``uso:``, não ``usage:``)."""
+
+    def format_usage(self) -> str:
+        return super().format_usage().replace("usage:", "uso:", 1)
+
+    def format_help(self) -> str:
+        return super().format_help().replace("usage:", "uso:", 1)
+
+
 def main(argv: list[str] | None = None) -> int:
     # UTF-8 nos fluxos: no Windows o pipe/console cp1252 corromperia
     # (ou derrubaria) ajuda, nomes e símbolos (✓/⚠/—) da porta leve.
     preparar_terminal()
-    parser = argparse.ArgumentParser(
+    parser = _ParserAjuda(
         prog="python3 -m ultra_core.fila",
-        description=(
-            "Fila única compartilhada do udl, do Qobuz, do Tidal e do Deezer. Para baixar: "
-            "udl dl --atalho @fila (no Atalho) ou udl fila baixar (no a-Shell)"
-        ),
+        add_help=False,
+        description="Fila única compartilhada (porta leve).",
+        epilog='Ex.: python3 -m ultra_core.fila adicionar "LINK"',
     )
+    parser.add_argument("-h", "--help", action="help", help="mostra esta ajuda e sai")
     parser.add_argument("--dir", metavar="PASTA", default=None, help="pasta da fila (avançado)")
     parser.add_argument("--perfil", metavar="NOME", default="", help="perfil gravado no item")
-    sub = parser.add_subparsers(dest="acao", required=True)
-    add = sub.add_parser("adicionar", aliases=["add"], help="coloca um ou mais links na fila")
-    add.add_argument("LINK", nargs="+")
-    sub.add_parser("listar", help="mostra o que está na fila e o andamento")
-    nm = sub.add_parser("nome", help="mostra o programa, o tipo e o nome de cada link")
-    nm.add_argument("LINK", nargs="+")
-    sub.add_parser("repetir", help="devolve à fila os links que falharam (não baixa)")
+    sub = parser.add_subparsers(dest="acao", required=True, metavar="AÇÃO", parser_class=_ParserAjuda)
+    # Cada ação ganha o -h em pt-BR no fim (add_help desligado abaixo).
+    add = sub.add_parser(
+        "adicionar",
+        aliases=["add"],
+        help="põe links na fila, com nome",
+        description="põe links na fila, com nome.",
+        add_help=False,
+    )
+    add.add_argument("LINK", nargs="+", help="link(s) do Qobuz/Tidal/Deezer")
+    sub.add_parser(
+        "listar", help="mostra fila e andamento", description="mostra fila e andamento.", add_help=False
+    )
+    nm = sub.add_parser(
+        "nome",
+        help="programa, tipo e nome do link",
+        description="programa, tipo e nome do link.",
+        add_help=False,
+    )
+    nm.add_argument("LINK", nargs="+", help="link(s) p/ nomear")
+    sub.add_parser(
+        "repetir", help="falhos voltam p/ a fila", description="falhos voltam p/ a fila.", add_help=False
+    )
     retry = sub.add_parser(
         "retry",
-        help="baixa de novo só o que faltou/falhou na fila",
-        description="Retry: baixa de novo só o que faltou/falhou na fila compartilhada.",
+        help="baixa só o que faltou/falhou",
+        description="baixa só o que faltou/falhou.",
+        add_help=False,
     )
-    retry.add_argument("N", nargs="?", help="só o N-ésimo falho da lista")
-    retry.add_argument("--atalho", action="store_true", help="modo Atalho do iOS (texto puro)")
-    retry.add_argument("--atalho-json", action="store_true", help="resumo final com linha JSON")
-    retry.add_argument("--simular", action="store_true", help="lista o que tentaria, sem baixar")
-    lim = sub.add_parser("limpar", help="apaga links da fila")
+    retry.add_argument("N", nargs="?", help="só o N-ésimo falho")
+    retry.add_argument("--atalho", action="store_true", help="Atalho iOS: texto puro")
+    retry.add_argument("--atalho-json", action="store_true", help="resumo com linha JSON")
+    retry.add_argument("--simular", action="store_true", help="lista o que tentaria")
+    lim = sub.add_parser(
+        "limpar", help="apaga links da fila", description="apaga links da fila.", add_help=False
+    )
     lim.add_argument(
         "o_que",
         nargs="?",
         choices=LIMPAR_OPCOES,
         default="tudo",
-        help="o que apagar (padrão: pendentes e falhos)",
+        metavar="tudo|pendentes|falhos",
+        help="o que apagar (padrão: tudo)",
     )
-    baixar = sub.add_parser("baixar", help="esvazia a fila delegando ao programa dono")
-    baixar.add_argument("--atalho", action="store_true", help="modo Atalho do iOS")
-    baixar.add_argument("--atalho-json", action="store_true", help="resumo final com linha JSON")
-    remover = sub.add_parser("remover", help="remove um item pelo número da listagem")
-    remover.add_argument("NUMERO")
+    baixar = sub.add_parser(
+        "baixar",
+        aliases=["rodar"],
+        help="esvazia a fila nos donos",
+        description="esvazia a fila nos donos.",
+        add_help=False,
+    )
+    baixar.add_argument("--atalho", action="store_true", help="Atalho iOS: texto puro")
+    baixar.add_argument("--atalho-json", action="store_true", help="resumo com linha JSON")
+    remover = sub.add_parser(
+        "remover",
+        help="remove pelo número da lista",
+        description="remove pelo número da lista.",
+        add_help=False,
+    )
+    remover.add_argument("NUMERO", help="número na listagem")
+    # Ajuda em pt-BR também nos títulos do argparse (sem inglês).
+    parser._positionals.title = "posicionais"
+    parser._optionals.title = "opções"
+    for subparser in {id(v): v for v in sub.choices.values()}.values():
+        subparser._positionals.title = "posicionais"
+        subparser._optionals.title = "opções"
+        subparser.add_argument("-h", "--help", action="help", help="mostra esta ajuda e sai")
     args = parser.parse_args(argv)
     fila = FilaCompartilhada(args.dir)
     if args.acao in ("adicionar", "add", "nome"):

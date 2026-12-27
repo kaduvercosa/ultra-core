@@ -6,9 +6,13 @@ está na skill de cada programa.
 
 ## Terminal e design unificado
 
-- Home/ajuda: logo em `accent_color`, versão em cinza logo abaixo do nome
-  do programa; só comandos e rótulos antes de `:` coloridos, explicações
-  na cor padrão do terminal, nada cinza no conteúdo.
+- Home/ajuda completa: logo em `accent_color`, versão em cinza logo
+  abaixo do nome do programa; só comandos/flags e rótulos antes de `:`
+  coloridos, explicações na cor padrão do terminal, nada cinza no
+  conteúdo. Nenhum comando/subcomando/alias/flag escondido: cada item
+  uma vez, descrição concisa, uso curto, exemplo só onde ajuda,
+  separação entre itens e largura conferida no iPhone estreito;
+  inventário parser x ajuda em teste prova a completude.
 - Painel de conteúdo (faixa, álbum, playlist, artista) com informações do
   conteúdo antes de baixar, no mesmo desenho em todos; painel de 72
   colunas, resumo em `min(72, terminal - 1)`, bloco por item

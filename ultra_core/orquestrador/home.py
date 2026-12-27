@@ -41,149 +41,171 @@ _GLIFOS: dict[str, tuple[str, ...]] = {
     "E": ("█████", "█    ", "████ ", "█    ", "█████"),
 }
 
-# Comandos do orquestrador na home (nome, descrição, aliases, uso,
-# exemplo). O uso/exemplo vão sem o ``udl``: o painel prefixa.
+# Ajuda completa do udl: nenhum comando/subcomando/alias/flag do
+# orquestrador fica escondido. Descrição concisa (<= 44 células),
+# uso curto e exemplo só onde ajuda; o teste de inventário
+# (tests/test_ajuda_completa.py) confere parser x esta lista, cada
+# item uma vez. Uso/exemplo vão sem o ``udl``: o painel prefixa.
 COMANDOS: tuple[ComandoInfo, ...] = (
+    ComandoInfo("<url>", "baixa direto pelo link do serviço", "", "<url>", "https://tidal.com/album/..."),
     ComandoInfo(
-        "<url>",
-        "baixa direto: reconhece Qobuz/Tidal/Deezer pela URL",
-        "",
-        "<url>",
-        "https://tidal.com/album/...",
+        "dl", "baixa lote, até misto entre serviços", "download, baixar", "dl <url> [url...]", "dl @lista.txt"
     ),
+    ComandoInfo("rotear", "mostra o programa dono, sem baixar", "", "rotear <url|id|isrc>"),
+    ComandoInfo("search", "busca nos três catálogos", "buscar", "search <termo>", "search artista álbum"),
+    ComandoInfo("comparar", "busca nos três p/ comparar", "compare", "comparar <termo>"),
+    ComandoInfo("qobuz", "repasse fiel ao qobuz-dl-ultra", "qdl", "qobuz <comando...>", "qobuz dl <url>"),
+    ComandoInfo("tidal", "repasse fiel ao tidal-dl-ultra", "tdl", "tidal <comando...>", "tidal dl <url>"),
     ComandoInfo(
-        "dl",
-        "baixa um lote, inclusive misto entre plataformas",
-        "download, baixar",
-        "dl <url> [url...]",
-        "dl @lista.txt",
+        "deezer", "repasse fiel ao deezer-dl-ultra", "dzdl", "deezer <comando...>", "deezer dl <url>"
     ),
+    ComandoInfo("doctor", "diagnóstico dos programas e do udl", "", "doctor [flags]"),
+    ComandoInfo("fila", "fila única dos três programas", "queue", "fila <ação> [args]"),
     ComandoInfo(
-        "rotear",
-        "mostra para qual programa iria, sem baixar",
-        "",
-        "rotear <url|id|isrc>",
+        "adicionar", "põe na fila e confirma o nome", "add", "adicionar <url> [flags]", 'adicionar "LINK"'
     ),
-    ComandoInfo(
-        "search",
-        "busca nos três catálogos, um depois do outro",
-        "buscar",
-        "search <termo>",
-        "search artista álbum",
-    ),
-    ComandoInfo(
-        "comparar",
-        "mesma busca nos três, para comparar lado a lado",
-        "compare",
-        "comparar <termo>",
-    ),
-    ComandoInfo(
-        "lucky",
-        "primeiro resultado da busca, no programa escolhido",
-        "",
-        "lucky <termo> --em qobuz",
-    ),
-    ComandoInfo(
-        "qobuz",
-        "repasse fiel ao qobuz-dl-ultra (qdl)",
-        "qdl",
-        "qobuz <comando...>",
-    ),
-    ComandoInfo(
-        "tidal",
-        "repasse fiel ao tidal-dl-ultra (tdl)",
-        "tdl",
-        "tidal <comando...>",
-    ),
-    ComandoInfo(
-        "deezer",
-        "repasse fiel ao deezer-dl-ultra (dzdl)",
-        "dzdl",
-        "deezer <comando...>",
-    ),
-    ComandoInfo(
-        "tags",
-        "modo compartilhado no programa escolhido",
-        "",
-        "tags [pasta] --em tidal",
-    ),
-    ComandoInfo(
-        "doctor",
-        "diagnóstico dos três programas e do orquestrador",
-        "",
-        "doctor [--json] [--completo] [--fix] [--dry-run]",
-    ),
-    ComandoInfo(
-        "fila",
-        "fila compartilhada udl/Qobuz/Tidal/Deezer (@fila)",
-        "queue",
-        "fila adicionar|listar|nome|repetir|retry|limpar|baixar|remover",
-    ),
-    ComandoInfo(
-        "adicionar",
-        "atalho p/ fila adicionar: confirma com o nome",
-        "add",
-        "adicionar <url> [url...] [flags]",
-        'adicionar "LINK"',
-    ),
-    ComandoInfo(
-        "retry",
-        "baixa de novo só o que faltou/falhou na fila",
-        "",
-        "retry [N] [--atalho] [--simular]",
-    ),
-    ComandoInfo(
-        "config",
-        "configuração e perfis do orquestrador",
-        "",
-        "config show|get|set|path|perfis|backup",
-    ),
-    ComandoInfo(
-        "completion",
-        "completar comandos no shell",
-        "",
-        "completion bash|zsh|fish|powershell",
-    ),
-    ComandoInfo(
-        "update",
-        "verifica versão nova dos pacotes ultra",
-        "",
-        "update --check",
-    ),
+    ComandoInfo("retry", "baixa só o que faltou/falhou", "", "retry [N] [flags]"),
+    ComandoInfo("config", "configuração e perfis do udl", "", "config <ação> [args]"),
+    ComandoInfo("perfil", "lista os perfis de configuração", "perfis", "perfil"),
+    ComandoInfo("completion", "completar comandos no shell", "", "completion <shell>"),
+    ComandoInfo("hooks", "exemplos de comandos configurados", "", "hooks [exemplos]"),
+    ComandoInfo("update", "versão nova dos pacotes ultra", "", "update [--check]"),
+    ComandoInfo("home", "mostra esta ajuda completa", "ajuda, help", "home"),
+    ComandoInfo("version", "versão do udl (ultra-core)", "", "version"),
 )
 
-# Início rápido: (número, comando, nota). A nota é explicação, na cor
-# padrão -- rótulo curto antes de ":" é o único trecho em accent.
+# Modos que existem nos programas: o udl repassa ao dono (--em, URL
+# ou programa_padrao decidem; flags do modo vão fiéis depois dele).
+MODOS: tuple[ComandoInfo, ...] = (
+    ComandoInfo("lucky", "baixa o 1º resultado da busca", "", "lucky <termo> --em qobuz"),
+    ComandoInfo("tags", "corrige tags/capas já baixadas", "", "tags [pasta] --em tidal"),
+    ComandoInfo("lyrics", "busca/corrige letras já baixadas", "", "lyrics [pasta] --em qobuz"),
+    ComandoInfo("organize", "reorganiza pastas já baixadas", "", "organize [pasta] --em tidal"),
+    ComandoInfo("inspect", "inspeciona arquivo/pasta baixada", "", "inspect [pasta] --em qobuz"),
+    ComandoInfo("library", "biblioteca local do programa", "", "library --em tidal"),
+    ComandoInfo("scan", "varre o disco p/ o catálogo local", "", "scan --em qobuz"),
+    ComandoInfo("stats", "estatísticas da biblioteca local", "", "stats --em tidal"),
+    ComandoInfo("duplicates", "acha duplicatas na biblioteca", "", "duplicates --em qobuz"),
+    ComandoInfo("cleanup", "limpeza do programa e da lixeira", "", "cleanup --em tidal"),
+    ComandoInfo("watch", "vigia e baixa novidades", "", "watch --em qobuz"),
+    ComandoInfo("artists", "artistas seguidos/favoritos", "", "artists --em tidal"),
+    ComandoInfo("sync-playlist", "sincroniza uma playlist", "", "sync-playlist <url>"),
+    ComandoInfo("import-playlist", "importa uma playlist", "", "import-playlist <url>"),
+    ComandoInfo("export-playlist", "exporta uma playlist", "", "export-playlist <url>"),
+    ComandoInfo("sync-favorites", "sincroniza os favoritos", "", "sync-favorites --em ambos"),
+    ComandoInfo("sync-db", "sincroniza o banco local", "", "sync-db --em qobuz"),
+    ComandoInfo("login", "entra na conta do programa", "", "login --em tidal"),
+    ComandoInfo("logout", "sai da conta do programa", "", "logout --em qobuz"),
+    ComandoInfo("auth", "estado da sessão do programa", "", "auth --em deezer"),
+    ComandoInfo("atalho", "modo Atalho do programa dono", "", "atalho --em tidal"),
+)
+
+# Subcomandos próprios (fila/config/completion/hooks): nome completo
+# no painel, alias ao lado, uso curto sem repetir o udl.
+SUBCOMANDOS: tuple[ComandoInfo, ...] = (
+    ComandoInfo("fila adicionar", "põe links na fila, com nome", "add", "fila adicionar <url> [flags]"),
+    ComandoInfo("fila listar", "mostra fila e andamento", "list, ls", "fila listar"),
+    ComandoInfo("fila nome", "programa, tipo e nome do link", "", "fila nome <url> [url...]"),
+    ComandoInfo("fila repetir", "falhos voltam p/ a fila", "", "fila repetir"),
+    ComandoInfo("fila retry", "baixa só o que faltou/falhou", "", "fila retry [N] [flags]"),
+    ComandoInfo("fila baixar", "esvazia a fila nos donos", "rodar, run", "fila baixar [flags]"),
+    ComandoInfo("fila remover", "remove pelo número da lista", "remove, rm", "fila remover <número>"),
+    ComandoInfo(
+        "fila limpar", "apaga tudo, pendentes ou falhos", "clear", "fila limpar [tudo|pendentes|falhos]"
+    ),
+    ComandoInfo("config show", "mostra a configuração atual", "mostrar", "config show"),
+    ComandoInfo("config get", "mostra o valor de uma chave", "", "config get <chave>"),
+    ComandoInfo("config set", "grava o valor de uma chave", "", "config set <chave> <valor>"),
+    ComandoInfo("config path", "caminho do arquivo de config", "", "config path"),
+    ComandoInfo("config perfis", "lista os perfis existentes", "perfil", "config perfis"),
+    ComandoInfo("config backup", "backup do config sem segredos", "", "config backup [destino]"),
+    ComandoInfo("completion bash", "completar no bash", "", "completion bash"),
+    ComandoInfo("completion zsh", "completar no zsh", "", "completion zsh"),
+    ComandoInfo("completion fish", "completar no fish", "", "completion fish"),
+    ComandoInfo("completion powershell", "completar no PowerShell", "pwsh", "completion powershell"),
+    ComandoInfo("hooks exemplos", "exemplos prontos de hooks", "", "hooks exemplos"),
+)
+
+# Início rápido: (número, comando, nota curta na cor padrão).
 INICIO_RAPIDO: tuple[tuple[str, str, str], ...] = (
-    (
-        "1",
-        "udl dl <url>",
-        "reconhece Qobuz/Tidal/Deezer pela URL e baixa no programa certo",
-    ),
-    (
-        "2",
-        "udl doctor",
-        "diagnóstico dos três programas e do orquestrador",
-    ),
-    (
-        "3",
-        "udl rotear <url>",
-        "mostra para qual programa iria, sem baixar",
-    ),
-    (
-        "4",
-        "udl search <termo>",
-        "busca nos três catálogos, um depois do outro",
-    ),
+    ("1", "udl dl <url>", "baixa no programa certo pelo link"),
+    ("2", "udl doctor", "diagnóstico dos programas e do udl"),
+    ("3", "udl rotear <url>", "mostra o programa dono, sem baixar"),
+    ("4", "udl search <termo>", "busca nos três catálogos"),
 )
 
 FLAGS: tuple[tuple[str, str], ...] = (
-    ("--em qobuz|tidal|deezer|ambos", "escolhe o programa (busca, modos compartilhados)"),
-    ("--simular", "imprime o comando que rodaria, sem executar"),
-    ("--perfil NOME", "perfil de configuração, antes do comando"),
+    ("--perfil NOME", "perfil do udl, antes do comando"),
+    ("--em qobuz|tidal|deezer|ambos", "escolhe o programa dono"),
+    ("--em=NOME", "mesma escolha, forma com igual"),
+    ("--simular", "mostra o comando, sem executar"),
     ("--version, -V", "versão do udl (ultra-core)"),
-    ("--", "tudo depois vai ao programa do link, sem interpretação"),
+    ("--", "resto vai ao dono, sem interpretar"),
 )
+
+# Flags por contexto: cada flag do orquestrador uma vez, com o
+# comando onde vale no próprio rótulo (accent) e descrição curta.
+GRUPOS_FLAGS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
+    (
+        "Flags de download e fila",
+        (
+            ("dl @fila", "consome a fila compartilhada"),
+            ("dl @lista.txt", "links de um arquivo, um por linha"),
+            ("dl --atalho", "Atalho iOS: texto puro, resumo único"),
+            ("dl --atalho-json", "Atalho com resumo em JSON"),
+            ("dl [flags do dono]", "depois dos links, repasse fiel"),
+            ("adicionar [flags]", "guardadas p/ baixar o item"),
+            ("retry N", "só o N-ésimo falho da lista"),
+            ("retry --atalho", "retry no Atalho, texto puro"),
+            ("retry --atalho-json", "retry com resumo em JSON"),
+            ("fila baixar --tentativas N", "tentativas por link na rodada"),
+            ("fila baixar --espera SEG", "pausa entre tentativas"),
+            ("fila baixar --atalho", "esvazia a fila no Atalho"),
+            ("fila baixar --atalho-json", "fila no Atalho com JSON"),
+        ),
+    ),
+    (
+        "Flags de busca e doctor",
+        (
+            ("search -t, --type TIPO", "tipo buscado (álbum, faixa...)"),
+            ("search --tipo TIPO", "tipo no Deezer (tradução do udl)"),
+            ("search -l, --limit N", "máximo de resultados"),
+            ("search --filter-label TEXTO", "filtra por selo (só Qobuz)"),
+            ("search -sd, --sort-date", "ordena por data (só Qobuz)"),
+            ("search -sq, --skip-quality", "sem filtro de qualidade (Qobuz)"),
+            ("doctor --completo", "doctor de cada programa também"),
+            ("doctor --json", "diagnóstico em JSON"),
+            ("doctor --fix", "força a limpeza da lixeira iOS"),
+            ("doctor --dry-run", "só simula, não apaga nada"),
+            ("doctor --quiet, -q", "sem a linha da lixeira"),
+        ),
+    ),
+    (
+        "Flags de config e portas leves",
+        (
+            ("config --perfil NOME", "lê/grava no perfil nomeado"),
+            ("update --check", "só verifica, não instala nada"),
+            ("python3 -m ultra_core", "mesma CLI, sem udl no PATH"),
+            ("python3 -m ultra_core.fila", "fila leve, sem o orquestrador"),
+            ("fila leve --dir PASTA", "pasta da fila (avançado)"),
+            ("fila leve --perfil NOME", "perfil gravado no item"),
+            ("report_viewer caminho", "HTML do .report.json ou pasta"),
+            ("report_viewer -o, --saida", "arquivo HTML de saída"),
+            ("report_viewer --abrir", "abre o HTML no navegador"),
+        ),
+    ),
+)
+
+
+def _pares(comandos: tuple[ComandoInfo, ...]) -> tuple[tuple[str, str], ...]:
+    """(uso + aliases, descrição) p/ painel compacto da ajuda."""
+    pares = []
+    for comando in comandos:
+        rotulo = comando.uso or comando.nome
+        if comando.aliases:
+            rotulo = f"{rotulo} ({comando.aliases})"
+        pares.append((rotulo, comando.descricao))
+    return tuple(pares)
 
 
 def _terminal(config: Config) -> TerminalUI:
@@ -247,24 +269,9 @@ def home_texto(
         dicas.append(("udl doctor", f"{nome}: {situacao}"))
     if config.perfil:
         dicas.append((f"--perfil {config.perfil}", "perfil ativo nesta chamada"))
-    dicas.append(
-        (
-            "python3 -m ultra_core",
-            "mesma home e mesma CLI, sem entry point no PATH",
-        )
-    )
-    dicas.append(
-        (
-            "udl <modo> --em tidal",
-            "modos compartilhados (tags, lyrics, library...): escolha o programa",
-        )
-    )
-    dicas.append(
-        (
-            "udl dl <url> --multi-tags",
-            "flags depois das URLs: repassadas fiéis ao programa do link",
-        )
-    )
+    dicas.append(("udl <modo> --em tidal", "modo sem URL: escolha o programa"))
+    dicas.append(("udl dl <url> --multi-tags", "flag depois do link vai ao dono"))
+    dicas.append(("udl qobuz --help", "ajuda do programa, repasse fiel"))
 
     return render_home(
         "udl",
@@ -278,6 +285,14 @@ def home_texto(
         descricao_ajuda="mostra esta home (ajuda geral)",
         inicio_rapido=INICIO_RAPIDO,
         dicas=dicas,
+        # Modos/subcomandos em pares compactos (uso no rótulo accent,
+        # descrição curta ao lado): ajuda completa sem parede de uso/ex.
+        grupos_flags=(
+            ("Modos compartilhados", _pares(MODOS)),
+            ("Subcomandos", _pares(SUBCOMANDOS)),
+            *GRUPOS_FLAGS,
+        ),
+        flags_separadores=True,
         largura=total,
         terminal=term,
     )

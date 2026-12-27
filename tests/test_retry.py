@@ -658,17 +658,17 @@ def test_retry_ajuda_abre_home_sem_baixar(ambiente, capsys):
     assert main(["retry", "--help"]) == 0
     saida = " ".join(capsys.readouterr().out.replace("│", " ").split())
     assert "retry" in saida
-    assert "baixa de novo só o que" in saida and "faltou/falhou na fila" in saida
+    assert "baixa só o que faltou/falhou" in saida
     assert chamadas(ambiente) == []
     assert len(fila.falhos()) == 1
 
 
 def test_home_tem_linha_retry(ambiente):
     entrada = next(comando for comando in COMANDOS if comando.nome == "retry")
-    assert entrada.descricao == "baixa de novo só o que faltou/falhou na fila"
+    assert entrada.descricao == "baixa só o que faltou/falhou"
     texto = " ".join(home_texto(ler_config(), largura=80).replace("│", " ").split())
     assert "retry" in texto
-    assert "baixa de novo só o que faltou/falhou na fila" in texto
+    assert "baixa só o que faltou/falhou" in texto
 
 
 def test_resumo_retry_sem_detalhe_e_cancelado(tmp_path):
@@ -764,7 +764,7 @@ def test_entrada_python_m_ultra_core_e_fila_leve(ambiente, tmp_path):
         check=False,
     )
     assert feito.returncode == 0
-    assert "baixa de novo só o que faltou/falhou" in feito.stdout
+    assert "baixa só o que faltou/falhou" in feito.stdout
 
 
 def test_capturado_pede_utf8_ao_filho(monkeypatch):
