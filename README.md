@@ -334,8 +334,11 @@ dos três programas, plano/índice -> capa antes do áudio (prazo de 30 s, infor
 primeiro) + letra em paralelo -> download -> entrega capa/letra -> tags/COMMENT ->
 organizar -> resumo/Atalho, com ganchos da plataforma
 (`GanchosPipeline`) sobre o pool acima. Existente completo pula sem
-pré-busca, incompleto só completa e `--force` rebaixa; falha de
-pré-busca é aviso do item, falha de download é isolada por item e
+pré-busca, incompleto só completa e `--force` rebaixa; capa é uma
+busca por `ItemPlano.grupo_capa` (álbum uma vez reaproveitada,
+playlist agrupada pelo álbum de cada faixa, avulsa só a dela);
+falha de pré-busca é aviso do item (único por grupo), falha de
+download é isolada por item e
 falha no pós é `parcial` (retry refaz, áudio entregue não some).
 `workers=1` é a barra sequencial; `workers>1` é a árvore paralela e
 libera a vaga de download ao entrar no pós (`vagas_pos`). A ordem de
@@ -442,7 +445,9 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
   (`fetch_and_inject(forcar=True)`, master não lançada) a plana é
   sobrescrita por sincronizada válida, sem sincronizada que sirva
   a existente fica (`kept_existing=True`) e sincronizada boa nunca
-  é rebaixada (empate renova só no force) --
+  é rebaixada (empate renova só no force), com teto por destino:
+  destino vazio é preenchido sem herdar o teto do outro e a
+  candidata grava só onde não rebaixa a gravada --
   `decidir_substituicao_letra` é a regra compartilhada. Tradução
   humana/de provedor vence sem Google; o Google Tradutor é só
   último recurso após a cascata humana completa (teto de 15 s).

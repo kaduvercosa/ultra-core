@@ -29,7 +29,7 @@ from typing import Any, ClassVar, TypedDict
 
 from mutagen.flac import FLAC
 from mutagen.id3 import COMM, ID3, TXXX, USLT, ID3NoHeaderError
-from mutagen.mp4 import MP4, MP4FreeForm
+from mutagen.mp4 import MP4, AtomDataType, MP4FreeForm
 from tqdm import tqdm
 
 from ultra_core import __version__
@@ -1615,7 +1615,9 @@ class LyricsEngine:
         texto_traducao = estruturada.texto_traducao() if estruturada is not None else None
         if not texto_traducao:
             campo = None
-        texto_ttml = renderizar_ttml(estruturada) if estruturada is not None else None
+        # Fonte dentro do próprio TTML (arquivo e embutido): a próxima
+        # atualização lê o rank dele, sem herdar o da LRC independente.
+        texto_ttml = renderizar_ttml(estruturada, fonte=candidate.source) if estruturada is not None else None
 
         if dry_run:
             result["embedded_lrc"] = bool(destinos.lrc_embutida)
@@ -2661,14 +2663,17 @@ class LyricsEngine:
         # So' vale se o usuario pediu traducao.
         quer_traducao = bool(getattr(self.settings, "lyrics_translation_lang", ""))
         tipo_atual = self._tipo_atual(current_translation_kind)
-        # Regra compartilhada: a letra já gravada manda no teto quando
-        # quem chama não passou `better_than` -- plana/vazia aceita
-        # sincronizada válida, sincronizada boa nunca é rebaixada e
-        # rank desconhecido conta como boa (teto 0: nada entra).
-        # A referência é a melhor letra entre os destinos que serão
-        # gravados: sidecar bom não é escondido pela embutida plana,
-        # TTML existente protege o TTML e destino vazio não ganha
-        # teto (completar formato faltante não é rebaixar).
+        # Regra compartilhada, por destino: a letra já gravada em
+        # cada destino manda no teto daquele destino -- vazia/plana
+        # aceita sincronizada válida, sincronizada boa nunca é
+        # rebaixada e rank desconhecido conta como boa (teto 0:
+        # nada entra ali). Destino vazio não ganha teto da letra
+        # boa de outro destino (completar o que falta não é
+        # rebaixar), e a candidata que só preenche um destino não
+        # sobrescreve o outro: a entrega grava só nos destinos em
+        # que ela não é pior que a gravada. `better_than` de quem
+        # chama vale como teto adicional em todos os destinos, sem
+        # afrouxar a proteção do que já está gravado em cada um.
         if destinos is not None:
             escrita = {
                 nome
@@ -2683,22 +2688,61 @@ class LyricsEngine:
                 escrita.add("lrc_arquivo")
             if save_ttml:
                 escrita.add("ttml_arquivo")
-        existente = self._letra_existente(file_path, escrita)
+        existentes = self._letras_existentes(file_path, escrita, duration)
+        existente = self._melhor_existente(existentes, escrita)
         principal_no_destino = bool(escrita)
-        if existente and existente["texto"].strip() and principal_no_destino:
-            if better_than is None:
-                if letra_sincronizada_valida(existente["texto"], duration):
-                    rank_existente = lyrics_source_rank(
-                        existente["source"],
-                        bilingual=existente["bilingual"],
-                        translation_kind=existente["tipo"],
+        limites: dict[str, tuple[Any, str]] = {}
+        for nome_destino in sorted(escrita):
+            gravada = existentes.get(nome_destino)
+            # Tag com várias versões (TTML multivalor): o teto é o
+            # mais restritivo entre as sincronizadas válidas na
+            # duração da faixa, e tradução humana de qualquer versão
+            # protege o destino -- substituir apaga todas.
+            versoes = (gravada or {}).get("versoes") or ([gravada] if gravada else [])
+            sincronizadas = [
+                versao
+                for versao in versoes
+                if versao and letra_sincronizada_valida(versao["texto"], duration)
+            ]
+            if not gravada or not gravada["texto"].strip():
+                teto_destino: Any = None  # vazio: preencher não rebaixa
+                tipo_destino = ""
+            elif sincronizadas:
+                ranks = [
+                    lyrics_source_rank(
+                        versao["source"],
+                        bilingual=versao["bilingual"],
+                        translation_kind=versao["tipo"],
                     )
-                    better_than = rank_existente if rank_existente is not None else 0
+                    for versao in sincronizadas
+                ]
+                teto_destino = min(rank if rank is not None else 0 for rank in ranks)
+                if tipo_atual:
+                    tipo_destino = tipo_atual
+                elif any(
+                    versao["bilingual"] and versao["tipo"] in ("", "humana") for versao in sincronizadas
+                ):
+                    tipo_destino = "humana"
+                elif any(versao["tipo"] == "automatica" for versao in sincronizadas):
+                    tipo_destino = "automatica"
                 else:
-                    better_than = RANK_PLAIN
-            if not tipo_atual:
-                tipo_atual = existente["tipo"] or ("humana" if existente["bilingual"] else "nenhuma")
+                    tipo_destino = "nenhuma"
+            else:
+                # Plana/inválida: sincronizada válida sobrescreve,
+                # sem o tipo dela bloquear a correção.
+                teto_destino = RANK_PLAIN
+                tipo_destino = "nenhuma"
+            if better_than is not None:
+                teto_destino = better_than if teto_destino is None else min(better_than, teto_destino)
+                if not tipo_destino:
+                    tipo_destino = tipo_atual
+            limites[nome_destino] = (teto_destino, tipo_destino)
+        if existente and existente["texto"].strip() and principal_no_destino and not tipo_atual:
+            tipo_atual = existente["tipo"] or ("humana" if existente["bilingual"] else "nenhuma")
         reserva: Any = None
+        # Destinos que a reserva atende: fonte sem tradução só é
+        # pulada se não puder melhorar nenhum destino fora dela.
+        reserva_destinos: set[str] = set()
         # O que a reserva fez pular/descartar: se ela for rejeitada na
         # entrega (desempate do retroativo não confirmado), a cascata
         # retoma daqui, sem repetir consulta já feita.
@@ -2722,7 +2766,22 @@ class LyricsEngine:
                 result["deadline_exceeded"] = True
             return prazo_vencido
 
-        def _entregar(candidate: Any) -> Any:
+        def _provedor_vale(provider_name: str) -> bool:
+            # Vale consultar se a fonte pode melhorar/preencher ao
+            # menos um destino; destino já bom não bloqueia os demais.
+            return any(
+                self._provedor_pode_melhorar(provider_name, teto, tipo, forcar)
+                for teto, tipo in limites.values()
+            )
+
+        def _candidata_vale(candidate: Any, provider_name: str) -> bool:
+            return any(
+                self._candidata_melhor(candidate, provider_name, teto, tipo, forcar)
+                for teto, tipo in limites.values()
+            )
+
+        def _entregar(candidate: Any, restringir: set[str] | None = None) -> Any:
+            # Devolve (resultado, destinos gravados) ou None.
             # Tradução automática opt-in só aqui, no ponto de entrega: a
             # reserva já esperou as fontes humanas seguintes e quem não
             # traduz só é entregue após a cascata humana anterior.
@@ -2748,22 +2807,82 @@ class LyricsEngine:
                 and idioma_original.split("-")[0] != destino_google.split("-")[0]
             )
             _prazo_vencido(com_tolerancia=tentou_google and candidate is original)
-            # Só TTML: candidata sem estruturada derivável não entrega
-            # nada -- cascata continua p/ fonte compatível.
-            if (
-                destinos is not None
-                and (destinos.ttml_embutida or destinos.ttml_arquivo)
-                and not (destinos.lrc_embutida or destinos.lrc_arquivo)
-                and self._estruturada_da_candidata(candidate) is None
-            ):
-                return None
-            if not self._candidata_final_melhor(candidate, better_than, tipo_atual, forcar):
+            # Destinos em que a candidata, com o tipo REAL, não rebaixa
+            # a gravada: grava só neles, preservando a melhor de cada
+            # outro destino e preenchendo o vazio sem bloquear nele.
+            permitidos = {
+                nome
+                for nome, (teto, tipo) in limites.items()
+                if self._candidata_final_melhor(candidate, teto, tipo, forcar)
+            }
+            if restringir is not None:
+                permitidos &= restringir
+            if not permitidos:
                 logger.debug("retroativo: candidata não supera a gravada sem a tradução assumida")
                 return None
-            return self._entregar_letra(
+            # Só TTML permitido: candidata sem estruturada derivável
+            # não entrega nada -- cascata continua p/ fonte compatível.
+            if permitidos <= {"ttml_embutida", "ttml_arquivo"} and (
+                self._estruturada_da_candidata(candidate) is None
+            ):
+                return None
+            if destinos is not None:
+                destinos_entrega: DestinosLetra | None = _DestinosExatos(
+                    _lrc_embutida="lrc_embutida" in permitidos,
+                    _lrc_arquivo="lrc_arquivo" in permitidos,
+                    _ttml_embutida="ttml_embutida" in permitidos,
+                    _ttml_arquivo="ttml_arquivo" in permitidos,
+                    formato=destinos.formato,
+                    local=destinos.local,
+                )
+            else:
+                destinos_entrega = None
+            entregue = self._entregar_letra(
                 candidate, result, _tw, _ident, track, limitadas,
-                (file_path, embed_lyrics, save_lrc, dry_run, save_ttml, destinos),
+                (
+                    file_path,
+                    "lrc_embutida" in permitidos,
+                    "lrc_arquivo" in permitidos,
+                    dry_run,
+                    "ttml_arquivo" in permitidos,
+                    destinos_entrega,
+                ),
             )  # fmt: skip
+            return entregue, permitidos
+
+        def _agregar_indicadores(antes: dict[str, Any]) -> None:
+            # Duas entregas (candidata + reserva/faltantes) dividem o
+            # mesmo resultado: indicador gravado na primeira não pode
+            # ser apagado pela segunda (inclusive em dry_run).
+            for chave in (
+                "success",
+                "embedded",
+                "embedded_lrc",
+                "embedded_ttml",
+                "saved_external",
+                "saved_ttml",
+            ):
+                result[chave] = bool(antes.get(chave) or result.get(chave))  # type: ignore[literal-required]
+            if antes.get("translation_field") and not result.get("translation_field"):
+                result["translation_field"] = antes["translation_field"]
+
+        def _entregar_e_completar(candidate: Any) -> Any:
+            """Entrega a candidata e completa com a reserva o que faltar.
+
+            Candidata que melhora um destino não encerra deixando
+            outro destino que só a reserva atendia sem preencher.
+            """
+            entrega = _entregar(candidate)
+            if entrega is None:
+                return None
+            entregue, permitidos = entrega
+            if reserva is not None and candidate is not reserva:
+                restantes = reserva_destinos - permitidos
+                if restantes:
+                    antes = dict(result)
+                    if _entregar(reserva, restringir=restantes) is not None:
+                        _agregar_indicadores(antes)
+            return entregue
 
         def _consultar(provider_name: str) -> Any:
             nonlocal last_error
@@ -2802,50 +2921,104 @@ class LyricsEngine:
         for provider_name in self._provedores_ativos():
             if _prazo_vencido():
                 break  # prazo total vencido: entrega a reserva, sem consultar mais
-            if not self._provedor_pode_melhorar(provider_name, better_than, tipo_atual, forcar):
+            if not _provedor_vale(provider_name):
                 continue
-            if reserva is not None and provider_name not in self.TRANSLATING_PROVIDERS:
-                puladas.append(provider_name)
-                continue  # com letra de reserva, so' interessa quem pode traduzir
-            candidate = _consultar(provider_name)
-            if candidate is not None and not self._candidata_melhor(
-                candidate, provider_name, better_than, tipo_atual, forcar
+            # Com reserva, fonte sem tradução só é pulada se não
+            # puder melhorar destino que a reserva não atende (ex.:
+            # reserva só preenche o .lrc vazio e a fonte seguinte
+            # melhora a embutida).
+            if (
+                reserva is not None
+                and provider_name not in self.TRANSLATING_PROVIDERS
+                and not any(
+                    self._provedor_pode_melhorar(provider_name, teto, tipo, forcar)
+                    for nome, (teto, tipo) in limites.items()
+                    if nome not in reserva_destinos
+                )
             ):
+                puladas.append(provider_name)
+                continue
+            candidate = _consultar(provider_name)
+            if candidate is not None and not _candidata_vale(candidate, provider_name):
                 continue
 
             acao = self._acao_da_candidata(candidate, provider_name, quer_traducao, reserva is not None)
+            # Candidata que melhora destino que a reserva não atende
+            # entrega já (a reserva completa o restante), em vez de
+            # ser descartada por existir reserva.
+            if (
+                reserva is not None
+                and candidate is not None
+                and candidate.text
+                and acao != "entregar"
+                and any(
+                    self._candidata_melhor(candidate, provider_name, teto, tipo, forcar)
+                    for nome, (teto, tipo) in limites.items()
+                    if nome not in reserva_destinos
+                )
+            ):
+                acao = "entregar"
             if acao == "reserva":
                 reserva = candidate
+                reserva_destinos = {
+                    nome
+                    for nome, (teto, tipo) in limites.items()
+                    if self._candidata_melhor(candidate, provider_name, teto, tipo, forcar)
+                }
             if acao != "entregar":
                 if acao == "seguir" and reserva is not None and candidate is not None:
                     descartadas.append(candidate)
                 continue
             # Achou: grava e encerra (nao tenta as fontes seguintes), salvo
             # se o desempate do retroativo não se confirmar na entrega.
-            entrega = _entregar(candidate)
+            entrega = _entregar_e_completar(candidate)
             if entrega is not None:
                 return entrega
 
         if reserva is not None:
-            entrega = _entregar(reserva)
-            if entrega is not None:
-                return entrega
+            entrega_reserva = _entregar(reserva)
+            if entrega_reserva is not None:
+                entregue, permitidos = entrega_reserva
+                # Reserva gravou menos destinos do que atendia na
+                # seleção (tipo real não confirmou): retoma o que
+                # foi pulado/descartado só para os destinos faltantes.
+                faltantes = reserva_destinos - permitidos
+                if faltantes:
+                    antes = dict(result)
+                    completou = False
+                    for candidate in descartadas:
+                        if _entregar(candidate, restringir=faltantes) is not None:
+                            completou = True
+                            break
+                    if not completou:
+                        for provider_name in puladas:
+                            if _prazo_vencido():
+                                break
+                            candidate = _consultar(provider_name)
+                            if candidate is None or not _candidata_vale(candidate, provider_name):
+                                continue
+                            if _entregar(candidate, restringir=faltantes) is not None:
+                                completou = True
+                                break
+                    if completou:
+                        _agregar_indicadores(antes)
+                return entregue
             # Reserva rejeitada na entrega: retoma a cascata com as
             # candidatas descartadas por causa dela e as fontes puladas,
             # na ordem da cascata e sem repetir consulta já feita.
+            reserva = None
+            reserva_destinos = set()
             for candidate in descartadas:
-                entrega = _entregar(candidate)
+                entrega = _entregar_e_completar(candidate)
                 if entrega is not None:
                     return entrega
             for provider_name in puladas:
                 if _prazo_vencido():
                     break
                 candidate = _consultar(provider_name)
-                if candidate is None or not self._candidata_melhor(
-                    candidate, provider_name, better_than, tipo_atual, forcar
-                ):
+                if candidate is None or not _candidata_vale(candidate, provider_name):
                     continue
-                entrega = _entregar(candidate)
+                entrega = _entregar_e_completar(candidate)
                 if entrega is not None:
                     return entrega
 
@@ -2877,20 +3050,24 @@ class LyricsEngine:
         return result
 
     @staticmethod
-    def _letra_existente(file_path: Any, escrita: Any = None) -> dict[str, Any] | None:
-        """Melhor letra já gravada entre os destinos que serão escritos.
+    def _letras_existentes(
+        file_path: Any, escrita: Any = None, duracao: Any = None
+    ) -> dict[str, dict[str, Any] | None]:
+        """Letra já gravada em cada destino que será escrito.
 
         ``escrita``: conjunto com ``lrc_embutida``/``lrc_arquivo``/
-        ``ttml_embutida``/``ttml_arquivo``; ``None`` = embutida, ou
-        sidecar ``.lrc`` se ela faltar. Só leitura, para a regra de
-        substituição: devolve texto, fonte, bilíngue e tipo
-        (``automatica`` só com a marca do COMMENT; bilíngue sem marca
-        -- inclusive ``[la:en+pt]`` do sidecar -- conta humana, como
-        no resto do motor). Destino vazio não entra; sem letra em
-        nenhum destino escrito: None.
+        ``ttml_embutida``/``ttml_arquivo``; ``None`` = embutida e
+        sidecar ``.lrc``. Só leitura, para a regra de substituição
+        por destino: cada destino devolve texto, fonte, bilíngue e
+        tipo (``automatica`` só com a marca do COMMENT; bilíngue sem
+        marca -- inclusive ``[la:en+pt]`` do sidecar -- conta
+        humana, como no resto do motor), ou ``None`` se estiver
+        vazio. A fonte do sidecar ``.ttml`` é a gravada nele mesmo
+        (``ultra-core:fonte=``), nunca a da embutida independente;
+        sidecar sem marca é origem desconhecida (conservador).
         """
         embutida: dict[str, Any] | None = None
-        ttml_embutido = ""
+        ttml_embutido_valores: list[str] = []
         source = ""
         bilingual = False
         tipo = ""
@@ -2899,7 +3076,7 @@ class LyricsEngine:
             if ext == ".flac":
                 audio = FLAC(file_path)
                 texto = str((audio.get("LYRICS") or [""])[0] or "")
-                ttml_embutido = str((audio.get("LYRICS_TTML") or [""])[0] or "")
+                ttml_embutido_valores = [str(v or "") for v in (audio.get("LYRICS_TTML") or [])]
                 source = str((audio.get("LYRICS_SOURCE") or [""])[0] or "")
                 bilingual = str((audio.get("LYRICS_BILINGUAL") or [""])[0]) == "1"
                 tipo = lyrics_comment.tipo_traducao_da_linha(audio.get("COMMENT"))
@@ -2928,7 +3105,7 @@ class LyricsEngine:
                     elif frame.desc == "LYRICS_BILINGUAL" and frame.text:
                         bilingual = str(frame.text[0]) == "1"
                     elif frame.desc == "LYRICS_TTML" and frame.text:
-                        ttml_embutido = str(frame.text[0])
+                        ttml_embutido_valores.extend(str(v) for v in frame.text)
                 comm = next(
                     (f for f in audio_id3.getall("COMM") if any(str(t).strip() for t in (f.text or []))),
                     None,
@@ -2962,7 +3139,22 @@ class LyricsEngine:
 
                 source = _livre("LYRICS_SOURCE")
                 bilingual = _livre("LYRICS_BILINGUAL") == "1"
-                ttml_embutido = _livre("LYRICS_TTML")
+                for objeto in tags.get("----:com.apple.iTunes:LYRICS_TTML") or []:
+                    formato = getattr(objeto, "dataformat", AtomDataType.UTF8)
+                    bruto_objeto = bytes(objeto) if isinstance(objeto, (bytes, bytearray)) else b""
+                    # AtomDataType.UTF16 é UTF-16BE: sem BOM, a ordem
+                    # nativa inverteria os bytes em máquina LE.
+                    if formato == AtomDataType.UTF16:
+                        codificacao = (
+                            "utf-16" if bruto_objeto[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-16-be"
+                        )
+                    else:
+                        codificacao = "utf-8"
+                    ttml_embutido_valores.append(
+                        bytes(objeto).decode(codificacao, "replace")
+                        if isinstance(objeto, (bytes, bytearray))
+                        else str(objeto)
+                    )
                 tipo = lyrics_comment.tipo_traducao_da_linha(tags.get("\xa9cmt"))
                 if not source:
                     source = lyrics_comment.source_from_comment(tags.get("\xa9cmt")) or ""
@@ -2976,7 +3168,7 @@ class LyricsEngine:
         except Exception:
             logger.debug("letra existente ilegível em %s", file_path, exc_info=True)
             embutida = None
-            ttml_embutido = ""
+            ttml_embutido_valores = []
 
         def _sidecar_lrc() -> dict[str, Any] | None:
             if not file_path:
@@ -3033,12 +3225,17 @@ class LyricsEngine:
         def _de_ttml(bruto: str, fonte_sidecar: bool = False) -> dict[str, Any] | None:
             if not str(bruto or "").strip():
                 return None
-            fonte_ttml = source
-            if fonte_sidecar:
-                marca = re.search(r"<!--\s*ultra-core:fonte=(.*?)\s*-->", str(bruto))
+            marca = re.search(r"<!--\s*ultra-core:fonte=(.*?)\s*-->", str(bruto))
+            if marca:
+                fonte_ttml = marca.group(1).strip()
+            elif fonte_sidecar:
                 # Sidecar sem fonte gravada: origem desconhecida
                 # (conservador), nunca a da embutida independente.
-                fonte_ttml = marca.group(1).strip() if marca else ""
+                fonte_ttml = ""
+            else:
+                # TTML embutido antigo, sem marca: a fonte das tags é
+                # a única origem conhecida dele.
+                fonte_ttml = source
             try:
                 estruturada = letra_de_ttml(str(bruto))
             except Exception:
@@ -3074,35 +3271,67 @@ class LyricsEngine:
             except OSError:
                 return None
 
+        def _ttml_embutido() -> dict[str, Any] | None:
+            # Multivalor: a melhor versão protege o destino; valor
+            # vazio/ilegível na frente não esconde a boa seguinte.
+            candidatas = [_de_ttml(valor) for valor in ttml_embutido_valores]
+            validas = [c for c in candidatas if c and c["texto"].strip()]
+            if not validas:
+                return None
+            melhor = min(validas, key=lambda c: LyricsEngine._chave_letra_existente(c, duracao))
+            # Todas as versões vão junto: o teto do destino respeita
+            # cada uma (fonte e tradução humana), não só a escolhida.
+            return {**melhor, "versoes": validas}
+
+        leitores = {
+            "lrc_embutida": lambda: embutida,
+            "lrc_arquivo": _sidecar_lrc,
+            "ttml_embutida": _ttml_embutido,
+            "ttml_arquivo": _sidecar_ttml,
+        }
+        nomes = sorted(escrita) if escrita is not None else ["lrc_arquivo", "lrc_embutida"]
+        return {nome: leitores[nome]() for nome in nomes if nome in leitores}
+
+    @staticmethod
+    def _letra_existente(file_path: Any, escrita: Any = None, duracao: Any = None) -> dict[str, Any] | None:
+        """Melhor letra já gravada entre os destinos que serão escritos.
+
+        Resumo para relato (``kept_existing``/fonte/tipo): a proteção
+        de verdade é por destino, em ``_letras_existentes`` -- destino
+        vazio não ganha teto da letra boa de outro destino, e a boa
+        de um destino não é rebaixada pela candidata que só preenche
+        o outro. Sem letra em nenhum destino escrito: None.
+        """
+        por_destino = LyricsEngine._letras_existentes(file_path, escrita, duracao)
+        return LyricsEngine._melhor_existente(por_destino, escrita)
+
+    @staticmethod
+    def _chave_letra_existente(candidata: dict[str, Any], duracao: Any = None) -> tuple:
+        sincronizada = letra_sincronizada_valida(candidata["texto"], duracao)
+        rank = lyrics_source_rank(
+            candidata["source"],
+            bilingual=candidata["bilingual"],
+            translation_kind=candidata["tipo"],
+        )
+        # Sincronizada primeiro; rank desconhecido conta como boa
+        # (0); tipo humana < automática < nenhuma.
+        penalidade = {"humana": 0, "automatica": 1}.get(candidata["tipo"], 2)
+        if candidata["bilingual"] and not candidata["tipo"]:
+            penalidade = 0
+        return (not sincronizada, rank if rank is not None else 0, penalidade)
+
+    @staticmethod
+    def _melhor_existente(
+        por_destino: dict[str, dict[str, Any] | None], escrita: Any = None
+    ) -> dict[str, Any] | None:
         if escrita is None:
-            candidatas = [embutida] if embutida else [_sidecar_lrc()]
+            candidatas = [por_destino.get("lrc_embutida") or por_destino.get("lrc_arquivo")]
         else:
-            por_destino = {
-                "lrc_embutida": lambda: embutida,
-                "lrc_arquivo": _sidecar_lrc,
-                "ttml_embutida": lambda: _de_ttml(ttml_embutido),
-                "ttml_arquivo": _sidecar_ttml,
-            }
-            candidatas = [por_destino[nome]() for nome in sorted(escrita) if nome in por_destino]
+            candidatas = list(por_destino.values())
         validas = [c for c in candidatas if c and c["texto"].strip()]
         if not validas:
             return None
-
-        def _chave(candidata: dict[str, Any]) -> tuple:
-            sincronizada = letra_sincronizada_valida(candidata["texto"])
-            rank = lyrics_source_rank(
-                candidata["source"],
-                bilingual=candidata["bilingual"],
-                translation_kind=candidata["tipo"],
-            )
-            # Sincronizada primeiro; rank desconhecido conta como boa
-            # (0); tipo humana < automática < nenhuma.
-            penalidade = {"humana": 0, "automatica": 1}.get(candidata["tipo"], 2)
-            if candidata["bilingual"] and not candidata["tipo"]:
-                penalidade = 0
-            return (not sincronizada, rank if rank is not None else 0, penalidade)
-
-        melhor = min(validas, key=_chave)
+        melhor = min(validas, key=LyricsEngine._chave_letra_existente)
         if melhor["bilingual"] and not melhor["tipo"]:
             melhor = {**melhor, "tipo": "humana"}
         return melhor
@@ -3148,6 +3377,29 @@ class LyricsEngine:
         except Exception as e:
             logger.debug(f"Falha ao salvar .lrc: {e}")
             return False
+
+    @staticmethod
+    def _ttml_com_fonte(texto_ttml: Any, fonte: Any) -> str:
+        """TTML antigo com a fonte confiável gravada no próprio XML.
+
+        Versões anteriores identificavam o TTML embutido só pela
+        fonte compartilhada do áudio; ao regravar essa fonte (LRC
+        novo preenchendo destino vazio), o TTML preservado herdaria
+        a origem errada e poderia ser rebaixado na execução
+        seguinte. A marca entra sem alterar a letra; já marcado ou
+        sem fonte conhecida, o texto fica como está.
+        """
+        texto = str(texto_ttml or "")
+        fonte_limpa = str(fonte or "").replace("--", "-").strip()
+        if not texto.strip() or not fonte_limpa:
+            return texto
+        if re.search(r"<!--\s*ultra-core:fonte=", texto):
+            return texto
+        marca = f"<!-- ultra-core:fonte={fonte_limpa} -->"
+        for ancora in ("<head><metadata>", "<metadata>"):
+            if ancora in texto:
+                return texto.replace(ancora, ancora + marca, 1)
+        return re.sub(r"(<tt\b[^>]*>)", r"\1" + marca, texto, count=1)
 
     def _inject_metadata(
         self,
@@ -3222,6 +3474,10 @@ class LyricsEngine:
         try:
             if ext == ".flac":
                 audio = FLAC(file_path)
+                ttml_valores = [str(valor or "") for valor in (audio.get("LYRICS_TTML") or [])]
+                fonte_antiga = str((audio.get("LYRICS_SOURCE") or [""])[0] or "")
+                if not fonte_antiga:
+                    fonte_antiga = lyrics_comment.source_from_comment(audio.get("COMMENT")) or ""
                 if tem_lrc:
                     audio["LYRICS"] = lyrics
                     for chave in list(audio.keys()):
@@ -3231,6 +3487,13 @@ class LyricsEngine:
                         audio[campo] = texto_traducao
                 if tem_ttml:
                     audio["LYRICS_TTML"] = texto_ttml
+                elif tem_lrc and ttml_valores:
+                    # TTML preservado ganha a fonte antiga no XML
+                    # antes de a fonte do áudio virar a do LRC novo;
+                    # todos os valores ficam, já marcado não regrava.
+                    marcados = [self._ttml_com_fonte(valor, fonte_antiga) for valor in ttml_valores]
+                    if marcados != ttml_valores:
+                        audio["LYRICS_TTML"] = marcados
                 # Só TTML sobre LRC existente: fonte/idioma/COMMENT da
                 # LRC ficam (não rotular tradução antiga no idioma novo).
                 preservar_meta = not tem_lrc and bool(audio.get("LYRICS"))
@@ -3261,6 +3524,18 @@ class LyricsEngine:
                 except ID3NoHeaderError:
                     audio_id3 = ID3()
                 desc = source if source else ""
+                ttml_valores_mp3: list[str] = []
+                fonte_antiga_mp3 = ""
+                for frame in audio_id3.getall("TXXX"):
+                    if frame.desc == "LYRICS_TTML" and frame.text:
+                        ttml_valores_mp3.extend(str(valor) for valor in frame.text)
+                    elif frame.desc == "LYRICS_SOURCE" and frame.text:
+                        fonte_antiga_mp3 = str(frame.text[0])
+                if not fonte_antiga_mp3:
+                    principal_antigo = next(
+                        (f for f in audio_id3.getall("USLT") if f.desc != "UNSYNCEDLYRICS"), None
+                    )
+                    fonte_antiga_mp3 = str(principal_antigo.desc or "") if principal_antigo else ""
                 # O frame USLT e' identificado por (descricao, idioma): sem apagar
                 # os antigos, uma letra de outra fonte (descricao diferente) ficava
                 # ao lado da nova e podia ser lida no lugar dela. O de descricao
@@ -3284,6 +3559,13 @@ class LyricsEngine:
                 if tem_ttml:
                     audio_id3.delall("TXXX:LYRICS_TTML")
                     audio_id3.add(TXXX(encoding=3, desc="LYRICS_TTML", text=texto_ttml))
+                elif tem_lrc and ttml_valores_mp3:
+                    marcados_mp3 = [
+                        self._ttml_com_fonte(valor, fonte_antiga_mp3) for valor in ttml_valores_mp3
+                    ]
+                    if marcados_mp3 != ttml_valores_mp3:
+                        audio_id3.delall("TXXX:LYRICS_TTML")
+                        audio_id3.add(TXXX(encoding=3, desc="LYRICS_TTML", text=marcados_mp3))
                 preservar_meta = not tem_lrc and any(
                     f.desc != "UNSYNCEDLYRICS" for f in audio_id3.getall("USLT")
                 )
@@ -3327,6 +3609,23 @@ class LyricsEngine:
                 def _freeform(chave: str, valor: Any) -> None:
                     audio_mp4[f"----:com.apple.iTunes:{chave}"] = [MP4FreeForm(str(valor).encode("utf-8"))]
 
+                def _ler_freeform_valores(chave: str) -> list[str]:
+                    valores = (audio_mp4.tags or {}).get(f"----:com.apple.iTunes:{chave}") or []
+                    return [
+                        bytes(valor).decode("utf-8", "replace")
+                        if isinstance(valor, (bytes, bytearray))
+                        else str(valor)
+                        for valor in valores
+                    ]
+
+                def _ler_freeform(chave: str) -> str:
+                    valores = _ler_freeform_valores(chave)
+                    return valores[0] if valores else ""
+
+                ttml_objetos_mp4 = list((audio_mp4.tags or {}).get("----:com.apple.iTunes:LYRICS_TTML") or [])
+                fonte_antiga_mp4 = _ler_freeform("LYRICS_SOURCE") or (
+                    lyrics_comment.source_from_comment(audio_mp4.get("\xa9cmt")) or ""
+                )
                 if tem_lrc:
                     audio_mp4["\xa9lyr"] = [lyrics]
                     for atomo in list((audio_mp4.tags or {}).keys()):
@@ -3338,6 +3637,30 @@ class LyricsEngine:
                         _freeform(campo, texto_traducao)
                 if tem_ttml:
                     _freeform("LYRICS_TTML", texto_ttml)
+                elif tem_lrc and ttml_objetos_mp4:
+                    # Só valor UTF-8/XML válido é decodificado e
+                    # marcado; os demais (ex.: UTF-16) ficam com os
+                    # bytes e o tipo originais, sem recodificação.
+                    marcados_mp4: list[Any] = []
+                    mudou_mp4 = False
+                    for objeto in ttml_objetos_mp4:
+                        formato = getattr(objeto, "dataformat", AtomDataType.UTF8)
+                        if formato not in (AtomDataType.UTF8, AtomDataType.XML):
+                            marcados_mp4.append(objeto)
+                            continue
+                        try:
+                            texto_objeto = bytes(objeto).decode("utf-8")
+                        except (TypeError, ValueError):
+                            marcados_mp4.append(objeto)
+                            continue
+                        marcado = self._ttml_com_fonte(texto_objeto, fonte_antiga_mp4)
+                        if marcado == texto_objeto:
+                            marcados_mp4.append(objeto)
+                        else:
+                            mudou_mp4 = True
+                            marcados_mp4.append(MP4FreeForm(marcado.encode("utf-8"), dataformat=formato))
+                    if mudou_mp4:
+                        audio_mp4["----:com.apple.iTunes:LYRICS_TTML"] = marcados_mp4
                 preservar_meta = not tem_lrc and bool(audio_mp4.get("\xa9lyr"))
                 if not preservar_meta:
                     if source:
