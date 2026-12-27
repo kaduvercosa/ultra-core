@@ -273,10 +273,13 @@ def letra_sincronizada_valida(texto: Any, duracao: Any = None) -> bool:
     texto = str(texto or "")
     if not has_lrc_timestamps(texto):
         return False
-    tem_verso = any(
-        _LRC_TIMESTAMP_RE.search(linha) and _LRC_TIMESTAMP_RE.sub("", linha).strip()
-        for linha in texto.splitlines()
-    )
+
+    def _verso(linha: str) -> str:
+        resto = _LRC_TIMESTAMP_RE.sub("", linha)
+        resto = re.sub(r"<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>", "", resto)
+        return resto.replace(PAUSE_SYMBOL, "").strip()
+
+    tem_verso = any(_LRC_TIMESTAMP_RE.search(linha) and _verso(linha) for linha in texto.splitlines())
     return tem_verso and lrc_fits_duration(texto, duracao)
 
 
@@ -1380,6 +1383,8 @@ class LyricsEngine:
                 if has_lrc_timestamps(text) and lrc_fits_duration(text, query.duration):
                     meta = getattr(self._mxm_local, "meta", None) or {}
                     candidata = LyricsCandidate(text, "Musixmatch", True, **(meta.get("identidade") or {}))
+                    if not self._identidade_compativel(candidata, query):
+                        continue  # outra gravação: tenta a próxima variante
                     return self._musixmatch_with_translation(candidata, query)
         return None
 
@@ -1465,7 +1470,7 @@ class LyricsEngine:
                     pass
             if not lrc_fits_duration(synced, duration):
                 continue
-            return LyricsCandidate(
+            candidata = LyricsCandidate(
                 synced,
                 "LRCLIB",
                 True,
@@ -1474,6 +1479,9 @@ class LyricsEngine:
                 artist=str(data.get("artistName") or ""),
                 album=str(data.get("albumName") or ""),
             )
+            if not self._identidade_compativel(candidata, query):
+                continue  # outra gravação: tenta a próxima variante
+            return candidata
         return None
 
     def _provider_genius(self, query: Any) -> None:
@@ -2032,67 +2040,31 @@ class LyricsEngine:
 
     @staticmethod
     def _identidade_compativel(candidate: Any, query: Any) -> bool:
-        """Prova local: candidata é da mesma gravação pedida?
+        """Prova local de identidade (ver `binilyrics.identidade_compativel`).
 
-        ISRC conhecido divergente rejeita sempre; UPC divergente
-        rejeita sem ISRC exato (mesma gravação em outra edição vale
-        pelo ISRC); duração declarada além de +-4 s, título-base/
-        versão diferente e artista sem nada em comum também. Campo
-        que a fonte não declarou não prova nem rejeita -- UPC/ISRC
-        só vão como parâmetro onde a API aceita (Musixmatch
+        UPC/ISRC só vão como parâmetro onde a API aceita (Musixmatch
         ``track_isrc``, LrcRed por ISRC, LyricsPlus ``isrc``,
-        BiniLyrics na seleção); nos demais, validação local.
+        BiniLyrics na seleção); nos demais, validação local da
+        identidade declarada, sem inventar campo.
         """
-
-        def isrc_norm(valor: Any) -> str:
-            codigo = re.sub(r"[\s-]", "", str(valor or "")).upper()
-            return codigo if re.fullmatch(r"[A-Z]{2}[A-Z0-9]{3}\d{7}", codigo) else ""
-
-        def upc_norm(valor: Any) -> str:
-            return re.sub(r"\D", "", str(valor or "")).lstrip("0")
-
-        isrc_query = isrc_norm(getattr(query, "isrc", ""))
-        isrc_cand = isrc_norm(getattr(candidate, "isrc", ""))
-        if isrc_query and isrc_cand and isrc_query != isrc_cand:
-            return False
-        isrc_exato = bool(isrc_query and isrc_query == isrc_cand)
-        upc_query = upc_norm(getattr(query, "upc", ""))
-        upc_cand = upc_norm(getattr(candidate, "upc", ""))
-        if upc_query and upc_cand and upc_query != upc_cand and not isrc_exato:
-            return False
-        try:
-            dur_query = float(getattr(query, "duration", None) or 0)
-            dur_cand = float(getattr(candidate, "duration", None) or 0)
-        except (TypeError, ValueError):
-            dur_query = dur_cand = 0.0
-        if dur_query > 0 and dur_cand > 0 and abs(dur_cand - dur_query) > binilyrics.DURATION_TOLERANCE_S:
-            return False
-        if isrc_exato:
-            return True  # ISRC prova a gravação; nome/edição podem variar
-        track_cand = str(getattr(candidate, "track", "") or "")
-        if (
-            track_cand
-            and getattr(query, "track", "")
-            and binilyrics._title_parts(track_cand) != binilyrics._title_parts(query.track)
-        ):
-            return False
-        artist_cand = str(getattr(candidate, "artist", "") or "")
-        if (
-            artist_cand
-            and getattr(query, "artist", "")
-            and not (binilyrics._artist_set(artist_cand) & binilyrics._artist_set(query.artist))
-        ):
-            return False
-        album_cand = binilyrics._normalize(getattr(candidate, "album", ""))
-        album_query = binilyrics._normalize(getattr(query, "album", ""))
-        album_divergente = bool(
-            album_cand
-            and album_query
-            and album_cand != album_query
-            and not album_cand.startswith(album_query + " ")
-            and not album_query.startswith(album_cand + " ")
+        return binilyrics.identidade_compativel(
+            {
+                "isrc": getattr(candidate, "isrc", ""),
+                "upc": getattr(candidate, "upc", ""),
+                "duration": getattr(candidate, "duration", None),
+                "track": getattr(candidate, "track", ""),
+                "artist": getattr(candidate, "artist", ""),
+                "album": getattr(candidate, "album", ""),
+            },
+            {
+                "isrc": getattr(query, "isrc", ""),
+                "upc": getattr(query, "upc", ""),
+                "duration": getattr(query, "duration", None),
+                "track": getattr(query, "track", ""),
+                "artist": getattr(query, "artist", ""),
+                "album": getattr(query, "album", ""),
+            },
         )
-        return not album_divergente
 
     def _consultar_fonte(self, provider_name: str, query: Any, network_budget: Any) -> Any:
         """Consulta uma fonte e devolve a candidata (ou None).
@@ -2116,7 +2088,7 @@ class LyricsEngine:
             candidate = getattr(self, provider_name)(query)
         if candidate is None:
             return None
-        if not (candidate.synchronized and has_lrc_timestamps(candidate.text)):
+        if not (candidate.synchronized and letra_sincronizada_valida(candidate.text)):
             logger.debug(
                 "candidata sem sincronia descartada (only_synced_lyrics=%s; "
                 "cascata do núcleo só sincronizada)",
@@ -2692,10 +2664,26 @@ class LyricsEngine:
         # quem chama não passou `better_than` -- plana/vazia aceita
         # sincronizada válida, sincronizada boa nunca é rebaixada e
         # rank desconhecido conta como boa (teto 0: nada entra).
-        existente = self._letra_existente(file_path)
-        # Destino só TTML não sobrescreve a principal: completar o
-        # formato faltante não é rebaixar, então não ganha teto.
-        principal_no_destino = destinos is None or destinos.lrc_embutida or destinos.lrc_arquivo
+        # A referência é a melhor letra entre os destinos que serão
+        # gravados: sidecar bom não é escondido pela embutida plana,
+        # TTML existente protege o TTML e destino vazio não ganha
+        # teto (completar formato faltante não é rebaixar).
+        if destinos is not None:
+            escrita = {
+                nome
+                for nome in ("lrc_embutida", "lrc_arquivo", "ttml_embutida", "ttml_arquivo")
+                if getattr(destinos, nome)
+            }
+        else:
+            escrita = set()
+            if embed_lyrics:
+                escrita.add("lrc_embutida")
+            if save_lrc:
+                escrita.add("lrc_arquivo")
+            if save_ttml:
+                escrita.add("ttml_arquivo")
+        existente = self._letra_existente(file_path, escrita)
+        principal_no_destino = bool(escrita)
         if existente and existente["texto"].strip() and principal_no_destino:
             if better_than is None:
                 if letra_sincronizada_valida(existente["texto"], duration):
@@ -2853,7 +2841,7 @@ class LyricsEngine:
                     break
                 candidate = _consultar(provider_name)
                 if candidate is None or not self._candidata_melhor(
-                    candidate, provider_name, better_than, tipo_atual
+                    candidate, provider_name, better_than, tipo_atual, forcar
                 ):
                     continue
                 entrega = _entregar(candidate)
@@ -2888,15 +2876,20 @@ class LyricsEngine:
         return result
 
     @staticmethod
-    def _letra_existente(file_path: Any) -> dict[str, Any] | None:
-        """Letra já gravada (embutida; sidecar ``.lrc`` se não houver).
+    def _letra_existente(file_path: Any, escrita: Any = None) -> dict[str, Any] | None:
+        """Melhor letra já gravada entre os destinos que serão escritos.
 
-        Só leitura, para a regra de substituição: devolve texto,
-        fonte, bilíngue e tipo de tradução (``automatica`` só com a
-        marca do COMMENT; bilíngue sem marca conta humana, como no
-        resto do motor). Arquivo ausente/ilegível/sem letra: None.
+        ``escrita``: conjunto com ``lrc_embutida``/``lrc_arquivo``/
+        ``ttml_embutida``/``ttml_arquivo``; ``None`` = embutida, ou
+        sidecar ``.lrc`` se ela faltar. Só leitura, para a regra de
+        substituição: devolve texto, fonte, bilíngue e tipo
+        (``automatica`` só com a marca do COMMENT; bilíngue sem marca
+        -- inclusive ``[la:en+pt]`` do sidecar -- conta humana, como
+        no resto do motor). Destino vazio não entra; sem letra em
+        nenhum destino escrito: None.
         """
-        texto = ""
+        embutida: dict[str, Any] | None = None
+        ttml_embutido = ""
         source = ""
         bilingual = False
         tipo = ""
@@ -2905,15 +2898,24 @@ class LyricsEngine:
             if ext == ".flac":
                 audio = FLAC(file_path)
                 texto = str((audio.get("LYRICS") or [""])[0] or "")
+                ttml_embutido = str((audio.get("LYRICS_TTML") or [""])[0] or "")
                 source = str((audio.get("LYRICS_SOURCE") or [""])[0] or "")
                 bilingual = str((audio.get("LYRICS_BILINGUAL") or [""])[0]) == "1"
                 tipo = lyrics_comment.tipo_traducao_da_linha(audio.get("COMMENT"))
                 if not source:
                     source = lyrics_comment.source_from_comment(audio.get("COMMENT")) or ""
+                if texto.strip():
+                    embutida = {
+                        "texto": texto,
+                        "source": source,
+                        "bilingual": bilingual,
+                        "tipo": tipo,
+                    }
             elif ext == ".mp3":
                 audio_id3 = ID3(file_path)
                 frames = audio_id3.getall("USLT")
                 principal = next((f for f in frames if f.desc != "UNSYNCEDLYRICS"), None)
+                texto = ""
                 if principal is not None:
                     texto = str(principal.text or "")
                     source = str(principal.desc or "")
@@ -2924,6 +2926,8 @@ class LyricsEngine:
                         source = str(frame.text[0])
                     elif frame.desc == "LYRICS_BILINGUAL" and frame.text:
                         bilingual = str(frame.text[0]) == "1"
+                    elif frame.desc == "LYRICS_TTML" and frame.text:
+                        ttml_embutido = str(frame.text[0])
                 comm = next(
                     (f for f in audio_id3.getall("COMM") if any(str(t).strip() for t in (f.text or []))),
                     None,
@@ -2932,6 +2936,13 @@ class LyricsEngine:
                     tipo = lyrics_comment.tipo_traducao_da_linha(comm.text)
                     if not source:
                         source = lyrics_comment.source_from_comment(comm.text) or ""
+                if texto.strip():
+                    embutida = {
+                        "texto": texto,
+                        "source": source,
+                        "bilingual": bilingual,
+                        "tipo": tipo,
+                    }
             elif ext in (".m4a", ".mp4"):
                 audio_mp4 = MP4(file_path)
                 tags = audio_mp4.tags or {}
@@ -2950,34 +2961,119 @@ class LyricsEngine:
 
                 source = _livre("LYRICS_SOURCE")
                 bilingual = _livre("LYRICS_BILINGUAL") == "1"
+                ttml_embutido = _livre("LYRICS_TTML")
                 tipo = lyrics_comment.tipo_traducao_da_linha(tags.get("\xa9cmt"))
                 if not source:
                     source = lyrics_comment.source_from_comment(tags.get("\xa9cmt")) or ""
+                if texto.strip():
+                    embutida = {
+                        "texto": texto,
+                        "source": source,
+                        "bilingual": bilingual,
+                        "tipo": tipo,
+                    }
         except Exception:
             logger.debug("letra existente ilegível em %s", file_path, exc_info=True)
-            texto = ""
-        if not texto.strip() and file_path:
-            sidecar = os.path.splitext(str(file_path))[0] + ".lrc"
+            embutida = None
+            ttml_embutido = ""
+
+        def _sidecar_lrc() -> dict[str, Any] | None:
+            if not file_path:
+                return None
+            caminho = os.path.splitext(str(file_path))[0] + ".lrc"
             try:
-                with open(sidecar, encoding="utf-8", errors="replace") as arquivo:
+                with open(caminho, encoding="utf-8", errors="replace") as arquivo:
                     bruto = arquivo.read()
             except OSError:
-                bruto = ""
+                return None
+            fonte = ""
+            bilingue = False
             linhas = []
             for linha in bruto.splitlines():
                 marca = re.match(r"\[by:(.*)\]\s*$", linha.strip(), re.IGNORECASE)
                 if marca:
-                    source = marca.group(1).strip()
+                    fonte = marca.group(1).strip()
                     continue
-                if re.match(r"\[la:.*\]\s*$", linha.strip(), re.IGNORECASE):
+                idioma = re.match(r"\[la:(.*)\]\s*$", linha.strip(), re.IGNORECASE)
+                if idioma:
+                    # [la:en+pt] = bilíngue gravado; tipo desconhecido
+                    # conta humana (protege a tradução existente).
+                    bilingue = "+" in idioma.group(1)
                     continue
                 linhas.append(linha)
             texto = "\n".join(linhas).strip()
-        if not texto.strip():
+            if not texto:
+                return None
+            return {"texto": texto, "source": fonte, "bilingual": bilingue, "tipo": ""}
+
+        def _de_ttml(bruto: str) -> dict[str, Any] | None:
+            if not str(bruto or "").strip():
+                return None
+            try:
+                estruturada = letra_de_ttml(str(bruto))
+            except Exception:
+                return None
+            if estruturada is None or not estruturada.linhas:
+                return None
+            linhas = []
+            for linha in estruturada.linhas:
+                inicio = linha.inicio_ms or 0
+                marca = f"[{inicio // 60000:02d}:{(inicio % 60000) / 1000:06.3f}]"
+                if linha.texto.strip():
+                    linhas.append(marca + linha.texto.strip())
+                if linha.traducao and linha.traducao.strip():
+                    linhas.append(marca + linha.traducao.strip())
+            if not linhas:
+                return None
+            return {
+                "texto": "\n".join(linhas),
+                "source": source,
+                "bilingual": bool(estruturada.bilingue),
+                "tipo": estruturada.tipo_traducao or "",
+            }
+
+        def _sidecar_ttml() -> dict[str, Any] | None:
+            if not file_path:
+                return None
+            caminho = os.path.splitext(str(file_path))[0] + ".ttml"
+            try:
+                with open(caminho, encoding="utf-8", errors="replace") as arquivo:
+                    return _de_ttml(arquivo.read())
+            except OSError:
+                return None
+
+        if escrita is None:
+            candidatas = [embutida] if embutida else [_sidecar_lrc()]
+        else:
+            por_destino = {
+                "lrc_embutida": lambda: embutida,
+                "lrc_arquivo": _sidecar_lrc,
+                "ttml_embutida": lambda: _de_ttml(ttml_embutido),
+                "ttml_arquivo": _sidecar_ttml,
+            }
+            candidatas = [por_destino[nome]() for nome in sorted(escrita) if nome in por_destino]
+        validas = [c for c in candidatas if c and c["texto"].strip()]
+        if not validas:
             return None
-        if bilingual and not tipo:
-            tipo = "humana"
-        return {"texto": texto, "source": source, "bilingual": bilingual, "tipo": tipo}
+
+        def _chave(candidata: dict[str, Any]) -> tuple:
+            sincronizada = letra_sincronizada_valida(candidata["texto"])
+            rank = lyrics_source_rank(
+                candidata["source"],
+                bilingual=candidata["bilingual"],
+                translation_kind=candidata["tipo"],
+            )
+            # Sincronizada primeiro; rank desconhecido conta como boa
+            # (0); tipo humana < automática < nenhuma.
+            penalidade = {"humana": 0, "automatica": 1}.get(candidata["tipo"], 2)
+            if candidata["bilingual"] and not candidata["tipo"]:
+                penalidade = 0
+            return (not sincronizada, rank if rank is not None else 0, penalidade)
+
+        melhor = min(validas, key=_chave)
+        if melhor["bilingual"] and not melhor["tipo"]:
+            melhor = {**melhor, "tipo": "humana"}
+        return melhor
 
     def _save_lrc_file(
         self,
@@ -2991,8 +3087,8 @@ class LyricsEngine:
         Retorna True/False para indicar sucesso. Letra plana (sem timestamps)
         nunca e' salva: devolve False sem tocar no disco.
         """
-        if not has_lrc_timestamps(synced_lyrics):
-            logger.debug("Letra plana recusada: .lrc nao gravado")
+        if not letra_sincronizada_valida(synced_lyrics):
+            logger.debug("Letra plana/sem verso recusada: .lrc nao gravado")
             return False
         try:
             base_name = os.path.splitext(audio_file_path)[0]
@@ -3048,8 +3144,8 @@ class LyricsEngine:
         """
         tem_lrc = bool(str(lyrics or "").strip())
         tem_ttml = bool(str(texto_ttml or "").strip())
-        if tem_lrc and not has_lrc_timestamps(lyrics):
-            logger.debug("Letra plana recusada: metadata nao alterado")
+        if tem_lrc and not letra_sincronizada_valida(lyrics):
+            logger.debug("Letra plana/sem verso recusada: metadata nao alterado")
             return False
         if tem_ttml:
             # TTML sem tempos (ou ilegível) não entra: só ele é

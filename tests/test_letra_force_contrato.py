@@ -169,3 +169,36 @@ def test_existente_desconhecida_nao_e_sobrescrita(tmp_path):
     )
     assert resultado["kept_existing"] is True
     assert ler_tags(arquivo)["LYRICS"] == [SINCRONIZADA]
+
+
+def test_force_destino_arquivo_protege_sidecar_bom(tmp_path):
+    # Embutida plana não esconde o .lrc sincronizado da Qobuz:
+    # gravando só em arquivo, LRCLIB pior não sobrescreve o sidecar.
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    gravar_tags(arquivo, {"LYRICS": PLANA})
+    (tmp_path / "faixa.lrc").write_text(f"[by:Qobuz]\n[la:en]\n{SINCRONIZADA}\n", encoding="utf-8")
+    engine = LyricsEngine(
+        session=MagicMock(),
+        settings=OpcoesLetra(lyrics_providers=("lrclib",), lyrics_location="arquivo"),
+    )
+    engine._provider_lrclib = MagicMock(return_value=candidata(texto=OUTRA))
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True, forcar=True)
+    assert resultado["kept_existing"] is True
+    assert SINCRONIZADA in (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
+
+
+def test_force_sidecar_bilingue_nao_perde_traducao(tmp_path):
+    # [la:en+pt] no sidecar = bilíngue existente; monolíngue de
+    # mesmo rank não sobrescreve no force.
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    bilingue = "[00:01.000]Hello world\n[00:01.000]Olá mundo\n[00:03.000]Again\n[00:03.000]De novo"
+    (tmp_path / "faixa.lrc").write_text(f"[by:LRCLIB]\n[la:en+pt]\n{bilingue}\n", encoding="utf-8")
+    engine = LyricsEngine(
+        session=MagicMock(),
+        settings=OpcoesLetra(lyrics_providers=("lrclib",), lyrics_location="arquivo"),
+    )
+    engine._provider_lrclib = MagicMock(return_value=candidata(texto=OUTRA))
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True, forcar=True)
+    assert resultado["kept_existing"] is True
+    assert resultado["bilingual"] is True
+    assert "Olá mundo" in (tmp_path / "faixa.lrc").read_text(encoding="utf-8")

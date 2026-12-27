@@ -174,3 +174,28 @@ def test_google_so_apos_cascata_humana_completa(monkeypatch):
     humanas = [p.removeprefix("_provider_") for p in LyricsEngine.TRANSLATING_PROVIDERS]
     assert [n for n in ordem if n in humanas] == humanas
     assert ordem.index("google") > max(ordem.index(n) for n in humanas)
+
+
+def test_titulos_nao_latinos_diferentes_nao_colidem():
+    query = LyricsQuery(artist="YOASOBI", track="夜に駆ける", album="", duration=200)
+    errada = _candidata(track="群青", artist="YOASOBI")
+    assert not LyricsEngine._identidade_compativel(errada, query)
+    certa = _candidata(track="夜に駆ける", artist="YOASOBI")
+    assert LyricsEngine._identidade_compativel(certa, query)
+    # Artista só em japonês, idêntico dos dois lados: aceita.
+    query_jp = LyricsQuery(artist="宇多田ヒカル", track="Song", album="", duration=200)
+    assert LyricsEngine._identidade_compativel(_candidata(track="Song", artist="宇多田ヒカル"), query_jp)
+
+
+def test_candidata_so_timestamps_sem_verso_descartada():
+    assert _consultar_texto("[00:01.000]\n[00:03.000]") is None
+    assert _consultar_texto("[00:01.000]♪ ♪ ♪") is None
+    assert _consultar_texto("[00:01.000]<00:01.000>") is None
+
+
+def _candidata_texto(texto):
+    return LyricsCandidate(texto, "Teste", True, language="en")
+
+
+def _consultar_texto(texto):
+    return _consultar(_candidata_texto(texto))

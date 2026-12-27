@@ -121,10 +121,15 @@ def _word_tag(ms: int) -> str:
 # Escolha da gravacao
 # ---------------------------------------------------------------------------
 def _normalize(text) -> str:
-    """minusculas, sem acentos nem pontuacao, espacos colapsados."""
+    """minusculas, sem acentos nem pontuacao, espacos colapsados.
+
+    Letras/números Unicode ficam (kanji, kana, hangul, cirílico):
+    apagar não-latino fazia títulos japoneses diferentes colidirem
+    no vazio e artistas idênticos não se reconhecerem.
+    """
     decomposed = unicodedata.normalize("NFKD", str(text or ""))
     plain = "".join(c for c in decomposed if not unicodedata.combining(c))
-    return re.sub(r"[^a-z0-9]+", " ", plain.lower()).strip()
+    return " ".join("".join(c if c.isalnum() else " " for c in plain.lower()).split())
 
 
 _VERSION_PATTERNS = {
@@ -261,6 +266,63 @@ def select_candidate(
     if not ranked:
         return None
     return max(ranked, key=lambda item: (item[0], item[1]))[2]
+
+
+def identidade_compativel(candidata: dict, consulta: dict) -> bool:
+    """Prova local: a identidade declarada é da mesma gravação?
+
+    ISRC conhecido divergente rejeita sempre; UPC divergente rejeita
+    sem ISRC exato (mesma gravação em outra edição vale pelo ISRC);
+    duração declarada além de +-4 s, título-base/versão diferente,
+    artista sem nada em comum e álbum divergente (prefixo de edição
+    vale) também. Campo não declarado não prova nem rejeita.
+    """
+
+    def isrc_norm(valor) -> str:
+        codigo = re.sub(r"[\s-]", "", str(valor or "")).upper()
+        return codigo if re.fullmatch(r"[A-Z]{2}[A-Z0-9]{3}\d{7}", codigo) else ""
+
+    def upc_norm(valor) -> str:
+        return re.sub(r"\D", "", str(valor or "")).lstrip("0")
+
+    isrc_consulta = isrc_norm(consulta.get("isrc"))
+    isrc_cand = isrc_norm(candidata.get("isrc"))
+    if isrc_consulta and isrc_cand and isrc_consulta != isrc_cand:
+        return False
+    isrc_exato = bool(isrc_consulta and isrc_consulta == isrc_cand)
+    upc_consulta = upc_norm(consulta.get("upc"))
+    upc_cand = upc_norm(candidata.get("upc"))
+    if upc_consulta and upc_cand and upc_consulta != upc_cand and not isrc_exato:
+        return False
+    try:
+        dur_consulta = float(consulta.get("duration") or 0)
+        dur_cand = float(candidata.get("duration") or 0)
+    except (TypeError, ValueError):
+        dur_consulta = dur_cand = 0.0
+    if dur_consulta > 0 and dur_cand > 0 and abs(dur_cand - dur_consulta) > DURATION_TOLERANCE_S:
+        return False
+    if isrc_exato:
+        return True
+    titulo_cand = str(candidata.get("track") or "")
+    if titulo_cand and consulta.get("track") and _title_parts(titulo_cand) != _title_parts(consulta["track"]):
+        return False
+    artista_cand = str(candidata.get("artist") or "")
+    if (
+        artista_cand
+        and consulta.get("artist")
+        and not (_artist_set(artista_cand) & _artist_set(consulta["artist"]))
+    ):
+        return False
+    album_cand = _normalize(candidata.get("album"))
+    album_consulta = _normalize(consulta.get("album"))
+    album_divergente = bool(
+        album_cand
+        and album_consulta
+        and album_cand != album_consulta
+        and not album_cand.startswith(album_consulta + " ")
+        and not album_consulta.startswith(album_cand + " ")
+    )
+    return not album_divergente
 
 
 # ---------------------------------------------------------------------------

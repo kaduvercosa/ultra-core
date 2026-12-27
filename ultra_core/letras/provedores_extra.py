@@ -184,6 +184,20 @@ class ExtraLyricsProviders:
         )
 
     @staticmethod
+    def _identidade_ok(identidade, query):
+        return binilyrics.identidade_compativel(
+            identidade or {},
+            {
+                "isrc": getattr(query, "isrc", ""),
+                "upc": getattr(query, "upc", ""),
+                "duration": getattr(query, "duration", None),
+                "track": getattr(query, "track", ""),
+                "artist": getattr(query, "artist", ""),
+                "album": getattr(query, "album", ""),
+            },
+        )
+
+    @staticmethod
     def _identidade(dados):
         """Identidade declarada na resposta (só campos presentes)."""
         if not isinstance(dados, dict):
@@ -393,6 +407,8 @@ class ExtraLyricsProviders:
         for host in mirrors:
             response = self._get(f"{host}/v2/lyrics/get", params=params, timeout=5)
             payload = self._json(response)
+            if isinstance(payload, dict) and not self._identidade_ok(self._identidade(payload), query):
+                continue  # outra gravação: tenta o próximo mirror
             candidate = self._lyricsplus_payload(payload, query)
             if candidate:
                 return candidate
@@ -497,6 +513,8 @@ class ExtraLyricsProviders:
                 continue
             ranked.append((distance, item))
         for _distance, item in sorted(ranked, key=lambda pair: pair[0]):
+            if not self._identidade_ok(self._identidade(item), query):
+                continue  # outra gravação: tenta o próximo item
             text = item.get("richSyncLyrics") or item.get("syncedLyrics") or ""
             candidate = self._lrc_candidate(text, "SimpMusic", query, identidade=self._identidade(item))
             if candidate:
@@ -605,27 +623,30 @@ class ExtraLyricsProviders:
             hashes = [item[1] for item in ordenados]
             info_por_hash = {item[1]: item[2] for item in ordenados}
 
+        # Identidade anda junto do resultado que a produziu: hash que
+        # trouxe a letra, ou o próprio item da busca por nome.
         song_candidates = []
         for song_hash in hashes[:3]:
             found = self._kugou_search_lyrics(hash_value=song_hash)
             if found:
-                song_candidates.extend(found)
+                info = info_por_hash.get(song_hash) or {}
+                identidade = self._identidade(info)
+                identidade["track"] = identidade.get("track") or str(info.get("songname") or "")
+                identidade["artist"] = identidade.get("artist") or str(info.get("singername") or "")
+                song_candidates.extend((item, identidade) for item in found)
                 break
         if not song_candidates:
             found = self._kugou_search_lyrics(keyword=keyword, duration=duration)
             if found:
-                song_candidates.extend(found)
-        for item in song_candidates[:3]:
+                for item in found:
+                    identidade = self._identidade(item)
+                    identidade["track"] = identidade.get("track") or str(item.get("songname") or "")
+                    identidade["artist"] = identidade.get("artist") or str(item.get("singername") or "")
+                    song_candidates.append((item, identidade))
+        for item, identidade in song_candidates[:3]:
+            if not self._identidade_ok(identidade, query):
+                continue  # outra gravação: tenta o próximo resultado
             lrc = self._kugou_download(item)
-            identidade = self._identidade(info_por_hash.get(hashes[0]) if hashes else None)
-            if not identidade.get("track"):
-                identidade["track"] = (
-                    str((info_por_hash.get(hashes[0]) or {}).get("songname") or "") if hashes else ""
-                )
-            if not identidade.get("artist"):
-                identidade["artist"] = (
-                    str((info_por_hash.get(hashes[0]) or {}).get("singername") or "") if hashes else ""
-                )
             candidate = self._lrc_candidate(lrc, "KuGou", query, identidade=identidade)
             if candidate and not self._is_kugou_instrumental(lrc):
                 return candidate
