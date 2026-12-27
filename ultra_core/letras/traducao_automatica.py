@@ -31,7 +31,11 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
 
-from ultra_core.http_resiliente import request_sync, tempo_restante_orcamento
+from ultra_core.http_resiliente import (
+    request_sync,
+    tempo_restante_orcamento,
+    tempo_restante_requisicao,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -252,6 +256,7 @@ def traduzir_lrc_automatico(
     *,
     user_agent: str | None = None,
     timeout: float = 8.0,
+    on_provider: Any = None,
 ) -> TraducaoAutomatica | None:
     """Traduz as linhas de um LRC sincronizado; None em qualquer dúvida/falha.
 
@@ -260,6 +265,15 @@ def traduzir_lrc_automatico(
     normalizado. Nunca levanta por erro de rede/formato: 429, timeout,
     resposta adulterada, letra já no idioma de destino e proporção alta de
     linhas inalteradas viram None (o chamador mantém só a original).
+
+    ``on_provider`` (opcional, aditivo): chamado com ``"Google Tradutor"``
+    só quando a consulta realmente vai acontecer -- sem cache, com linhas
+    enviáveis em lotes válidos e prazo vivo --, antes da espera do
+    semáforo, para quem chama mostrar a etapa. Cache, prazo vencido e
+    letra sem linha enviável não anunciam; exceção do callback é ignorada.
+    Dentro de ``http_budget(..., limitar_timeout=True)``, semáforo e
+    lotes compartilham o mesmo prazo: cada lote recebe só o timeout que
+    resta e resposta que só chega depois do prazo é descartada.
     """
     destino = normalizar_idioma_destino(idioma_destino)
     if not destino or not lrc_text:
@@ -267,7 +281,10 @@ def traduzir_lrc_automatico(
     chave = _chave_cache(lrc_text, destino)
     em_cache = _cache_buscar(chave)
     if em_cache is not None:
-        return em_cache
+        # Prazo total vencido entrega a original sem tradução, mesmo com
+        # cache: o teto combinado não ganha uma entrega tardia de brinde.
+        restante = tempo_restante_requisicao()
+        return em_cache if restante is None or restante > 0 else None
 
     entradas = _analisar_lrc(lrc_text)
     # Únicas na ordem de aparição (refrão repetido é enviado uma vez só);
@@ -297,16 +314,28 @@ def traduzir_lrc_automatico(
     espera = tempo_restante_orcamento()
     if espera is not None and espera <= 0:
         return None
+    if on_provider is not None:
+        try:
+            on_provider("Google Tradutor")
+        except Exception:  # evento é só aviso: nunca derruba a tradução
+            logger.debug("on_provider falhou para Google Tradutor", exc_info=True)
+        # O tempo do callback também sai do orçamento: recalcula a espera
+        # do semáforo em vez de reutilizar o restante de antes dele.
+        espera = tempo_restante_orcamento()
+        if espera is not None and espera <= 0:
+            return None
     adquiriu = _semaforo.acquire(timeout=espera) if espera is not None else _semaforo.acquire()
     if not adquiriu:
         logger.debug("tradução automática: sem vaga no prazo; mantendo a original")
         return None
     try:
         # Outra thread pode ter traduzido a mesma letra enquanto esta
-        # esperava o semáforo: não repetir a consulta.
+        # esperava o semáforo: não repetir a consulta. Se a espera
+        # consumiu o prazo total, nem o cache entra: original sozinha.
         em_cache = _cache_buscar(chave)
         if em_cache is not None:
-            return em_cache
+            restante = tempo_restante_requisicao()
+            return em_cache if restante is None or restante > 0 else None
         for lote in lotes:
             resposta = request_sync(
                 session,
@@ -323,6 +352,12 @@ def traduzir_lrc_automatico(
                 timeout=timeout,
                 max_attempts=1,  # 429/erro: manter a original, sem insistir
             )
+            restante = tempo_restante_requisicao()
+            if restante is not None and restante <= 0:
+                # Cliente sem streaming pode devolver sucesso depois do
+                # prazo de parede: tradução tardia não entra.
+                logger.debug("tradução automática: resposta depois do prazo; descartada")
+                return None
             if getattr(resposta, "status_code", None) != 200:
                 logger.debug(
                     "tradução automática: Google respondeu HTTP %s; mantendo a original",

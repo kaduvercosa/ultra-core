@@ -138,11 +138,16 @@ está na skill de cada programa.
   Idioma exibido/gravado é o da letra entregue (detecção confiante
   pelo texto vence rótulo errado do provedor; `unknown` sem evidência
   não vira chute EN).
-- Tradução automática é opt-in via Google web (padrão desligado, aviso de
-  que linhas vão ao Google, original e tradução no mesmo timestamp,
-  COMMENT marcando "tradução automática"); tradução humana de qualquer
-  provedor vence, e o Google só traduz a candidata vencedora sem humana.
-  Romanização embutida foi recusada pelo dono: não reintroduzir.
+- Tradução automática é opt-in via Google web (padrão desligado no
+  núcleo, aviso de que linhas vão ao Google, original e tradução no
+  mesmo timestamp, COMMENT marcando "tradução automática"); tradução
+  humana de qualquer provedor vence, e o Google só traduz a candidata
+  vencedora sem humana. Teto total do Google de 15 s (ou
+  `network_budget` menor) compartilhado entre semáforo e lotes, mesmo
+  sem `total_budget`; com prazo total da cascata vale o menor restante,
+  prazo vencido entrega a original sem tradução e a etapa anuncia
+  "Google Tradutor" só na consulta real. Romanização embutida foi
+  recusada pelo dono: não reintroduzir.
 - Formato e local são escolhas independentes: `lyrics_format=lrc|ttml|ambos`
   x `lyrics_location=embutida|arquivo|ambos`, padrão `lrc` + `embutida`;
   `lyrics_word_sync` independente e desligado por padrão. Original e

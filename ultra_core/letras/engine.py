@@ -1605,11 +1605,17 @@ class LyricsEngine:
         de se perder; sem reserva, devolve sem letra com
         ``deadline_exceeded=True`` e erro de tempo esgotado. A gravação
         local da entrega não é cortada pelo prazo. `None` (padrão) mantém
-        o comportamento histórico, sem teto total.
+        os provedores sem teto total, mas o Google continua com teto
+        próprio: no máximo 15 s no total (ou `network_budget`, se menor),
+        compartilhados entre a espera do semáforo e todos os lotes; com
+        `total_budget`, vale o menor entre esse teto e o restante total.
 
         `on_provider` (opcional): chamado com o rótulo da fonte
         (``"LRCLIB"``, ``"Musixmatch"``...) logo antes de cada consulta
-        de provedor, para quem chama mostrar a etapa atual; exceção do
+        de provedor, para quem chama mostrar a etapa atual. Quando a
+        tradução automática realmente vai consultar o Google (sem cache,
+        com linhas enviáveis e prazo vivo), também recebe
+        ``"Google Tradutor"`` antes da espera do semáforo; exceção do
         callback é ignorada e nunca derruba a cascata.
         """
         saida = []
@@ -2069,7 +2075,9 @@ class LyricsEngine:
             return "reserva"
         return "entregar"
 
-    def _com_traducao_automatica(self, candidate: Any, network_budget: Any = None) -> Any:
+    def _com_traducao_automatica(
+        self, candidate: Any, network_budget: Any = None, on_provider: Any = None
+    ) -> Any:
         """Acrescenta tradução automática opt-in à candidata que vai ser entregue.
 
         Só no ponto de entrega: a reserva já esperou as fontes humanas
@@ -2095,20 +2103,29 @@ class LyricsEngine:
         idioma = str(getattr(candidate, "language", "") or "").strip().lower()
         if idioma and idioma != "unknown" and idioma.split("-")[0] == destino.split("-")[0]:
             return candidate  # música já no idioma de destino: não duplicar
-        orcamento_valor = network_budget or LYRICS_NETWORK_BUDGET
+        # Teto total do Google, não só de espera: no máximo 15 s (ou o
+        # `network_budget` menor que quem chama passou), compartilhados
+        # entre fila do semáforo e todos os lotes sequenciais. Aninhado
+        # no prazo total (`total_budget`), se houver, o `http_budget`
+        # pega o prazo mais restrito: com 45 s de cascata, o Google fica
+        # com o menor entre 15 s e o restante; sem `total_budget`, os
+        # 15 s continuam valendo e lote nenhum ganha timeout cheio novo.
         try:
-            # Aninhado no prazo total (`total_budget`), se houver: o
-            # Google compartilha o mesmo teto dos provedores e o timeout
-            # dele é limitado ao restante; prazo vencido nem chama.
+            orcamento_valor = min(
+                LYRICS_NETWORK_BUDGET,
+                max(0.0, float(network_budget or LYRICS_NETWORK_BUDGET)),
+            )
             with http_budget(
                 orcamento_valor,
                 max_cooldown_wait=min(LYRICS_MAX_COOLDOWN_WAIT, orcamento_valor),
+                limitar_timeout=True,
             ):
                 traducao = traduzir_lrc_automatico(
                     self.session,
                     candidate.text,
                     destino,
                     user_agent=self.user_agent,
+                    on_provider=on_provider,
                 )
         except Exception as erro:  # orçamento/cooldown: original segue sozinha
             logger.debug(f"tradução automática pulada: {erro}")
@@ -2464,7 +2481,7 @@ class LyricsEngine:
             # e a gravação local segue mesmo depois do prazo.
             _prazo_vencido()
             original = candidate
-            candidate = self._com_traducao_automatica(candidate, network_budget)
+            candidate = self._com_traducao_automatica(candidate, network_budget, on_provider)
             # Google pode consumir o restante e devolver a original sem
             # erro: marca o prazo vencido (com a tolerância do timeout)
             # só quando a tradução automática estava ligada e não entrou;

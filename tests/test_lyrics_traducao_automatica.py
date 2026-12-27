@@ -666,6 +666,33 @@ def test_fila_do_semaforo_respeita_o_orcamento():
     assert decorrido < 2.0
 
 
+def test_on_provider_google_so_na_consulta_real():
+    sessao = SessaoGoogle()
+    eventos = []
+    assert traduzir_lrc_automatico(sessao, ORIGINAL, "pt", on_provider=eventos.append) is not None
+    assert eventos == ["Google Tradutor"]
+    # Cache: sem consulta nova, sem anúncio novo.
+    assert traduzir_lrc_automatico(sessao, ORIGINAL, "pt", on_provider=eventos.append) is not None
+    assert eventos == ["Google Tradutor"]
+    # Sem linha enviável: nada a consultar, nada a anunciar.
+    vocalizacao = "[00:01.00]Oh oh oh, la la la"
+    assert traduzir_lrc_automatico(sessao, vocalizacao, "pt", on_provider=eventos.append) is None
+    assert eventos == ["Google Tradutor"]
+    # Prazo vencido: original sozinha, sem anúncio e sem tocar a rede.
+    limpar_cache_traducao_automatica()
+    chamadas_antes = len(sessao.chamadas)
+    with http_budget(0, limitar_timeout=True):
+        assert traduzir_lrc_automatico(sessao, ORIGINAL, "pt", on_provider=eventos.append) is None
+    assert eventos == ["Google Tradutor"]
+    assert len(sessao.chamadas) == chamadas_antes
+    # Callback quebrado não derruba a tradução.
+
+    def evento_quebrado(rotulo):
+        raise RuntimeError("tela quebrou")
+
+    assert traduzir_lrc_automatico(sessao, ORIGINAL, "pt", on_provider=evento_quebrado) is not None
+
+
 # ------------------------------------------------------------------ COMMENT
 def test_comment_automatica_exato_flac_e_mp3(tmp_path, monkeypatch):
     sessao = SessaoGoogle()

@@ -1,13 +1,16 @@
 """Prazo total opcional da cascata de letras (`total_budget`).
 
-Contrato: quem não passa `total_budget` segue como sempre (sem teto,
-timeout da requisição intocado). Quem passa compartilha um prazo só
-entre provedores e tradução automática (Google): timeout de cada
+Contrato: quem não passa `total_budget` mantém os provedores sem teto
+total, mas a tradução automática (Google) tem teto próprio de 15 s
+(ou `network_budget` menor) compartilhado entre semáforo e lotes.
+Quem passa compartilha um prazo só entre provedores e Google -- vale
+o menor entre o teto do Google e o restante total: timeout de cada
 requisição limitado ao restante, fonte nova não é consultada com o
 prazo vencido e a reserva sincronizada já achada é entregue ao vencer
 o prazo em vez de se perder (o teto externo do deezer descartava a
 reserva junto com o resultado tardio). `on_provider` avisa a fonte
-consultada sem poder derrubar a cascata.
+consultada (inclusive "Google Tradutor" na consulta real) sem poder
+derrubar a cascata.
 """
 
 from __future__ import annotations
@@ -30,8 +33,14 @@ from ultra_core.http_resiliente import (
     request_sync,
     tempo_restante_requisicao,
 )
+from ultra_core.letras import engine as engine_mod
+from ultra_core.letras import traducao_automatica as traducao_mod
 from ultra_core.letras.engine import LyricsCandidate, LyricsEngine
 from ultra_core.letras.provedores import OpcoesLetra
+from ultra_core.letras.traducao_automatica import (
+    limpar_cache_traducao_automatica,
+    traduzir_lrc_automatico,
+)
 from ultra_core.tags.escrita import ler_tags
 
 pytestmark = pytest.mark.unit
@@ -76,6 +85,30 @@ class SessaoLenta:
         self.timeouts.append(timeout)
         time.sleep(min(float(timeout or 0), 5.0))
         raise httpx.ReadTimeout("lento", request=httpx.Request("GET", url))
+
+
+class SessaoGoogleValida:
+    """Google falso que responde válido e registra o timeout de cada lote."""
+
+    def __init__(self, atraso=0.0):
+        self.atraso = atraso
+        self.timeouts = []
+
+    def get(self, url, params=None, headers=None, timeout=None):
+        self.timeouts.append(timeout)
+        if self.atraso:
+            time.sleep(self.atraso)
+        linhas = (params or {})["q"].splitlines()
+        saida = []
+        for i in range(0, len(linhas), 2):
+            saida.append(f"{linhas[i]}\nPT: {linhas[i + 1]}")
+        dados = [[["\n".join(saida), (params or {})["q"], None, None]], None, "en"]
+        return SimpleNamespace(status_code=200, headers={}, json=lambda: dados, close=lambda: None)
+
+
+def letra_longa(marca):
+    linhas = [f"Verso {marca} numero {i} " + "palavra " * 8 for i in range(40)]
+    return "\n".join(f"[{i // 60:02d}:{i % 60:02d}.00]{linha.strip()}" for i, linha in enumerate(linhas))
 
 
 # ------------------------------------------------- http_resiliente: teto
@@ -337,11 +370,182 @@ def test_google_nem_e_chamado_com_prazo_vencido(tmp_path):
     )
     engine._provider_binilyrics = lambda query: candidata()
     engine._provider_musixmatch = lambda query: time.sleep(0.4)
-    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True, total_budget=0.3)
+    eventos = []
+    resultado = engine.fetch_and_inject(
+        arquivo, "Artista", "Faixa", "Álbum", quiet=True, total_budget=0.3, on_provider=eventos.append
+    )
     assert resultado["success"] is True
     assert resultado["bilingual"] is False
     assert resultado["deadline_exceeded"] is True
     assert sessao.timeouts == []  # Google nem tentou depois do prazo
+    assert eventos == ["BiniLyrics", "Musixmatch"]  # e nem foi anunciado
+
+
+def test_google_sem_total_budget_segundo_lote_com_timeout_reduzido(tmp_path):
+    # Sem total_budget o Google não fica sem teto: network_budget menor
+    # vira o prazo total dele e o segundo lote só recebe o que restou
+    # depois do primeiro, em vez de um timeout cheio novo.
+    limpar_cache_traducao_automatica()
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    sessao = SessaoGoogleValida(atraso=0.15)
+    engine = engine_com_fontes(
+        ("_provider_lrclib",),
+        settings=OpcoesLetra(lyrics_translation_lang="pt", lyrics_auto_translation=True),
+        session=sessao,
+    )
+    engine._provider_lrclib = lambda query: candidata(letra_longa("lotes"), fonte="LRCLIB")
+    eventos = []
+    resultado = engine.fetch_and_inject(
+        arquivo,
+        "Artista",
+        "Faixa",
+        "Álbum",
+        quiet=True,
+        network_budget=0.5,
+        on_provider=eventos.append,
+    )
+    assert resultado["success"] is True
+    assert resultado["bilingual"] is True
+    assert resultado["deadline_exceeded"] is False
+    assert eventos == ["LRCLIB", "Google Tradutor"]
+    assert len(sessao.timeouts) == 2
+    assert 0 < sessao.timeouts[0] <= 0.5
+    assert 0 < sessao.timeouts[1] <= 0.38
+    assert sessao.timeouts[1] < sessao.timeouts[0] - 0.08
+    limpar_cache_traducao_automatica()
+
+
+def test_google_teto_de_15s_sem_total_e_com_total_maior(monkeypatch):
+    # O orçamento aberto para o Google nunca passa de 15 s: sem
+    # total_budget, com network_budget maior e aninhado num total de
+    # 45 s vale 15; com restante total menor, vale o restante.
+    restantes = []
+
+    def capturar(session, texto, destino, **kwargs):
+        restantes.append(tempo_restante_requisicao())
+
+    monkeypatch.setattr(engine_mod, "traduzir_lrc_automatico", capturar)
+    engine = engine_com_fontes(
+        (),
+        settings=OpcoesLetra(lyrics_translation_lang="pt", lyrics_auto_translation=True),
+    )
+    engine._com_traducao_automatica(candidata(), network_budget=30)
+    with http_budget(45, limitar_timeout=True):
+        engine._com_traducao_automatica(candidata(), network_budget=30)
+    with http_budget(0.4, limitar_timeout=True):
+        engine._com_traducao_automatica(candidata(), network_budget=15)
+    assert 14 < restantes[0] <= 15
+    assert 14 < restantes[1] <= 15
+    assert 0 < restantes[2] <= 0.4
+
+
+def test_google_espera_do_semaforo_consome_o_orcamento(tmp_path):
+    # As duas vagas ocupadas: a espera na fila sai do mesmo orçamento e
+    # a requisição, quando a vaga abre, só recebe o tempo que restou.
+    limpar_cache_traducao_automatica()
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    sessao = SessaoGoogleValida()
+    engine = engine_com_fontes(
+        ("_provider_lrclib",),
+        settings=OpcoesLetra(lyrics_translation_lang="pt", lyrics_auto_translation=True),
+        session=sessao,
+    )
+    texto = "[00:01.000]Hello semaphore world\n[00:03.000]We wait together now"
+    engine._provider_lrclib = lambda query: candidata(texto, fonte="LRCLIB")
+    assert traducao_mod._semaforo.acquire(blocking=False)
+    assert traducao_mod._semaforo.acquire(blocking=False)
+    liberou = threading.Event()
+
+    def liberar_uma():
+        traducao_mod._semaforo.release()
+        liberou.set()
+
+    temporizador = threading.Timer(0.25, liberar_uma)
+    eventos = []
+    try:
+        temporizador.start()
+        resultado = engine.fetch_and_inject(
+            arquivo,
+            "Artista",
+            "Faixa",
+            "Álbum",
+            quiet=True,
+            network_budget=0.6,
+            on_provider=eventos.append,
+        )
+    finally:
+        temporizador.cancel()
+        if not liberou.is_set():
+            traducao_mod._semaforo.release()
+        traducao_mod._semaforo.release()
+        limpar_cache_traducao_automatica()
+    assert resultado["success"] is True
+    assert resultado["bilingual"] is True
+    assert eventos == ["LRCLIB", "Google Tradutor"]
+    assert len(sessao.timeouts) == 1
+    assert 0 < sessao.timeouts[0] <= 0.42
+
+
+def test_google_prazo_vencido_entrega_original_mesmo_com_cache(tmp_path):
+    # Cache pronto não fura o prazo: vencido, a original é entregue sem
+    # tradução e o Google não é anunciado nem consultado de novo.
+    limpar_cache_traducao_automatica()
+    sessao = SessaoGoogleValida()
+    assert traduzir_lrc_automatico(sessao, SINCRONIZADA, "pt") is not None
+    assert len(sessao.timeouts) == 1
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    engine = engine_com_fontes(
+        ("_provider_binilyrics", "_provider_musixmatch"),
+        settings=OpcoesLetra(lyrics_translation_lang="pt", lyrics_auto_translation=True),
+        session=sessao,
+    )
+    engine._provider_binilyrics = lambda query: candidata()
+    engine._provider_musixmatch = lambda query: time.sleep(0.4)
+    eventos = []
+    try:
+        resultado = engine.fetch_and_inject(
+            arquivo,
+            "Artista",
+            "Faixa",
+            "Álbum",
+            quiet=True,
+            total_budget=0.3,
+            on_provider=eventos.append,
+        )
+    finally:
+        limpar_cache_traducao_automatica()
+    assert resultado["success"] is True
+    assert resultado["bilingual"] is False
+    assert resultado["deadline_exceeded"] is True
+    assert len(sessao.timeouts) == 1  # só a consulta que encheu o cache
+    assert "Google Tradutor" not in eventos
+    assert "PT: Hello" not in ler_tags(arquivo)["LYRICS"][0]
+
+
+def test_on_provider_do_google_que_falha_nao_derruba_a_entrega(tmp_path):
+    limpar_cache_traducao_automatica()
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    sessao = SessaoGoogleValida()
+    engine = engine_com_fontes(
+        ("_provider_lrclib",),
+        settings=OpcoesLetra(lyrics_translation_lang="pt", lyrics_auto_translation=True),
+        session=sessao,
+    )
+    texto = "[00:01.000]Hello callback world\n[00:03.000]We sing together now"
+    engine._provider_lrclib = lambda query: candidata(texto, fonte="LRCLIB")
+
+    def evento_quebrado(rotulo):
+        if rotulo == "Google Tradutor":
+            raise RuntimeError("tela quebrou")
+
+    try:
+        resultado = engine.fetch_and_inject(
+            arquivo, "Artista", "Faixa", "Álbum", quiet=True, on_provider=evento_quebrado
+        )
+    finally:
+        limpar_cache_traducao_automatica()
+    assert resultado["success"] is True
+    assert resultado["bilingual"] is True
 
 
 # ------------------------------------------------------------- dedup

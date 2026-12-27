@@ -454,9 +454,14 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
   tradução do Google Tradutor web não oficial -- as linhas da letra são
   enviadas ao Google, original e tradução vão no mesmo timestamp, o
   COMMENT nomeia `tradução automática` e qualquer falha/429 mantém só a
-  original, sem travar o download. Música já no idioma de destino não
-  duplica, e a automática não ganha o rank da humana (o retroativo pode
-  trocá-la por uma humana depois).
+  original, sem travar o download. O Google tem teto total próprio de
+  15 s (ou `network_budget`, se menor), compartilhado entre a espera do
+  semáforo de 2 traduções simultâneas e todos os lotes sequenciais --
+  lote seguinte só recebe o timeout que restou; com
+  `total_budget=45`, vale o menor entre os 15 s e o restante da
+  cascata, e prazo vencido entrega a original sem tradução. Música já
+  no idioma de destino não duplica, e a automática não ganha o rank da
+  humana (o retroativo pode trocá-la por uma humana depois).
 - Gravação no metadata (FLAC/MP3/M4A, idioma correto no frame USLT,
   preservando o frame `UNSYNCEDLYRICS` de outro programa) e em
   arquivo `.lrc`, com pausas instrumentais `♪ ♪ ♪`. A principal é
@@ -711,8 +716,11 @@ engine = LyricsEngine(
     # fetch_and_inject(..., total_budget=45) põe um prazo total opcional
     # na cascata (provedores + tradução automática): timeout de cada
     # requisição limitado ao restante e reserva sincronizada entregue
-    # ao vencer o prazo. Sem total_budget, sem teto (padrão).
-    # on_provider=callback avisa o rótulo da fonte antes de consultar.
+    # ao vencer o prazo. Sem total_budget, os provedores seguem sem
+    # teto total, mas o Google mantém o teto próprio de 15 s
+    # (semáforo + lotes); com total_budget, vale o menor restante.
+    # on_provider=callback avisa o rótulo da fonte antes de consultar
+    # (inclusive "Google Tradutor" na consulta real de tradução).
     user_agent="meu-programa/1.0 (https://exemplo.invalid)",
     # terminal=meu_modulo_de_ui,  # opcional; padrão é um terminal neutro
     # session=meu_cliente_httpx,  # opcional
