@@ -2743,6 +2743,11 @@ class LyricsEngine:
         # Destinos que a reserva atende: fonte sem tradução só é
         # pulada se não puder melhorar nenhum destino fora dela.
         reserva_destinos: set[str] = set()
+        # Candidatas que só atendem parte dos destinos: ficam
+        # guardadas e a cascata segue aberta para os destinos
+        # restantes (ex.: sem tradução, Unison preenche o .lrc e
+        # LyricsPlus ainda pode melhorar a embutida).
+        parciais: list[tuple[Any, set[str]]] = []
         # O que a reserva fez pular/descartar: se ela for rejeitada na
         # entrega (desempate do retroativo não confirmado), a cascata
         # retoma daqui, sem repetir consulta já feita.
@@ -2780,7 +2785,7 @@ class LyricsEngine:
                 for teto, tipo in limites.values()
             )
 
-        def _entregar(candidate: Any, restringir: set[str] | None = None) -> Any:
+        def _entregar(candidate: Any, restringir: set[str] | None = None, traduzir: bool = True) -> Any:
             # Devolve (resultado, destinos gravados) ou None.
             # Tradução automática opt-in só aqui, no ponto de entrega: a
             # reserva já esperou as fontes humanas seguintes e quem não
@@ -2793,7 +2798,8 @@ class LyricsEngine:
             # e a gravação local segue mesmo depois do prazo.
             _prazo_vencido()
             original = candidate
-            candidate = self._com_traducao_automatica(candidate, network_budget, on_provider)
+            if traduzir:
+                candidate = self._com_traducao_automatica(candidate, network_budget, on_provider)
             # Google pode consumir o restante e devolver a original sem
             # erro: marca o prazo vencido (com a tolerância do timeout)
             # só quando a tradução automática estava ligada e não entrou;
@@ -2801,7 +2807,8 @@ class LyricsEngine:
             destino_google = normalizar_idioma_destino(getattr(self.settings, "lyrics_translation_lang", ""))
             idioma_original = str(getattr(original, "language", "") or "").strip().lower()
             tentou_google = bool(
-                getattr(self.settings, "lyrics_auto_translation", False)
+                traduzir
+                and getattr(self.settings, "lyrics_auto_translation", False)
                 and destino_google
                 and not getattr(original, "bilingual", False)
                 and idioma_original.split("-")[0] != destino_google.split("-")[0]
@@ -2866,22 +2873,46 @@ class LyricsEngine:
             if antes.get("translation_field") and not result.get("translation_field"):
                 result["translation_field"] = antes["translation_field"]
 
+        def _humana(candidate: Any) -> bool:
+            return bool(
+                candidate is not None
+                and getattr(candidate, "bilingual", False)
+                and getattr(candidate, "translation_kind", "") != "automatica"
+            )
+
+        def _completar_pendentes(gravados: set[str], humana_entregue: bool) -> set[str]:
+            """Entrega reserva/parciais nos destinos ainda não gravados.
+
+            Mais recente primeiro (melhor para o destino dela);
+            tradução humana já entregue proíbe Google nas demais.
+            """
+            pendentes: list[tuple[Any, set[str]]] = list(reversed(parciais))
+            if reserva is not None:
+                pendentes.append((reserva, set(reserva_destinos)))
+            for pendente, atendidos in pendentes:
+                restantes = atendidos - gravados
+                if not restantes:
+                    continue
+                antes = dict(result)
+                entrega = _entregar(pendente, restringir=restantes, traduzir=not humana_entregue)
+                if entrega is not None:
+                    _agregar_indicadores(antes)
+                    gravados |= entrega[1]
+                    humana_entregue = humana_entregue or _humana(pendente)
+            return gravados
+
         def _entregar_e_completar(candidate: Any) -> Any:
-            """Entrega a candidata e completa com a reserva o que faltar.
+            """Entrega a candidata e completa com reserva/parciais.
 
             Candidata que melhora um destino não encerra deixando
-            outro destino que só a reserva atendia sem preencher.
+            outro destino que só a reserva/parcial atendia sem
+            preencher.
             """
             entrega = _entregar(candidate)
             if entrega is None:
                 return None
             entregue, permitidos = entrega
-            if reserva is not None and candidate is not reserva:
-                restantes = reserva_destinos - permitidos
-                if restantes:
-                    antes = dict(result)
-                    if _entregar(reserva, restringir=restantes) is not None:
-                        _agregar_indicadores(antes)
+            _completar_pendentes(set(permitidos), _humana(candidate))
             return entregue
 
         def _consultar(provider_name: str) -> Any:
@@ -2918,22 +2949,26 @@ class LyricsEngine:
                 logger.debug(f"fonte {provider_name} falhou para {track}: {e}", exc_info=True)
                 return None
 
-        for provider_name in self._provedores_ativos():
+        provedores = self._provedores_ativos()
+        for indice_provedor, provider_name in enumerate(provedores):
             if _prazo_vencido():
                 break  # prazo total vencido: entrega a reserva, sem consultar mais
             if not _provedor_vale(provider_name):
                 continue
-            # Com reserva, fonte sem tradução só é pulada se não
-            # puder melhorar destino que a reserva não atende (ex.:
+            # Com reserva/parcial, fonte sem tradução só é pulada se
+            # não puder melhorar destino ainda não atendido (ex.:
             # reserva só preenche o .lrc vazio e a fonte seguinte
             # melhora a embutida).
+            atendidos = set(reserva_destinos)
+            for _parcial, destinos_parcial in parciais:
+                atendidos |= destinos_parcial
             if (
-                reserva is not None
+                (reserva is not None or parciais)
                 and provider_name not in self.TRANSLATING_PROVIDERS
                 and not any(
                     self._provedor_pode_melhorar(provider_name, teto, tipo, forcar)
                     for nome, (teto, tipo) in limites.items()
-                    if nome not in reserva_destinos
+                    if nome not in atendidos
                 )
             ):
                 puladas.append(provider_name)
@@ -2969,6 +3004,22 @@ class LyricsEngine:
                 if acao == "seguir" and reserva is not None and candidate is not None:
                     descartadas.append(candidate)
                 continue
+            # Candidata parcial: guarda e mantém a cascata aberta
+            # para os destinos que ela não atende, se alguma fonte
+            # restante puder melhorá-los.
+            permitidos_assumidos = {
+                nome
+                for nome, (teto, tipo) in limites.items()
+                if self._candidata_melhor(candidate, provider_name, teto, tipo, forcar)
+            }
+            restantes = set(limites) - permitidos_assumidos - atendidos
+            if restantes and any(
+                self._provedor_pode_melhorar(seguinte, limites[nome][0], limites[nome][1], forcar)
+                for seguinte in provedores[indice_provedor + 1 :]
+                for nome in restantes
+            ):
+                parciais.append((candidate, permitidos_assumidos))
+                continue
             # Achou: grava e encerra (nao tenta as fontes seguintes), salvo
             # se o desempate do retroativo não se confirmar na entrega.
             entrega = _entregar_e_completar(candidate)
@@ -2979,10 +3030,14 @@ class LyricsEngine:
             entrega_reserva = _entregar(reserva)
             if entrega_reserva is not None:
                 entregue, permitidos = entrega_reserva
-                # Reserva gravou menos destinos do que atendia na
-                # seleção (tipo real não confirmou): retoma o que
-                # foi pulado/descartado só para os destinos faltantes.
-                faltantes = reserva_destinos - permitidos
+                gravados = _completar_pendentes(set(permitidos), _humana(reserva))
+                # Reserva/parciais gravaram menos destinos do que
+                # atendiam na seleção (tipo real não confirmou):
+                # retoma o pulado/descartado só para os faltantes.
+                atendidos = set(reserva_destinos)
+                for _parcial, destinos_parcial in parciais:
+                    atendidos |= destinos_parcial
+                faltantes = atendidos - gravados
                 if faltantes:
                     antes = dict(result)
                     completou = False
@@ -3021,6 +3076,28 @@ class LyricsEngine:
                 entrega = _entregar_e_completar(candidate)
                 if entrega is not None:
                     return entrega
+
+        if parciais:
+            # Fim da cascata: entrega as parciais (mais recente
+            # primeiro) e retoma puladas só para o que faltar.
+            gravados = _completar_pendentes(set(), False)
+            if gravados:
+                atendidos = set()
+                for _parcial, destinos_parcial in parciais:
+                    atendidos |= destinos_parcial
+                faltantes = atendidos - gravados
+                if faltantes:
+                    antes = dict(result)
+                    for provider_name in puladas:
+                        if _prazo_vencido():
+                            break
+                        candidate = _consultar(provider_name)
+                        if candidate is None or not _candidata_vale(candidate, provider_name):
+                            continue
+                        if _entregar(candidate, restringir=faltantes) is not None:
+                            _agregar_indicadores(antes)
+                            break
+                return result
 
         # Última fonte pode retornar normalmente (sem letra) já depois
         # do prazo: confere o relógio antes de decidir o aviso.
@@ -3386,12 +3463,13 @@ class LyricsEngine:
         fonte compartilhada do áudio; ao regravar essa fonte (LRC
         novo preenchendo destino vazio), o TTML preservado herdaria
         a origem errada e poderia ser rebaixado na execução
-        seguinte. A marca entra sem alterar a letra; já marcado ou
-        sem fonte conhecida, o texto fica como está.
+        seguinte. A marca entra sem alterar a letra; já marcado fica
+        como está e sem fonte conhecida a marca é ``desconhecida``
+        (rank desconhecido protege, sem herdar a fonte nova).
         """
         texto = str(texto_ttml or "")
-        fonte_limpa = str(fonte or "").replace("--", "-").strip()
-        if not texto.strip() or not fonte_limpa:
+        fonte_limpa = str(fonte or "").replace("--", "-").strip() or "desconhecida"
+        if not texto.strip():
             return texto
         if re.search(r"<!--\s*ultra-core:fonte=", texto):
             return texto
@@ -3536,6 +3614,13 @@ class LyricsEngine:
                         (f for f in audio_id3.getall("USLT") if f.desc != "UNSYNCEDLYRICS"), None
                     )
                     fonte_antiga_mp3 = str(principal_antigo.desc or "") if principal_antigo else ""
+                if not fonte_antiga_mp3:
+                    comm_antigo = next(
+                        (f for f in audio_id3.getall("COMM") if any(str(t).strip() for t in (f.text or []))),
+                        None,
+                    )
+                    if comm_antigo is not None:
+                        fonte_antiga_mp3 = lyrics_comment.source_from_comment(comm_antigo.text) or ""
                 # O frame USLT e' identificado por (descricao, idioma): sem apagar
                 # os antigos, uma letra de outra fonte (descricao diferente) ficava
                 # ao lado da nova e podia ser lida no lugar dela. O de descricao
@@ -3638,18 +3723,29 @@ class LyricsEngine:
                 if tem_ttml:
                     _freeform("LYRICS_TTML", texto_ttml)
                 elif tem_lrc and ttml_objetos_mp4:
-                    # Só valor UTF-8/XML válido é decodificado e
-                    # marcado; os demais (ex.: UTF-16) ficam com os
-                    # bytes e o tipo originais, sem recodificação.
+                    # Marca a fonte antiga em cada valor preservando
+                    # codificação e tipo do átomo: UTF-16 continua
+                    # UTF-16 (BE sem BOM, BOM respeitado), UTF-8/XML
+                    # válido continua como está; ilegível fica intacto.
                     marcados_mp4: list[Any] = []
                     mudou_mp4 = False
                     for objeto in ttml_objetos_mp4:
                         formato = getattr(objeto, "dataformat", AtomDataType.UTF8)
-                        if formato not in (AtomDataType.UTF8, AtomDataType.XML):
+                        bruto = bytes(objeto) if isinstance(objeto, (bytes, bytearray)) else b""
+                        if formato == AtomDataType.UTF16:
+                            if bruto[:2] == b"\xff\xfe":
+                                codificacao, prefixo = "utf-16-le", b"\xff\xfe"
+                            elif bruto[:2] == b"\xfe\xff":
+                                codificacao, prefixo = "utf-16-be", b"\xfe\xff"
+                            else:
+                                codificacao, prefixo = "utf-16-be", b""
+                        elif formato in (AtomDataType.UTF8, AtomDataType.XML):
+                            codificacao, prefixo = "utf-8", b""
+                        else:
                             marcados_mp4.append(objeto)
                             continue
                         try:
-                            texto_objeto = bytes(objeto).decode("utf-8")
+                            texto_objeto = bruto[len(prefixo) :].decode(codificacao)
                         except (TypeError, ValueError):
                             marcados_mp4.append(objeto)
                             continue
@@ -3658,7 +3754,9 @@ class LyricsEngine:
                             marcados_mp4.append(objeto)
                         else:
                             mudou_mp4 = True
-                            marcados_mp4.append(MP4FreeForm(marcado.encode("utf-8"), dataformat=formato))
+                            marcados_mp4.append(
+                                MP4FreeForm(prefixo + marcado.encode(codificacao), dataformat=formato)
+                            )
                     if mudou_mp4:
                         audio_mp4["----:com.apple.iTunes:LYRICS_TTML"] = marcados_mp4
                 preservar_meta = not tem_lrc and bool(audio_mp4.get("\xa9lyr"))
