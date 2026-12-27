@@ -179,25 +179,39 @@ está na skill de cada programa.
   grupo parcial. Capa personalizada nunca é sobrescrita; erro ao gravar
   capa vira aviso, não derruba o lote.
 
-## Demora nunca muda
+## Demora nunca muda (linha viva aprovada em vídeo, 2026-12-27)
 
-- Onde pode travar (rede, serviço externo, conversão, lote), avisar o
-  motivo: linha viva aos 5 s, espera conhecida de 4 s ou mais avisa de
-  imediato, linha permanente aos 30 s e depois no máximo uma por minuto,
-  sem token nem URL com código. No terminal do deezer, só linha
-  transitória.
-- Linha de estado é curta sempre (`Capa: Apple · 5s`,
-  `Aguardando: MusicBrainz · 17s`, `2 esperas: MusicBrainz · 17s`):
-  nunca repetir título/item já visível na largada nem etapa/provedor/
-  motivo redundante; motivo/tentativa só quando informam algo novo
-  (`limite (429)`, `2/4`), espera conhecida só com a regressiva
-  (`tenta em 20s`). Vale p/ viva, permanente, fechamento, resumo e
-  postfix. Rótulo antes de `:` em `accent_color`, resto padrão.
-- Linha temporária só em demora real, com flush imediato, e some
-  depois: nunca vira linha permanente nem aparece quando não houve
-  espera. Nunca ocupar a última coluna: truncamento por células
-  contando o prefixo, derrubando motivo/tentativa primeiro e
-  preservando etapa, provedor e tempo (conferir 79/60/48/40/37).
+- Etapa (capa/letra/áudio/catálogo/identificação) nasce com a
+  linha viva desde o início, atualizando etapa/provedor/tempo
+  ~1x/s com spinner ASCII (`[|] [/] [-] [\]`) e flush; só sai
+  substituída pela próxima linha permanente e repõe embaixo se a
+  etapa continua. Espera genérica ganha a viva aos 5 s e não
+  disputa com a etapa. Espera conhecida avisa de imediato com a
+  regressiva (`tenta em 20s`).
+- Sem índice/título duplicado na viva (largada/bloco identificam;
+  viva só etapa/provedor/tempo/sem resposta): `[|] Letra:
+  Musixmatch · 6s de 15s`, `[|] Capa: Apple · 2s`. Paralelo: uma
+  viva só com `N esperas` (prioridade trocando de provedor > sem
+  resposta > letra/capa > demais > áudio fluindo; empate, a mais
+  antiga). Sequencial tem barra própria com a viva abaixo.
+- `· sem resposta` aos ~18 s sem resposta/byte (áudio fluindo
+  não ganha); timeout mostra `· trocando de provedor` por 3 s e
+  nomeia o provedor novo. Sem spam permanente no TTY
+  (permanente/fechamento só evento/resumo; pipe imprime, quiet
+  só aos 60 s, JSON só evento, Atalho limpo -- heartbeat só no
+  Atalho, nunca no terminal).
+- Estreito sem cortar: viva e árvore em 79/60/48/40/37 colunas
+  descem alinhadas pela guia vertical, sem ocupar a última
+  coluna e sem cortar etapa/provedor/tempo/qualidade (CJK,
+  combinantes, emoji VS16/ZWJ contam certo); viva pode ocupar
+  várias linhas físicas e a substituição apaga todas, sem
+  fantasma. Qualidade é ramo; Capa não é ramo. Rótulo em
+  `accent_color` só até o `:`, resto na cor padrão. Nunca token
+  nem URL com código.
+- Delegação: a viva do núcleo limpa e suspende enquanto o
+  programa dono é dono do terminal, sem duplicar a linha dele;
+  fila/retry/delegado/Atalho limpos. API nova do núcleo é
+  aditiva com fallback p/ quem instala a versão do PyPI.
 
 ## a-Shell e plataformas
 

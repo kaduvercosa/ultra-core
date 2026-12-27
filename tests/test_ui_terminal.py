@@ -275,6 +275,8 @@ def test_ja_existe_nao_fecha_arvore_e_avisa_no_quiet():
 
 
 def test_ramo_extra_parametrizavel():
+    # Qualidade é ramo; Capa não (capa Apple é etapa da linha viva,
+    # desenho idêntico ao qobuz -- anotar capa não cria ramo).
     ui, saida = terminal()
     token = ui.begin_track_view(parallel=True)
     indice = ui.set_track_index(ui.format_index(1, 2))
@@ -282,13 +284,15 @@ def test_ramo_extra_parametrizavel():
         ui.progress("Baixando: Faixa")
         ui.done(ui.tail("Concluído: Faixa", "10.0 MB"))
         ui.anotar_ramo("Capa", "Apple (HQ)", "1200x1200")
+        ui.anotar_ramo("Qualidade", "FLAC 24bit/192kHz")
         ui.finish_track_view("Faixa", True)
     finally:
         ui.reset_track_index(indice)
         ui.end_track_view(token)
     texto = "".join(saida)
-    assert "├─ Arquivo  10.0 MB" in texto
-    assert "└─ Capa     Apple (HQ) · 1200x1200" in texto
+    assert "├─ Arquivo    10.0 MB" in texto
+    assert "└─ Qualidade  FLAC 24bit/192kHz" in texto
+    assert "Capa" not in texto and "Apple" not in texto
 
 
 def test_arvore_estreita_sem_rotulos():
@@ -331,3 +335,51 @@ def test_texto_celulas_quebra_e_trunca():
     assert truncar("abcdefghij", 6) == "abc..."
     linhas = quebrar_linhas("uma palavra bem comprida aqui", 12)
     assert all(largura_celulas(linha) <= 12 for linha in linhas)
+
+
+def test_arvore_40_colunas_sem_cortar_nome_nem_qualidade():
+    ui, saida = terminal(largura=40)
+    token = ui.begin_track_view(parallel=True)
+    indice = ui.set_track_index(ui.format_index(1, 14))
+    try:
+        ui.progress("Baixando: Profondo Um Título Bem Longo")
+        ui.done(ui.tail("Concluído: Profondo Um Título Bem Longo", "25,0 MB"))
+        ui.anotar_ramo("Qualidade", "FLAC 24bit/192kHz")
+        ui.anotar_ramo("Capa", "Apple (HQ)")
+        ui.finish_track_view("Profondo Um Título Bem Longo", True)
+    finally:
+        ui.reset_track_index(indice)
+        ui.end_track_view(token)
+    texto = "".join(saida)
+    assert "Profondo Um Título Bem Longo" in texto.replace("\n        ", " ")
+    assert "FLAC 24bit/192kHz" in texto  # qualidade inteira
+    assert "─ Capa" not in texto  # sem ramo Capa, igual ao qobuz
+    assert all(largura_celulas(linha) <= 39 for linha in texto.splitlines())  # nunca a última coluna
+
+
+def test_largura_emoji_vs16_e_zwj():
+    assert largura_celulas("❤️") == 2 and largura_celulas("⬇️") == 2
+    assert largura_celulas("歌") == 2 and largura_celulas("é") == 1
+    assert largura_celulas("👨‍👩‍👧") == 2
+
+
+def test_permanente_substitui_viva_e_ela_repoe_embaixo():
+    # Etapa viva do núcleo + terminal compartilhado: a permanente
+    # ocupa o lugar da viva e ela repõe embaixo se a etapa continua.
+    from ultra_core.demora import configurar_demora, reiniciar_demora_para_testes, vigiar
+
+    reiniciar_demora_para_testes()
+    viva: list[str] = []
+    try:
+        configurar_demora(escrever=viva.append, tty=True, cor=False, largura=80, unicode=True)
+        ui, saida = terminal(largura=80)
+        with vigiar("buscando letra", servico="Musixmatch", imediata=True):
+            assert viva and "Letra: Musixmatch" in viva[-1]
+            ui.ok("Concluído: Faixa anterior")
+            assert "".join(saida).strip().endswith("Concluído: Faixa anterior")
+            # Limpa todas as físicas antes da permanente e repõe depois.
+            assert viva[-2] == "\r\033[K"
+            assert "Letra: Musixmatch" in viva[-1]
+        assert viva[-1] == "\r\033[K"  # etapa terminou: some p/ a próxima
+    finally:
+        reiniciar_demora_para_testes()

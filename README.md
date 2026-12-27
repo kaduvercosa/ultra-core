@@ -672,59 +672,70 @@ provedor muse primeiro -- o pin anterior falhou no checkout na
 tag `v0.10.0`, cuja release nasceu com o corpo vazio e recebe as
 notas regeradas pelo botão manual).
 
-## Aviso de demora (`ultra_core.demora`, desde a 0.10.0 publicada no PyPI)
+## Linha viva e aviso de demora (`ultra_core.demora`)
 
-Nenhuma espera possível fica muda — e nenhuma linha de estado é
-longa. O vigia do núcleo (sem thread nova: tarefa no laço
-principal no caminho assíncrono, fatias de sono no síncrono,
-executor existente para o bloqueante) avisa curto, sem repetir o
-que a tela já mostra: o título/item da largada nunca volta,
-etapa e provedor aparecem uma vez só (`Capa: Apple · 5s`,
-`Aguardando: MusicBrainz · 17s`, `Letra: Musixmatch · 6s`) e
-motivo/tentativa só quando informam algo novo (`limite (429)`,
-`2/4`). Nunca token, URL com código/query ou segredo. As linhas
-curtas estão na `master` ainda não lançada; quem instala do PyPI
-(0.10.6) ainda recebe o formato anterior:
+Nenhuma espera possível fica muda — e nenhuma linha de estado
+repete o que a tela já mostra. Desenho aprovado em vídeo em
+2026-12-27 (referência: deezer-dl-ultra PR #46), na `master`
+**não lançada**; quem instala do PyPI (0.10.6) ainda recebe o
+aviso anterior (viva aos 5 s, permanente aos 30 s) até a próxima
+versão do núcleo. A API nova é aditiva (`imediata=`, `prazo=`,
+`trocar_provedor()`, `registrar_resposta()`, `suspender_linha_viva()`,
+`redesenhar_linha_viva()`, `quebrar_linha_viva()`): os programas
+detectam o recurso e caem no desenho antigo com o núcleo 0.10.6,
+sem quebrar quem instala do PyPI.
 
-- 0–4 s: nada. Aos 5 s: linha viva transitória sobrescritível em
-  TTY, 1x/s, com flush, some ao terminar; rótulo antes de `:` em
-  `accent_color`, resto na cor padrão.
-- Espera conhecida >= 4 s (Retry-After/cooldown/pausa): aviso
-  imediato com regressiva curta (`tenta em 20s`), sem somar o
-  decorrido na mesma linha.
-- Aos 30 s: linha permanente `[!]` no mesmo formato curto;
-  depois no máximo 1/min, fechamento curto (`Encerrada: ...`) e
-  resumo das esperas >= 30 s, também curto.
-- Paralelo: um aviso agregado (`2 esperas: MusicBrainz · 17s`);
-  barra sem bytes há 5 s ganha `sem dados · Xs`
-  (`postfix_sem_dados`).
-- Qualquer largura, inclusive iPhone estreito: uma linha física
-  só, sem ocupar a última coluna; truncamento por células
-  contando o prefixo derruba motivo/tentativa primeiro e preserva
-  etapa, provedor e tempo. Não-TTY: só permanentes, sem ANSI.
-  JSON: stdout intocado, evento estruturado (item/motivo
-  completos) só no canal de eventos. `quiet`: nada até 60 s.
-  `NO_COLOR`/sem Unicode: ASCII. Login/QR: espera do usuário não
-  é demora incomum, com validade curta (`válido 3min`) quando
-  informada. Atalho: heartbeat em texto puro <= 32 caracteres,
-  sem linha extra nem vazamento para o terminal.
+- **Etapa nasce viva:** capa/letra/áudio/catálogo/identificação
+  (`imediata=True`) mostram a linha viva desde o início da etapa,
+  atualizando etapa/provedor/tempo ~1x/s com spinner ASCII
+  (`[|] [/] [-] [\]`) e flush. Ela só sai substituída pela
+  próxima linha permanente — e repõe embaixo se a etapa continua.
+  Sem índice/título duplicado (a largada/bloco já identificam):
+  `[|] Letra: Musixmatch · 6s de 15s`, `[|] Capa: Apple · 2s`,
+  `[|] Áudio: Deezer · 12s`. Espera genérica (trava/banco/HTTP
+  solto) continua ganhando a viva aos 5 s e não disputa com a
+  etapa.
+- **Sem resposta e troca:** ~18 s sem resposta/byte ganha
+  `· sem resposta`; áudio fluindo não ganha. Timeout de fonte
+  mostra `· trocando de provedor` por 3 s e depois nomeia o
+  provedor novo, sem spam de linha permanente no TTY (permanente
+  de 30 s/fechamento viram só evento/resumo; em pipe/log e no
+  `quiet` aos 60 s continuam imprimindo, pois ali são o sinal).
+- **Paralelo:** uma viva só, da espera que importa (trocando de
+  provedor > sem resposta > letra/capa > demais > áudio fluindo;
+  empate, a mais antiga), com `N esperas` marcando a ambiguidade
+  e nenhum índice/título.
+- **Estreito sem cortar:** em qualquer largura (testado
+  79/60/48/40/37, CJK, combinantes e emoji) a viva e a árvore
+  descem alinhadas pela guia vertical (`│`), sem ocupar a última
+  coluna e sem cortar etapa/provedor/tempo/qualidade; a viva pode
+  ocupar várias linhas físicas e a substituição apaga todas, sem
+  fantasma. Qualidade é ramo da árvore; Capa não é ramo (é etapa
+  da viva, origem no COMMENT). Rótulo em `accent_color` só até o
+  `:`, resto na cor padrão.
+- **Superfícies limpas:** Atalho sem linha do vigia (heartbeat e
+  progresso por etapas são dele, texto puro ≤ 32, nunca no
+  terminal), JSON só evento estruturado nos limiares de sempre,
+  `quiet` sem viva. Nunca token, URL com código/query ou segredo;
+  motivo é vocabulário fechado pt-BR.
 
-O núcleo já instrumenta o que controla: HTTP resiliente
-(retry/429/503/cooldown, inclusive letras/Apple/MusicBrainz que
-passam por ele), busca de capa Apple, semáforo/limitador do
-MusicBrainz, trava de arquivo, lock do relatório, SQLite da
-biblioteca, sonda `--version`/update do `udl`, backoff da fila
-e batimento do consumidor. Os programas configuram a superfície
-uma vez e adaptam os modos deles (download, organize, hooks,
-watch/sync, login) com a mesma API:
+O núcleo instrumenta o que controla: identificação do link na
+fila (`Identificando: Qobuz · 0s de 4s`, substituída pela
+permanente com o nome), capa Apple, MusicBrainz, sonda/update do
+`udl`, backoff da fila e HTTP resiliente genérico. Ao delegar
+para o programa dono, a viva do núcleo limpa e fica suspensa
+enquanto o filho é dono do terminal (`suspender_linha_viva()`),
+sem duplicar a linha dele; fila/retry/delegado/Atalho seguem sem
+heartbeat no terminal. Os programas configuram a superfície uma
+vez e marcam as etapas deles com a mesma API:
 
 ```python
 from ultra_core.demora import configurar_demora, vigiar, vigiar_async
 
 configurar_demora(accent=settings.accent_color, quiet=quiet, json_modo=json_modo, eventos=emitir_evento)
-async with vigiar_async("buscando capa", servico="Apple", item=album) as espera:
-    espera.atualizar(motivo="limite", tentativa=2, total_tentativas=4, proxima_em=30)
-with vigiar("executando hook", motivo="hook"):
+async with vigiar_async("buscando capa", servico="Apple", item=album, imediata=True) as espera:
+    espera.trocar_provedor("Deezer")  # timeout: "· trocando de provedor"
+with vigiar("identificando link", servico="Qobuz", imediata=True, prazo=4):
     ...
 ```
 

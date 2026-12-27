@@ -2,6 +2,26 @@
 
 ## Em desenvolvimento
 
+- **Linha viva desde o início da etapa (master, não lançado):**
+  desenho aprovado em vídeo em 2026-12-27 (referência deezer
+  PR #46) no núcleo compartilhado -- etapa (`imediata=True`)
+  nasce com a linha viva (spinner ASCII, flush, ~1x/s
+  etapa/provedor/tempo, `6s de 15s` com `prazo=`), só sai
+  substituída pela próxima permanente e repõe embaixo; sem
+  índice/título duplicado, paralelo com uma viva só (`N esperas`,
+  prioridade trocando > sem resposta > letra/capa > demais >
+  áudio fluindo), `· sem resposta` aos ~18 s sem resposta/byte,
+  timeout com `· trocando de provedor` por 3 s sem spam
+  permanente no TTY (pipe/`quiet` 60 s imprimem, JSON só evento,
+  Atalho limpo). Viva/árvore em 79/60/48/40/37 colunas descem
+  pela guia sem cortar etapa/provedor/tempo/qualidade, várias
+  linhas físicas apagadas sem fantasma (CJK/combinantes/emoji
+  VS16/ZWJ), Qualidade ramo sem ramo Capa, accent só até o `:`.
+  Núcleo instrumenta identificar link da fila, capa Apple,
+  MusicBrainz, sonda/update e backoff; delegação suspende a viva
+  do núcleo p/ não duplicar a do programa dono. API aditiva com
+  fallback p/ quem instala a 0.10.6 do PyPI (PyPI segue 0.10.6);
+  validação no aparelho pendente.
 - **Capa uma vez por grupo e `--force` por destino (master, não
   lançado):** `ItemPlano.grupo_capa` (aditivo) agrupa a pré-busca
   de capa do pipeline -- álbum busca uma vez e reaproveita em todas

@@ -81,7 +81,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from ultra_core.demora import vigia_padrao
+from ultra_core.demora import vigia_padrao, vigiar
 from ultra_core.executores import isolada, thread_isolada
 from ultra_core.orquestrador.clone import ambiente_clone, clone_deezer, comando_clone
 from ultra_core.orquestrador.referencia import DEEZER, PROGRAMAS, QOBUZ, TIDAL, rotear
@@ -638,7 +638,12 @@ def _com_prazo(
         if erro:
             _registrar_erro(erro)
         return nome
-    fio.join(prazo)
+    # Join em fatias: a viva de "Identificando" atualiza
+    # etapa/provedor/tempo enquanto o dono responde.
+    fim_join = time.monotonic() + prazo
+    while fio.is_alive() and time.monotonic() < fim_join:
+        fio.join(min(0.25, max(0.0, fim_join - time.monotonic())))
+        vigia_padrao().tick()
     if fio.is_alive():
         # Graça só p/ limpar subprocesso realmente iniciado (matar/
         # recolher); nome que chega nela é tardio e é descartado.
@@ -842,13 +847,23 @@ def _buscar_nome_do_dono(
         limpo = _texto_puro(achado)
         return (limpo if limpo and limpo != ident else None), ""
 
-    return _com_prazo(
-        consultar,
-        prazo,
-        "tempo esgotado ao consultar o nome",
-        graca=0.5 if reserva else 0.0,
-        iniciado=iniciado,
-    )
+    # Identificar o link é etapa: viva desde o início, nomeando o
+    # dono, substituída pela permanente do nome/adicionado. No
+    # Atalho/JSON/quiet o vigia configurado silencia (banner é do
+    # Atalho, nunca do terminal).
+    with vigiar(
+        "identificando link",
+        servico=_NOME_PROGRAMA.get(programa, ""),
+        imediata=True,
+        prazo=prazo,
+    ):
+        return _com_prazo(
+            consultar,
+            prazo,
+            "tempo esgotado ao consultar o nome",
+            graca=0.5 if reserva else 0.0,
+            iniciado=iniciado,
+        )
 
 
 # ----------------------------------------------------------------------------

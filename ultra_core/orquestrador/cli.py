@@ -1225,7 +1225,7 @@ def _versao_pypi(pacote: str) -> str:
         headers={"User-Agent": f"ultra-core-udl/{__version__}"},
     )
     with (
-        vigiar("verificando atualização", servico="PyPI", item=pacote, motivo="atualizacao"),
+        vigiar("verificando atualização", servico="PyPI", item=pacote, motivo="atualizacao", imediata=True),
         urllib.request.urlopen(pedido, timeout=10) as resposta,  # URL fixa do PyPI
     ):
         dados = json.load(resposta)

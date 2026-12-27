@@ -165,7 +165,12 @@ async def lookup_by_isrc(
 
     sem = _get_sem()
 
-    async with vigiar_async("consultando MusicBrainz", servico="MusicBrainz", motivo="aguardando_vaga"), sem:
+    async with (
+        vigiar_async(
+            "consultando MusicBrainz", servico="MusicBrainz", motivo="aguardando_vaga", imediata=True
+        ),
+        sem,
+    ):
         # Re-checar apos pegar o semaphore: outra task pode ter preenchido
         # o cache enquanto esperavamos.
         if isrc in _MB_CACHE:
@@ -467,6 +472,7 @@ async def lookup_matching(
             servico="MusicBrainz",
             item=title,
             motivo="aguardando_vaga",
+            imediata=True,
         ),
         _get_sem(),
     ):

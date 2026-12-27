@@ -1174,6 +1174,7 @@ def _baixar_fila_impl(
                 tentativa=tentativa + 1,
                 total_tentativas=tentativas_max,
                 espera_conhecida=restante,
+                imediata=True,
             ) as espera_demora:
                 while restante > 0:
                     if atalho or atalho_json:

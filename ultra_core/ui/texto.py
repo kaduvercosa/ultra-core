@@ -19,6 +19,7 @@ import re
 from typing import Any
 
 from ultra_core.utilidades import largura_caractere as _largura_caractere
+from ultra_core.utilidades import largura_celulas as _largura_texto_util
 
 # OSC (ex.: hiperlink OSC 8) termina em BEL ou ST (ESC \); o conteúdo
 # não pode conter ESC, senão o [^\x07]* guloso engoliria o texto exibido
@@ -44,7 +45,9 @@ def largura_celulas(texto: Any) -> int:
     # caixas/árvores não precisa somar caractere a caractere.
     if "\x1b" not in texto and texto.isascii():
         return len(texto)
-    return sum(_largura_caractere(c) for c in sem_ansi(texto))
+    # Sequencial (VS16/ZWJ/combinantes): a mesma primitiva de
+    # utilidades, p/ árvore/caixa/viva medirem igual.
+    return _largura_texto_util(sem_ansi(texto))
 
 
 # Apelidos: o nome interno do qobuz e um nome curto em inglês p/ adoção.

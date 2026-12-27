@@ -32,7 +32,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from ultra_core.demora import vigia_padrao, vigiar
+from ultra_core.demora import suspender_linha_viva, vigia_padrao, vigiar
 from ultra_core.orquestrador.clone import ambiente_clone, clone_deezer, comando_clone
 from ultra_core.orquestrador.config import Config
 from ultra_core.orquestrador.exceptions import ProgramaAusente, ProgramaQuebrado
@@ -499,7 +499,7 @@ def _sondar(argv: list[str], pasta: str, ambiente: Mapping[str, str] | None) -> 
     inconclusiva nunca bloqueia o programa, como já era.
     """
     try:
-        with vigiar("verificando programa", motivo="sonda"):
+        with vigiar("verificando programa", motivo="sonda", imediata=True):
             resultado = subprocess.run(
                 _argv_executavel(argv),
                 capture_output=True,
@@ -908,26 +908,31 @@ def executar(
         detalhe = falha_importacao(programa, base or comando, ambiente)
         if detalhe:
             raise ProgramaQuebrado(_aviso_quebrado(programa, detalhe, base or comando))
-    try:
-        processo = subprocess.Popen(_argv_executavel(comando), env=_ambiente_extra(ambiente))
-    except OSError as erro:
-        raise ProgramaAusente(f"não consegui executar {comando[0]!r}: {erro}") from erro
-    recebido: list[int] = []
+    # O filho herda o terminal e é dono da linha viva dele: a do
+    # núcleo limpa antes e fica suspensa durante a delegação, para
+    # não duplicar/intercalar com a do programa dono. Ao voltar,
+    # repõe se alguma etapa do núcleo continua (fila/retry).
+    with suspender_linha_viva():
+        try:
+            processo = subprocess.Popen(_argv_executavel(comando), env=_ambiente_extra(ambiente))
+        except OSError as erro:
+            raise ProgramaAusente(f"não consegui executar {comando[0]!r}: {erro}") from erro
+        recebido: list[int] = []
 
-    def _encerrar(numero: int) -> None:
-        recebido.append(numero)
-        with contextlib.suppress(OSError):
-            processo.terminate()
+        def _encerrar(numero: int) -> None:
+            recebido.append(numero)
+            with contextlib.suppress(OSError):
+                processo.terminate()
 
-    try:
-        with sinais_encerramento(_encerrar):
-            codigo = _esperar(processo, batimento=batimento, intervalo_batimento=intervalo_batimento)
-    except KeyboardInterrupt:
-        with contextlib.suppress(OSError):
-            processo.terminate()
-        processo.wait()
-        _CANCELADO_POR_SINAL = True
-        return 130
+        try:
+            with sinais_encerramento(_encerrar):
+                codigo = _esperar(processo, batimento=batimento, intervalo_batimento=intervalo_batimento)
+        except KeyboardInterrupt:
+            with contextlib.suppress(OSError):
+                processo.terminate()
+            processo.wait()
+            _CANCELADO_POR_SINAL = True
+            return 130
     if recebido:
         _CANCELADO_POR_SINAL = True
         return 128 + recebido[0]
@@ -1043,7 +1048,7 @@ def versao(comando: list[str], ambiente: Mapping[str, str] | None = None) -> str
     if chave_pasta is not None and chave_pasta in _IMPORT_OK:
         return _IMPORT_OK[chave_pasta]
     try:
-        with vigiar("verificando programa", motivo="sonda"):
+        with vigiar("verificando programa", motivo="sonda", imediata=True):
             resultado = subprocess.run(
                 _argv_executavel([*comando, "--version"]),
                 capture_output=True,

@@ -20,7 +20,7 @@ do
 e do
 [deezer-dl-ultra](https://github.com/kaduvercosa/deezer-dl-ultra/blob/main/skills/deezer-dl-ultra/SKILL.md).
 Traz letras, tags/COMMENT, biblioteca local, UI/config/apresentação, capa
-Apple, qualidade real, pool com backpressure, aviso de demora, fila única,
+Apple, qualidade real, pool com backpressure, linha viva/aviso de demora, fila única,
 contrato do Atalho e o orquestrador `udl`/`ultra-dl` (também
 `python3 -m ultra_core`). Importar a biblioteca não carrega a CLI.
 

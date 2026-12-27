@@ -407,14 +407,25 @@ class TerminalUI:
                 sys.stdout.flush()
             except Exception:
                 pass
-        # A linha viva da demora (stderr, sem "\n") também sai antes
-        # de qualquer linha permanente: sem isto o print cola no fim
-        # dela e as duas viram uma linha física só. Ela redesenha no
-        # tick seguinte, abaixo -- uma linha transitória única.
+        # A linha viva da etapa/demora (stderr, sem "\n") sai antes
+        # de qualquer linha permanente: a permanente ocupa o lugar
+        # dela (todas as linhas físicas apagadas, sem fantasma) e
+        # _repor_viva a traz de volta embaixo se a etapa continua.
         try:
             from ultra_core.demora import limpar_linha_viva
 
             limpar_linha_viva()
+        except Exception:
+            pass
+
+    def _repor_viva(self, fim: str) -> None:
+        """Após a permanente, a viva repõe embaixo se a etapa continua."""
+        if fim != "\n":
+            return
+        try:
+            from ultra_core.demora import redesenhar_linha_viva
+
+            redesenhar_linha_viva()
         except Exception:
             pass
 
@@ -430,6 +441,7 @@ class TerminalUI:
             self._limpar_pendente()
             self._saida(str(texto), end)
             self._registrar(texto, end)
+            self._repor_viva(end)
 
     def emit_always(self, texto: Any = "", end: str = "\n") -> None:
         """Igual a :meth:`emit`, ignorando ``--quiet`` (erros, prompts)."""
@@ -438,6 +450,7 @@ class TerminalUI:
             self._limpar_pendente()
             self._saida(str(texto), end)
             self._registrar(texto, end)
+            self._repor_viva(end)
 
     def emit_json(self, dados: Any) -> None:
         """JSON (UTF-8, recuo 2) no stdout, mesmo com ``--quiet``."""
@@ -525,12 +538,17 @@ class TerminalUI:
         self._vista.reset(token)
 
     def anotar_ramo(self, rotulo: str, *itens: Any) -> None:
-        """Anota um ramo extra da árvore (ex.: ``"Capa"``, ``"Qualidade"``).
+        """Anota um ramo extra da árvore (ex.: ``"Qualidade"``).
 
         No paralelo entra no bloco atômico do fechamento, na ordem em que
         foi anotado (depois de Arquivo/Origem/Letras); no sequencial sai
         ao vivo como ``├─ Rótulo  itens``. Sem vista aberta, vira detalhe.
+        Ramo ``"Capa"`` não existe no desenho aprovado (idêntico ao
+        qobuz): capa Apple é etapa da linha viva e a origem vai no
+        COMMENT -- anotar capa é ignorado, sem ramo duplicado.
         """
+        if str(rotulo).strip().casefold() == "capa":
+            return
         partes = [str(i) for i in itens if i]
         if not partes:
             return
@@ -589,7 +607,9 @@ class TerminalUI:
         indice = self._indice.get()
         marca = f"[{indice}]" if indice else f"[{tag}]"
         largura_marca = largura_celulas(marca) + 1
-        limite = max(self.width() - largura_marca, 12)
+        # Nunca a última coluna: em 40 colunas a árvore desce pela
+        # guia sem cortar nome/qualidade e sem quebrar sozinha.
+        limite = max(self.width() - 1 - largura_marca, 12)
         texto = str(mensagem).strip()
         rotulo = texto.partition(_TAIL_MARK)[0]
         rotulos_resultado = (
@@ -715,8 +735,9 @@ class TerminalUI:
 
     def _emit_tagged(self, cor: str, tag: str, mensagem: Any, sempre: bool = False) -> None:
         escrever = self.emit_always if sempre else self.emit
-        for linha in self._tagged(cor, tag, mensagem):
-            escrever(linha)
+        # Uma escrita só: a viva repõe embaixo do bloco inteiro,
+        # nunca entre as linhas físicas da mesma mensagem.
+        escrever("\n".join(self._tagged(cor, tag, mensagem)))
 
     def _emit_kind(self, kind: str, mensagem: Any) -> None:
         cor, tag = self._tons()[kind]
@@ -765,11 +786,11 @@ class TerminalUI:
         """Linha secundária recuada, na cor padrão do terminal."""
         mensagem = str(mensagem)
         recuo = " " * indent
-        if largura_celulas(mensagem) + indent <= self.width():
+        if largura_celulas(mensagem) + indent <= self.width() - 1:
             self.emit(f"{self.c(RESET)}{recuo}{mensagem}")
             return
-        for linha in quebrar_linhas(mensagem, self.width() - indent):
-            self.emit(f"{self.c(RESET)}{recuo}{linha}")
+        linhas = quebrar_linhas(mensagem, self.width() - 1 - indent)
+        self.emit("\n".join(f"{self.c(RESET)}{recuo}{linha}" for linha in linhas))
 
     def debug(self, mensagem: Any) -> None:
         if self.verbose:
@@ -811,8 +832,9 @@ class TerminalUI:
 
     def lyrics(self, mensagem: Any) -> None:
         # Passa por tagged_lines para respeitar a anotação no paralelo.
-        for linha in self.tagged_lines("lyrics", mensagem):
-            self.emit(linha)
+        linhas = self.tagged_lines("lyrics", mensagem)
+        if linhas:
+            self.emit("\n".join(linhas))
 
     def _dividir_meta(self, texto: Any) -> list[str]:
         separador = self._glifo(" · ", ", ")
@@ -852,7 +874,9 @@ class TerminalUI:
             ("Origem", [*origem, *conexoes]),
             ("Letras", letras),
         ]
-        ramos += [(rotulo, itens) for rotulo, itens in vista.ramos.items()]
+        ramos += [
+            (rotulo, itens) for rotulo, itens in vista.ramos.items() if rotulo.strip().casefold() != "capa"
+        ]
         return [(rotulo, itens) for rotulo, itens in ramos if itens]
 
     def _linhas_do_bloco(self, titulo: Any, vista: _VistaFaixa, concluida: bool = True) -> list[str]:
@@ -873,9 +897,12 @@ class TerminalUI:
             prefixo = f"{ramo} "
             if rotulado:
                 prefixo += f"{rotulo.ljust(larg_rotulo)}  "
-            limite = max(self.width() - largura_celulas(recuo) - largura_celulas(prefixo), 12)
+            limite = max(self.width() - 1 - largura_celulas(recuo) - largura_celulas(prefixo), 12)
             partes = self._quebrar_meta(itens, limite)
-            continuacao = " " * largura_celulas(prefixo)
+            # Continuação desce alinhada pela guia vertical do ramo
+            # (│ no ├─; no └─ final a guia já fechou, só recuo).
+            guia = self._glifo("│", "|") if i < len(ramos) - 1 else " "
+            continuacao = guia + " " * max(0, largura_celulas(prefixo) - 1)
             linhas.append(f"{recuo}{self.faint(prefixo + partes[0])}")
             linhas += [f"{recuo}{self.faint(continuacao + p)}" for p in partes[1:]]
         return linhas
@@ -1315,15 +1342,19 @@ class TerminalUI:
 
     # -- texto corrido / relatórios ----------------------------------------------
     def wrapped(self, texto: Any, indent: int = 0, cols: int | None = None) -> None:
-        n = (cols if cols is not None else self.width()) - indent
+        n = (cols if cols is not None else self.width()) - 1 - indent
         recuo = " " * indent
-        for linha in quebrar_linhas(texto, n):
-            self.emit(f"{self.c(RESET)}{recuo}{linha}")
+        linhas = quebrar_linhas(texto, n)
+        self.emit("\n".join(f"{self.c(RESET)}{recuo}{linha}" for linha in linhas))
 
     def emit_wrapped(self, linha: Any, cols: int | None = None) -> None:
-        for trecho in str(linha).split("\n"):
-            for parte in quebrar_linha_ansi(trecho, cols or self.report_width()):
-                self.emit(parte)
+        partes = [
+            parte
+            for trecho in str(linha).split("\n")
+            for parte in quebrar_linha_ansi(trecho, cols or self.report_width())
+        ]
+        if partes:
+            self.emit("\n".join(partes))
 
     def wrap_indented(self, texto: Any, indent: int, cols: int | None = None) -> list[str]:
         cols = cols or self.report_width()

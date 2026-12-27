@@ -1820,7 +1820,9 @@ async def get_apple_hq_cover(
     }
     quer_links = apple_links.destino_atual() is not None
     if trace is not None:
-        async with vigiar_async("buscando capa", servico="Apple", item=album or artist or track_title or ""):
+        async with vigiar_async(
+            "buscando capa", servico="Apple", item=album or artist or track_title or "", imediata=True
+        ):
             resultado, payload, _cacheavel = await _buscar_apple_hq_cover(**pedido, quer_links=quer_links)
         _entregar_links(payload)
         return resultado
@@ -1885,7 +1887,9 @@ async def get_apple_hq_cover(
                 del _pedidos_em_voo[chave]
 
         tarefa.add_done_callback(_limpar_em_voo)
-    async with vigiar_async("buscando capa", servico="Apple", item=album or artist or track_title or ""):
+    async with vigiar_async(
+        "buscando capa", servico="Apple", item=album or artist or track_title or "", imediata=True
+    ):
         resultado, payload, cacheavel = await asyncio.shield(tarefa)
     if cacheavel and escopo_ref is not None:
         ttl = _CACHE_POSITIVO_TTL_S if resultado[0] else _CACHE_NEGATIVO_TTL_S

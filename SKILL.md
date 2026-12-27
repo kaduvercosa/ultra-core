@@ -128,28 +128,33 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
 ## 2. Regras que não se quebram
 
 - **Nenhuma espera possível fica muda** (`ultra_core.demora`,
-  desenho aprovado em 2026-12-23, linhas encurtadas em
-  2026-12-27 na master não lançada): 0--4 s nada, linha viva TTY
-  aos 5 s (1x/s, curta `Rótulo: provedor · tempo`, sem repetir
-  título/item da largada nem etapa/provedor/motivo redundante,
-  rótulo antes de `:` em accent e resto padrão), espera
-  conhecida >= 4 s imediata só com a regressiva (`tenta em 20s`),
-  permanente `[!]` aos 30 s e depois <= 1/min no mesmo formato,
-  fechamento/resumo >= 30 s curtos, paralelo agregado
-  (`2 esperas: MusicBrainz · 17s`), barra sem bytes com
-  `sem dados · Xs`, qualquer largura sem última coluna
-  (truncamento por células com prefixo, motivo/tentativa caem
-  antes de etapa/provedor/tempo), não-TTY só permanentes sem
-  ANSI, JSON só evento completo no canal de eventos, quiet nada
-  até 60 s, `NO_COLOR`/ASCII, login/QR sem permanente mas com
-  validade curta, Atalho texto puro <= 32 sem vazar. Motivo é
-  vocabulário fechado pt-BR; nunca token/URL query/código. Sem
-  thread nova
-  (tarefa no laço principal, fatias no síncrono, executor
-  existente). O núcleo instrumenta HTTP resiliente, Apple,
-  MusicBrainz, trava/relatório/SQLite, sonda/update do `udl`,
-  backoff/batimento da fila; programas configuram a superfície
-  (`configurar_demora`) e adaptam os modos deles.
+  desenho aprovado em vídeo em 2026-12-27, referência deezer
+  PR #46, na master não lançada; PyPI 0.10.6 ainda no desenho
+  anterior): etapa (`imediata=True`) nasce com a linha viva
+  (spinner ASCII `[|] [/] [-] [\]`, flush, ~1x/s
+  etapa/provedor/tempo, `prazo=` vira `6s de 15s`), só sai
+  substituída pela próxima permanente e repõe embaixo se a etapa
+  continua; sem índice/título duplicado, paralelo uma viva só
+  com `N esperas` (prioridade trocando de provedor > sem
+  resposta > letra/capa > demais > áudio fluindo, empate a mais
+  antiga), espera genérica viva aos 5 s sem disputar com a etapa,
+  `· sem resposta` aos ~18 s sem resposta/byte (áudio fluindo
+  não), timeout `· trocando de provedor` por 3 s nomeando o novo
+  provedor, sem spam permanente no TTY (30 s/fechamento só
+  evento/resumo; pipe imprime, quiet só 60 s, JSON só evento nos
+  limiares de sempre, Atalho limpo com heartbeat só nele).
+  Viva/árvore descem pela guia sem última coluna e sem cortar
+  etapa/provedor/tempo/qualidade em 79/60/48/40/37 (CJK/
+  combinantes/emoji VS16/ZWJ), várias físicas apagadas sem
+  fantasma; Qualidade ramo, sem ramo Capa; accent só até o `:`.
+  Delegação suspende a viva do núcleo (`suspender_linha_viva()`)
+  p/ não duplicar a do dono. API nova aditiva com fallback p/
+  0.10.6. Motivo vocabulário fechado pt-BR; nunca token/URL
+  query/código. Sem thread nova (tarefa no laço principal,
+  fatias no síncrono, executor existente). O núcleo instrumenta
+  identificar link da fila, Apple, MusicBrainz, sonda/update do
+  `udl`, backoff da fila e HTTP genérico; programas configuram a
+  superfície (`configurar_demora`) e marcam as etapas deles.
 - **README/docs nunca vencidos**: mesmo após lançar versão,
   atualizar README inteiro e informações relacionadas (docs,
   wiki fonte/publicada, CHANGELOG, SKILL, modelos ci-colavel),
@@ -926,3 +931,4 @@ de release são as do changelog automático, sem descrição manual.
 | 2026-12-27 | **Capa uma vez por grupo e `--force` por destino (master, sem publicar):** fecha o furo de contrato do pipeline e as 2 threads devin abertas do PR #91 -- `ItemPlano.grupo_capa` aditivo + agrupador deduplicando a pré-busca (álbum 1 busca reaproveitada, playlist agrupa por álbum intercalada/parcial, avulsa própria, pulado não dispara, aviso único, falha/cancelamento de item não cancela busca com uso futuro e sem órfã no encerramento); teto/entrega da letra por destino gravado (vazio preenche sem teto do outro, ambos preserva a melhor de cada destino, `better_than` explícito não afrouxa destino bom) e fonte do TTML no próprio XML (arquivo e embutido), provando `.ttml` externo monolíngue renovando no force só-arquivo e sem marca seguindo conservador; testes contando buscas em `tests/test_pipeline.py` e por-destino/TTML em `tests/test_letra_force_contrato.py`; sem bump/tag/release/PyPI/wiki (PyPI segue 0.10.6), adoção de `grupo_capa` pelos irmãos e validação no aparelho pendentes | `ultra_core/pipeline.py`, `ultra_core/letras/engine.py`, `tests/test_pipeline.py`, `tests/test_letra_force_contrato.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `skills/ultra-core/SKILL.md` |
 
 - Capa primeiro (2026-12-27, sem publicar): capa do álbum (uma vez; playlist agrupa por álbum, avulsa só a dela) resolve e a informação dela sai antes do primeiro byte de áudio, com prazo nomeado de 30 s -- vencido, aviso único conciso e o áudio começa sem esperar (busca segue, entrega nas tags); letra em paralelo sem serializar, existente completo não paga a espera, sem ramo Capa na árvore (origem no COMMENT), painel/resumo idênticos ao qobuz.
+- Linha viva desde o início da etapa (2026-12-27, sem publicar): desenho aprovado em vídeo (referência deezer PR #46) no núcleo -- `imediata=True`/`prazo=`/`trocar_provedor()`/`registrar_resposta()`/`suspender_linha_viva()`/`redesenhar_linha_viva()`/`quebrar_linha_viva()` aditivos com fallback p/ 0.10.6; spinner ASCII, sem índice/título, paralelo `N esperas` por prioridade, `sem resposta` ~18 s, `trocando de provedor` 3 s sem spam permanente no TTY, viva/árvore descendo pela guia sem cortar em 79/60/48/40/37 (CJK/combinantes/emoji VS16/ZWJ, várias físicas sem fantasma), Qualidade ramo sem ramo Capa, accent só até `:`; núcleo instrumenta identificar link/capa Apple/MusicBrainz/sonda-update/backoff e delegação suspende a viva do núcleo; testes em `tests/test_demora.py`/`tests/test_ui_terminal.py`; PyPI segue 0.10.6, validação no aparelho pendente.

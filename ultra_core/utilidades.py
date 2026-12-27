@@ -460,11 +460,40 @@ def largura_caractere(char: str) -> int:
 
 
 def largura_celulas(texto: Any) -> int:
-    """Largura visível em células, ignorando sequências ANSI/OSC 8."""
+    """Largura visível em células, ignorando sequências ANSI/OSC 8.
+
+    Sequência conta como o terminal exibe: ``❤️``/``⬇️`` (base +
+    VS16) valem 2 células, sequência ZWJ vale um pictograma (2) e
+    combinante vale 0 -- contar caractere a caractere quebrava a
+    linha no terminal e a limpeza da viva deixava resíduo.
+    """
     texto = str(texto)
     if "\x1b" not in texto and texto.isascii():
         return len(texto)
-    return sum(largura_caractere(c) for c in _ESCAPES_ANSI.sub("", texto))
+    limpo = _ESCAPES_ANSI.sub("", texto)
+    total = 0
+    indice = 0
+    while indice < len(limpo):
+        caractere = limpo[indice]
+        if caractere == "\u200d":
+            # ZWJ cola o próximo pictograma no anterior: a sequência
+            # inteira segue valendo as 2 células já contadas.
+            indice += 2
+            while indice < len(limpo) and (
+                unicodedata.combining(limpo[indice]) or limpo[indice] in "\ufe0e\ufe0f"
+            ):
+                indice += 1
+            continue
+        largura = largura_caractere(caractere)
+        indice += 1
+        while indice < len(limpo) and (
+            unicodedata.combining(limpo[indice]) or limpo[indice] in "\ufe0e\ufe0f"
+        ):
+            if limpo[indice] == "\ufe0f" and largura == 1:
+                largura = 2  # apresentação emoji promove a 2 células
+            indice += 1
+        total += largura
+    return total
 
 
 # Apelidos que a ponte do qobuz e quem vem do wcwidth procuram.
