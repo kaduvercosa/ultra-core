@@ -373,3 +373,57 @@ def test_reserva_so_do_arquivo_nao_bloqueia_melhora_da_embutida(tmp_path):
     assert resultado["success"] is True
     assert "[00:05.000]" in ler_tags(arquivo)["LYRICS"][0]  # embutida melhorou
     assert (tmp_path / "faixa.lrc").exists()  # arquivo preenchido
+
+
+def test_ttml_embutido_multivalor_preservado_ao_preencher_lrc(tmp_path):
+    # Duas versões TTML em LYRICS_TTML: preencher o LRC marca a
+    # fonte antiga nas duas e não apaga nenhuma.
+    from ultra_core.letras.ttml import LetraEstruturada, LinhaLetra, renderizar_ttml
+
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    versoes = [
+        renderizar_ttml(
+            LetraEstruturada(linhas=(LinhaLetra(texto=texto, inicio_ms=1000),), idioma_original="en")
+        )
+        for texto in ("Hello world", "Outra versão")
+    ]
+    gravar_tags(arquivo, {"LYRICS_TTML": versoes, "LYRICS_SOURCE": "Qobuz"})
+    engine = _engine_destinos(candidata(texto=OUTRA), lyrics_format="ambos", lyrics_location="embutida")
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True, forcar=True)
+    assert resultado["success"] is True
+    gravadas = ler_tags(arquivo)["LYRICS_TTML"]
+    assert len(gravadas) == 2
+    assert all("ultra-core:fonte=Qobuz" in valor for valor in gravadas)
+    assert "Hello world" in gravadas[0] and "Outra versão" in gravadas[1]
+
+
+def test_resultado_agrega_formatos_de_candidata_e_reserva(tmp_path):
+    # LRC Qobuz monolíngue sem TTML, ambos/embutida: BiniLyrics
+    # bilíngue preenche o TTML e a reserva Qobuz renova o LRC;
+    # o resultado informa os dois formatos gravados.
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    gravar_tags(
+        arquivo,
+        {"LYRICS": SINCRONIZADA, "LYRICS_SOURCE": "Qobuz", "LYRICS_BILINGUAL": "0"},
+    )
+    engine = LyricsEngine(
+        session=MagicMock(),
+        settings=OpcoesLetra(
+            lyrics_providers=("qobuz", "binilyrics"),
+            lyrics_format="ambos",
+            lyrics_location="embutida",
+            lyrics_translation_lang="pt",
+        ),
+    )
+    engine._provider_qobuz = MagicMock(return_value=candidata(texto=OUTRA, source="Qobuz"))
+    bilingue = "[00:01.000]Hello world\n[00:01.000]Olá mundo\n[00:03.000]Again\n[00:03.000]De novo"
+    engine._provider_binilyrics = MagicMock(
+        return_value=candidata(texto=bilingue, source="BiniLyrics", bilingual=True, language="en+pt")
+    )
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True, forcar=True)
+    assert resultado["success"] is True
+    assert resultado["embedded_lrc"] is True
+    assert resultado["embedded_ttml"] is True
+    tags = ler_tags(arquivo)
+    assert tags["LYRICS"] == [OUTRA]  # reserva renovou o LRC
+    assert "ultra-core:fonte=BiniLyrics" in tags["LYRICS_TTML"][0]

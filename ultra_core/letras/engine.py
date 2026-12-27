@@ -2830,6 +2830,22 @@ class LyricsEngine:
             )  # fmt: skip
             return entregue, permitidos
 
+        def _agregar_indicadores(antes: dict[str, Any]) -> None:
+            # Duas entregas (candidata + reserva/faltantes) dividem o
+            # mesmo resultado: indicador gravado na primeira não pode
+            # ser apagado pela segunda (inclusive em dry_run).
+            for chave in (
+                "success",
+                "embedded",
+                "embedded_lrc",
+                "embedded_ttml",
+                "saved_external",
+                "saved_ttml",
+            ):
+                result[chave] = bool(antes.get(chave) or result.get(chave))  # type: ignore[literal-required]
+            if antes.get("translation_field") and not result.get("translation_field"):
+                result["translation_field"] = antes["translation_field"]
+
         def _entregar_e_completar(candidate: Any) -> Any:
             """Entrega a candidata e completa com a reserva o que faltar.
 
@@ -2843,7 +2859,9 @@ class LyricsEngine:
             if reserva is not None and candidate is not reserva:
                 restantes = reserva_destinos - permitidos
                 if restantes:
-                    _entregar(reserva, restringir=restantes)
+                    antes = dict(result)
+                    if _entregar(reserva, restringir=restantes) is not None:
+                        _agregar_indicadores(antes)
             return entregue
 
         def _consultar(provider_name: str) -> Any:
@@ -2946,10 +2964,13 @@ class LyricsEngine:
                 # foi pulado/descartado só para os destinos faltantes.
                 faltantes = reserva_destinos - permitidos
                 if faltantes:
+                    antes = dict(result)
+                    completou = False
                     for candidate in descartadas:
                         if _entregar(candidate, restringir=faltantes) is not None:
+                            completou = True
                             break
-                    else:
+                    if not completou:
                         for provider_name in puladas:
                             if _prazo_vencido():
                                 break
@@ -2957,7 +2978,10 @@ class LyricsEngine:
                             if candidate is None or not _candidata_vale(candidate, provider_name):
                                 continue
                             if _entregar(candidate, restringir=faltantes) is not None:
+                                completou = True
                                 break
+                    if completou:
+                        _agregar_indicadores(antes)
                 return entregue
             # Reserva rejeitada na entrega: retoma a cascata com as
             # candidatas descartadas por causa dela e as fontes puladas,
@@ -3401,7 +3425,7 @@ class LyricsEngine:
         try:
             if ext == ".flac":
                 audio = FLAC(file_path)
-                ttml_antigo = str((audio.get("LYRICS_TTML") or [""])[0] or "")
+                ttml_valores = [str(valor or "") for valor in (audio.get("LYRICS_TTML") or [])]
                 fonte_antiga = str((audio.get("LYRICS_SOURCE") or [""])[0] or "")
                 if not fonte_antiga:
                     fonte_antiga = lyrics_comment.source_from_comment(audio.get("COMMENT")) or ""
@@ -3414,10 +3438,13 @@ class LyricsEngine:
                         audio[campo] = texto_traducao
                 if tem_ttml:
                     audio["LYRICS_TTML"] = texto_ttml
-                elif tem_lrc and ttml_antigo:
+                elif tem_lrc and ttml_valores:
                     # TTML preservado ganha a fonte antiga no XML
-                    # antes de a fonte do áudio virar a do LRC novo.
-                    audio["LYRICS_TTML"] = self._ttml_com_fonte(ttml_antigo, fonte_antiga)
+                    # antes de a fonte do áudio virar a do LRC novo;
+                    # todos os valores ficam, já marcado não regrava.
+                    marcados = [self._ttml_com_fonte(valor, fonte_antiga) for valor in ttml_valores]
+                    if marcados != ttml_valores:
+                        audio["LYRICS_TTML"] = marcados
                 # Só TTML sobre LRC existente: fonte/idioma/COMMENT da
                 # LRC ficam (não rotular tradução antiga no idioma novo).
                 preservar_meta = not tem_lrc and bool(audio.get("LYRICS"))
@@ -3448,11 +3475,11 @@ class LyricsEngine:
                 except ID3NoHeaderError:
                     audio_id3 = ID3()
                 desc = source if source else ""
-                ttml_antigo_mp3 = ""
+                ttml_valores_mp3: list[str] = []
                 fonte_antiga_mp3 = ""
                 for frame in audio_id3.getall("TXXX"):
                     if frame.desc == "LYRICS_TTML" and frame.text:
-                        ttml_antigo_mp3 = str(frame.text[0])
+                        ttml_valores_mp3.extend(str(valor) for valor in frame.text)
                     elif frame.desc == "LYRICS_SOURCE" and frame.text:
                         fonte_antiga_mp3 = str(frame.text[0])
                 if not fonte_antiga_mp3:
@@ -3483,15 +3510,13 @@ class LyricsEngine:
                 if tem_ttml:
                     audio_id3.delall("TXXX:LYRICS_TTML")
                     audio_id3.add(TXXX(encoding=3, desc="LYRICS_TTML", text=texto_ttml))
-                elif tem_lrc and ttml_antigo_mp3:
-                    audio_id3.delall("TXXX:LYRICS_TTML")
-                    audio_id3.add(
-                        TXXX(
-                            encoding=3,
-                            desc="LYRICS_TTML",
-                            text=self._ttml_com_fonte(ttml_antigo_mp3, fonte_antiga_mp3),
-                        )
-                    )
+                elif tem_lrc and ttml_valores_mp3:
+                    marcados_mp3 = [
+                        self._ttml_com_fonte(valor, fonte_antiga_mp3) for valor in ttml_valores_mp3
+                    ]
+                    if marcados_mp3 != ttml_valores_mp3:
+                        audio_id3.delall("TXXX:LYRICS_TTML")
+                        audio_id3.add(TXXX(encoding=3, desc="LYRICS_TTML", text=marcados_mp3))
                 preservar_meta = not tem_lrc and any(
                     f.desc != "UNSYNCEDLYRICS" for f in audio_id3.getall("USLT")
                 )
@@ -3535,18 +3560,20 @@ class LyricsEngine:
                 def _freeform(chave: str, valor: Any) -> None:
                     audio_mp4[f"----:com.apple.iTunes:{chave}"] = [MP4FreeForm(str(valor).encode("utf-8"))]
 
-                def _ler_freeform(chave: str) -> str:
+                def _ler_freeform_valores(chave: str) -> list[str]:
                     valores = (audio_mp4.tags or {}).get(f"----:com.apple.iTunes:{chave}") or []
-                    if not valores:
-                        return ""
-                    valor = valores[0]
-                    return (
+                    return [
                         bytes(valor).decode("utf-8", "replace")
                         if isinstance(valor, (bytes, bytearray))
                         else str(valor)
-                    )
+                        for valor in valores
+                    ]
 
-                ttml_antigo_mp4 = _ler_freeform("LYRICS_TTML")
+                def _ler_freeform(chave: str) -> str:
+                    valores = _ler_freeform_valores(chave)
+                    return valores[0] if valores else ""
+
+                ttml_valores_mp4 = _ler_freeform_valores("LYRICS_TTML")
                 fonte_antiga_mp4 = _ler_freeform("LYRICS_SOURCE") or (
                     lyrics_comment.source_from_comment(audio_mp4.get("\xa9cmt")) or ""
                 )
@@ -3561,8 +3588,14 @@ class LyricsEngine:
                         _freeform(campo, texto_traducao)
                 if tem_ttml:
                     _freeform("LYRICS_TTML", texto_ttml)
-                elif tem_lrc and ttml_antigo_mp4:
-                    _freeform("LYRICS_TTML", self._ttml_com_fonte(ttml_antigo_mp4, fonte_antiga_mp4))
+                elif tem_lrc and ttml_valores_mp4:
+                    marcados_mp4 = [
+                        self._ttml_com_fonte(valor, fonte_antiga_mp4) for valor in ttml_valores_mp4
+                    ]
+                    if marcados_mp4 != ttml_valores_mp4:
+                        audio_mp4["----:com.apple.iTunes:LYRICS_TTML"] = [
+                            MP4FreeForm(valor.encode("utf-8")) for valor in marcados_mp4
+                        ]
                 preservar_meta = not tem_lrc and bool(audio_mp4.get("\xa9lyr"))
                 if not preservar_meta:
                     if source:
