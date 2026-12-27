@@ -361,9 +361,14 @@ async def executar_pipeline(
                 # nomeado; vencido, avisa uma vez e o áudio começa
                 # sem esperar (busca segue, entrega no pós). Letra
                 # continua em paralelo, sem serializar.
-                try:
-                    await asyncio.wait_for(asyncio.shield(tarefa_capa), timeout=max(0.0, float(prazo_capa_s)))
-                except asyncio.TimeoutError:
+                # asyncio.wait (não wait_for+shield): no Python 3.10
+                # a capa concluir durante o cancelamento do worker
+                # fazia o wait_for descartar o cancelamento e o
+                # download começava mesmo assim (devin PR #93).
+                concluidas, _pendentes = await asyncio.wait(
+                    (tarefa_capa,), timeout=max(0.0, float(prazo_capa_s))
+                )
+                if not concluidas:
                     resultado.avisos.append(
                         f"pre_capa: demorou mais de {float(prazo_capa_s):g}s; áudio começou sem esperar"
                     )
