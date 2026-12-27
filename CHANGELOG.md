@@ -2,6 +2,23 @@
 
 ## Em desenvolvimento
 
+- **Pipeline de download compartilhado (master, não lançado):**
+  novo `ultra_core.pipeline` com o contrato único dos três
+  programas -- plano/índice, pré-busca de capa+letra em paralelo
+  com o áudio, download, entrega capa/letra, tags/COMMENT,
+  organizar e resumo/Atalho -- via ganchos da plataforma
+  (`GanchosPipeline`/`executar_pipeline` sobre o pool com
+  backpressure). Existente completo pula sem pré-busca, incompleto
+  só completa, `--force` rebaixa; falha de pré-busca é aviso,
+  falha de download é isolada por item, falha no pós é `parcial`
+  (entra no retry, áudio não some); `workers=1` é sequencial e
+  `workers>1` libera a vaga de download ao entrar no pós
+  (`vagas_pos`). Ordem de provedores de letra ganha forma genérica
+  (`ORDEM_PROVEDORES_LETRA`/`ordem_provedores_de_letra(nativa)`:
+  nativa, LrcRed, BetterLyrics, BiniLyrics, Musixmatch, Unison,
+  LyricsPlus, SimpMusic, LRCLIB, KuGou, Megalobiz), sem mudar
+  `PROVEDORES_DE_LETRA` nem a cascata. Aditivo e retrocompatível:
+  PyPI segue a 0.10.6 e programa com núcleo antigo não quebra.
 - **Prazo total opcional da cascata de letras (master, não lançado):**
   `fetch_and_inject(total_budget=segundos)` compartilha um teto só
   entre todos os provedores e a tradução automática (Google) da
