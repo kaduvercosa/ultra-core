@@ -505,7 +505,7 @@ def _args_busca(programa: str, resto: list[str]) -> tuple[str, list[str]]:
     i = 0
     while i < len(resto):
         arg = resto[i]
-        if arg in ("-t", "--type", "-l", "--limit", "--filter-label") and i + 1 < len(resto):
+        if arg in ("-t", "--type", "--tipo", "-l", "--limit", "--filter-label") and i + 1 < len(resto):
             flags.extend([arg, resto[i + 1]])
             i += 2
             continue
@@ -554,6 +554,16 @@ def _args_busca(programa: str, resto: list[str]) -> tuple[str, list[str]]:
             continue
         if programa == "deezer" and flag.startswith("--type="):
             limpas.append("--tipo=" + flag.split("=", 1)[1])
+            i += 1
+            continue
+        # --tipo é alias público do udl: Deezer mantém, Tidal recebe
+        # --type; o valor nunca entra no termo nem vaza sem tradução.
+        if programa != "deezer" and flag == "--tipo" and i + 1 < len(flags):
+            limpas.extend(["--type", flags[i + 1]])
+            i += 2
+            continue
+        if programa != "deezer" and flag.startswith("--tipo="):
+            limpas.append("--type=" + flag.split("=", 1)[1])
             i += 1
             continue
         if programa == "deezer" and flag == "-l" and i + 1 < len(flags):

@@ -170,33 +170,57 @@ def select_candidate(
     """Escolhe a gravacao certa entre os `results` da API (ou None).
 
     1. ISRC exato vence na hora (se houver mais de um, word > line > plain).
-       Sem ISRC (ou sem casar), o UPC exato do album vale da mesma forma, desde
-       que o titulo-base bata (um UPC identifica o album, nao a faixa).
-    2. Sem ISRC: so entram candidatos com o MESMO titulo-base e as MESMAS
-       marcas de versao (live/remix/...), artista em comum e duracao dentro de
-       +-4 s. Entre eles ganha quem combina mais artista/album/duracao e, no
-       empate, o tipo de sincronizacao mais rico.
+       Candidato com ISRC conhecido e diferente é outra gravação e sai,
+       mesmo com título/artista/duração parecidos. Sem ISRC exato, o UPC
+       exato do album vale da mesma forma, desde que o titulo-base bata
+       (um UPC identifica o album, nao a faixa); UPC conhecido e
+       diferente também sai (edição errada), salvo ISRC exato provando
+       a mesma gravação em outra edição.
+    2. Sem prova de identidade: so entram candidatos com o MESMO
+       titulo-base e as MESMAS marcas de versao (live/remix/...),
+       artista em comum e duracao dentro de +-4 s. Entre eles ganha
+       quem combina mais artista/album/duracao e, no empate, o tipo
+       de sincronizacao mais rico.
     Preferir nenhuma letra a uma letra de outra gravacao.
     """
     cands = [r for r in (results or []) if isinstance(r, dict) and r.get("lyricsUrl")]
 
+    def _isrc_norm(valor) -> str:
+        return re.sub(r"[\s-]", "", str(valor or "")).upper()
+
+    def _upc_norm(valor) -> str:
+        return re.sub(r"\D", "", str(valor or "")).lstrip("0")
+
     if isrc:
-        wanted = str(isrc).strip().upper()
-        exact = [r for r in cands if str(r.get("isrc", "")).strip().upper() == wanted]
+        wanted = _isrc_norm(isrc)
+        exact = [r for r in cands if _isrc_norm(r.get("isrc")) == wanted]
         if exact:
             return max(exact, key=_timing_rank)
+        # ISRC conhecido divergente = outra gravação: nunca entra no
+        # fallback por nome. Sem ISRC no candidato, o nome ainda prova.
+        cands = [r for r in cands if not _isrc_norm(r.get("isrc"))]
+
+    if upc:
+        wanted_upc = _upc_norm(upc)
+        if wanted_upc:
+            cands = [
+                r
+                for r in cands
+                if not _upc_norm(r.get("upc") or r.get("barcode"))
+                or _upc_norm(r.get("upc") or r.get("barcode")) == wanted_upc
+            ]
 
     want_base, want_flags = _title_parts(title)
     if not want_base:
         return None
 
     if upc:
-        wanted_upc = str(upc).strip().lstrip("0")
+        wanted_upc = _upc_norm(upc)
         same_album = [
             r
             for r in cands
             if wanted_upc
-            and str(r.get("upc") or r.get("barcode") or "").strip().lstrip("0") == wanted_upc
+            and _upc_norm(r.get("upc") or r.get("barcode")) == wanted_upc
             and _title_parts(r.get("track_name", "")) == (want_base, want_flags)
         ]
         if same_album:

@@ -141,7 +141,13 @@ está na skill de cada programa.
   do programa, com a cascata do núcleo seguindo só sincronizada.
   Idioma exibido/gravado é o da letra entregue (detecção confiante
   pelo texto vence rótulo errado do provedor; `unknown` sem evidência
-  não vira chute EN).
+  não vira chute EN). No `--force`, plana é sobrescrita por
+  sincronizada válida; sem sincronizada que sirva, a existente fica
+  e sincronizada boa nunca é rebaixada (regra do núcleo:
+  `decidir_substituicao_letra`/`fetch_and_inject(forcar=True)`).
+  Tradução humana/de provedor primeiro, Google só por último após a
+  cascata humana completa; ISRC/UPC provam a gravação (divergente
+  rejeita, certo aceita, sem inventar parâmetro que a API não tem).
 - Tradução automática é opt-in via Google web (padrão desligado no
   núcleo, aviso de que linhas vão ao Google, original e tradução no
   mesmo timestamp, COMMENT marcando "tradução automática"); tradução

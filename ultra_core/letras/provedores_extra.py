@@ -91,13 +91,13 @@ class ExtraLyricsProviders:
             kwargs.pop("estruturada", None)
             return self.candidate_factory(text, source, True, **kwargs)
 
-    def _lrc_candidate(self, text, source, query, language="unknown", estruturada=None):
+    def _lrc_candidate(self, text, source, query, language="unknown", estruturada=None, identidade=None):
         text = self._clean_lrc(text)
         if not _LRC_STAMP.search(text) or not self._fits_duration(text, query.duration):
             return None
         if estruturada is None:
             estruturada = letra_de_lrcs(text, idioma_original=language)
-        return self._candidata(text, source, language=language, estruturada=estruturada)
+        return self._candidata(text, source, language=language, estruturada=estruturada, **(identidade or {}))
 
     @staticmethod
     def _clean_lrc(text):
@@ -121,7 +121,7 @@ class ExtraLyricsProviders:
             stamps.append(int(minute) * 60 + int(sec) + millis / 1000)
         return not stamps or max(stamps) <= seconds + 5
 
-    def _ttml_candidate(self, text, source, query):
+    def _ttml_candidate(self, text, source, query, identidade=None):
         try:
             doc = binilyrics.parse_ttml(text)
         except (ValueError, TypeError):
@@ -180,7 +180,31 @@ class ExtraLyricsProviders:
                 idioma_traducao=trans_lang if bilingual else "",
                 tipo_traducao="automatica" if automatica else "humana" if bilingual else "",
             ),
+            **(identidade or {}),
         )
+
+    @staticmethod
+    def _identidade(dados):
+        """Identidade declarada na resposta (só campos presentes)."""
+        if not isinstance(dados, dict):
+            return {}
+
+        def texto(*chaves):
+            for chave in chaves:
+                valor = dados.get(chave)
+                if isinstance(valor, str) and valor.strip():
+                    return valor.strip()
+            return ""
+
+        duracao = dados.get("duration")
+        return {
+            "isrc": texto("isrc", "track_isrc"),
+            "upc": texto("upc", "barcode"),
+            "duration": float(duracao) if isinstance(duracao, (int, float)) else None,
+            "track": texto("track_name", "trackName", "title", "track", "song", "name"),
+            "artist": texto("artist_name", "artistName", "artist"),
+            "album": texto("album_name", "albumName", "album"),
+        }
 
     @staticmethod
     def _isrc_url(isrc):
@@ -193,7 +217,9 @@ class ExtraLyricsProviders:
         if direct:
             response = self._get(direct, timeout=10)
             if response.status_code == 200:
-                candidate = self._ttml_candidate(response.text, "LrcRed", query)
+                candidate = self._ttml_candidate(
+                    response.text, "LrcRed", query, identidade={"isrc": str(query.isrc or "")}
+                )
                 if candidate:
                     return candidate
 
@@ -235,6 +261,7 @@ class ExtraLyricsProviders:
         chosen = binilyrics.select_candidate(
             mapped,
             isrc=query.isrc,
+            upc=query.upc,
             title=query.track,
             artist=query.artist,
             album=query.album,
@@ -245,7 +272,7 @@ class ExtraLyricsProviders:
         doc_response = self._get(chosen["lyricsUrl"], timeout=10)
         if doc_response.status_code != 200:
             return None
-        return self._ttml_candidate(doc_response.text, "LrcRed", query)
+        return self._ttml_candidate(doc_response.text, "LrcRed", query, identidade=self._identidade(chosen))
 
     def betterlyrics(self, query):
         """BetterLyrics Apple TTML, com fallback QQ/Portato em LRC."""
@@ -433,7 +460,13 @@ class ExtraLyricsProviders:
                 )
             estruturadas.append(LinhaLetra(texto=line_text, inicio_ms=start, palavras=tuple(palavras)))
         estruturada = LetraEstruturada(linhas=tuple(estruturadas)) if estruturadas else None
-        return self._lrc_candidate("\n".join(lines), "LyricsPlus", query, estruturada=estruturada)
+        return self._lrc_candidate(
+            "\n".join(lines),
+            "LyricsPlus",
+            query,
+            estruturada=estruturada,
+            identidade=self._identidade(payload),
+        )
 
     def simpmusic(self, query):
         """SimpMusic só funciona se o chamador fornecer um YouTube video ID."""
@@ -465,7 +498,7 @@ class ExtraLyricsProviders:
             ranked.append((distance, item))
         for _distance, item in sorted(ranked, key=lambda pair: pair[0]):
             text = item.get("richSyncLyrics") or item.get("syncedLyrics") or ""
-            candidate = self._lrc_candidate(text, "SimpMusic", query)
+            candidate = self._lrc_candidate(text, "SimpMusic", query, identidade=self._identidade(item))
             if candidate:
                 return candidate
         return None
@@ -492,10 +525,10 @@ class ExtraLyricsProviders:
         fmt = str(data.get("format") or "").lower()
         sync_type = str(data.get("syncType") or "").lower()
         if fmt == "ttml" or "<tt" in text[:500].lower():
-            return self._ttml_candidate(text, "Unison", query)
+            return self._ttml_candidate(text, "Unison", query, identidade=self._identidade(data))
         if sync_type == "plain":
             return None
-        return self._lrc_candidate(text, "Unison", query)
+        return self._lrc_candidate(text, "Unison", query, identidade=self._identidade(data))
 
     def megalobiz(self, query):
         """Megalobiz: busca HTML e extrai LRC marcado por linha."""
@@ -549,6 +582,7 @@ class ExtraLyricsProviders:
         data = payload.get("data", {}) if isinstance(payload, dict) else {}
         infos = data.get("info", []) if isinstance(data, dict) else []
         hashes = []
+        info_por_hash = {}
         if isinstance(infos, list):
             candidates = []
             for info in infos:
@@ -564,9 +598,12 @@ class ExtraLyricsProviders:
                     (
                         abs(length - duration) if duration and length > 0 else 0,
                         str(info["hash"]),
+                        info,
                     )
                 )
-            hashes = [item[1] for item in sorted(candidates)]
+            ordenados = sorted(candidates, key=lambda item: item[0])
+            hashes = [item[1] for item in ordenados]
+            info_por_hash = {item[1]: item[2] for item in ordenados}
 
         song_candidates = []
         for song_hash in hashes[:3]:
@@ -580,7 +617,16 @@ class ExtraLyricsProviders:
                 song_candidates.extend(found)
         for item in song_candidates[:3]:
             lrc = self._kugou_download(item)
-            candidate = self._lrc_candidate(lrc, "KuGou", query)
+            identidade = self._identidade(info_por_hash.get(hashes[0]) if hashes else None)
+            if not identidade.get("track"):
+                identidade["track"] = (
+                    str((info_por_hash.get(hashes[0]) or {}).get("songname") or "") if hashes else ""
+                )
+            if not identidade.get("artist"):
+                identidade["artist"] = (
+                    str((info_por_hash.get(hashes[0]) or {}).get("singername") or "") if hashes else ""
+                )
+            candidate = self._lrc_candidate(lrc, "KuGou", query, identidade=identidade)
             if candidate and not self._is_kugou_instrumental(lrc):
                 return candidate
         return None

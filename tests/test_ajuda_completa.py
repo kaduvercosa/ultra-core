@@ -232,3 +232,35 @@ def test_ajuda_portas_leves_completa_e_concisa(capsys, monkeypatch):
     for trecho in ("uso:", "caminho", "-o HTML, --saida HTML", "--abrir", "mostra esta ajuda e sai"):
         assert trecho in texto, trecho
     assert "usage:" not in texto
+
+
+def test_rodar_repassa_perfil_e_atalho_como_baixar(monkeypatch, tmp_path):
+    from ultra_core import fila as fila_mod
+
+    chamadas = []
+    monkeypatch.setattr(
+        fila_mod,
+        "executar",
+        lambda acao, itens, fila, perfil=None: chamadas.append((acao, list(itens), perfil)) or 0,
+    )
+    for alias in ("baixar", "rodar"):
+        codigo = fila_mod.main(
+            ["--dir", str(tmp_path), "--perfil", "casa", alias, "--atalho", "--atalho-json"]
+        )
+        assert codigo == 0
+    assert chamadas == [
+        ("baixar", ["--atalho", "--atalho-json"], "casa"),
+        ("baixar", ["--atalho", "--atalho-json"], "casa"),
+    ]
+
+
+def test_busca_tipo_alias_traduzido_sem_vazar_no_termo():
+    termo, tidal = cli._args_busca("tidal", ["--tipo", "album", "artista"])
+    assert termo == "artista"
+    assert tidal == ["search", "--type", "album", "artista"]
+    termo, deezer = cli._args_busca("deezer", ["--tipo=album", "artista"])
+    assert termo == "artista"
+    assert deezer == ["search", "--tipo=album", "artista"]
+    termo, qobuz = cli._args_busca("qobuz", ["--tipo", "album", "artista"])
+    assert termo == "artista"
+    assert qobuz == ["search"]

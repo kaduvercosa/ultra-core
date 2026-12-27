@@ -438,7 +438,17 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
   `true`, nunca sobrescreve `false` explícito -- e esse `false`
   libera a letra plana nativa do programa que a tem, enquanto a
   cascata do núcleo continua só sincronizada. Não achar
-  sincronizada nunca apaga letra já gravada; TTML sem tempos não
+  sincronizada nunca apaga letra já gravada; no `--force`
+  (`fetch_and_inject(forcar=True)`, master não lançada) a plana é
+  sobrescrita por sincronizada válida, sem sincronizada que sirva
+  a existente fica (`kept_existing=True`) e sincronizada boa nunca
+  é rebaixada (empate renova só no force) --
+  `decidir_substituicao_letra` é a regra compartilhada. Tradução
+  humana/de provedor vence sem Google; o Google Tradutor é só
+  último recurso após a cascata humana completa (teto de 15 s).
+  ISRC/UPC provam a gravação: divergente conhecido rejeita, certo
+  aceita, parâmetro só onde a API aceita e validação local nos
+  demais. TTML sem tempos não
   vira campo `LYRICS_TTML`, sidecar nem derivado do retroativo
   (`aplicar_derivados_letra`/`gravar_sidecar_ttml` aceitam
   `only_synced_lyrics=False` explícito para a plana já gravada).

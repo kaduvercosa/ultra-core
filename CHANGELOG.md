@@ -2,6 +2,29 @@
 
 ## Em desenvolvimento
 
+- **Letra certa, humana primeiro (master, não lançado):** tradução
+  humana/de provedor vence sem chamar o Google; Google Tradutor só
+  último recurso, após a cascata sincronizada humana completa
+  (teto total de 15 s e anúncio só na consulta real, como já era).
+  ISRC da faixa e UPC do álbum provam a gravação: divergente
+  conhecido rejeita (seleção BiniLyrics/LrcRed e barreira local da
+  cascata com título/versão, artista, álbum e duração ±4 s), certo
+  aceita, ISRC exato vale mesmo em outra edição; parâmetro só onde
+  a API aceita (Musixmatch `track_isrc`, LrcRed por ISRC,
+  LyricsPlus `isrc`, BiniLyrics na seleção), nos demais validação
+  local da identidade declarada, sem inventar campo. PyPI segue a
+  0.10.6; validação no aparelho pendente.
+- **Letra no `--force` sem rebaixar (master, não lançado):** regra
+  compartilhada `decidir_substituicao_letra` +
+  `fetch_and_inject(forcar=True)` -- existente sem sincronia é
+  sobrescrita por sincronizada válida (verso + duração cabível);
+  sem sincronizada que sirva, a existente fica
+  (`kept_existing=True`, sem erro); vazia/plana nunca apaga nem
+  rebaixa sincronizada boa (rank/tipo piores fora, humana não vira
+  automática, empate renova só no force, rank desconhecido conta
+  como boa). Sem `better_than`, o teto é derivado da letra já
+  gravada (embutida/sidecar); destino só TTML completa o formato
+  sem teto. PyPI segue a 0.10.6; validação no aparelho pendente.
 - **Ajuda completa do udl (master, não lançado):** a home/`--help`
   mostra tudo, sem esconder nada -- comandos, todos os modos
   compartilhados (não só tags/lyrics/library), subcomandos de

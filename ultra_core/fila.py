@@ -4163,7 +4163,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     retry.add_argument("N", nargs="?", help="só o N-ésimo falho")
     retry.add_argument("--atalho", action="store_true", help="Atalho iOS: texto puro")
-    retry.add_argument("--atalho-json", action="store_true", help="resumo com linha JSON")
+    retry.add_argument("--atalho-json", action="store_true", help="com --atalho: + linha JSON")
     retry.add_argument("--simular", action="store_true", help="lista o que tentaria")
     lim = sub.add_parser(
         "limpar", help="apaga links da fila", description="apaga links da fila.", add_help=False
@@ -4184,7 +4184,7 @@ def main(argv: list[str] | None = None) -> int:
         add_help=False,
     )
     baixar.add_argument("--atalho", action="store_true", help="Atalho iOS: texto puro")
-    baixar.add_argument("--atalho-json", action="store_true", help="resumo com linha JSON")
+    baixar.add_argument("--atalho-json", action="store_true", help="com --atalho: + linha JSON")
     remover = sub.add_parser(
         "remover",
         help="remove pelo número da lista",
@@ -4205,7 +4205,7 @@ def main(argv: list[str] | None = None) -> int:
         return executar("adicionar" if args.acao == "add" else args.acao, args.LINK, fila, perfil=args.perfil)
     if args.acao == "limpar":
         return executar("limpar", [args.o_que], fila)
-    if args.acao == "baixar":
+    if args.acao in ("baixar", "rodar"):
         extras = (["--atalho"] if args.atalho else []) + (["--atalho-json"] if args.atalho_json else [])
         return executar("baixar", extras, fila, perfil=args.perfil)
     if args.acao == "retry":
