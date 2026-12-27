@@ -16,12 +16,16 @@ Prazo total (``http_budget(..., limitar_timeout=True)``): além de limitar a
 espera, o ``timeout`` de cada requisição é limitado ao tempo que resta do
 prazo -- uma cascata de fontes (provedores de letra + tradução) compartilha
 um teto só, em vez de cada requisição poder gastar o timeout cheio depois
-que o teto venceu. Sem ``limitar_timeout`` o timeout da requisição não é
-tocado: quem já usava ``http_budget`` só para espera segue igual.
+que o teto venceu. O prazo é de parede e interrompe a requisição em
+andamento (cabeçalhos e corpo parcelado lento inclusive): quem chamou é
+liberado no vencimento, não quando o próximo pedaço chega. Sem
+``limitar_timeout`` o timeout da requisição não é tocado: quem já usava
+``http_budget`` só para espera segue igual.
 """
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import contextvars
 import email.utils
@@ -50,13 +54,23 @@ class HttpBudgetExceeded(Exception):
 
     ``reason`` é ``"cooldown"`` (o host pediu uma pausa maior que a tolerada) ou
     ``"tempo"`` (o prazo total acabou). ``wait`` é a pausa que seria preciso.
+    ``fio`` é a thread de leitura abandonada no vencimento, quando a
+    requisição síncrona segue em andamento: quem limita concorrência
+    espera só esse fio antes de liberar a vaga correspondente.
     """
 
-    def __init__(self, host: str, wait: float = 0.0, reason: str = "cooldown"):
+    def __init__(
+        self,
+        host: str,
+        wait: float = 0.0,
+        reason: str = "cooldown",
+        fio: threading.Thread | None = None,
+    ):
         super().__init__(f"{host or 'host'}: {reason} ({wait:.0f}s)")
         self.host = host
         self.wait = wait
         self.reason = reason
+        self.fio = fio
 
 
 @dataclass(frozen=True)
@@ -260,23 +274,16 @@ def _exigir_prazo_requisicao(host: str) -> None:
         raise HttpBudgetExceeded(host, 0.0, "tempo")
 
 
-def _executar_sync(client, method, url, host, kwargs):
-    """Uma tentativa síncrona; com prazo total, lê em streaming.
+def _ler_stream_sync(client, method, url, host, kwargs_limitado, resposta_ref):
+    """Lê o corpo em streaming conferindo o prazo a cada pedaço.
 
-    O timeout do httpx limita cada espera por dados, não a duração da
-    requisição: resposta parcelada lenta (um pedaço a cada poucos
-    segundos) passaria do prazo total sem nenhum timeout estourar.
-    Lendo em streaming e conferindo o prazo a cada pedaço, o prazo de
-    parede vale: vencido, a resposta é fechada e
-    ``HttpBudgetExceeded`` sobe. Os pedaços são os bytes brutos
-    (``iter_raw``): a resposta reconstruída aplica o
-    ``Content-Encoding`` uma vez só, como a chamada comum. Sem prazo total (ou cliente sem
-    ``stream``, como mocks), a chamada é a de sempre.
+    Os pedaços são os bytes brutos (``iter_raw``): a resposta
+    reconstruída aplica o ``Content-Encoding`` uma vez só, como a
+    chamada comum. ``resposta_ref`` recebe a resposta assim que os
+    cabeçalhos chegam, para quem espera poder fechá-la no vencimento.
     """
-    kwargs_limitado = _kwargs_com_timeout_limitado(host, kwargs)
-    if tempo_restante_requisicao() is None or not hasattr(client, "stream"):
-        return getattr(client, method.lower())(url, **kwargs_limitado)
     with client.stream(method, url, **kwargs_limitado) as response:
+        resposta_ref.append(response)
         pedacos = []
         for pedaco in response.iter_raw():
             pedacos.append(pedaco)
@@ -293,15 +300,56 @@ def _executar_sync(client, method, url, host, kwargs):
         return response
 
 
-async def _executar_async(client, method, url, host, kwargs):
-    """``_executar_sync`` assíncrono, com a mesma leitura em streaming."""
+def _executar_sync(client, method, url, host, kwargs):
+    """Uma tentativa síncrona; com prazo total, prazo de parede absoluto.
+
+    O timeout do httpx limita cada espera por dados, não a duração da
+    requisição: resposta parcelada lenta (um pedaço a cada poucos
+    segundos, sempre abaixo do timeout de leitura) passaria do prazo
+    total sem nenhum timeout estourar, e conferir o relógio só entre
+    pedaços liberaria quem chamou tarde demais. Por isso, com prazo
+    total, a leitura em streaming roda numa thread daemon e quem
+    chamou espera no máximo o restante: vencido, fecha a resposta (se
+    os cabeçalhos já chegaram, o que encerra a leitura no socket),
+    descarta o resultado tardio e levanta ``HttpBudgetExceeded`` no
+    instante do vencimento. Sem prazo total (ou cliente sem
+    ``stream``, como mocks), a chamada é a de sempre.
+    """
     kwargs_limitado = _kwargs_com_timeout_limitado(host, kwargs)
-    if tempo_restante_requisicao() is None or not hasattr(client, "stream"):
-        # O endpoint assinado do Qobuz historicamente usa .request() no projeto;
-        # manter essa interface também preserva clientes e mocks compatíveis.
-        if "track/lyricsUrl" in url:
-            return await client.request(method.lower(), url, **kwargs_limitado)
-        return await getattr(client, method.lower())(url, **kwargs_limitado)
+    restante = tempo_restante_requisicao()
+    if restante is None or not hasattr(client, "stream"):
+        return getattr(client, method.lower())(url, **kwargs_limitado)
+    caixa: dict[str, Any] = {}
+    resposta_ref: list[Any] = []
+
+    def alvo() -> None:
+        try:
+            caixa["resposta"] = _ler_stream_sync(client, method, url, host, kwargs_limitado, resposta_ref)
+        except BaseException as erro:  # entregue a quem chamou, sem vazar
+            caixa["erro"] = erro
+
+    # Contexto copiado de propósito: o orçamento (ContextVar) tem de
+    # valer dentro da thread, senão a conferência entre pedaços some.
+    fio = threading.Thread(
+        target=contextvars.copy_context().run,
+        args=(alvo,),
+        daemon=True,
+        name="ultra-http-prazo",
+    )
+    fio.start()
+    fio.join(restante)
+    if fio.is_alive():
+        for resposta in resposta_ref:
+            with contextlib.suppress(Exception):
+                resposta.close()
+        raise HttpBudgetExceeded(host, 0.0, "tempo", fio=fio)
+    if "erro" in caixa:
+        raise caixa["erro"]
+    return caixa["resposta"]
+
+
+async def _ler_stream_async(client, method, url, host, kwargs_limitado):
+    """``_ler_stream_sync`` assíncrono, com a mesma leitura em streaming."""
     async with client.stream(method, url, **kwargs_limitado) as response:
         pedacos = []
         async for pedaco in response.aiter_raw():
@@ -317,6 +365,31 @@ async def _executar_async(client, method, url, host, kwargs):
                 extensions=response.extensions,
             )
         return response
+
+
+async def _executar_async(client, method, url, host, kwargs):
+    """``_executar_sync`` assíncrono, com cancelamento no vencimento.
+
+    Diferente do síncrono, aqui o prazo cancela a operação em
+    andamento de verdade (``asyncio.wait_for``): cabeçalhos ou pedaço
+    que não chegam até o vencimento abortam e o ``async with`` fecha
+    a resposta antes de ``HttpBudgetExceeded`` subir.
+    """
+    kwargs_limitado = _kwargs_com_timeout_limitado(host, kwargs)
+    restante = tempo_restante_requisicao()
+    if restante is None or not hasattr(client, "stream"):
+        # O endpoint assinado do Qobuz historicamente usa .request() no projeto;
+        # manter essa interface também preserva clientes e mocks compatíveis.
+        if "track/lyricsUrl" in url:
+            return await client.request(method.lower(), url, **kwargs_limitado)
+        return await getattr(client, method.lower())(url, **kwargs_limitado)
+    try:
+        return await asyncio.wait_for(
+            _ler_stream_async(client, method, url, host, kwargs_limitado),
+            timeout=restante,
+        )
+    except (TimeoutError, asyncio.TimeoutError) as erro:
+        raise HttpBudgetExceeded(host, 0.0, "tempo") from erro
 
 
 def request_sync(

@@ -666,6 +666,33 @@ def test_fila_do_semaforo_respeita_o_orcamento():
     assert decorrido < 2.0
 
 
+def test_on_provider_google_so_na_consulta_real():
+    sessao = SessaoGoogle()
+    eventos = []
+    assert traduzir_lrc_automatico(sessao, ORIGINAL, "pt", on_provider=eventos.append) is not None
+    assert eventos == ["Google Tradutor"]
+    # Cache: sem consulta nova, sem anúncio novo.
+    assert traduzir_lrc_automatico(sessao, ORIGINAL, "pt", on_provider=eventos.append) is not None
+    assert eventos == ["Google Tradutor"]
+    # Sem linha enviável: nada a consultar, nada a anunciar.
+    vocalizacao = "[00:01.00]Oh oh oh, la la la"
+    assert traduzir_lrc_automatico(sessao, vocalizacao, "pt", on_provider=eventos.append) is None
+    assert eventos == ["Google Tradutor"]
+    # Prazo vencido: original sozinha, sem anúncio e sem tocar a rede.
+    limpar_cache_traducao_automatica()
+    chamadas_antes = len(sessao.chamadas)
+    with http_budget(0, limitar_timeout=True):
+        assert traduzir_lrc_automatico(sessao, ORIGINAL, "pt", on_provider=eventos.append) is None
+    assert eventos == ["Google Tradutor"]
+    assert len(sessao.chamadas) == chamadas_antes
+    # Callback quebrado não derruba a tradução.
+
+    def evento_quebrado(rotulo):
+        raise RuntimeError("tela quebrou")
+
+    assert traduzir_lrc_automatico(sessao, ORIGINAL, "pt", on_provider=evento_quebrado) is not None
+
+
 # ------------------------------------------------------------------ COMMENT
 def test_comment_automatica_exato_flac_e_mp3(tmp_path, monkeypatch):
     sessao = SessaoGoogle()
@@ -732,3 +759,113 @@ def test_settings_antigo_sem_o_atributo_continua_servindo():
     resultado = _rodar(eng)
     assert resultado["bilingual"] is False  # sem opt-in, sem Google
     assert sessao.chamadas == []
+
+
+def test_cabecalhos_lentos_mantem_vaga_ate_thread_terminar():
+    # Cabeçalhos que demoram além do prazo: quem chamou recebe a
+    # original no vencimento, mas a vaga do semáforo continua ocupada
+    # até a consulta realmente acabar -- traduções vencidas não furam
+    # o limite de duas simultâneas.
+    import contextlib
+
+    class SessaoCabecalhoLento:
+        def stream(self, method, url, **kwargs):
+            @contextlib.contextmanager
+            def _fluxo():
+                time.sleep(0.6)  # cabeçalhos parcelados além do prazo
+                yield _Resposta(dados=[[[], None, "en"]])
+
+            return _fluxo()
+
+    inicio = time.monotonic()
+    with http_budget(0.2, limitar_timeout=True):
+        resultado = traduzir_lrc_automatico(SessaoCabecalhoLento(), ORIGINAL, "pt")
+    assert resultado is None
+    assert time.monotonic() - inicio < 0.45  # original no vencimento
+    # Uma vaga ocupada pela thread vencida: sobra só a outra.
+    assert traducao_mod._semaforo.acquire(timeout=0.05) is True
+    try:
+        assert traducao_mod._semaforo.acquire(timeout=0.05) is False
+    finally:
+        traducao_mod._semaforo.release()
+    # Terminada a consulta, a vaga volta.
+    limite = time.monotonic() + 2
+    while time.monotonic() < limite:
+        if traducao_mod._semaforo.acquire(timeout=0.05):
+            traducao_mod._semaforo.release()
+            if traducao_mod._semaforo.acquire(timeout=0.05):
+                traducao_mod._semaforo.release()
+                break
+        time.sleep(0.02)
+    else:
+        raise AssertionError("vaga do semáforo não voltou")
+
+
+def test_faixa_vencida_nao_prende_a_outra_vaga():
+    # A vence com cabeçalhos lentos e segue ocupando a vaga dela; B,
+    # na outra vaga, recebe tradução válida e devolve a vaga sem
+    # esperar a leitura abandonada de A terminar.
+    import contextlib
+    import json as json_mod
+
+    class SessaoDuasFaixas:
+        def stream(self, method, url, params=None, headers=None, timeout=None):
+            payload = (params or {})["q"]
+
+            @contextlib.contextmanager
+            def _fluxo():
+                if "Hello brave new world" not in payload:
+                    time.sleep(0.8)  # cabeçalhos de A além do prazo
+                    yield _Resposta(dados=[[[], None, "en"]])
+                    return
+                linhas = payload.splitlines()
+                saida = []
+                for i in range(0, len(linhas), 2):
+                    saida.append(f"{linhas[i]}\nOlá, admirável mundo novo")
+                dados = [[["\n".join(saida), payload, None, None]], None, "en"]
+                corpo = json_mod.dumps(dados).encode()
+
+                class _Resp:
+                    status_code = 200
+
+                    def __init__(self):
+                        self.headers = {"content-type": "application/json"}
+
+                    def iter_raw(self):
+                        yield corpo
+
+                    def json(self):
+                        return dados
+
+                    def close(self):
+                        pass
+
+                yield _Resp()
+
+            return _fluxo()
+
+    sessao = SessaoDuasFaixas()
+    with http_budget(0.2, limitar_timeout=True):
+        assert traduzir_lrc_automatico(sessao, ORIGINAL, "pt") is None
+    inicio = time.monotonic()
+    with http_budget(1.0, limitar_timeout=True):
+        resultado_b = traduzir_lrc_automatico(sessao, "[00:01.00]Hello brave new world", "pt")
+    assert resultado_b is not None
+    assert "Olá, admirável mundo novo" in resultado_b.lrc
+    assert time.monotonic() - inicio < 0.5  # B não esperou A
+    # Vaga de B devolvida; a de A continua ocupada até a leitura acabar.
+    assert traducao_mod._semaforo.acquire(timeout=0.05) is True
+    try:
+        assert traducao_mod._semaforo.acquire(timeout=0.05) is False
+    finally:
+        traducao_mod._semaforo.release()
+    limite = time.monotonic() + 2
+    while time.monotonic() < limite:
+        if traducao_mod._semaforo.acquire(timeout=0.05):
+            traducao_mod._semaforo.release()
+            if traducao_mod._semaforo.acquire(timeout=0.05):
+                traducao_mod._semaforo.release()
+                break
+        time.sleep(0.02)
+    else:
+        raise AssertionError("vaga de A não voltou")

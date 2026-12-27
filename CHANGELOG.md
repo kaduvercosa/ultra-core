@@ -41,6 +41,17 @@
   LyricsPlus, SimpMusic, LRCLIB, KuGou, Megalobiz), sem mudar
   `PROVEDORES_DE_LETRA` nem a cascata. Aditivo e retrocompatível:
   PyPI segue a 0.10.6 e programa com núcleo antigo não quebra.
+- **Teto total da tradução automática do Google (master, não
+  lançado):** o orçamento de 15 s do Google agora limita o timeout de
+  verdade (`limitar_timeout=True`), não só esperas/cooldown: a fila do
+  semáforo (2 traduções simultâneas) e todos os lotes sequenciais
+  compartilham o mesmo prazo, o lote seguinte só recebe o timeout que
+  restou e resposta depois do prazo é descartada, entregando a letra
+  original sem tradução. Sem `total_budget`, o teto é 15 s (ou
+  `network_budget`, se menor); com `total_budget=45`, vale o menor
+  entre os 15 s e o restante da cascata. `on_provider` também anuncia
+  `"Google Tradutor"` quando a consulta realmente vai acontecer (sem
+  cache, com linhas enviáveis e prazo vivo), sem quebrar a API.
 - **Prazo total opcional da cascata de letras (master, não lançado):**
   `fetch_and_inject(total_budget=segundos)` compartilha um teto só
   entre todos os provedores e a tradução automática (Google) da
@@ -51,9 +62,9 @@
   reserva já achada é entregue como está em vez de se perder; sem
   reserva, o resultado marca `deadline_exceeded=True` com erro de
   tempo esgotado. `on_provider` opcional avisa o rótulo da fonte
-  antes de cada consulta. Sem `total_budget`, nada muda: sem teto
-  total e timeout da requisição intocado (qobuz/tidal seguem iguais;
-  quem ganha é quem tinha teto externo, como o deezer).
+  antes de cada consulta. Sem `total_budget`, os provedores seguem
+  sem teto total e com o timeout da requisição intocado; só o Google
+  mantém o teto próprio de 15 s do item acima.
 - **Linha viva única, sem "Aguardando" repetido (master, não
   lançado):** a linha transitória de demora nunca ocupa a última
   coluna (prefixo `[*] ` conta na largura; truncamento pelo meio
