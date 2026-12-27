@@ -1629,7 +1629,7 @@ class LyricsEngine:
             return True
 
         if destinos.ttml_arquivo and estruturada is not None:
-            result["saved_ttml"] = gravar_sidecar_ttml(file_path, estruturada)
+            result["saved_ttml"] = gravar_sidecar_ttml(file_path, estruturada, fonte=candidate.source)
         if destinos.lrc_embutida or destinos.ttml_embutida:
             gravou = self._inject_metadata(
                 file_path,
@@ -1654,6 +1654,7 @@ class LyricsEngine:
                 candidate.text,
                 source=candidate.source,
                 language=candidate.language,
+                translation_kind=getattr(candidate, "translation_kind", "") or "",
             )
 
         if result["embedded"] or result["saved_external"] or result.get("saved_ttml"):
@@ -2988,6 +2989,7 @@ class LyricsEngine:
                 return None
             fonte = ""
             bilingue = False
+            tipo_sidecar = ""
             linhas = []
             for linha in bruto.splitlines():
                 marca = re.match(r"\[by:(.*)\]\s*$", linha.strip(), re.IGNORECASE)
@@ -3000,15 +3002,43 @@ class LyricsEngine:
                     # conta humana (protege a tradução existente).
                     bilingue = "+" in idioma.group(1)
                     continue
+                marca_tipo = re.match(r"\[tr:(.*)\]\s*$", linha.strip(), re.IGNORECASE)
+                if marca_tipo:
+                    if marca_tipo.group(1).strip().lower() in {"automatica", "automática"}:
+                        tipo_sidecar = "automatica"
+                    continue
                 linhas.append(linha)
             texto = "\n".join(linhas).strip()
             if not texto:
                 return None
-            return {"texto": texto, "source": fonte, "bilingual": bilingue, "tipo": ""}
+            if (
+                not tipo_sidecar
+                and bilingue
+                and embutida
+                and embutida["tipo"] == "automatica"
+                and fonte
+                and fonte == embutida["source"]
+                and texto == embutida["texto"].strip()
+            ):
+                # Cópia antiga sem [tr:]: mesma letra/fonte da embutida
+                # marcada automática herda a marca (não vira humana).
+                tipo_sidecar = "automatica"
+            return {
+                "texto": texto,
+                "source": fonte,
+                "bilingual": bilingue,
+                "tipo": tipo_sidecar,
+            }
 
-        def _de_ttml(bruto: str) -> dict[str, Any] | None:
+        def _de_ttml(bruto: str, fonte_sidecar: bool = False) -> dict[str, Any] | None:
             if not str(bruto or "").strip():
                 return None
+            fonte_ttml = source
+            if fonte_sidecar:
+                marca = re.search(r"<!--\s*ultra-core:fonte=(.*?)\s*-->", str(bruto))
+                # Sidecar sem fonte gravada: origem desconhecida
+                # (conservador), nunca a da embutida independente.
+                fonte_ttml = marca.group(1).strip() if marca else ""
             try:
                 estruturada = letra_de_ttml(str(bruto))
             except Exception:
@@ -3017,8 +3047,10 @@ class LyricsEngine:
                 return None
             linhas = []
             for linha in estruturada.linhas:
-                inicio = linha.inicio_ms or 0
-                marca = f"[{inicio // 60000:02d}:{(inicio % 60000) / 1000:06.3f}]"
+                inicio = linha.inicio_ms
+                marca = (
+                    f"[{inicio // 60000:02d}:{(inicio % 60000) / 1000:06.3f}]" if inicio is not None else ""
+                )
                 if linha.texto.strip():
                     linhas.append(marca + linha.texto.strip())
                 if linha.traducao and linha.traducao.strip():
@@ -3027,7 +3059,7 @@ class LyricsEngine:
                 return None
             return {
                 "texto": "\n".join(linhas),
-                "source": source,
+                "source": fonte_ttml,
                 "bilingual": bool(estruturada.bilingue),
                 "tipo": estruturada.tipo_traducao or "",
             }
@@ -3038,7 +3070,7 @@ class LyricsEngine:
             caminho = os.path.splitext(str(file_path))[0] + ".ttml"
             try:
                 with open(caminho, encoding="utf-8", errors="replace") as arquivo:
-                    return _de_ttml(arquivo.read())
+                    return _de_ttml(arquivo.read(), fonte_sidecar=True)
             except OSError:
                 return None
 
@@ -3081,6 +3113,7 @@ class LyricsEngine:
         synced_lyrics: Any,
         source: Any = None,
         language: Any = None,
+        translation_kind: Any = "",
     ) -> bool:
         """
         Salva a letra sincronizada em .lrc com fonte e idioma no cabecalho.
@@ -3099,6 +3132,10 @@ class LyricsEngine:
                 header_lines.append(f"[by:{source}]")
             if language:
                 header_lines.append(f"[la:{language}]")
+            if str(translation_kind or "").strip().lower() in {"automatica", "automática"}:
+                # Tipo no sidecar: reler não pode promover automática
+                # a humana e bloquear a renovação no --force.
+                header_lines.append("[tr:automatica]")
 
             synced_lyrics = self._normalize_lrc(synced_lyrics)
 

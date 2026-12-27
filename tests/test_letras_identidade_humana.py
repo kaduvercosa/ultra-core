@@ -199,3 +199,32 @@ def _candidata_texto(texto):
 
 def _consultar_texto(texto):
     return _consultar(_candidata_texto(texto))
+
+
+def test_kugou_hash_incompativel_nao_bloqueia_os_seguintes(monkeypatch):
+    from ultra_core.letras.provedores_extra import ExtraLyricsProviders
+
+    provedor = ExtraLyricsProviders(
+        session=MagicMock(),
+        settings=OpcoesLetra(),
+        candidate_factory=LyricsCandidate,
+        bilingual_builder=lambda a, b: a,
+    )
+    infos = [
+        {"hash": "errado", "songname": "Outra", "singername": "Artist", "duration": 200},
+        {"hash": "certo", "songname": "Song", "singername": "Artist", "duration": 200},
+    ]
+    resposta = MagicMock(status_code=200)
+    resposta.json = lambda: {"data": {"info": infos}}
+    monkeypatch.setattr(provedor, "_get", lambda *a, **k: resposta)
+    buscados = []
+    monkeypatch.setattr(
+        provedor,
+        "_kugou_search_lyrics",
+        lambda **kw: buscados.append(kw) or [{"id": 1, "accesskey": "k"}],
+    )
+    monkeypatch.setattr(provedor, "_kugou_download", lambda item: ORIGINAL)
+    query = LyricsQuery(artist="Artist", track="Song", album="Album", duration=200)
+    candidata = provedor.kugou(query)
+    assert candidata is not None and candidata.track == "Song"
+    assert buscados == [{"hash_value": "certo"}]

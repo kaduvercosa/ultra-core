@@ -623,32 +623,37 @@ class ExtraLyricsProviders:
             hashes = [item[1] for item in ordenados]
             info_por_hash = {item[1]: item[2] for item in ordenados}
 
-        # Identidade anda junto do resultado que a produziu: hash que
-        # trouxe a letra, ou o próprio item da busca por nome.
-        song_candidates = []
-        for song_hash in hashes[:3]:
-            found = self._kugou_search_lyrics(hash_value=song_hash)
-            if found:
-                info = info_por_hash.get(song_hash) or {}
-                identidade = self._identidade(info)
-                identidade["track"] = identidade.get("track") or str(info.get("songname") or "")
-                identidade["artist"] = identidade.get("artist") or str(info.get("singername") or "")
-                song_candidates.extend((item, identidade) for item in found)
-                break
-        if not song_candidates:
-            found = self._kugou_search_lyrics(keyword=keyword, duration=duration)
-            if found:
-                for item in found:
-                    identidade = self._identidade(item)
-                    identidade["track"] = identidade.get("track") or str(item.get("songname") or "")
-                    identidade["artist"] = identidade.get("artist") or str(item.get("singername") or "")
-                    song_candidates.append((item, identidade))
-        for item, identidade in song_candidates[:3]:
+        # Identidade anda junto do resultado que a produziu e é
+        # validada antes de aceitar o lote: hash incompatível não
+        # bloqueia os hashes seguintes nem a busca por nome.
+        def _tentar(itens, identidade):
             if not self._identidade_ok(identidade, query):
-                continue  # outra gravação: tenta o próximo resultado
-            lrc = self._kugou_download(item)
-            candidate = self._lrc_candidate(lrc, "KuGou", query, identidade=identidade)
-            if candidate and not self._is_kugou_instrumental(lrc):
+                return None
+            for item in itens[:3]:
+                lrc = self._kugou_download(item)
+                candidate = self._lrc_candidate(lrc, "KuGou", query, identidade=identidade)
+                if candidate and not self._is_kugou_instrumental(lrc):
+                    return candidate
+            return None
+
+        for song_hash in hashes[:3]:
+            info = info_por_hash.get(song_hash) or {}
+            identidade = self._identidade(info)
+            identidade["track"] = identidade.get("track") or str(info.get("songname") or "")
+            identidade["artist"] = identidade.get("artist") or str(info.get("singername") or "")
+            if not self._identidade_ok(identidade, query):
+                continue
+            found = self._kugou_search_lyrics(hash_value=song_hash)
+            candidate = _tentar(found, identidade) if found else None
+            if candidate:
+                return candidate
+        found = self._kugou_search_lyrics(keyword=keyword, duration=duration)
+        for item in found or []:
+            identidade = self._identidade(item)
+            identidade["track"] = identidade.get("track") or str(item.get("songname") or "")
+            identidade["artist"] = identidade.get("artist") or str(item.get("singername") or "")
+            candidate = _tentar([item], identidade)
+            if candidate:
                 return candidate
         return None
 

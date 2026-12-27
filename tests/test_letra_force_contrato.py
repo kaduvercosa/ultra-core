@@ -202,3 +202,35 @@ def test_force_sidecar_bilingue_nao_perde_traducao(tmp_path):
     assert resultado["kept_existing"] is True
     assert resultado["bilingual"] is True
     assert "Olá mundo" in (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
+
+
+def test_sidecar_ttml_fonte_persistida_e_plano_sem_tempo_inventado(tmp_path):
+    from ultra_core.letras.engine import letra_sincronizada_valida
+    from ultra_core.letras.ttml import LetraEstruturada, LinhaLetra, gravar_sidecar_ttml
+
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    estruturada = LetraEstruturada(
+        linhas=(LinhaLetra(texto="Hello world", inicio_ms=1000),),
+        idioma_original="en",
+    )
+    assert gravar_sidecar_ttml(arquivo, estruturada, fonte="LRCLIB")
+    existente = LyricsEngine._letra_existente(arquivo, {"ttml_arquivo"})
+    assert existente is not None and existente["source"] == "LRCLIB"
+    # TTML plano: leitura não inventa timestamp zero.
+    plano = LetraEstruturada(linhas=(LinhaLetra(texto="Hello world"),), idioma_original="en")
+    assert gravar_sidecar_ttml(arquivo, plano, fonte="Qobuz", only_synced_lyrics=False)
+    existente = LyricsEngine._letra_existente(arquivo, {"ttml_arquivo"})
+    assert existente is not None
+    assert not letra_sincronizada_valida(existente["texto"])
+
+
+def test_sidecar_lrc_tipo_automatica_nao_vira_humana(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    bilingue = "[00:01.000]Hello world\n[00:01.000]Olá mundo"
+    (tmp_path / "faixa.lrc").write_text(
+        f"[by:LRCLIB]\n[la:en+pt]\n[tr:automatica]\n{bilingue}\n", encoding="utf-8"
+    )
+    existente = LyricsEngine._letra_existente(arquivo, {"lrc_arquivo"})
+    assert existente is not None
+    assert existente["bilingual"] is True
+    assert existente["tipo"] == "automatica"
