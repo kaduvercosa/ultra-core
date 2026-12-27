@@ -340,7 +340,13 @@ def _baixar(config: Config, args: list[str]) -> int:
             _varrer_lixeira(
                 config,
                 humano=_humano(flags) and not atalho and not atalho_json,
-                dry_run=_dry_run_efetivo(config, flags),
+                # Direto do Atalho: só os donos dos links contam p/ o
+                # dry-run do perfil; com @fila, qualquer dono pode vir.
+                dry_run=_dry_run_efetivo(
+                    config,
+                    flags,
+                    None if tem_fila else tuple(dict.fromkeys(item.programa for item in iniciais)),
+                ),
             )
         try:
             return baixar_fila(

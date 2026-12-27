@@ -415,3 +415,20 @@ def test_dry_run_do_perfil_segura_a_varredura(tmp_path, monkeypatch):
     assert cli.main(["cleanup", "--em", "tidal"]) == 0
     assert chamadas[-1]["dry_run"] is True
     assert chamadas[-1]["forcar"] is True
+
+
+def test_dry_run_de_outro_servico_nao_segura_atalho_direto(tmp_path, monkeypatch):
+    chamadas = []
+
+    def falso(**kwargs):
+        chamadas.append(kwargs)
+        return ResultadoLimpezaLixeira(executou=True, simulado=kwargs["dry_run"])
+
+    monkeypatch.setattr(cli, "limpar_lixeira_automatica", falso)
+    config_dir = tmp_path / "config"
+    monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(config_dir))
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setattr(cli, "baixar_fila", lambda *a, **k: 0)
+    gravar("flags_qobuz", "--dry-run", caminho=str(config_dir / "config.ini"))
+    assert cli.main(["dl", "--atalho", "https://tidal.com/album/123"]) == 0
+    assert chamadas[-1]["dry_run"] is False  # simulação é do Qobuz, download é do Tidal
