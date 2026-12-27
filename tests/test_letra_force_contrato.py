@@ -312,3 +312,64 @@ def test_force_ttml_externo_sem_fonte_continua_conservador(tmp_path):
     resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True, forcar=True)
     assert resultado["kept_existing"] is True
     engine._provider_lrclib.assert_not_called()
+
+
+def test_ttml_embutido_antigo_preserva_fonte_ao_preencher_lrc(tmp_path):
+    # TTML embutido antigo (sem marca, fonte só nas tags) + LRC
+    # vazio, ambos/embutida: 1ª execução preenche o LRC com LRCLIB
+    # e grava a fonte antiga no XML; 2ª não rebaixa o TTML Qobuz.
+    from ultra_core.letras.ttml import LetraEstruturada, LinhaLetra, renderizar_ttml
+
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    estruturada = LetraEstruturada(
+        linhas=(LinhaLetra(texto="Hello world", inicio_ms=1000),),
+        idioma_original="en",
+    )
+    ttml_antigo = renderizar_ttml(estruturada)  # sem marca de fonte
+    gravar_tags(arquivo, {"LYRICS_TTML": ttml_antigo, "LYRICS_SOURCE": "Qobuz"})
+    opcoes = {"lyrics_format": "ambos", "lyrics_location": "embutida"}
+    primeiro = _engine_destinos(candidata(texto=OUTRA), **opcoes).fetch_and_inject(
+        arquivo, "Artista", "Faixa", "Álbum", quiet=True, forcar=True
+    )
+    assert primeiro["success"] is True
+    tags = ler_tags(arquivo)
+    assert tags["LYRICS"] == [OUTRA]  # LRC vazio preenchido
+    assert "ultra-core:fonte=Qobuz" in tags["LYRICS_TTML"][0]  # fonte preservada
+    existente = LyricsEngine._letra_existente(arquivo, {"ttml_embutida"})
+    assert existente is not None and existente["source"] == "Qobuz"
+    # Segunda execução igual: TTML Qobuz não vira LRCLIB por empate.
+    segundo = _engine_destinos(candidata(texto=SINCRONIZADA), **opcoes).fetch_and_inject(
+        arquivo, "Artista", "Faixa", "Álbum", quiet=True, forcar=True
+    )
+    assert segundo["success"] is True  # LRC renova no empate
+    tags = ler_tags(arquivo)
+    assert "ultra-core:fonte=Qobuz" in tags["LYRICS_TTML"][0]
+    assert "[00:01.000]" in LyricsEngine._letra_existente(arquivo, {"ttml_embutida"})["texto"]
+
+
+def test_reserva_so_do_arquivo_nao_bloqueia_melhora_da_embutida(tmp_path):
+    # Embutida Musixmatch (rank 4) + .lrc vazio, ambos: Unison
+    # monolíngue (rank 5) vira reserva só do arquivo; LyricsPlus
+    # (rank 3, sem tradução) não é pulada e melhora a embutida.
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    gravar_tags(
+        arquivo,
+        {"LYRICS": SINCRONIZADA, "LYRICS_SOURCE": "Musixmatch", "LYRICS_BILINGUAL": "0"},
+    )
+    engine = LyricsEngine(
+        session=MagicMock(),
+        settings=OpcoesLetra(
+            lyrics_providers=("unison", "lyricsplus"),
+            lyrics_location="ambos",
+            lyrics_translation_lang="pt",
+        ),
+    )
+    engine._provider_unison = MagicMock(return_value=candidata(texto=OUTRA, source="Unison"))
+    engine._provider_lyricsplus = MagicMock(
+        return_value=candidata(texto="[00:05.000]Hello world\n[00:07.000]Again", source="LyricsPlus")
+    )
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True, forcar=True)
+    engine._provider_lyricsplus.assert_called()  # não pulada pela reserva
+    assert resultado["success"] is True
+    assert "[00:05.000]" in ler_tags(arquivo)["LYRICS"][0]  # embutida melhorou
+    assert (tmp_path / "faixa.lrc").exists()  # arquivo preenchido

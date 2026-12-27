@@ -577,3 +577,54 @@ def test_interrupcao_nao_comeca_download_novo_durante_limpeza():
     fio.join(timeout=10)
     assert desfecho == ["interrompido"]
     assert 3 not in baixados
+
+
+def test_capa_dois_grupos_cancelamento_na_limpeza_sem_orfa():
+    # Cancelar de novo durante a limpeza dos dois grupos não pode
+    # propagar na primeira busca e deixar a segunda órfã.
+    limpeza: dict[str, asyncio.Event] = {}
+    liberar: dict[str, asyncio.Event] = {}
+
+    async def pre_capa(item):
+        grupo = str(item.grupo_capa)
+        limpeza.setdefault(grupo, asyncio.Event())
+        liberar.setdefault(grupo, asyncio.Event())
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            limpeza[grupo].set()
+            await liberar[grupo].wait()
+            raise
+
+    async def baixar(item):
+        await asyncio.sleep(60)
+
+    async def cenario():
+        tarefa = asyncio.ensure_future(
+            executar_pipeline(
+                [
+                    ItemPlano(1, grupo_capa="album-a"),
+                    ItemPlano(2, grupo_capa="album-b"),
+                    ItemPlano(3, grupo_capa="album-a"),
+                    ItemPlano(4, grupo_capa="album-b"),
+                ],
+                GanchosPipeline(pre_capa=pre_capa, baixar=baixar),
+                workers=2,
+            )
+        )
+        await asyncio.sleep(0.05)
+        tarefa.cancel()
+        await asyncio.wait_for(
+            asyncio.gather(*(limpeza[g].wait() for g in ("album-a", "album-b"))), timeout=1
+        )
+        tarefa.cancel()  # segundo cancelamento, já na limpeza
+        liberar["album-a"].set()
+        await asyncio.sleep(0.05)
+        assert not tarefa.done()  # album-b ainda limpando: não propaga
+        liberar["album-b"].set()
+        with pytest.raises(asyncio.CancelledError):
+            await tarefa
+        pendentes = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+        assert pendentes == []
+
+    rodar(cenario())

@@ -318,8 +318,13 @@ async def executar_pipeline(
             evento(item, "pre_capa")
         return asyncio.ensure_future(_aguardar_tarefa(entrada["tarefa"]))
 
-    async def _aguardar_encerramento(tarefa: asyncio.Task[Any]) -> None:
-        """Aguarda a busca compartilhada terminar, mesmo sob cancelamento."""
+    async def _aguardar_encerramento(tarefa: asyncio.Task[Any]) -> bool:
+        """Aguarda a busca compartilhada terminar, mesmo sob cancelamento.
+
+        Devolve se houve cancelamento externo durante a espera: quem
+        chama só propaga depois de aguardar todas as buscas, para
+        nenhuma ficar órfã quando há vários grupos limpando.
+        """
         cancelamento_externo = False
         while not tarefa.done():
             try:
@@ -330,8 +335,7 @@ async def executar_pipeline(
                 cancelamento_externo = True
             except BaseException:
                 break
-        if cancelamento_externo:
-            raise asyncio.CancelledError
+        return cancelamento_externo
 
     async def liberar_capa(item: ItemPlano) -> None:
         if item.grupo_capa is None or ganchos.pre_capa is None:
@@ -341,7 +345,8 @@ async def executar_pipeline(
         tarefa = entrada["tarefa"]
         if entrada["restantes"] <= 0 and tarefa is not None and not tarefa.done():
             tarefa.cancel()
-            await _aguardar_encerramento(tarefa)
+            if await _aguardar_encerramento(tarefa):
+                raise asyncio.CancelledError
 
     async def encerrar_grupos_capa() -> None:
         # Itens que nunca começaram (fatal/cancelamento) não liberam:
@@ -353,8 +358,15 @@ async def executar_pipeline(
         ]
         for tarefa in pendentes:
             tarefa.cancel()
+        # Aguarda TODAS antes de propagar cancelamento externo que
+        # chegue durante a limpeza: propagar na primeira deixaria as
+        # demais buscas rodando depois que o pipeline retorna.
+        cancelamento_externo = False
         for tarefa in pendentes:
-            await _aguardar_encerramento(tarefa)
+            if await _aguardar_encerramento(tarefa):
+                cancelamento_externo = True
+        if cancelamento_externo:
+            raise asyncio.CancelledError
 
     async def pos_processar(item: ItemPlano, resultado: ResultadoPipeline, capa: Any, letra: Any) -> None:
         passos: list[tuple[str, Callable[[], Awaitable[Any]] | None]] = [
