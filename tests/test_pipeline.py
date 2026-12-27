@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import threading
 
 import pytest
@@ -350,10 +351,8 @@ def test_base_exception_cancela_pre_busca_sem_orfa():
         assert pendentes == []
 
     def alvo() -> None:
-        try:
+        with contextlib.suppress(KeyboardInterrupt):
             rodar(cenario())
-        except KeyboardInterrupt:
-            pass
 
     fio = threading.Thread(target=alvo)
     fio.start()
