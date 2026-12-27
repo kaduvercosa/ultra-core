@@ -43,6 +43,9 @@ CHAVES = (
     "flags_tidal",
     "flags_deezer",
     "notificar",
+    "trash_auto_clean",
+    "trash_retention_days",
+    "trash_max_size_mb",
 )
 
 _PADROES = {
@@ -58,6 +61,12 @@ _PADROES = {
     "flags_deezer": "",
     # Notificação de fim de fila: opt-in explícito (true), padrão não.
     "notificar": "",
+    # Lixeira do a-Shell/iOS: mesmos nomes/defaults das chaves comuns
+    # (ultra_core.configuracao); o udl varre antes de delegar e no
+    # doctor. ULTRA_TRASH_AUTO_CLEAN=0/1 sobrescreve o ligado.
+    "trash_auto_clean": "true",
+    "trash_retention_days": "7",
+    "trash_max_size_mb": "1024",
 }
 
 
@@ -184,6 +193,26 @@ def ler_config(perfil: str = "", caminho: str | None = None) -> Config:
 def gravar(chave: str, valor: str, *, perfil: str = "", caminho: str | None = None) -> str:
     if chave not in CHAVES:
         raise ErroUso(f"chave desconhecida: {chave!r} (válidas: {', '.join(CHAVES)})")
+    if chave == "trash_auto_clean" and valor.strip().lower() not in (
+        "true",
+        "false",
+        "1",
+        "0",
+        "yes",
+        "no",
+        "on",
+        "off",
+    ):
+        raise ErroUso(f"trash_auto_clean inválido: {valor!r} (use true ou false)")
+    if chave in ("trash_retention_days", "trash_max_size_mb"):
+        teto = 365 if chave == "trash_retention_days" else 1048576
+        try:
+            numero = int(valor.strip())
+        except ValueError:
+            raise ErroUso(f"{chave} inválido: {valor!r} (use um número inteiro)") from None
+        if not 0 <= numero <= teto:
+            raise ErroUso(f"{chave} inválido: {valor!r} (use de 0 a {teto})")
+        valor = str(numero)
     if chave in ("programa_padrao", "isrc_padrao", "id_padrao") and valor:
         if valor.strip().lower() not in PROGRAMAS:
             raise ErroUso(f"{chave} inválido: {valor!r} (use qobuz, tidal, deezer ou vazio)")

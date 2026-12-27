@@ -2,6 +2,26 @@
 
 ## Em desenvolvimento
 
+- **Limpeza automática da lixeira do a-Shell/iOS (master, não
+  lançado):** novo `ultra_core.lixeira`
+  (`limpar_lixeira_automatica`/`inspecionar_lixeira`/
+  `ResultadoLimpezaLixeira`) varre `~/Documents/.Trash` (e
+  `~/.Trash`) só no iOS/a-Shell detectado -- fora disso, no-op com
+  motivo. Pasta `.Trash` symlink é recusada, symlink interno apaga
+  só o link, a pasta em si nunca some e só conteúdos de primeiro
+  nível saem como unidade. Regra pelas chaves comuns novas
+  `trash_auto_clean=true`, `trash_retention_days=7` e
+  `trash_max_size_mb=1024` (0 = sem teto; completar só acrescenta
+  faltante): retenção apaga o vencido e o teto apaga as mais
+  antigas até caber, com graça de 1 hora. Throttle por marcador
+  compartilhado `~/Documents/.ultra-dl/.trash-auto-clean`
+  (1x/24h; espaço livre < 2 GiB ou força destravam) e
+  `ULTRA_TRASH_AUTO_CLEAN=0/1` sobrescreve o ligado. O `udl` varre
+  antes de delegar download/fila/retry (silencioso no Atalho/JSON/
+  quiet, linha só quando libera no terminal humano) e no
+  `doctor` (item Lixeira no painel, objeto `trash` no `--json`,
+  `--fix` força, `--dry-run` só simula). PyPI segue a 0.10.6, que
+  ainda não tem esta API; validação no aparelho pendente.
 - **Pipeline de download compartilhado (master, não lançado):**
   novo `ultra_core.pipeline` com o contrato único dos três
   programas -- plano/índice, pré-busca de capa+letra em paralelo

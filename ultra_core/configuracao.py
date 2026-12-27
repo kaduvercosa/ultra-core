@@ -272,6 +272,34 @@ CHAVES_COMUNS: tuple[ChaveConfig, ...] = (
         completavel=False,
         descricao="legada: migra para lyrics_format/lyrics_location=ambos",
     ),
+    # Lixeira do a-Shell/iOS (ultra_core.lixeira): limpeza automática
+    # segura de ~/Documents/.Trash só no iOS, 1x/24h (espaço livre
+    # baixo ou doctor --fix/cleanup destravam). Retenção apaga o mais
+    # velho que o prazo; teto apaga as mais antigas até caber, com
+    # graça de 1 hora. 0 no teto = sem teto. Completar só acrescenta
+    # a chave faltante, nunca sobrescreve a escolha gravada.
+    ChaveConfig(
+        "trash_auto_clean",
+        "bool",
+        "true",
+        descricao="limpar a lixeira do a-Shell/iOS automaticamente (só no iOS)",
+    ),
+    ChaveConfig(
+        "trash_retention_days",
+        "int",
+        "7",
+        minimo=0,
+        maximo=365,
+        descricao="dias na lixeira do iOS antes de apagar (0 = sem espera)",
+    ),
+    ChaveConfig(
+        "trash_max_size_mb",
+        "int",
+        "1024",
+        minimo=0,
+        maximo=1048576,
+        descricao="teto da lixeira do iOS em MB (0 = sem teto; graça de 1 hora)",
+    ),
     # Estado/biblioteca
     ChaveConfig("no_database", "bool", "false"),
     ChaveConfig("write_sentinel", "bool", "true"),

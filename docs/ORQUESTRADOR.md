@@ -398,11 +398,23 @@ têm pip próprio.
 
 ## Doctor, completion, hooks e fila com retry
 
-- `udl doctor [--completo] [--json]`: dispositivo, Python, config,
+- Antes de delegar download/fila/retry (e no `cleanup`
+  compartilhado, como força), o `udl` varre a lixeira do
+  a-Shell/iOS (`ultra_core.lixeira`, master não lançado): fora do
+  iOS é no-op; no terminal humano, linha concisa só quando
+  libera algo (aviso antes se o volume é grande); Atalho/JSON/
+  `--quiet` nunca recebem a linha e `--dry-run` nunca apaga.
+  Chaves no config do orquestrador: `trash_auto_clean`,
+  `trash_retention_days`, `trash_max_size_mb`.
+- `udl doctor [--completo] [--json] [--fix] [--dry-run] [--quiet]`:
+  dispositivo, Python, config,
   downloads padrão, cache, terminal e os três programas, cada um com
   a origem da resolução (`origem`/`clone` no JSON; `clone em
   ~/deezer-dl-ultra` no painel/home/rotear); `--json` entrega
-  estruturado e `--completo` roda o doctor de cada programa (pela
+  estruturado, o item **Lixeira** mostra tamanho/itens/regra e o
+  que liberou (objeto `trash` no JSON; `--fix` força a varredura
+  ignorando o throttle de 24h, `--dry-run` só simula) e
+  `--completo` roda o doctor de cada programa (pela
   rota clone inclusive). `udl update --check` não consulta o PyPI
   pelo Deezer, que ainda não está lá.
 - `udl completion bash|zsh|fish|powershell`: PowerShell sai como

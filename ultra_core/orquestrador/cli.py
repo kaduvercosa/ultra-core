@@ -24,6 +24,7 @@ from ultra_core.configuracao import backup_sem_segredos
 from ultra_core.demora import configurar_demora, vigiar
 from ultra_core.fila import TOKEN as TOKEN_FILA
 from ultra_core.fila import FilaCompartilhada, FilaOcupada, Item, rotulo_com_nome, ultimo_erro
+from ultra_core.lixeira import ResultadoLimpezaLixeira, limpar_lixeira_automatica
 from ultra_core.orquestrador import programas
 from ultra_core.orquestrador.config import CHAVES, Config, gravar, ler_config, perfis_disponiveis
 from ultra_core.orquestrador.consumo import baixar_fila
@@ -39,6 +40,7 @@ from ultra_core.plataforma import (
     pasta_downloads_padrao,
     preparar_terminal,
 )
+from ultra_core.ui.terminal import format_bytes
 
 _ALIASES_PROGRAMA = {
     "qobuz": "qobuz",
@@ -190,6 +192,85 @@ def _cancelado(resultado: int) -> bool:
     return resultado in (130, 143) and programas.cancelado_por_sinal()
 
 
+def _config_lixeira(config: Config) -> tuple[bool, int, int]:
+    """(ligada, retenção dias, teto MB) do config, com padrão seguro.
+
+    Valor inválido gravado à mão não derruba download nem doctor:
+    cai no padrão da tabela comum (true/7/1024).
+    """
+    ligada = config["trash_auto_clean"].strip().lower() not in ("false", "0", "no", "off", "não", "nao")
+
+    def numero(chave: str, padrao: int, teto: int) -> int:
+        try:
+            return min(teto, max(0, int(config[chave].strip())))
+        except ValueError:
+            return padrao
+
+    return ligada, numero("trash_retention_days", 7, 365), numero("trash_max_size_mb", 1024, 1048576)
+
+
+def _varrer_lixeira(
+    config: Config,
+    *,
+    humano: bool = True,
+    anunciar: bool | None = None,
+    forcar: bool = False,
+    dry_run: bool = False,
+) -> ResultadoLimpezaLixeira:
+    """Limpeza automática da lixeira do iOS antes de delegar/no doctor.
+
+    Fora do iOS é no-op silencioso. Linha humana só quando liberou
+    algo e a superfície é terminal humano (nunca Atalho/JSON/quiet);
+    volume grande avisa antes de apagar, para não atrasar em
+    silêncio. Falha da varredura nunca derruba o comando.
+    """
+    ligada, retencao, teto_mb = _config_lixeira(config)
+    ap = apresentacao(config)
+
+    def aviso(itens: int, bytes_total: int) -> None:
+        print(
+            ap.juntar(
+                ap.pares([("Lixeira", f"limpando {format_bytes(bytes_total)} em {itens} item(ns)...")])
+            ),
+            flush=True,
+        )
+
+    try:
+        resultado = limpar_lixeira_automatica(
+            habilitado=ligada,
+            retention_days=retencao,
+            max_size_mb=teto_mb,
+            forcar=forcar,
+            dry_run=dry_run,
+            aviso=aviso if humano else None,
+        )
+    except Exception as erro:  # varredura nunca derruba o comando
+        return ResultadoLimpezaLixeira(motivo=f"falha na varredura: {erro}", simulado=dry_run)
+    if (humano if anunciar is None else anunciar) and not dry_run and resultado.bytes_liberados > 0:
+        print(
+            ap.juntar(
+                ap.pares(
+                    [
+                        (
+                            "Lixeira",
+                            f"liberou {format_bytes(resultado.bytes_liberados)} "
+                            f"({resultado.itens_removidos} item(ns)); restam "
+                            f"{format_bytes(resultado.bytes_restantes)} em "
+                            f"{resultado.itens_restantes} item(ns)",
+                        )
+                    ]
+                )
+            )
+        )
+        print()
+    return resultado
+
+
+def _humano(flags: list[str]) -> bool:
+    """Superfície de terminal humano (sem Atalho/JSON/quiet)."""
+    return not any(flag in ("--atalho", "--atalho-json", "--json", "--quiet", "-q") for flag in flags)
+
+
 def _baixar(config: Config, args: list[str]) -> int:
     em, simular, resto = _extrair_orquestrador(args)
     if em == "ambos":
@@ -231,6 +312,12 @@ def _baixar(config: Config, args: list[str]) -> int:
                     perfil=config.perfil,
                 )
             )
+        if not simular:
+            _varrer_lixeira(
+                config,
+                humano=_humano(flags) and not atalho and not atalho_json,
+                dry_run="--dry-run" in flags,
+            )
         try:
             return baixar_fila(
                 config,
@@ -257,6 +344,8 @@ def _baixar(config: Config, args: list[str]) -> int:
         )
         for ref in refs_brutas
     ]
+    if not simular:
+        _varrer_lixeira(config, humano=_humano(flags), dry_run="--dry-run" in flags)
     codigo = 0
     for programa, valores in agrupar(referencias):
         try:
@@ -292,6 +381,8 @@ def _retry(config: Config, args: list[str], *, fila: FilaCompartilhada | None = 
         somente = int(sobra[0])
     elif sobra:
         raise ErroUso("uso: udl retry [N] [--atalho] [--simular] (N = só o N-ésimo falho)")
+    if not simular:
+        _varrer_lixeira(config, humano=not atalho and not atalho_json)
     try:
         return retry_fila(
             config,
@@ -460,6 +551,10 @@ def _buscar(config: Config, args: list[str], *, comparar: bool) -> int:
 
 def _compartilhado(config: Config, comando: str, args: list[str]) -> int:
     em, simular, resto = _extrair_orquestrador(args)
+    if comando == "cleanup" and not simular:
+        # cleanup é força explícita da lixeira (ignora o throttle de
+        # 24h); --dry-run do irmão nunca apaga.
+        _varrer_lixeira(config, humano=_humano(resto), forcar=True, dry_run="--dry-run" in resto)
 
     def args_do_dono(programa: str) -> list[str]:
         if (
@@ -511,8 +606,15 @@ def _compartilhado(config: Config, comando: str, args: list[str]) -> int:
     )
 
 
-def _dados_doctor(config: Config) -> tuple[dict[str, object], int, list[str]]:
-    """Diagnóstico estruturado do doctor (humano e --json, mesma fonte)."""
+def _dados_doctor(
+    config: Config, *, forcar_lixeira: bool = False, dry_run: bool = False, humano: bool = True
+) -> tuple[dict[str, object], int, list[str]]:
+    """Diagnóstico estruturado do doctor (humano e --json, mesma fonte).
+
+    O doctor também varre a lixeira do iOS (automática, com
+    throttle; ``--fix`` força; ``--dry-run`` só simula) e o objeto
+    ``trash`` carrega o resultado para humano e JSON.
+    """
     dispositivo = programas.detectar_dispositivo()
     programas_dados: dict[str, dict[str, object]] = {}
     ausentes: list[str] = []
@@ -566,8 +668,16 @@ def _dados_doctor(config: Config) -> tuple[dict[str, object], int, list[str]]:
         }
     except Exception:  # fila ilegível não derruba o doctor
         dados_fila = {"itens": -1}
+    ligada, retencao, teto_mb = _config_lixeira(config)
+    lixeira = _varrer_lixeira(config, humano=humano, anunciar=False, forcar=forcar_lixeira, dry_run=dry_run)
     dados: dict[str, object] = {
         "orquestrador": {"nome": "udl", "ultra_core": __version__},
+        "trash": {
+            **lixeira.como_dict(),
+            "automatica": ligada,
+            "retention_days": retencao,
+            "max_size_mb": teto_mb,
+        },
         "dispositivo": dispositivo,
         "dispositivo_rotulo": programas.rotulo_dispositivo(dispositivo),
         "sistema": {
@@ -625,13 +735,47 @@ def _ambiente_resolucao(programa: str, config: Config) -> dict[str, str]:
     return resolucao.ambiente() if resolucao else {}
 
 
+def _rotulo_lixeira(trash: dict[str, object]) -> str:
+    """Valor do item Lixeira do doctor (tamanho, itens, regra, liberou)."""
+    ligada = bool(trash.get("automatica"))
+    retencao = trash.get("retention_days")
+    teto_mb = trash.get("max_size_mb")
+    regra = f"automática {'ligada' if ligada else 'desligada'}, retenção {retencao} dia(s), " + (
+        f"teto {teto_mb} MB" if teto_mb else "sem teto"
+    )
+    if trash.get("motivo") == "fora do iOS/a-Shell":
+        return f"não se aplica fora do iOS/a-Shell ({regra})"
+    partes = [
+        f"{format_bytes(trash.get('bytes_restantes') or 0)} em {trash.get('itens_restantes') or 0} item(ns)",
+        regra,
+    ]
+    bruto = trash.get("bytes_liberados")
+    liberados = bruto if isinstance(bruto, int) else 0
+    if liberados > 0:
+        verbo = "sairiam" if trash.get("simulado") else "liberou"
+        partes.append(f"{verbo} {format_bytes(liberados)} ({trash.get('itens_removidos')} item(ns))")
+    erros = trash.get("erros")
+    if isinstance(erros, list) and erros:
+        partes.append(f"{len(erros)} erro(s) na varredura")
+    return "; ".join(partes)
+
+
 def _doctor(config: Config, args: list[str]) -> int:
-    desconhecidos = [arg for arg in args if arg not in ("--completo", "--json")]
+    permitidas = ("--completo", "--json", "--fix", "--dry-run", "--quiet", "-q")
+    desconhecidos = [arg for arg in args if arg not in permitidas]
     if desconhecidos:
-        raise ErroUso(f"uso: udl doctor [--completo] [--json] (veio: {' '.join(desconhecidos)})")
+        raise ErroUso(
+            "uso: udl doctor [--completo] [--json] [--fix] [--dry-run] [--quiet] "
+            f"(veio: {' '.join(desconhecidos)})"
+        )
     completo = "--completo" in args
     em_json = "--json" in args
-    dados, codigo, ausentes = _dados_doctor(config)
+    dados, codigo, ausentes = _dados_doctor(
+        config,
+        forcar_lixeira="--fix" in args,
+        dry_run="--dry-run" in args,
+        humano=not em_json and "--quiet" not in args and "-q" not in args,
+    )
     programas_dados = dados["programas"]
     assert isinstance(programas_dados, dict)
     if em_json:
@@ -674,6 +818,9 @@ def _doctor(config: Config, args: list[str]) -> int:
             + (", NO_COLOR" if terminal["no_color"] else ""),
         ),
     ]
+    trash = dados["trash"]
+    assert isinstance(trash, dict)
+    pares.append(("Lixeira", _rotulo_lixeira(trash)))
     if config.perfil:
         pares.append(("Perfil", config.perfil))
     comandos: dict[str, list[str]] = {}
@@ -911,6 +1058,8 @@ def _fila(config: Config, args: list[str]) -> int:
                 "uso: udl fila baixar [--atalho] [--atalho-json] [--simular] "
                 "[--tentativas N] [--espera SEGUNDOS]"
             )
+        if not simular:
+            _varrer_lixeira(config, humano=not atalho and not atalho_json)
         try:
             return baixar_fila(
                 config,
@@ -1189,6 +1338,13 @@ def main(argv: list[str] | None = None) -> int:
         if comando == "rotear":
             return _rotear_mostrar(config, resto)
         if comando in _ALIASES_PROGRAMA:
+            if resto and resto[0].lower() in ("dl", "download", "baixar", "retry", "cleanup"):
+                _varrer_lixeira(
+                    config,
+                    humano=_humano(resto),
+                    forcar=resto[0].lower() == "cleanup",
+                    dry_run="--dry-run" in resto,
+                )
             return _rodar(config, _ALIASES_PROGRAMA[comando], resto)
         if comando == "doctor":
             return _doctor(config, resto)

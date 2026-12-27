@@ -104,6 +104,27 @@ está na skill de cada programa.
   com dry-run/journal/undo onde o programa já tem. `inspect` sem caminho
   abre o navegador prompt_toolkit igual ao qobuz.
 
+## Lixeira do a-Shell/iOS
+
+- Limpeza automática de `~/Documents/.Trash` (e `~/.Trash`) é
+  contrato único dos quatro: só no iOS/a-Shell detectado (fora,
+  no-op), `.Trash` symlink recusada, symlink interno apaga só o
+  link, pasta nunca some, só primeiro nível como unidade.
+  Chaves comuns `trash_auto_clean=true`,
+  `trash_retention_days=7`, `trash_max_size_mb=1024` (0 = sem
+  teto; completar só acrescenta faltante, nunca sobrescreve).
+  Retenção apaga o vencido; teto apaga as mais antigas até
+  caber, com graça de 1 hora. Throttle 1x/24h pelo marcador
+  compartilhado `~/Documents/.ultra-dl/.trash-auto-clean`
+  (espaço livre < 2 GiB ou `doctor --fix`/`cleanup` destravam);
+  `ULTRA_TRASH_AUTO_CLEAN=0/1` sobrescreve o ligado. Varredura
+  antes de delegar download/fila/retry e no doctor (item
+  Lixeira, objeto `trash` no JSON); linha humana só quando
+  libera e no terminal humano -- nunca Atalho/JSON/quiet,
+  `--dry-run` nunca apaga, volume grande avisa antes. Programa
+  com ultra-core do PyPI antigo (0.10.6, sem a API) usa fallback
+  local idêntico até o núcleo novo ser lançado.
+
 ## Letras
 
 - Cascata de provedores do núcleo (sincronizadas primeiro), com teto de

@@ -92,6 +92,24 @@ dependência deles, junto com o comando `udl`/`ultra-dl`.
 > home/config) e a integração dele à fila única, ao Atalho, ao
 > nome ao adicionar e ao retry, no mesmo contrato dos irmãos.
 
+A **limpeza automática da lixeira do a-Shell/iOS**
+(`ultra_core.lixeira`, na `master` **não lançada**; a 0.10.6 do
+PyPI ainda não tem esta API): no iPhone/iPad, apagar no a-Shell ou
+no Arquivos manda o conteúdo para `~/Documents/.Trash` e nada
+esvazia essa pasta -- ela já chegou a 13 GB. O núcleo varre essa
+lixeira (e `~/.Trash`) só no iOS detectado, no máximo 1x/24h
+(marcador compartilhado em `Documents/.ultra-dl/`; espaço livre
+baixo ou `udl doctor --fix` destravam), apagando o que passou da
+retenção (`trash_retention_days=7`) e, acima do teto
+(`trash_max_size_mb=1024`, 0 = sem teto), as entradas mais antigas
+até caber, com graça de 1 hora. `trash_auto_clean=false` ou
+`ULTRA_TRASH_AUTO_CLEAN=0` desliga. Symlink nunca é seguido (a
+própria `.Trash` symlink é recusada e link interno apaga só o
+link), a pasta `.Trash` nunca some e fora do iOS é no-op. O `udl`
+varre antes de delegar download/fila/retry e mostra o item
+**Lixeira** no `doctor` (objeto `trash` no `--json`; `--dry-run`
+só simula).
+
 A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a **base de configuração unificada** (`ultra_core.configuracao`): o mesmo terminal nos dois programas -- caixas coloridas com `accent_color` (`R;G;B` ou nome de cor, ex.: `red`/`vermelho`; inválido degrada para o padrão com aviso, sem bloquear comando), árvore de downloads paralelos com bloco atômico, home/help/doctor em painéis -- e uma tabela única de chaves de `config.ini` com migração das chaves antigas dos dois. O específico de cada serviço (nome do programa, comandos, qualidade, métricas, env de caixa) entra como parâmetro; o núcleo não lê env de programa nem ganha dependência nova (sem colorama/prompt_toolkit: ANSI à mão, tema do seletor como dict).
 
 ```python

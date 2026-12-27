@@ -115,6 +115,24 @@ grava `config.ini.backup.ini` ao lado do config (ocupado ganha
 nunca sobrescreve backup anterior; destino explícito existente é
 erro claro.
 
+## Lixeira do a-Shell/iOS (master, não lançado)
+
+`ultra_core.lixeira` limpa `~/Documents/.Trash` (e `~/.Trash`) só
+no iOS/a-Shell detectado; fora disso é no-op com motivo. Candidata
+válida: existe, é diretório, não é symlink, nome exatamente
+`.Trash` e pai resolvido conferindo. Só conteúdos de primeiro
+nível saem, como unidade; symlink interno apaga só o link e o
+tamanho recursivo não segue symlink. Chaves comuns:
+`trash_auto_clean=true`, `trash_retention_days=7` (0-365) e
+`trash_max_size_mb=1024` (0 = sem teto); completar só acrescenta
+faltante. Retenção apaga o vencido; teto apaga as mais antigas
+até caber, nunca entrada com menos de 1 hora. Throttle pelo
+marcador `~/Documents/.ultra-dl/.trash-auto-clean` (1x/24h;
+espaço livre < 2 GiB ou força explícita destravam; marcador que
+não grava não quebra). `ULTRA_TRASH_AUTO_CLEAN=0/1` sobrescreve o
+ligado. Erro por entrada é coletado, não derruba a varredura.
+PyPI segue a 0.10.6 sem esta API; validação no aparelho pendente.
+
 ## Termux
 
 Detecção por `TERMUX_VERSION`/`PREFIX`/`com.termux` na casa ou
