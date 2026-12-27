@@ -19,7 +19,10 @@ ela já chegou a 13 GB ocupando o aparelho. Este módulo é o contrato
   velho que a retenção (padrão 7 dias); se o total restante passar
   do teto (padrão 1024 MB, ``0`` = sem teto), apaga as mais antigas
   até caber -- mas nunca entrada com menos de 1 hora (graça para
-  recuperação e para operação do Arquivos em curso).
+  recuperação e para operação do Arquivos em curso). A graça vale
+  também para a retenção via ``ctime``: mover para a lixeira
+  preserva o ``mtime`` antigo, mas renomear atualiza o ``ctime``,
+  então arquivo antigo recém-jogado na lixeira não some na hora.
 - **Throttle**: marcador compartilhado
   ``~/Documents/.ultra-dl/.trash-auto-clean`` (o ``mtime`` dele);
   varredura automática no máximo 1x/24h, exceto espaço livre baixo
@@ -114,6 +117,7 @@ class _Entrada:
     caminho: str
     mtime: float
     tamanho: int
+    ctime: float = 0.0
 
 
 def _eh_ios(env: Mapping[str, str], sistema: str | None, casa: str) -> bool:
@@ -158,12 +162,18 @@ def _pasta_valida(candidato: str, casa: str) -> bool:
     if os.path.islink(candidato) or not os.path.isdir(candidato):
         return False
     pai = os.path.dirname(os.path.abspath(candidato))
-    esperado = (
-        os.path.join(casa, "Documents")
-        if os.path.abspath(candidato) == os.path.join(os.path.abspath(casa), "Documents", ".Trash")
-        else os.path.abspath(casa)
-    )
-    return os.path.realpath(pai) == os.path.realpath(esperado)
+    casa_real = os.path.realpath(casa)
+    if os.path.abspath(candidato) == os.path.join(os.path.abspath(casa), "Documents", ".Trash"):
+        documentos = os.path.join(casa, "Documents")
+        # Documents redirecionado por symlink é outra pasta (ex.:
+        # compartilhada com .Trash própria): não é a lixeira do
+        # a-Shell, mesmo resolvendo igual dos dois lados.
+        if os.path.islink(documentos):
+            return False
+        esperado = os.path.join(casa_real, "Documents")
+    else:
+        esperado = casa_real
+    return os.path.realpath(pai) == esperado
 
 
 def _tamanho(caminho: str) -> int:
@@ -208,11 +218,11 @@ def _entradas(pastas: list[str], erros: list[str]) -> list[_Entrada]:
             continue
         for filho in filhos:
             try:
-                mtime = filho.stat(follow_symlinks=False).st_mtime
+                info = filho.stat(follow_symlinks=False)
             except OSError as erro:
                 erros.append(f"{filho.path}: {erro}")
                 continue
-            entradas.append(_Entrada(filho.path, mtime, _tamanho(filho.path)))
+            entradas.append(_Entrada(filho.path, info.st_mtime, _tamanho(filho.path), info.st_ctime))
     entradas.sort(key=lambda entrada: entrada.mtime)
     return entradas
 
@@ -239,8 +249,12 @@ def _ultima_varredura(casa: str) -> float | None:
 def _gravar_marcador(casa: str, agora: float) -> None:
     """Atualiza o marcador; falha aqui nunca quebra a limpeza."""
     caminho = _marcador(casa)
+    documentos = os.path.join(casa, "Documents")
+    pasta = os.path.dirname(caminho)
+    if os.path.islink(documentos) or os.path.islink(pasta):
+        return  # marcador nunca atravessa symlink p/ fora da casa
     try:
-        os.makedirs(os.path.dirname(caminho), exist_ok=True)
+        os.makedirs(pasta, exist_ok=True)
         with open(caminho, "a", encoding="utf-8"):
             pass
         os.utime(caminho, (agora, agora))
@@ -356,12 +370,14 @@ def limpar_lixeira_automatica(
     teto = max(0, max_size_mb) * 1024**2
     total = sum(entrada.tamanho for entrada in entradas)
 
-    # 1) Retenção: mais velho que o prazo sai (sem graça de 1h aqui:
-    # retenção 0 é escolha explícita de esvaziar o que já venceu).
+    # 1) Retenção: mais velho que o prazo sai -- mas nunca na
+    # primeira hora após chegar à lixeira: mover preserva o mtime
+    # antigo e atualiza o ctime, então ctime fresco é entrada
+    # recém-movida (graça de recuperação, devin PR #89).
     sair: list[_Entrada] = []
     restantes: list[_Entrada] = []
     for entrada in entradas:
-        if entrada.mtime < limite_idade:
+        if entrada.mtime < limite_idade and instante - entrada.ctime >= GRACA_SEGUNDOS:
             sair.append(entrada)
         else:
             restantes.append(entrada)
@@ -370,7 +386,11 @@ def limpar_lixeira_automatica(
         sobrando = total - sum(entrada.tamanho for entrada in sair)
         ainda: list[_Entrada] = []
         for entrada in restantes:  # já ordenadas da mais velha p/ nova
-            if sobrando > teto and instante - entrada.mtime >= GRACA_SEGUNDOS:
+            if (
+                sobrando > teto
+                and instante - entrada.mtime >= GRACA_SEGUNDOS
+                and instante - entrada.ctime >= GRACA_SEGUNDOS
+            ):
                 sair.append(entrada)
                 sobrando -= entrada.tamanho
             else:

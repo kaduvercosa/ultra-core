@@ -201,10 +201,13 @@ def _config_lixeira(config: Config) -> tuple[bool, int, int]:
     ligada = config["trash_auto_clean"].strip().lower() not in ("false", "0", "no", "off", "não", "nao")
 
     def numero(chave: str, padrao: int, teto: int) -> int:
+        # Fora da faixa também é inválido: retenção negativa virar 0
+        # apagaria sem prazo de recuperação (devin PR #89).
         try:
-            return min(teto, max(0, int(config[chave].strip())))
+            valor = int(config[chave].strip())
         except ValueError:
             return padrao
+        return valor if 0 <= valor <= teto else padrao
 
     return ligada, numero("trash_retention_days", 7, 365), numero("trash_max_size_mb", 1024, 1048576)
 
@@ -271,6 +274,27 @@ def _humano(flags: list[str]) -> bool:
     return not any(flag in ("--atalho", "--atalho-json", "--json", "--quiet", "-q") for flag in flags)
 
 
+def _pediu_ajuda_flags(flags: list[str]) -> bool:
+    """``-h``/``--help`` no repasse: pedir ajuda nunca apaga nada."""
+    antes = flags[: flags.index("--")] if "--" in flags else flags
+    return any(flag in ("--help", "-h") for flag in antes)
+
+
+def _dry_run_efetivo(config: Config, flags: list[str], programas_alvo: tuple[str, ...] | None = None) -> bool:
+    """Simulação efetiva: flag digitada ou ``--dry-run`` do perfil.
+
+    ``flags_<programa>`` do config entra no repasse ao dono; se o
+    comando delegado vai simular, a varredura da lixeira também
+    simula -- nunca apaga de verdade numa operação de simulação.
+    Sem alvo conhecido (fila/retry), qualquer perfil com
+    ``--dry-run`` segura a exclusão (conservador).
+    """
+    if "--dry-run" in flags:
+        return True
+    alvos = PROGRAMAS if programas_alvo is None else programas_alvo
+    return any("--dry-run" in config.flags(programa) for programa in alvos)
+
+
 def _baixar(config: Config, args: list[str]) -> int:
     em, simular, resto = _extrair_orquestrador(args)
     if em == "ambos":
@@ -316,7 +340,7 @@ def _baixar(config: Config, args: list[str]) -> int:
             _varrer_lixeira(
                 config,
                 humano=_humano(flags) and not atalho and not atalho_json,
-                dry_run="--dry-run" in flags,
+                dry_run=_dry_run_efetivo(config, flags),
             )
         try:
             return baixar_fila(
@@ -344,8 +368,9 @@ def _baixar(config: Config, args: list[str]) -> int:
         )
         for ref in refs_brutas
     ]
-    if not simular:
-        _varrer_lixeira(config, humano=_humano(flags), dry_run="--dry-run" in flags)
+    if not simular and not _pediu_ajuda_flags(flags):
+        donos = tuple(dict.fromkeys(ref.programa for ref in referencias))
+        _varrer_lixeira(config, humano=_humano(flags), dry_run=_dry_run_efetivo(config, flags, donos))
     codigo = 0
     for programa, valores in agrupar(referencias):
         try:
@@ -382,7 +407,7 @@ def _retry(config: Config, args: list[str], *, fila: FilaCompartilhada | None = 
     elif sobra:
         raise ErroUso("uso: udl retry [N] [--atalho] [--simular] (N = só o N-ésimo falho)")
     if not simular:
-        _varrer_lixeira(config, humano=not atalho and not atalho_json)
+        _varrer_lixeira(config, humano=not atalho and not atalho_json, dry_run=_dry_run_efetivo(config, []))
     try:
         return retry_fila(
             config,
@@ -551,10 +576,6 @@ def _buscar(config: Config, args: list[str], *, comparar: bool) -> int:
 
 def _compartilhado(config: Config, comando: str, args: list[str]) -> int:
     em, simular, resto = _extrair_orquestrador(args)
-    if comando == "cleanup" and not simular:
-        # cleanup é força explícita da lixeira (ignora o throttle de
-        # 24h); --dry-run do irmão nunca apaga.
-        _varrer_lixeira(config, humano=_humano(resto), forcar=True, dry_run="--dry-run" in resto)
 
     def args_do_dono(programa: str) -> list[str]:
         if (
@@ -571,39 +592,56 @@ def _compartilhado(config: Config, comando: str, args: list[str]) -> int:
             return [comando, *resto, "--perfil", config.perfil]
         return [comando, *resto]
 
+    # Destino resolvido ANTES de qualquer efeito: cleanup sem
+    # destino é erro de uso e não pode apagar a lixeira no caminho.
     if em == "ambos":
-        codigo = 0
-        for programa in PROGRAMAS:
+        alvos: tuple[str, ...] = PROGRAMAS
+    elif em:
+        alvos = (em,)
+    else:
+        alvos = ()
+        # URL entre os argumentos decide sozinha.
+        for arg in resto:
+            if arg.startswith("-"):
+                continue
             try:
-                resultado = _rodar(config, programa, args_do_dono(programa), simular=simular)
-            except ProgramaAusente as erro:
-                print(f"[!] {erro}", file=sys.stderr)
-                resultado = 1
-            if _cancelado(resultado):
-                return resultado
-            if resultado and not codigo:
-                codigo = resultado
-        return codigo
-    if em:
-        return _rodar(config, em, args_do_dono(em), simular=simular)
-    # URL entre os argumentos decide sozinha.
-    for arg in resto:
-        if arg.startswith("-"):
-            continue
+                referencia = rotear(arg)
+            except ErroUso:
+                continue
+            if referencia.tipo == "url":
+                alvos = (referencia.programa,)
+                break
+        if not alvos:
+            padrao = config["programa_padrao"].lower()
+            if padrao in PROGRAMAS:
+                alvos = (padrao,)
+    if not alvos:
+        raise ErroUso(
+            f"`udl {comando}` existe nos programas ultra: escolha com "
+            f"--em qobuz, --em tidal, --em deezer ou --em ambos "
+            "(ou grave programa_padrao no config)"
+        )
+    if comando == "cleanup" and not simular and not _pediu_ajuda_flags(resto):
+        # cleanup é força explícita da lixeira (ignora o throttle de
+        # 24h); --dry-run digitado ou do perfil nunca apaga.
+        _varrer_lixeira(
+            config,
+            humano=_humano(resto),
+            forcar=True,
+            dry_run=_dry_run_efetivo(config, resto, alvos),
+        )
+    codigo = 0
+    for programa in alvos:
         try:
-            referencia = rotear(arg)
-        except ErroUso:
-            continue
-        if referencia.tipo == "url":
-            return _rodar(config, referencia.programa, args_do_dono(referencia.programa), simular=simular)
-    padrao = config["programa_padrao"].lower()
-    if padrao in PROGRAMAS:
-        return _rodar(config, padrao, args_do_dono(padrao), simular=simular)
-    raise ErroUso(
-        f"`udl {comando}` existe nos programas ultra: escolha com "
-        f"--em qobuz, --em tidal, --em deezer ou --em ambos "
-        "(ou grave programa_padrao no config)"
-    )
+            resultado = _rodar(config, programa, args_do_dono(programa), simular=simular)
+        except ProgramaAusente as erro:
+            print(f"[!] {erro}", file=sys.stderr)
+            resultado = 1
+        if _cancelado(resultado):
+            return resultado
+        if resultado and not codigo:
+            codigo = resultado
+    return codigo
 
 
 def _dados_doctor(
@@ -1059,7 +1097,9 @@ def _fila(config: Config, args: list[str]) -> int:
                 "[--tentativas N] [--espera SEGUNDOS]"
             )
         if not simular:
-            _varrer_lixeira(config, humano=not atalho and not atalho_json)
+            _varrer_lixeira(
+                config, humano=not atalho and not atalho_json, dry_run=_dry_run_efetivo(config, [])
+            )
         try:
             return baixar_fila(
                 config,
@@ -1338,12 +1378,16 @@ def main(argv: list[str] | None = None) -> int:
         if comando == "rotear":
             return _rotear_mostrar(config, resto)
         if comando in _ALIASES_PROGRAMA:
-            if resto and resto[0].lower() in ("dl", "download", "baixar", "retry", "cleanup"):
+            if (
+                resto
+                and resto[0].lower() in ("dl", "download", "baixar", "retry", "cleanup")
+                and not _pediu_ajuda_flags(resto[1:])
+            ):
                 _varrer_lixeira(
                     config,
                     humano=_humano(resto),
                     forcar=resto[0].lower() == "cleanup",
-                    dry_run="--dry-run" in resto,
+                    dry_run=_dry_run_efetivo(config, resto, (_ALIASES_PROGRAMA[comando],)),
                 )
             return _rodar(config, _ALIASES_PROGRAMA[comando], resto)
         if comando == "doctor":

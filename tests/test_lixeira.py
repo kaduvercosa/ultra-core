@@ -338,3 +338,80 @@ def test_download_varre_antes_e_atalho_sem_linha(tmp_path, monkeypatch, capsys):
     assert cli.main(["dl", "--atalho", "https://tidal.com/album/123"]) == 0
     assert "Lixeira" not in capsys.readouterr().out  # nunca vaza p/ Atalho
     assert chamadas[-1]["aviso"] is None
+
+
+def test_recem_movido_para_lixeira_tem_graca_de_uma_hora(tmp_path):
+    # Mover preserva o mtime antigo e atualiza o ctime: arquivo
+    # antigo recém-jogado na lixeira não some na primeira varredura.
+    import time
+
+    casa, trash = _casa(tmp_path)
+    agora_real = time.time()
+    caminho = _arquivo(trash, "antiga.flac", idade_dias=30, agora=agora_real)
+    resultado = _limpar(casa, agora=agora_real)
+    assert resultado.itens_removidos == 0
+    assert caminho.exists()
+    depois = _limpar(casa, agora=agora_real + 2 * 3600, forcar=True)
+    assert depois.itens_removidos == 1
+    assert not caminho.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlink sem privilégio no Windows")
+def test_documents_symlink_recusa_lixeira_externa(tmp_path):
+    casa = tmp_path / "casa"
+    casa.mkdir()
+    compartilhada = tmp_path / "compartilhada"
+    trash_externa = compartilhada / ".Trash"
+    trash_externa.mkdir(parents=True)
+    velho = _arquivo(trash_externa, "velho.flac", idade_dias=90)
+    (casa / "Documents").symlink_to(compartilhada, target_is_directory=True)
+    resultado = _limpar(casa)
+    assert resultado.pastas == []
+    assert velho.exists()
+    # Marcador também não atravessa o link.
+    assert not (compartilhada / ".ultra-dl").exists()
+
+
+def test_retencao_invalida_no_config_cai_no_padrao(tmp_path):
+    caminho = str(tmp_path / "config.ini")
+    gravar("trash_retention_days", "7", caminho=caminho)
+    texto = (tmp_path / "config.ini").read_text(encoding="utf-8")
+    (tmp_path / "config.ini").write_text(
+        texto.replace("trash_retention_days = 7", "trash_retention_days = -3"), encoding="utf-8"
+    )
+    config = ler_config_udl(caminho=caminho)
+    assert cli._config_lixeira(config) == (True, 7, 1024)
+
+
+def test_ajuda_e_erro_de_uso_nao_varrem(tmp_path, monkeypatch, capsys):
+    chamadas = []
+    monkeypatch.setattr(
+        cli, "limpar_lixeira_automatica", lambda **k: chamadas.append(k) or ResultadoLimpezaLixeira()
+    )
+    monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setattr(cli, "_rodar", lambda *a, **k: 0)
+    assert cli.main(["tidal", "cleanup", "--help"]) == 0
+    assert cli.main(["dl", "https://tidal.com/album/123", "--help"]) == 0
+    assert chamadas == []
+    # cleanup sem destino: erro de uso antes de qualquer varredura.
+    assert cli.main(["cleanup"]) == 2
+    assert chamadas == []
+
+
+def test_dry_run_do_perfil_segura_a_varredura(tmp_path, monkeypatch):
+    chamadas = []
+
+    def falso(**kwargs):
+        chamadas.append(kwargs)
+        return ResultadoLimpezaLixeira(executou=True, simulado=kwargs["dry_run"])
+
+    monkeypatch.setattr(cli, "limpar_lixeira_automatica", falso)
+    config_dir = tmp_path / "config"
+    monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(config_dir))
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setattr(cli, "_rodar", lambda *a, **k: 0)
+    gravar("flags_tidal", "--dry-run", caminho=str(config_dir / "config.ini"))
+    assert cli.main(["cleanup", "--em", "tidal"]) == 0
+    assert chamadas[-1]["dry_run"] is True
+    assert chamadas[-1]["forcar"] is True

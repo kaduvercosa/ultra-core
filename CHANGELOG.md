@@ -13,7 +13,9 @@
   `trash_auto_clean=true`, `trash_retention_days=7` e
   `trash_max_size_mb=1024` (0 = sem teto; completar só acrescenta
   faltante): retenção apaga o vencido e o teto apaga as mais
-  antigas até caber, com graça de 1 hora. Throttle por marcador
+  antigas até caber, com graça de 1 hora (vale também para a
+  retenção via `ctime`: arquivo antigo recém-movido para a
+  lixeira não some na hora). Throttle por marcador
   compartilhado `~/Documents/.ultra-dl/.trash-auto-clean`
   (1x/24h; espaço livre < 2 GiB ou força destravam) e
   `ULTRA_TRASH_AUTO_CLEAN=0/1` sobrescreve o ligado. O `udl` varre
