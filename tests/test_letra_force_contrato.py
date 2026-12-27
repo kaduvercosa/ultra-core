@@ -710,3 +710,51 @@ def test_parcial_melhor_prioridade_ocupa_destino(tmp_path):
     sidecar = (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
     assert "[by:BiniLyrics]" in sidecar
     assert ler_tags(arquivo)["LYRICS"] == [bilingue]  # humana preservada
+
+
+def test_reserva_presumida_rejeitada_devolve_destino_a_principal(tmp_path, monkeypatch):
+    # Reserva Musixmatch contando com Google bloqueia o LRC da
+    # LyricsPlus; Google não traduz (já português) e a reserva é
+    # rejeitada: a principal atualiza LRC e TTML.
+    import ultra_core.letras.engine as modulo_engine
+    from ultra_core.letras import comentario as letra_comentario
+
+    monkeypatch.setattr(modulo_engine, "traduzir_lrc_automatico", MagicMock(return_value=None))
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    bilingue = "[00:01.000]Hello world\n[00:01.000]Olá mundo\n[00:03.000]Again\n[00:03.000]De novo"
+    linha = letra_comentario.build_line(
+        "Musixmatch", bilingual=True, language="en+pt", translation_kind="automatica"
+    )
+    gravar_tags(
+        arquivo,
+        {
+            "LYRICS": bilingue,
+            "LYRICS_SOURCE": "Musixmatch",
+            "LYRICS_BILINGUAL": "1",
+            "LYRICS_TTML": _ttml_marcado("Hello world", "LyricsPlus"),
+            "COMMENT": linha,
+        },
+    )
+    engine = LyricsEngine(
+        session=MagicMock(),
+        settings=OpcoesLetra(
+            lyrics_providers=("musixmatch", "lyricsplus"),
+            lyrics_format="ambos",
+            lyrics_location="embutida",
+            lyrics_translation_lang="pt",
+            lyrics_auto_translation=True,
+        ),
+    )
+    engine._provider_musixmatch = MagicMock(
+        return_value=candidata(texto=OUTRA, source="Musixmatch", language="")
+    )
+    portugues = "[00:05.000]Olá mundo\n[00:07.000]De novo"
+    engine._provider_lyricsplus = MagicMock(
+        return_value=candidata(texto=portugues, source="LyricsPlus", language="pt")
+    )
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True, forcar=True)
+    assert resultado["success"] is True
+    assert resultado["embedded_lrc"] is True and resultado["embedded_ttml"] is True
+    tags = ler_tags(arquivo)
+    assert tags["LYRICS"] == [portugues]  # principal recuperou o LRC
+    assert "ultra-core:fonte=LyricsPlus" in tags["LYRICS_TTML"][0]

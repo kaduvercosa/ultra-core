@@ -2855,7 +2855,7 @@ class LyricsEngine:
                     destinos_entrega,
                 ),
             )  # fmt: skip
-            return entregue, permitidos
+            return entregue, permitidos, candidate
 
         def _agregar_indicadores(antes: dict[str, Any]) -> None:
             # Duas entregas (candidata + reserva/faltantes) dividem o
@@ -2953,8 +2953,16 @@ class LyricsEngine:
             entrega = _entregar(candidate, restringir=restringir)
             if entrega is None:
                 return None
-            entregue, permitidos = entrega
-            _completar_pendentes(set(permitidos), _humana(candidate))
+            entregue, permitidos, candidata_final = entrega
+            gravados = _completar_pendentes(set(permitidos), _humana(candidate))
+            # Destino excluído pela prioridade presumida de uma
+            # pendente que não se confirmou na entrega volta para a
+            # candidata principal, sem regravar o já atualizado.
+            faltantes = (set(limites) - restringir) - gravados
+            if faltantes:
+                antes = dict(result)
+                if _entregar(candidata_final, restringir=faltantes, traduzir=False) is not None:
+                    _agregar_indicadores(antes)
             return entregue
 
         def _consultar(provider_name: str) -> Any:
@@ -3063,7 +3071,7 @@ class LyricsEngine:
         if reserva is not None:
             entrega_reserva = _entregar(reserva)
             if entrega_reserva is not None:
-                entregue, permitidos = entrega_reserva
+                entregue, permitidos, _final = entrega_reserva
                 gravados = _completar_pendentes(set(permitidos), _humana(reserva))
                 # Reserva/parciais gravaram menos destinos do que
                 # atendiam na seleção (tipo real não confirmou):
