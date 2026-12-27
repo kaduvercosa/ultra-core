@@ -2,13 +2,16 @@
 
 from ultra_core.letras.engine import LyricsCandidate, LyricsEngine, LyricsQuery
 from ultra_core.letras.provedores import (
+    ORDEM_PROVEDORES_LETRA,
     PROVEDORES_DE_LETRA,
+    PROVEDORES_EXTERNOS_DE_LETRA,
     PROVEDORES_ROTULOS,
     DestinosLetra,
     OpcoesLetra,
     destinos_letra,
     normalizar_formato_letra,
     normalizar_local_letra,
+    ordem_provedores_de_letra,
 )
 from ultra_core.letras.ttml import (
     EXTENSOES_SIDECAR_LETRA,
@@ -32,7 +35,9 @@ from ultra_core.letras.ttml import (
 
 __all__ = [
     "EXTENSOES_SIDECAR_LETRA",
+    "ORDEM_PROVEDORES_LETRA",
     "PROVEDORES_DE_LETRA",
+    "PROVEDORES_EXTERNOS_DE_LETRA",
     "PROVEDORES_ROTULOS",
     "DestinosLetra",
     "LetraEstruturada",
@@ -56,6 +61,7 @@ __all__ = [
     "letra_de_ttml",
     "normalizar_formato_letra",
     "normalizar_local_letra",
+    "ordem_provedores_de_letra",
     "relacionados_letra",
     "renderizar_ttml",
 ]

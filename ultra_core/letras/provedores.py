@@ -32,6 +32,29 @@ PROVEDORES_DE_LETRA: tuple[str, ...] = (
     "kugou",
     "megalobiz",
 )
+# Ordem compartilhada dos três programas: a fonte NATIVA da
+# plataforma vem primeiro (qobuz no qobuz-dl-ultra; a nativa do
+# tidal/deezer entra pelo mesmo slot, injetada pelo programa), e as
+# externas seguem sempre nesta ordem, sem programa reordenar.
+# PROVEDORES_DE_LETRA acima é a instância com a nativa "qobuz" e
+# continua igual por compatibilidade (config/CLI já publicados).
+PROVEDORES_EXTERNOS_DE_LETRA: tuple[str, ...] = PROVEDORES_DE_LETRA[1:]
+ORDEM_PROVEDORES_LETRA: tuple[str, ...] = ("nativa", *PROVEDORES_EXTERNOS_DE_LETRA)
+
+
+def ordem_provedores_de_letra(nativa: str = "qobuz") -> tuple[str, ...]:
+    """Ordem da cascata com a nativa do programa no primeiro slot.
+
+    ``nativa`` é o nome da fonte da plataforma (``qobuz``/``tidal``/
+    ``deezer``...); nome vazio ou igual a uma externa é erro, para
+    nenhum programa duplicar/reordenar a cascata sem perceber.
+    """
+    nome = str(nativa or "").strip().lower()
+    if not nome or nome in PROVEDORES_EXTERNOS_DE_LETRA:
+        raise ValueError(f"provedor nativo inválido: {nativa!r}")
+    return (nome, *PROVEDORES_EXTERNOS_DE_LETRA)
+
+
 PROVEDORES_ROTULOS: dict[str, str] = {
     "qobuz": "Qobuz",
     "lrcred": "LrcRed",

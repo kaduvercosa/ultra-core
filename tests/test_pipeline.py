@@ -1,0 +1,302 @@
+"""Pipeline compartilhado (ultra_core.pipeline); testes offline."""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from ultra_core.letras.engine import LyricsEngine
+from ultra_core.letras.provedores import (
+    ORDEM_PROVEDORES_LETRA,
+    PROVEDORES_DE_LETRA,
+    ordem_provedores_de_letra,
+)
+from ultra_core.pipeline import (
+    ETAPA_ATALHO,
+    ETAPAS_PIPELINE,
+    GanchosPipeline,
+    ItemPlano,
+    decisao_existente,
+    executar_pipeline,
+    resumir_pipeline,
+    selecionar_retry,
+    texto_resumo_pipeline,
+)
+
+
+def rodar(coro):
+    return asyncio.run(coro)
+
+
+def test_ordem_provedores_nativa_primeiro_externas_fixas():
+    assert ORDEM_PROVEDORES_LETRA == (
+        "nativa",
+        "lrcred",
+        "betterlyrics",
+        "binilyrics",
+        "musixmatch",
+        "unison",
+        "lyricsplus",
+        "simpmusic",
+        "lrclib",
+        "kugou",
+        "megalobiz",
+    )
+    # Instância publicada (nativa qobuz) e motor seguem a mesma ordem.
+    assert ordem_provedores_de_letra() == PROVEDORES_DE_LETRA
+    assert ordem_provedores_de_letra("tidal")[0] == "tidal"
+    assert ordem_provedores_de_letra("deezer")[1:] == PROVEDORES_DE_LETRA[1:]
+    assert tuple(p.removeprefix("_provider_") for p in LyricsEngine.PROVIDERS) == (PROVEDORES_DE_LETRA)
+    with pytest.raises(ValueError):
+        ordem_provedores_de_letra("lrclib")
+    with pytest.raises(ValueError):
+        ordem_provedores_de_letra("")
+
+
+def test_decisao_existente_e_force():
+    assert decisao_existente(ItemPlano(1, existente="completo")) == "pular"
+    assert decisao_existente(ItemPlano(1, existente="incompleto")) == "completar"
+    assert decisao_existente(ItemPlano(1)) == "baixar"
+    assert decisao_existente(ItemPlano(1, existente="completo", forcar=True)) == "baixar"
+    with pytest.raises(ValueError):
+        ItemPlano(1, existente="quase")
+
+
+def test_etapas_canonicas_tem_chave_atalho():
+    assert set(ETAPAS_PIPELINE) == set(ETAPA_ATALHO)
+    assert ETAPAS_PIPELINE[0] == "plano" and ETAPAS_PIPELINE[-1] == "resumo"
+
+
+def test_pre_busca_paralela_ao_download_e_entrega_depois():
+    ordem: list[str] = []
+
+    async def pre_capa(item):
+        ordem.append("pre_capa:inicio")
+        await asyncio.sleep(0.01)
+        ordem.append("pre_capa:fim")
+        return b"capa"
+
+    async def pre_letra(item):
+        ordem.append("pre_letra:inicio")
+        await asyncio.sleep(0.01)
+        return {"provedor": "LrcRed", "sincronizada": True}
+
+    async def baixar(item):
+        ordem.append("download:inicio")
+        await asyncio.sleep(0.05)
+        ordem.append("download:fim")
+
+    async def entregar_capa(item, capa):
+        ordem.append(f"entrega_capa:{capa!r}")
+
+    async def entregar_letra(item, letra):
+        ordem.append("entrega_letra")
+
+    async def tags(item):
+        ordem.append("tags")
+
+    async def organizar(item):
+        ordem.append("organizar")
+
+    ganchos = GanchosPipeline(
+        pre_capa=pre_capa,
+        pre_letra=pre_letra,
+        baixar=baixar,
+        entregar_capa=entregar_capa,
+        entregar_letra=entregar_letra,
+        tags=tags,
+        organizar=organizar,
+    )
+    [resultado] = rodar(executar_pipeline([ItemPlano(1, "A — B")], ganchos))
+    assert resultado.estado == "pronta"
+    assert resultado.provedor_letra == "LrcRed" and resultado.sincronizada is True
+    # Pré-busca sobrepôs o download e terminou antes dele; entrega só depois.
+    assert ordem.index("pre_capa:fim") < ordem.index("download:fim")
+    assert ordem.index("download:fim") < ordem.index("entrega_capa:b'capa'")
+    assert ordem[-3:] == ["entrega_letra", "tags", "organizar"]
+
+
+def test_existente_completo_pula_sem_ganchos_e_incompleto_completa():
+    chamadas: list[str] = []
+
+    async def baixar(item):
+        chamadas.append(f"baixar{item.indice}")
+
+    async def pre_letra(item):
+        chamadas.append(f"letra{item.indice}")
+        return {"provedor": "LRCLIB", "sincronizada": True}
+
+    ganchos = GanchosPipeline(baixar=baixar, pre_letra=pre_letra)
+    itens = [
+        ItemPlano(1, existente="completo"),
+        ItemPlano(2, existente="incompleto"),
+        ItemPlano(3, existente="completo", forcar=True),
+    ]
+    resultados = rodar(executar_pipeline(itens, ganchos))
+    assert [r.estado for r in resultados] == ["ja_existia", "pronta", "pronta"]
+    assert chamadas == ["letra2", "letra3", "baixar3"]
+
+
+def test_falha_download_isolada_e_falha_pos_vira_parcial():
+    async def baixar(item):
+        if item.indice == 2:
+            raise RuntimeError("rede caiu")
+
+    async def tags(item):
+        if item.indice == 3:
+            raise RuntimeError("tags somente leitura")
+
+    eventos: list[tuple[int, str, str]] = []
+    ganchos = GanchosPipeline(
+        baixar=baixar,
+        tags=tags,
+        ao_evento=lambda i, e, d: eventos.append((i, e, d)),
+    )
+    resultados = rodar(executar_pipeline([ItemPlano(i) for i in (1, 2, 3)], ganchos, workers=3))
+    assert [r.estado for r in resultados] == ["pronta", "falha", "parcial"]
+    assert resultados[1].erro == "rede caiu"
+    assert "tags" in (resultados[2].erro or "")
+    assert selecionar_retry(resultados) == [2, 3]
+    assert resumir_pipeline(resultados) == {
+        "total": 3,
+        "pronta": 1,
+        "ja_existia": 0,
+        "parcial": 1,
+        "falha": 1,
+    }
+    assert "3 item(ns)" in texto_resumo_pipeline(resultados)
+    assert (2, "resumo", "falha") in eventos
+
+
+def test_falha_pre_busca_e_aviso_nao_erro():
+    async def pre_capa(item):
+        raise RuntimeError("Apple fora do ar")
+
+    async def baixar(item):
+        return None
+
+    [resultado] = rodar(executar_pipeline([ItemPlano(1)], GanchosPipeline(pre_capa=pre_capa, baixar=baixar)))
+    assert resultado.estado == "pronta"
+    assert resultado.capa is None
+    assert any("pre_capa" in aviso for aviso in resultado.avisos)
+
+
+def test_paralelo_preserva_ordem_e_teto_download():
+    em_voo = 0
+    teto = 0
+
+    async def baixar(item):
+        nonlocal em_voo, teto
+        em_voo += 1
+        teto = max(teto, em_voo)
+        await asyncio.sleep(0.02 * (5 - item.indice))
+        em_voo -= 1
+
+    resultados = rodar(
+        executar_pipeline(
+            [ItemPlano(i) for i in range(1, 6)],
+            GanchosPipeline(baixar=baixar),
+            workers=2,
+        )
+    )
+    assert [r.indice for r in resultados] == [1, 2, 3, 4, 5]
+    assert teto == 2
+    assert all(r.estado == "pronta" for r in resultados)
+
+
+def test_sequencial_sem_sobreposicao():
+    ordem: list[str] = []
+
+    async def baixar(item):
+        ordem.append(f"download{item.indice}")
+
+    async def tags(item):
+        ordem.append(f"tags{item.indice}")
+
+    rodar(
+        executar_pipeline(
+            [ItemPlano(1), ItemPlano(2)],
+            GanchosPipeline(baixar=baixar, tags=tags),
+            workers=1,
+        )
+    )
+    assert ordem == ["download1", "tags1", "download2", "tags2"]
+
+
+def test_pos_libera_vaga_download():
+    # Item 1 preso nas tags não pode segurar o download do item 2.
+    liberou_tags = asyncio.Event()
+    baixou_2 = asyncio.Event()
+
+    async def baixar(item):
+        if item.indice == 2:
+            baixou_2.set()
+
+    async def tags(item):
+        if item.indice == 1:
+            await liberou_tags.wait()
+
+    async def cenario():
+        tarefa = asyncio.ensure_future(
+            executar_pipeline(
+                [ItemPlano(1), ItemPlano(2)],
+                GanchosPipeline(baixar=baixar, tags=tags),
+                workers=2,
+                vagas_pos=1,
+            )
+        )
+        await asyncio.wait_for(baixou_2.wait(), timeout=1)
+        liberou_tags.set()
+        return await tarefa
+
+    resultados = rodar(cenario())
+    assert [r.estado for r in resultados] == ["pronta", "pronta"]
+
+
+def test_cancelamento_cancela_pre_busca_sem_orfa():
+    canceladas: list[str] = []
+
+    async def pre_letra(item):
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            canceladas.append("letra")
+            raise
+
+    async def baixar(item):
+        await asyncio.sleep(60)
+
+    async def cenario():
+        tarefa = asyncio.ensure_future(
+            executar_pipeline(
+                [ItemPlano(1)],
+                GanchosPipeline(pre_letra=pre_letra, baixar=baixar),
+            )
+        )
+        await asyncio.sleep(0.05)
+        tarefa.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await tarefa
+        pendentes = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+        assert pendentes == []
+
+    rodar(cenario())
+    assert canceladas == ["letra"]
+
+
+def test_fatal_propaga_e_vazio_e_validacao():
+    async def baixar(item):
+        raise RuntimeError("disco cheio")
+
+    with pytest.raises(RuntimeError, match="disco cheio"):
+        rodar(
+            executar_pipeline(
+                [ItemPlano(1)],
+                GanchosPipeline(baixar=baixar),
+                is_fatal=lambda e: "disco" in str(e),
+            )
+        )
+    assert rodar(executar_pipeline([], GanchosPipeline())) == []
+    with pytest.raises(ValueError):
+        rodar(executar_pipeline([ItemPlano(1)], GanchosPipeline(), workers=0))

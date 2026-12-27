@@ -52,6 +52,12 @@ anuncie como lançado o que só está na `master`.
   `asyncio.TaskGroup` no 3.11+ e caminho manual só como reserva no 3.10,
   contrato de erro fatal/cancelamento fechado (`is_fatal`). Não recriar
   tarefa/coroutine por faixa nos programas.
+- **Pipeline** (`ultra_core/pipeline.py`, master não lançado): contrato
+  único plano -> pré-busca capa+letra paralela ao áudio -> download ->
+  entrega -> tags/COMMENT -> organizar -> resumo, ganchos da plataforma
+  sobre o pool; completo pula, incompleto completa, `--force` rebaixa,
+  pré-busca falha é aviso, download falha é isolada, pós falha é
+  `parcial`/retry. Programa não recria pipeline local divergente.
 - **Fila e Atalho são contrato**: fila única entre portas, nome humano ao
   adicionar, progresso escalonado ordenado por item, anel cumulativo,
   resumo total em texto puro. Detalhe em

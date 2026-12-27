@@ -310,6 +310,21 @@ for faixa, resultado in zip(faixas, resultados):
         ...  # falha desta faixa; o lote seguiu
 ```
 
+O **pipeline de download compartilhado** (`ultra_core.pipeline`, na
+`master`, ainda não lançado -- PyPI segue a 0.10.6): contrato único
+dos três programas, plano/índice -> pré-busca capa+letra em paralelo
+com o áudio -> download -> entrega capa/letra -> tags/COMMENT ->
+organizar -> resumo/Atalho, com ganchos da plataforma
+(`GanchosPipeline`) sobre o pool acima. Existente completo pula sem
+pré-busca, incompleto só completa e `--force` rebaixa; falha de
+pré-busca é aviso do item, falha de download é isolada por item e
+falha no pós é `parcial` (retry refaz, áudio entregue não some).
+`workers=1` é a barra sequencial; `workers>1` é a árvore paralela e
+libera a vaga de download ao entrar no pós (`vagas_pos`). A ordem de
+provedores de letra é a mesma nos três: nativa da plataforma, LrcRed,
+BetterLyrics, BiniLyrics, Musixmatch, Unison, LyricsPlus, SimpMusic,
+LRCLIB, KuGou, Megalobiz (`ordem_provedores_de_letra(nativa)`).
+
 As **tags/metadados genéricos** (`ultra_core.tags`, desde a 0.2.0):
 
 - `gravar_tags`/`ler_tags`/`ler_capa` para FLAC, MP3 e M4A a partir de um
