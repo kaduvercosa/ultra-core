@@ -406,6 +406,7 @@ def test_interrupcao_nao_comeca_download_novo_durante_limpeza():
 
     async def pre_letra(item):
         if item.indice != 1:
+            await asyncio.sleep(60)
             return
         try:
             await asyncio.sleep(60)
@@ -434,7 +435,8 @@ def test_interrupcao_nao_comeca_download_novo_durante_limpeza():
         try:
             await tarefa
         except KeyboardInterrupt:
-            return "interrompido"
+            pendentes = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+            return "interrompido" if not pendentes else f"órfãs: {pendentes}"
         return "sem interrupção"
 
     # KeyboardInterrupt fora da thread principal: no runner do

@@ -313,6 +313,16 @@ async def executar_pipeline(
 
         tarefa_capa: asyncio.Task[Any] | None = None
         tarefa_letra: asyncio.Task[Any] | None = None
+
+        async def limpar_pre_buscas() -> None:
+            for tarefa in (tarefa_capa, tarefa_letra):
+                if tarefa is not None and not tarefa.done():
+                    tarefa.cancel()
+            for tarefa in (tarefa_capa, tarefa_letra):
+                if tarefa is not None:
+                    with contextlib.suppress(BaseException):
+                        await tarefa
+
         try:
             # Pré-busca começa já, em paralelo com a espera da vaga
             # e com o download; entrega só depois do áudio.
@@ -327,11 +337,14 @@ async def executar_pipeline(
                 if encerrando:
                     # Lote abortando: não começa download novo; o
                     # erro fatal original é quem propaga pelo pool.
+                    # Pré-busca já iniciada é cancelada e aguardada.
+                    await limpar_pre_buscas()
                     resultado.estado = "falha"
                     resultado.erro = "lote interrompido"
                     return resultado
                 async with vaga_download:
                     if encerrando:
+                        await limpar_pre_buscas()
                         resultado.estado = "falha"
                         resultado.erro = "lote interrompido"
                         return resultado
@@ -362,13 +375,7 @@ async def executar_pipeline(
             # Qualquer saída anormal cancela e aguarda as pré-buscas
             # do item: nada fica órfão após falha, fatal, Ctrl+C ou
             # cancelamento externo.
-            for tarefa in (tarefa_capa, tarefa_letra):
-                if tarefa is not None and not tarefa.done():
-                    tarefa.cancel()
-            for tarefa in (tarefa_capa, tarefa_letra):
-                if tarefa is not None:
-                    with contextlib.suppress(BaseException):
-                        await tarefa
+            await limpar_pre_buscas()
             if not isinstance(erro, Exception) or isinstance(erro, _ErroFatalPipeline):
                 raise
             classificar_fatal(erro)
