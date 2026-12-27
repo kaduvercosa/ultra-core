@@ -2688,25 +2688,45 @@ class LyricsEngine:
                 escrita.add("lrc_arquivo")
             if save_ttml:
                 escrita.add("ttml_arquivo")
-        existentes = self._letras_existentes(file_path, escrita)
+        existentes = self._letras_existentes(file_path, escrita, duration)
         existente = self._melhor_existente(existentes, escrita)
         principal_no_destino = bool(escrita)
         limites: dict[str, tuple[Any, str]] = {}
         for nome_destino in sorted(escrita):
             gravada = existentes.get(nome_destino)
+            # Tag com várias versões (TTML multivalor): o teto é o
+            # mais restritivo entre as sincronizadas válidas na
+            # duração da faixa, e tradução humana de qualquer versão
+            # protege o destino -- substituir apaga todas.
+            versoes = (gravada or {}).get("versoes") or ([gravada] if gravada else [])
+            sincronizadas = [
+                versao
+                for versao in versoes
+                if versao and letra_sincronizada_valida(versao["texto"], duration)
+            ]
             if not gravada or not gravada["texto"].strip():
                 teto_destino: Any = None  # vazio: preencher não rebaixa
                 tipo_destino = ""
-            elif letra_sincronizada_valida(gravada["texto"], duration):
-                rank_gravada = lyrics_source_rank(
-                    gravada["source"],
-                    bilingual=gravada["bilingual"],
-                    translation_kind=gravada["tipo"],
-                )
-                teto_destino = rank_gravada if rank_gravada is not None else 0
-                tipo_destino = (
-                    tipo_atual or gravada["tipo"] or ("humana" if gravada["bilingual"] else "nenhuma")
-                )
+            elif sincronizadas:
+                ranks = [
+                    lyrics_source_rank(
+                        versao["source"],
+                        bilingual=versao["bilingual"],
+                        translation_kind=versao["tipo"],
+                    )
+                    for versao in sincronizadas
+                ]
+                teto_destino = min(rank if rank is not None else 0 for rank in ranks)
+                if tipo_atual:
+                    tipo_destino = tipo_atual
+                elif any(
+                    versao["bilingual"] and versao["tipo"] in ("", "humana") for versao in sincronizadas
+                ):
+                    tipo_destino = "humana"
+                elif any(versao["tipo"] == "automatica" for versao in sincronizadas):
+                    tipo_destino = "automatica"
+                else:
+                    tipo_destino = "nenhuma"
             else:
                 # Plana/inválida: sincronizada válida sobrescreve,
                 # sem o tipo dela bloquear a correção.
@@ -3030,7 +3050,9 @@ class LyricsEngine:
         return result
 
     @staticmethod
-    def _letras_existentes(file_path: Any, escrita: Any = None) -> dict[str, dict[str, Any] | None]:
+    def _letras_existentes(
+        file_path: Any, escrita: Any = None, duracao: Any = None
+    ) -> dict[str, dict[str, Any] | None]:
         """Letra já gravada em cada destino que será escrito.
 
         ``escrita``: conjunto com ``lrc_embutida``/``lrc_arquivo``/
@@ -3119,7 +3141,15 @@ class LyricsEngine:
                 bilingual = _livre("LYRICS_BILINGUAL") == "1"
                 for objeto in tags.get("----:com.apple.iTunes:LYRICS_TTML") or []:
                     formato = getattr(objeto, "dataformat", AtomDataType.UTF8)
-                    codificacao = "utf-16" if formato == AtomDataType.UTF16 else "utf-8"
+                    bruto_objeto = bytes(objeto) if isinstance(objeto, (bytes, bytearray)) else b""
+                    # AtomDataType.UTF16 é UTF-16BE: sem BOM, a ordem
+                    # nativa inverteria os bytes em máquina LE.
+                    if formato == AtomDataType.UTF16:
+                        codificacao = (
+                            "utf-16" if bruto_objeto[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-16-be"
+                        )
+                    else:
+                        codificacao = "utf-8"
                     ttml_embutido_valores.append(
                         bytes(objeto).decode(codificacao, "replace")
                         if isinstance(objeto, (bytes, bytearray))
@@ -3248,7 +3278,10 @@ class LyricsEngine:
             validas = [c for c in candidatas if c and c["texto"].strip()]
             if not validas:
                 return None
-            return min(validas, key=LyricsEngine._chave_letra_existente)
+            melhor = min(validas, key=lambda c: LyricsEngine._chave_letra_existente(c, duracao))
+            # Todas as versões vão junto: o teto do destino respeita
+            # cada uma (fonte e tradução humana), não só a escolhida.
+            return {**melhor, "versoes": validas}
 
         leitores = {
             "lrc_embutida": lambda: embutida,
@@ -3260,7 +3293,7 @@ class LyricsEngine:
         return {nome: leitores[nome]() for nome in nomes if nome in leitores}
 
     @staticmethod
-    def _letra_existente(file_path: Any, escrita: Any = None) -> dict[str, Any] | None:
+    def _letra_existente(file_path: Any, escrita: Any = None, duracao: Any = None) -> dict[str, Any] | None:
         """Melhor letra já gravada entre os destinos que serão escritos.
 
         Resumo para relato (``kept_existing``/fonte/tipo): a proteção
@@ -3269,12 +3302,12 @@ class LyricsEngine:
         de um destino não é rebaixada pela candidata que só preenche
         o outro. Sem letra em nenhum destino escrito: None.
         """
-        por_destino = LyricsEngine._letras_existentes(file_path, escrita)
+        por_destino = LyricsEngine._letras_existentes(file_path, escrita, duracao)
         return LyricsEngine._melhor_existente(por_destino, escrita)
 
     @staticmethod
-    def _chave_letra_existente(candidata: dict[str, Any]) -> tuple:
-        sincronizada = letra_sincronizada_valida(candidata["texto"])
+    def _chave_letra_existente(candidata: dict[str, Any], duracao: Any = None) -> tuple:
+        sincronizada = letra_sincronizada_valida(candidata["texto"], duracao)
         rank = lyrics_source_rank(
             candidata["source"],
             bilingual=candidata["bilingual"],

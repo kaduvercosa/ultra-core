@@ -467,3 +467,86 @@ def test_ttml_m4a_utf16_preservado_ao_marcar_utf8(tmp_path):
     assert valores[1].dataformat == AtomDataType.UTF16
     assert bytes(valores[1]) == ttml_utf16.encode("utf-16")  # intacto
     assert b"ultra-core:fonte=Qobuz" in bytes(valores[2])  # UTF-8 marcado
+
+
+def _ttml_marcado(texto, fonte, inicio_ms=1000, traducao=""):
+    from ultra_core.letras.ttml import LetraEstruturada, LinhaLetra, renderizar_ttml
+
+    estruturada = LetraEstruturada(
+        linhas=(LinhaLetra(texto=texto, inicio_ms=inicio_ms, traducao=traducao),),
+        idioma_original="en",
+        idioma_traducao="pt" if traducao else "",
+        tipo_traducao="humana" if traducao else "",
+    )
+    return renderizar_ttml(estruturada, fonte=fonte)
+
+
+def test_ttml_multivalor_fora_da_duracao_nao_esconde_versao_boa(tmp_path):
+    # BiniLyrics sincronizada + Qobuz com verso aos 3:30 numa faixa
+    # de 2min: LRCLIB não apaga as duas; só preenche o LRC vazio.
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    versoes = [
+        _ttml_marcado("Hello world", "BiniLyrics"),
+        _ttml_marcado("Hello world", "Qobuz", inicio_ms=210000),
+    ]
+    gravar_tags(arquivo, {"LYRICS_TTML": versoes, "LYRICS_SOURCE": "Qobuz"})
+    engine = _engine_destinos(candidata(texto=OUTRA), lyrics_format="ambos", lyrics_location="embutida")
+    resultado = engine.fetch_and_inject(
+        arquivo, "Artista", "Faixa", "Álbum", quiet=True, forcar=True, duration=120
+    )
+    assert resultado["success"] is True
+    assert ler_tags(arquivo)["LYRICS"] == [OUTRA]
+    assert len(ler_tags(arquivo)["LYRICS_TTML"]) == 2  # nenhuma apagada
+
+
+def test_ttml_multivalor_humana_fora_da_primeira_protege(tmp_path):
+    # Qobuz monolíngue + BiniLyrics com tradução humana: outra
+    # Qobuz monolíngue não apaga as duas no force.
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    versoes = [
+        _ttml_marcado("Hello world", "Qobuz"),
+        _ttml_marcado("Hello world", "BiniLyrics", traducao="Olá mundo"),
+    ]
+    gravar_tags(arquivo, {"LYRICS_TTML": versoes, "LYRICS_SOURCE": "Qobuz"})
+    engine = LyricsEngine(
+        session=MagicMock(),
+        settings=OpcoesLetra(lyrics_providers=("qobuz",), lyrics_format="ambos", lyrics_location="embutida"),
+    )
+    engine._provider_qobuz = MagicMock(return_value=candidata(texto=OUTRA, source="Qobuz"))
+    resultado = engine.fetch_and_inject(
+        arquivo, "Artista", "Faixa", "Álbum", quiet=True, forcar=True, duration=180
+    )
+    assert resultado["success"] is True  # LRC vazio preenchido
+    gravadas = ler_tags(arquivo)["LYRICS_TTML"]
+    assert len(gravadas) == 2
+    assert "Olá mundo" in gravadas[1]  # humana preservada
+
+
+def test_ttml_m4a_utf16be_sem_bom_protegido(tmp_path):
+    # Único TTML Qobuz em UTF-16BE sem BOM: leitura reconhece e
+    # LRCLIB inferior não substitui no force.
+    from mutagen.mp4 import MP4, AtomDataType, MP4FreeForm
+
+    def _box(tipo, payload):
+        return struct.pack(">I", 8 + len(payload)) + tipo + payload
+
+    caminho = tmp_path / "faixa.m4a"
+    caminho.write_bytes(_box(b"ftyp", b"M4A \x00\x00\x00\x00M4A mp42") + _box(b"moov", b""))
+    arquivo = str(caminho)
+    ttml = _ttml_marcado("Hello world", "Qobuz")
+    audio = MP4(arquivo)
+    audio.add_tags()
+    audio["----:com.apple.iTunes:LYRICS_TTML"] = [
+        MP4FreeForm(ttml.encode("utf-16-be"), dataformat=AtomDataType.UTF16)
+    ]
+    audio["----:com.apple.iTunes:LYRICS_SOURCE"] = [MP4FreeForm(b"Qobuz")]
+    audio.save()
+
+    existente = LyricsEngine._letra_existente(arquivo, {"ttml_embutida"})
+    assert existente is not None and existente["source"] == "Qobuz"
+    engine = _engine_destinos(candidata(texto=OUTRA), lyrics_format="ambos", lyrics_location="embutida")
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True, forcar=True)
+    assert resultado["success"] is True  # só o LRC vazio
+    valores = MP4(arquivo)["----:com.apple.iTunes:LYRICS_TTML"]
+    assert len(valores) == 1
+    assert bytes(valores[0]) == ttml.encode("utf-16-be")  # intacto
