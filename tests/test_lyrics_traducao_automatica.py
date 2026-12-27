@@ -799,3 +799,73 @@ def test_cabecalhos_lentos_mantem_vaga_ate_thread_terminar():
         time.sleep(0.02)
     else:
         raise AssertionError("vaga do semáforo não voltou")
+
+
+def test_faixa_vencida_nao_prende_a_outra_vaga():
+    # A vence com cabeçalhos lentos e segue ocupando a vaga dela; B,
+    # na outra vaga, recebe tradução válida e devolve a vaga sem
+    # esperar a leitura abandonada de A terminar.
+    import contextlib
+    import json as json_mod
+
+    class SessaoDuasFaixas:
+        def stream(self, method, url, params=None, headers=None, timeout=None):
+            payload = (params or {})["q"]
+
+            @contextlib.contextmanager
+            def _fluxo():
+                if "Hello brave new world" not in payload:
+                    time.sleep(0.8)  # cabeçalhos de A além do prazo
+                    yield _Resposta(dados=[[[], None, "en"]])
+                    return
+                linhas = payload.splitlines()
+                saida = []
+                for i in range(0, len(linhas), 2):
+                    saida.append(f"{linhas[i]}\nOlá, admirável mundo novo")
+                dados = [[["\n".join(saida), payload, None, None]], None, "en"]
+                corpo = json_mod.dumps(dados).encode()
+
+                class _Resp:
+                    status_code = 200
+
+                    def __init__(self):
+                        self.headers = {"content-type": "application/json"}
+
+                    def iter_raw(self):
+                        yield corpo
+
+                    def json(self):
+                        return dados
+
+                    def close(self):
+                        pass
+
+                yield _Resp()
+
+            return _fluxo()
+
+    sessao = SessaoDuasFaixas()
+    with http_budget(0.2, limitar_timeout=True):
+        assert traduzir_lrc_automatico(sessao, ORIGINAL, "pt") is None
+    inicio = time.monotonic()
+    with http_budget(1.0, limitar_timeout=True):
+        resultado_b = traduzir_lrc_automatico(sessao, "[00:01.00]Hello brave new world", "pt")
+    assert resultado_b is not None
+    assert "Olá, admirável mundo novo" in resultado_b.lrc
+    assert time.monotonic() - inicio < 0.5  # B não esperou A
+    # Vaga de B devolvida; a de A continua ocupada até a leitura acabar.
+    assert traducao_mod._semaforo.acquire(timeout=0.05) is True
+    try:
+        assert traducao_mod._semaforo.acquire(timeout=0.05) is False
+    finally:
+        traducao_mod._semaforo.release()
+    limite = time.monotonic() + 2
+    while time.monotonic() < limite:
+        if traducao_mod._semaforo.acquire(timeout=0.05):
+            traducao_mod._semaforo.release()
+            if traducao_mod._semaforo.acquire(timeout=0.05):
+                traducao_mod._semaforo.release()
+                break
+        time.sleep(0.02)
+    else:
+        raise AssertionError("vaga de A não voltou")

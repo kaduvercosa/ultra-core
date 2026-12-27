@@ -33,7 +33,7 @@ from typing import Any
 from urllib.parse import quote
 
 from ultra_core.http_resiliente import (
-    aguardar_requisicoes_abandonadas,
+    HttpBudgetExceeded,
     request_sync,
     tempo_restante_orcamento,
     tempo_restante_requisicao,
@@ -339,6 +339,7 @@ def traduzir_lrc_automatico(
         if not adquiriu:
             logger.debug("tradução automática: sem vaga no prazo; mantendo a original")
             return None
+        fios_abandonados: list[threading.Thread] = []
         try:
             # Outra thread pode ter traduzido a mesma letra enquanto esta
             # esperava o semáforo: não repetir a consulta. Se a espera
@@ -382,16 +383,22 @@ def traduzir_lrc_automatico(
                 textos, detectado = extraido
                 detectados.append(detectado)
                 traducoes.update(zip(lote, textos, strict=True))
+        except HttpBudgetExceeded as erro:
+            # Fio HTTP abandonado no vencimento (cabeçalhos lentos):
+            # guarda para esperar só ele antes de devolver a vaga.
+            if erro.fio is not None:
+                fios_abandonados.append(erro.fio)
+            logger.debug("tradução automática: prazo vencido; mantendo a original")
+            return None
         except Exception as erro:  # fail-open total: rede, orçamento, formato...
             logger.debug("tradução automática falhou (%s); mantendo a original", type(erro).__name__)
             return None
         finally:
-            # Vaga só volta quando a consulta realmente acabou: fio
-            # HTTP abandonado no vencimento (cabeçalhos lentos) segue
-            # contando no limite de duas simultâneas. Quem chamou já
-            # foi liberado no prazo pela thread dona desta execução.
-            if espera is not None:
-                aguardar_requisicoes_abandonadas("translate.googleapis.com")
+            # Vaga só volta quando a consulta desta execução realmente
+            # acabou, sem esperar consultas de outras faixas. Quem
+            # chamou já foi liberado no prazo pela thread dona.
+            for fio in fios_abandonados:
+                fio.join()
             _semaforo.release()
 
         base_destino = _base_idioma(destino)
