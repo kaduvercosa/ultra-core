@@ -32,7 +32,12 @@ plataforma impõe:
   cache em `~/Library/Caches/ultra-dl`, colisão de nome
   case-insensitive/NFC-NFD resolvida com sufixo.
 - **Linux**: XDG (`~/.config`, `~/.cache`) respeitado.
-- **iOS/a-Shell**: `Documents/.ultra-dl`, como sempre.
+- **iOS/a-Shell**: `Documents/.ultra-dl`, como sempre. Na
+  `master` **não lançada** (PyPI segue a 0.10.6), a lixeira
+  `~/Documents/.Trash` é limpa automaticamente só no iOS
+  (`trash_auto_clean=true`, retenção de 7 dias, teto de 1024 MB
+  com graça de 1 hora, no máximo 1x/24h; `udl doctor --fix`
+  força e `--dry-run` só simula). Fora do iOS, nada é tocado.
 - **FFmpeg/ffprobe** (API `ultra_core.ffmpeg` desde a 0.10.1
   publicada no PyPI):
   `ffmpeg_location` explícito (pasta/arquivo, chave comum do

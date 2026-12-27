@@ -14,6 +14,7 @@ de confiar: este mapa acelera a leitura, não substitui `ultra_core/`.
 | Tags e COMMENT | `tags/`, `comentario.py` | escrita FLAC/MP3/M4A, COMMENT em 8 categorias com slot fixo, preservação (vazio nunca apaga) |
 | Biblioteca | `biblioteca/` | catálogo `library.db`, dedup, sentinela, nomes, scan |
 | UI e config | `ui/`, `configuracao.py` | accent, painéis home/help/doctor, árvore de downloads, seletor, tabela única de chaves + migração |
+| Lixeira iOS | `lixeira.py` | limpeza automática segura de `~/Documents/.Trash` só no iOS/a-Shell (retenção/teto/graça 1h, throttle 24h por marcador, symlink nunca seguido; chaves `trash_*`; master não lançado, PyPI 0.10.6 sem a API) |
 | Capa Apple | `apple/` | capa HQ + links, prova de identidade por UPC/ISRC e total real do álbum |
 | Qualidade real | `qualidade.py` | `QualidadeReal`, agregação de misto, sondagem do arquivo entregue |
 | Concorrência e rede | `pool.py`, `executores.py`, `http_cliente.py`, `http_resiliente.py`, `http_streaming.py`, `cache.py` | pool com backpressure, HTTP compartilhado, streaming com retomada |
@@ -34,7 +35,7 @@ udl dl @lista.txt               # um link por linha
 udl search <termo>              # pergunta a plataforma; --em tidal|qobuz|deezer
 udl comparar <termo>            # busca nos programas
 udl qobuz config show           # repasse fiel ao programa irmão
-udl doctor                      # diagnóstico dos três programas
+udl doctor [--fix] [--dry-run]  # diagnóstico + item Lixeira (fix força a varredura)
 udl rotear <url|id|isrc>        # só mostra para onde iria
 udl fila ...                    # mesma fila de qualquer porta
 python3 -m ultra_core adicionar "LINK"   # mesma CLI sem entry point no PATH

@@ -58,6 +58,13 @@ anuncie como lançado o que só está na `master`.
   sobre o pool; completo pula, incompleto completa, `--force` rebaixa,
   pré-busca falha é aviso, download falha é isolada, pós falha é
   `parcial`/retry. Programa não recria pipeline local divergente.
+- **Lixeira do iOS** (`ultra_core/lixeira.py`, master não lançado):
+  limpeza automática segura de `~/Documents/.Trash` só no iOS/a-Shell,
+  chaves comuns `trash_*`, throttle 24h por marcador compartilhado,
+  symlink nunca seguido; `udl` varre antes de delegar e no doctor
+  (`--fix`/`--dry-run`, objeto `trash` no JSON). PyPI 0.10.6 não tem
+  a API: irmão com núcleo antigo usa fallback local idêntico. Regra
+  completa em ultra-compartilhado (design e superfícies).
 - **Fila e Atalho são contrato**: fila única entre portas, nome humano ao
   adicionar, progresso escalonado ordenado por item, anel cumulativo,
   resumo total em texto puro. Detalhe em

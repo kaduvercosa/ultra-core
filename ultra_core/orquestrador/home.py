@@ -111,7 +111,7 @@ COMANDOS: tuple[ComandoInfo, ...] = (
         "doctor",
         "diagnóstico dos três programas e do orquestrador",
         "",
-        "doctor [--json] [--completo]",
+        "doctor [--json] [--completo] [--fix] [--dry-run]",
     ),
     ComandoInfo(
         "fila",
