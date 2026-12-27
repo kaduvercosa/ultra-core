@@ -171,6 +171,129 @@ def test_falha_download_isolada_e_falha_pos_vira_parcial():
     assert (2, "resumo", "falha") in eventos
 
 
+def test_capa_album_uma_busca_reaproveitada():
+    buscas: list[int] = []
+    entregas: list[tuple[int, object]] = []
+
+    async def pre_capa(item):
+        buscas.append(item.indice)
+        await asyncio.sleep(0.01)
+        return b"capa-album"
+
+    async def entregar_capa(item, capa):
+        entregas.append((item.indice, capa))
+
+    itens = [ItemPlano(i, grupo_capa="album-1") for i in (1, 2, 3)]
+    resultados = rodar(
+        executar_pipeline(itens, GanchosPipeline(pre_capa=pre_capa, entregar_capa=entregar_capa), workers=3)
+    )
+    assert buscas == [1]  # uma busca só, reaproveitada nas três faixas
+    assert [r.capa for r in resultados] == [b"capa-album"] * 3
+    assert entregas == [(1, b"capa-album"), (2, b"capa-album"), (3, b"capa-album")]
+    assert all("pre_capa" in r.etapas for r in resultados)
+
+
+def test_capa_playlist_agrupa_por_album_intercalada_e_parcial():
+    buscas: list[object] = []
+
+    async def pre_capa(item):
+        buscas.append(item.grupo_capa)
+        return f"capa-{item.grupo_capa}".encode()
+
+    # Playlist intercalada A/B/A/B e parcial (só parte de cada álbum):
+    # agrupa pelo álbum da faixa, não pela posição na playlist.
+    itens = [
+        ItemPlano(1, grupo_capa="album-a"),
+        ItemPlano(2, grupo_capa="album-b"),
+        ItemPlano(3, grupo_capa="album-a"),
+        ItemPlano(4, grupo_capa="album-b"),
+        ItemPlano(5, grupo_capa="album-a"),
+    ]
+    resultados = rodar(executar_pipeline(itens, GanchosPipeline(pre_capa=pre_capa), workers=2))
+    assert sorted(buscas) == ["album-a", "album-b"]
+    assert [r.capa for r in resultados] == [
+        b"capa-album-a",
+        b"capa-album-b",
+        b"capa-album-a",
+        b"capa-album-b",
+        b"capa-album-a",
+    ]
+
+
+def test_capa_avulsa_busca_so_a_dela_e_pulado_nao_dispara_grupo():
+    buscas: list[int] = []
+
+    async def pre_capa(item):
+        buscas.append(item.indice)
+        return b"capa"
+
+    itens = [
+        ItemPlano(1),  # avulsa: busca própria
+        ItemPlano(2),  # avulsa: outra busca, sem grupo para reaproveitar
+        ItemPlano(3, existente="completo", grupo_capa="album-1"),  # pulado
+        ItemPlano(4, grupo_capa="album-1"),
+        ItemPlano(5, grupo_capa="album-1"),
+    ]
+    resultados = rodar(executar_pipeline(itens, GanchosPipeline(pre_capa=pre_capa)))
+    assert buscas == [1, 2, 4]  # pulado não dispara; grupo busca no 1º que precisa
+    assert resultados[2].estado == "ja_existia" and resultados[2].capa is None
+    with pytest.raises(ValueError):
+        ItemPlano(6, grupo_capa=["album"])  # grupo precisa ser hashável
+
+
+def test_capa_grupo_falha_aviso_unico_e_falha_item_nao_rebusca():
+    buscas: list[int] = []
+
+    async def pre_capa(item):
+        buscas.append(item.indice)
+        await asyncio.sleep(0.02)
+        raise RuntimeError("Apple fora do ar")
+
+    async def baixar(item):
+        if item.indice == 1:
+            raise RuntimeError("rede caiu")  # falha antes da capa voltar
+
+    itens = [ItemPlano(i, grupo_capa="album-1") for i in (1, 2, 3)]
+    resultados = rodar(executar_pipeline(itens, GanchosPipeline(pre_capa=pre_capa, baixar=baixar)))
+    assert buscas == [1]  # nem a falha do item nem a da capa rebuscam
+    assert [r.estado for r in resultados] == ["falha", "pronta", "pronta"]
+    avisos = [aviso for r in resultados for aviso in r.avisos if "pre_capa" in aviso]
+    assert len(avisos) == 1  # aviso único, sem repetir por faixa
+    assert all(r.capa is None for r in resultados)
+
+
+def test_capa_grupo_cancelamento_sem_orfa():
+    canceladas: list[str] = []
+
+    async def pre_capa(item):
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            canceladas.append("capa")
+            raise
+
+    async def baixar(item):
+        await asyncio.sleep(60)
+
+    async def cenario():
+        tarefa = asyncio.ensure_future(
+            executar_pipeline(
+                [ItemPlano(i, grupo_capa="album-1") for i in (1, 2, 3)],
+                GanchosPipeline(pre_capa=pre_capa, baixar=baixar),
+                workers=2,
+            )
+        )
+        await asyncio.sleep(0.05)
+        tarefa.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await tarefa
+        pendentes = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+        assert pendentes == []
+
+    rodar(cenario())
+    assert canceladas == ["capa"]  # uma busca, cancelada uma vez
+
+
 def test_falha_pre_busca_e_aviso_nao_erro():
     async def pre_capa(item):
         raise RuntimeError("Apple fora do ar")
@@ -456,6 +579,57 @@ def test_interrupcao_nao_comeca_download_novo_durante_limpeza():
     assert 3 not in baixados
 
 
+def test_capa_dois_grupos_cancelamento_na_limpeza_sem_orfa():
+    # Cancelar de novo durante a limpeza dos dois grupos não pode
+    # propagar na primeira busca e deixar a segunda órfã.
+    limpeza: dict[str, asyncio.Event] = {}
+    liberar: dict[str, asyncio.Event] = {}
+
+    async def pre_capa(item):
+        grupo = str(item.grupo_capa)
+        limpeza.setdefault(grupo, asyncio.Event())
+        liberar.setdefault(grupo, asyncio.Event())
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            limpeza[grupo].set()
+            await liberar[grupo].wait()
+            raise
+
+    async def baixar(item):
+        await asyncio.sleep(60)
+
+    async def cenario():
+        tarefa = asyncio.ensure_future(
+            executar_pipeline(
+                [
+                    ItemPlano(1, grupo_capa="album-a"),
+                    ItemPlano(2, grupo_capa="album-b"),
+                    ItemPlano(3, grupo_capa="album-a"),
+                    ItemPlano(4, grupo_capa="album-b"),
+                ],
+                GanchosPipeline(pre_capa=pre_capa, baixar=baixar),
+                workers=2,
+            )
+        )
+        await asyncio.sleep(0.05)
+        tarefa.cancel()
+        await asyncio.wait_for(
+            asyncio.gather(*(limpeza[g].wait() for g in ("album-a", "album-b"))), timeout=1
+        )
+        tarefa.cancel()  # segundo cancelamento, já na limpeza
+        liberar["album-a"].set()
+        await asyncio.sleep(0.05)
+        assert not tarefa.done()  # album-b ainda limpando: não propaga
+        liberar["album-b"].set()
+        with pytest.raises(asyncio.CancelledError):
+            await tarefa
+        pendentes = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+        assert pendentes == []
+
+    rodar(cenario())
+
+
 def test_capa_primeiro_antes_do_audio_e_letra_paralela():
     ordem = []
 
@@ -527,3 +701,21 @@ def test_existente_completo_nao_busca_capa_nem_baixa():
     )
     assert resultado.estado == "ja_existia"
     assert chamadas == []
+
+
+def test_capa_grupo_prazo_aviso_unico():
+    buscas: list[int] = []
+
+    async def pre_capa(item):
+        buscas.append(item.indice)
+        await asyncio.sleep(0.2)
+        return b"capa"
+
+    itens = [ItemPlano(i, grupo_capa="album-1") for i in (1, 2, 3)]
+    resultados = rodar(
+        executar_pipeline(itens, GanchosPipeline(pre_capa=pre_capa), workers=3, prazo_capa_s=0.01)
+    )
+    assert buscas == [1]
+    avisos = [a for r in resultados for a in r.avisos if "demorou" in a]
+    assert len(avisos) == 1
+    assert [r.capa for r in resultados] == [b"capa"] * 3

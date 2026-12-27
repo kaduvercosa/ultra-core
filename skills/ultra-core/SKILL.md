@@ -57,7 +57,9 @@ anuncie como lançado o que só está na `master`.
   entrega -> tags/COMMENT -> organizar -> resumo, ganchos da plataforma
   sobre o pool; completo pula, incompleto completa, `--force` rebaixa,
   pré-busca falha é aviso, download falha é isolada, pós falha é
-  `parcial`/retry. Programa não recria pipeline local divergente.
+  `parcial`/retry. Capa é uma busca por `ItemPlano.grupo_capa`
+  (álbum reaproveita, playlist agrupa por álbum, avulsa própria,
+  aviso único). Programa não recria pipeline local divergente.
 - **Lixeira do iOS** (`ultra_core/lixeira.py`, master não lançado):
   limpeza automática segura de `~/Documents/.Trash` só no iOS/a-Shell,
   chaves comuns `trash_*`, throttle 24h por marcador compartilhado,
