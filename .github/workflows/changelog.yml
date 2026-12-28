@@ -29,7 +29,7 @@ jobs:
     # job.workflow_sha -- a tag v0.10.0 falhou nesse checkout com o
     # pin anterior -- e pôs o provedor muse primeiro; inclui o
     # passo de artifact.
-    uses: kaduvercosa/qobuz-dl-ultra/.github/workflows/changelog.yml@e83b2578e22fb0ec698b13e8c6ae37ce26176309
+    uses: kaduvercosa/qobuz-dl-ultra/.github/workflows/changelog.yml@75e59797fc04bebcf0c4c2d24b49902b80c31dd7
     with:
       tag: ${{ inputs.tag || github.ref_name }}
       projeto: ${{ github.repository }}
