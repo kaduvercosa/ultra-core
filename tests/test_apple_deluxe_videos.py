@@ -616,3 +616,37 @@ class TestDevinPr98SegundaRodada:
             reference_cover_url=REF,
         )
         assert url is None and "versão" in motivo
+
+
+class TestEpTituloCurto:
+    def test_essencia_e_titulo_comparavel_sem_sufixo_ep(self):
+        assert capa.extrair_essencia_album("Glow - EP") == "glow"
+        assert capa.extrair_essencia_album("Glow") == "glow"
+        assert capa.titulo_album_comparavel("Glow - EP") == "glow"
+
+    def test_ep_curto_lista_so_apple_com_sufixo(self):
+        titulos = [f"Faixa {i}" for i in range(5)]
+        lookup = [_faixa(album="Glow - EP", faixa=t, trackCount=5) for t in titulos]
+        apple = _Apple([_album(nome="Glow - EP", trackCount=5)], album=lookup)
+        url, _f, motivo = _buscar(
+            apple,
+            album="Glow",
+            track_title=None,
+            duration=None,
+            track_number=None,
+            album_track_count=5,
+            album_tracks=titulos,
+        )
+        assert url is not None, motivo
+
+    def test_ep_curto_sem_lista_so_apple_com_sufixo(self):
+        apple = _Apple([_album(nome="Glow - EP", trackCount=5)])
+        url, _f, motivo = _buscar(
+            apple,
+            album="Glow",
+            track_title=None,
+            duration=None,
+            track_number=None,
+            album_track_count=5,
+        )
+        assert url is not None, motivo

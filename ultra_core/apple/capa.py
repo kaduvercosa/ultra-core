@@ -151,7 +151,11 @@ def extrair_essencia_album(texto: str) -> str:
     "Intro - Bonus" x "Intro Bonus" é o mesmo título e remover o
     sufixo derrubava a similaridade da essência (devin PR #98).
     """
-    base = extrair_titulo_completo(texto or "")
+    # "- EP"/"- Single" explícitos saem antes de o hífen cair:
+    # "Glow - EP" x "Glow" derrubava a similaridade de título curto
+    # (0,73 < 0,80) e descartava o EP certo (devin PR #98).
+    sem_tipo = re.sub(r"\s+-\s+(?:single|ep)\s*$", "", (texto or "").strip(), flags=re.IGNORECASE)
+    base = extrair_titulo_completo(sem_tipo)
     limpo = re.sub(
         r"\s+\(?(?:(?:\d+(?:st|nd|rd|th)\s+)?(?:super\s+)?"
         r"(?:deluxe|expanded|expandida|platinum|collectors?|anniversary|"
@@ -263,6 +267,9 @@ def titulo_album_comparavel(texto: str) -> str:
     # palavra da edição; "(version)" sozinho já some logo abaixo.
     t = _PALAVRA_EDICAO_FINAL.sub(r"\1", t)
     t = re.sub(r"\(\s*(?:edicao|versao)\s+(deluxe|expandida)\s*\)", r"(\1)", t)
+    # Sufixo de tipo "- EP" (o hífen já caiu): EP e álbum são o
+    # mesmo release_kind "full"; título curto não pode vetar.
+    t = re.sub(r"\s+ep\s*$", "", t)
     t = re.sub(
         r"\(\s*(?:version|versao|versão)\s*\)",
         " ",
