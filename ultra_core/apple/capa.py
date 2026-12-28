@@ -258,7 +258,11 @@ def titulo_album_comparavel(texto: str) -> str:
     """Título de álbum para comparar por similaridade: sem Explicit/Clean e
     sem parênteses repetidos ("Rare (Deluxe - Explicit) (Deluxe)" vira
     "rare (deluxe)"). A edição em si é conferida em edicao_album()."""
-    t = _PALAVRAS_NEUTRAS_ALBUM.sub(" ", extrair_titulo_completo(texto))
+    # Sufixo de tipo explícito "- EP" sai antes de o hífen cair;
+    # "EP" solto faz parte do nome ("Sessions EP" é outro lançamento
+    # que "Sessions") e fica no título completo (devin PR #98).
+    sem_tipo = re.sub(r"\s+-\s+ep\s*$", "", (texto or "").strip(), flags=re.IGNORECASE)
+    t = _PALAVRAS_NEUTRAS_ALBUM.sub(" ", extrair_titulo_completo(sem_tipo))
     t = _EDICAO_COM_TRACO.sub(
         lambda m: f" ({re.sub(r'^(?:edicao|versao) | (?:edition|version|edicao|versao)$', '', m.group(1))})",
         t,
@@ -267,9 +271,6 @@ def titulo_album_comparavel(texto: str) -> str:
     # palavra da edição; "(version)" sozinho já some logo abaixo.
     t = _PALAVRA_EDICAO_FINAL.sub(r"\1", t)
     t = re.sub(r"\(\s*(?:edicao|versao)\s+(deluxe|expandida)\s*\)", r"(\1)", t)
-    # Sufixo de tipo "- EP" (o hífen já caiu): EP e álbum são o
-    # mesmo release_kind "full"; título curto não pode vetar.
-    t = re.sub(r"\s+ep\s*$", "", t)
     t = re.sub(
         r"\(\s*(?:version|versao|versão)\s*\)",
         " ",

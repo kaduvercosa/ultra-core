@@ -650,3 +650,22 @@ class TestEpTituloCurto:
             album_track_count=5,
         )
         assert url is not None, motivo
+
+
+class TestEpSoltoOutroLancamento:
+    def test_titulo_comparavel_preserva_ep_sem_separador(self):
+        assert capa.titulo_album_comparavel("Glow - EP") == "glow"
+        assert capa.titulo_album_comparavel("Sessions EP") == "sessions ep"
+        assert capa.titulo_album_comparavel("Sessions") == "sessions"
+
+    def test_sessions_ep_sem_lista_nao_e_sessions(self):
+        apple = _Apple([_album(nome="Sessions EP", trackCount=5)])
+        url, _f, motivo = _buscar(
+            apple,
+            album="Sessions",
+            track_title=None,
+            duration=None,
+            track_number=None,
+            album_track_count=5,
+        )
+        assert url is None, motivo
