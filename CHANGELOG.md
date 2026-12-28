@@ -12,6 +12,18 @@
   `docs/ci-colavel/README.md` acompanhando o pin novo (menções
   históricas ao pin antigo ficam). Sem mudança de código nem de
   pisos pip; PyPI segue a 0.10.6.
+- **Capa Apple com vídeos e Deluxe divergente (master, não
+  lançado):** título do álbum canoniza a edição ("(Deluxe
+  Edition)", "- Deluxe Edition", "[Deluxe]" = "(Deluxe)"); total de
+  faixas considera vídeos (`album_video_count`: Apple contando ou
+  não os clipes no `trackCount` confere, e o lookup ignora
+  `music-video` na lista de áudio); candidato que só diverge em
+  edição (Deluxe x padrão), tipo (single x álbum) ou contagem vira
+  reserva e só entra no fim da busca com a imagem provada a mesma
+  arte da capa de referência -- sem prova, continua recusado, e
+  homônimo de outro artista nunca entra pela reserva. Diário de
+  erros sobe para a regra 2. PyPI segue a 0.10.6; validação no
+  aparelho pendente.
 - **Pisos de dependência de volta ao mínimo (master, não
   lançado):** o PR #95 do Dependabot subiu os 10 pisos do
   `pyproject.toml` para a versão mais nova (setuptools, httpx,

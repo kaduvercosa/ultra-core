@@ -255,7 +255,12 @@ mensagens, variáveis de ambiente, pasta do diário de erros), para Qobuz
 e Tidal buscarem a capa com a mesma prova de identidade por UPC/ISRC e
 gerarem os mesmos arquivos. Chaves comuns: `og_cover`, `no_credits`,
 `musicbrainz`. Pillow é opcional (sem ele a imagem não é verificada,
-mas duração/posição/contagem continuam vetando).
+mas duração/posição continuam vetando). Na `master` (não lançado),
+a busca canoniza o sufixo de edição do título ("(Deluxe Edition)" =
+"(Deluxe)"), conta vídeos à parte do total de faixas
+(`album_video_count`) e aceita edição/tipo/contagem divergentes
+(Deluxe x padrão, single x álbum) só como reserva no fim da busca,
+com a imagem provada a mesma arte da capa de referência.
 
 Desde a 0.8.4, `ultra_core.auxiliares.destinos` oferece o mecanismo neutro de
 preflight de diretórios usado pelos dois programas: cria uma pasta ausente,

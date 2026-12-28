@@ -178,6 +178,14 @@ está na skill de cada programa.
   cada faixa. Prova de identidade usa o total real do álbum, não o do
   grupo parcial. Capa personalizada nunca é sobrescrita; erro ao gravar
   capa vira aviso, não derruba o lote.
+- Match da capa Apple (núcleo, `ultra_core.apple`): título canoniza o
+  sufixo de edição ("(Deluxe Edition)"/"- Deluxe Edition"/"[Deluxe]" =
+  "(Deluxe)"); total de faixas considera vídeos à parte
+  (`album_video_count`, clipes fora da lista de áudio); divergência só
+  de edição (Deluxe x padrão), tipo (single x álbum) ou contagem vira
+  reserva e só entra no fim da busca com a imagem provada a mesma arte
+  da referência -- sem prova recusa, homônimo de outro artista nunca
+  entra pela reserva.
 
 ## Demora nunca muda
 
