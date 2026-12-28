@@ -669,3 +669,22 @@ class TestEpSoltoOutroLancamento:
             album_track_count=5,
         )
         assert url is None, motivo
+
+
+class TestEpComTravessao:
+    def test_titulo_comparavel_travessao_e_meia_risca(self):
+        assert capa.titulo_album_comparavel("Sessions \u2013 EP") == "sessions"
+        assert capa.titulo_album_comparavel("Sessions \u2014 EP") == "sessions"
+        assert capa.extrair_essencia_album("Sessions \u2013 EP") == "sessions"
+
+    def test_sessions_ep_travessao_sem_lista_aceita(self):
+        apple = _Apple([_album(nome="Sessions \u2013 EP", trackCount=5)])
+        url, _f, motivo = _buscar(
+            apple,
+            album="Sessions",
+            track_title=None,
+            duration=None,
+            track_number=None,
+            album_track_count=5,
+        )
+        assert url is not None, motivo

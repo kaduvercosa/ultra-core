@@ -135,7 +135,7 @@ def extrair_essencia(texto: str) -> str:
 
     texto = texto.translate(_TRANSLITERACAO_TABELA)
     texto = unicodedata.normalize("NFKD", texto).encode("ASCII", "ignore").decode("utf-8").lower()
-    texto = re.sub(r"\s+-\s+(?:single|ep)\s*$", "", texto)
+    texto = re.sub(r"\s+[-\u2013\u2014]\s+(?:single|ep)\s*$", "", texto)
     texto = re.sub(r"[\(\[].*?[\)\]]", "", texto)
     texto = re.sub(r"[^\w\s]", " ", texto)
     return " ".join(texto.split())
@@ -154,7 +154,9 @@ def extrair_essencia_album(texto: str) -> str:
     # "- EP"/"- Single" explícitos saem antes de o hífen cair:
     # "Glow - EP" x "Glow" derrubava a similaridade de título curto
     # (0,73 < 0,80) e descartava o EP certo (devin PR #98).
-    sem_tipo = re.sub(r"\s+-\s+(?:single|ep)\s*$", "", (texto or "").strip(), flags=re.IGNORECASE)
+    sem_tipo = re.sub(
+        r"\s+[-\u2013\u2014]\s+(?:single|ep)\s*$", "", (texto or "").strip(), flags=re.IGNORECASE
+    )
     base = extrair_titulo_completo(sem_tipo)
     limpo = re.sub(
         r"\s+\(?(?:(?:\d+(?:st|nd|rd|th)\s+)?(?:super\s+)?"
@@ -261,7 +263,7 @@ def titulo_album_comparavel(texto: str) -> str:
     # Sufixo de tipo explícito "- EP" sai antes de o hífen cair;
     # "EP" solto faz parte do nome ("Sessions EP" é outro lançamento
     # que "Sessions") e fica no título completo (devin PR #98).
-    sem_tipo = re.sub(r"\s+-\s+ep\s*$", "", (texto or "").strip(), flags=re.IGNORECASE)
+    sem_tipo = re.sub(r"\s+[-\u2013\u2014]\s+ep\s*$", "", (texto or "").strip(), flags=re.IGNORECASE)
     t = _PALAVRAS_NEUTRAS_ALBUM.sub(" ", extrair_titulo_completo(sem_tipo))
     t = _EDICAO_COM_TRACO.sub(
         lambda m: f" ({re.sub(r'^(?:edicao|versao) | (?:edition|version|edicao|versao)$', '', m.group(1))})",
