@@ -11,7 +11,9 @@
   API antiga de cada pacote), httpx/tqdm acima do observado no
   a-Shell forçando upgrade no aparelho e wcwidth/cryptography
   compilados sem necessidade -- pisos revertidos ao mínimo
-  documentado, teste de contrato ampliado para os 10 pisos e
+  documentado (httpx corrigido para >=0.26, o mínimo real do
+  `proxy=` das fábricas -- 0.24/0.25 quebravam na criação),
+  teste de contrato ampliado para os 10 pisos e
   Dependabot em `increase-if-necessary` para não repetir; o CI,
   sem lockfile, segue provando a versão mais nova. PyPI segue a
   0.10.6.

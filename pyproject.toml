@@ -51,8 +51,11 @@ classifiers = [
 # sempre a mais nova (sem lockfile) e prova a compatibilidade,
 # e o Dependabot está em increase-if-necessary para não subir
 # piso sem ganho (foi o que o PR #95 fez e quebrou o pós-merge).
+# httpx>=0.26 é o mínimo real: proxy= (singular) só existe do
+# 0.26 em diante e as fábricas de http_cliente o repassam
+# (0.24/0.25 só aceitam proxies= e quebram na criação).
 dependencies = [
-    "httpx[http2,socks]>=0.24",
+    "httpx[http2,socks]>=0.26",
     "aiolimiter>=1.1",
     "filelock>=3.13",
     "wcwidth>=0.2.5",

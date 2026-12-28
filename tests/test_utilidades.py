@@ -227,7 +227,7 @@ def test_dependencias_declaradas_no_pyproject():
         texto = "".join(arquivo.read().split())
     for trecho in (
         '"setuptools>=77"',
-        '"httpx[http2,socks]>=0.24"',
+        '"httpx[http2,socks]>=0.26"',
         '"aiolimiter>=1.1"',
         '"filelock>=3.13"',
         '"wcwidth>=0.2.5"',
