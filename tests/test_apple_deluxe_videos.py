@@ -486,9 +486,13 @@ class TestReservaSemProvaEExatos:
 
 class TestDevinPr98:
     def test_essencia_remove_sufixo_edicao_com_hifen(self):
-        assert capa.extrair_essencia("Rare - Deluxe Edition") == "rare"
-        assert capa.extrair_essencia("Rare (Deluxe)") == "rare"
-        assert capa.extrair_essencia("Rare - Single") == "rare"
+        # Só a essência do álbum remove o sufixo de edição; a genérica
+        # (faixa/artista) preserva "Intro - Bonus" inteiro.
+        assert capa.extrair_essencia_album("Rare - Deluxe Edition") == "rare"
+        assert capa.extrair_essencia_album("Rare - Edição Deluxe") == "rare"
+        assert capa.extrair_essencia_album("Rare (Deluxe)") == "rare"
+        assert capa.extrair_essencia("Intro - Bonus") == "intro bonus"
+        assert capa.titulo_album_comparavel("Rare (Edição Deluxe)") == "rare (deluxe)"
 
     def test_faixa_titulo_com_hifen_casa_edicao_certa(self):
         apple = _Apple([_faixa(album="Rare (Deluxe)", trackCount=18)])
@@ -549,3 +553,66 @@ class TestDevinPr98:
             reference_cover_url=REF,
         )
         assert url is None
+
+
+class TestDevinPr98SegundaRodada:
+    def test_faixa_intro_bonus_pontuacao_diferente(self):
+        apple = _Apple([_faixa(faixa="Intro Bonus", trackCount=12)])
+        url, _f, motivo = _buscar(apple, track_title="Intro - Bonus", album_track_count=12)
+        assert url is not None, motivo
+
+    def test_upc_single_lista_ja_so_audio_com_videos_no_total(self):
+        # Lista já filtrada (só áudio) + total com clipes: descontar
+        # os vídeos da lista zerava o esperado e recusava o UPC.
+        faixa = _faixa(album="Faixa Um - Single", trackCount=3)
+        lookup = [faixa] + [
+            _faixa(album="Faixa Um - Single", faixa=f"Clipe {i}", kind="music-video", trackCount=3)
+            for i in range(2)
+        ]
+        apple = _Apple([faixa], album=lookup, exato=[faixa], imagens=_mesma_arte())
+        url, _f, motivo = _buscar(
+            apple,
+            upc="123456789012",
+            album="Faixa Um",
+            release_kind="single",
+            album_track_count=3,
+            album_video_count=2,
+            album_tracks=["Faixa Um"],
+            reference_cover_url=REF,
+        )
+        assert url is not None, motivo
+
+    def test_album_lista_ja_so_audio_com_videos_no_total(self):
+        # Formato do tidal: lista só de áudio, total com vídeos.
+        titulos = [f"Faixa {i}" for i in range(12)]
+        lookup = [_faixa(faixa=t, trackCount=14) for t in titulos] + [
+            _faixa(faixa="Clipe Um", kind="music-video", trackCount=14),
+            _faixa(faixa="Clipe Dois", kind="music-video", trackCount=14),
+        ]
+        apple = _Apple([_album(trackCount=14)], album=lookup)
+        url, _f, motivo = _buscar(
+            apple,
+            track_title=None,
+            duration=None,
+            track_number=None,
+            album_track_count=14,
+            album_video_count=2,
+            album_tracks=titulos,
+        )
+        assert url is not None, motivo
+
+    def test_album_sem_lista_ao_vivo_nao_entra_pela_reserva(self):
+        apple = _Apple(
+            [_album(nome="Greatest Hits Live (Deluxe)", trackCount=12)],
+            imagens=_mesma_arte(),
+        )
+        url, _f, motivo = _buscar(
+            apple,
+            album="Greatest Hits",
+            track_title=None,
+            duration=None,
+            track_number=None,
+            album_track_count=12,
+            reference_cover_url=REF,
+        )
+        assert url is None and "versão" in motivo

@@ -136,21 +136,32 @@ def extrair_essencia(texto: str) -> str:
     texto = texto.translate(_TRANSLITERACAO_TABELA)
     texto = unicodedata.normalize("NFKD", texto).encode("ASCII", "ignore").decode("utf-8").lower()
     texto = re.sub(r"\s+-\s+(?:single|ep)\s*$", "", texto)
-    # Sufixo de edição com hífen ("Rare - Deluxe Edition") é a mesma
-    # edição do "(Deluxe)" da Apple: a essência é só o nome-base,
-    # senão a similaridade do álbum vetava a edição certa antes de
-    # qualquer prova (devin PR #98).
-    texto = re.sub(
-        r"\s+-\s+(?:\d+(?:st|nd|rd|th)\s+)?(?:super\s+)?"
-        r"(?:deluxe|expanded|expandida|platinum|collectors?|anniversary|"
-        r"aniversario|tour|special|complete|ultimate|remaster(?:ed)?|bonus)"
-        r"(?:\s+(?:edition|version|edicao|versao))?\s*$",
-        "",
-        texto,
-    )
     texto = re.sub(r"[\(\[].*?[\)\]]", "", texto)
     texto = re.sub(r"[^\w\s]", " ", texto)
     return " ".join(texto.split())
+
+
+@functools.lru_cache(maxsize=8192)
+def extrair_essencia_album(texto: str) -> str:
+    """Essência do nome do ÁLBUM: sufixo de edição com hífen fora.
+
+    "Rare - Deluxe Edition" e "Rare (Deluxe)" são a mesma edição: a
+    essência é só o nome-base, senão a similaridade do álbum vetava
+    a edição certa antes de qualquer prova. Só p/ álbum -- na faixa,
+    "Intro - Bonus" x "Intro Bonus" é o mesmo título e remover o
+    sufixo derrubava a similaridade da essência (devin PR #98).
+    """
+    base = extrair_titulo_completo(texto or "")
+    limpo = re.sub(
+        r"\s+\(?(?:(?:\d+(?:st|nd|rd|th)\s+)?(?:super\s+)?"
+        r"(?:deluxe|expanded|expandida|platinum|collectors?|anniversary|"
+        r"aniversario|tour|special|complete|ultimate|remaster(?:ed)?|bonus)"
+        r"(?:\s+(?:edition|version|edicao|versao))?"
+        r"|(?:edicao|versao)\s+(?:deluxe|expandida))\)?\s*$",
+        "",
+        base,
+    )
+    return extrair_essencia(limpo or base)
 
 
 @functools.lru_cache(maxsize=8192)
@@ -227,7 +238,8 @@ _EDICAO_COM_TRACO = re.compile(
     r"\s+((?:super\s+)?(?:deluxe|expanded|expandida|platinum|"
     r"collectors?|anniversary|aniversario|tour|special|complete|ultimate|"
     r"remaster(?:ed)?|bonus)"
-    r"\s+(?:edition|version|edicao|versao))\s*$"
+    r"\s+(?:edition|version|edicao|versao)"
+    r"|(?:edicao|versao)\s+(?:deluxe|expandida))\s*$"
 )
 _PALAVRA_EDICAO_FINAL = re.compile(
     r"(\((?:\d+(?:st|nd|rd|th)\s+)?(?:super\s+)?(?:deluxe|expanded|expandida|platinum|collectors?|"
@@ -244,12 +256,13 @@ def titulo_album_comparavel(texto: str) -> str:
     "rare (deluxe)"). A edição em si é conferida em edicao_album()."""
     t = _PALAVRAS_NEUTRAS_ALBUM.sub(" ", extrair_titulo_completo(texto))
     t = _EDICAO_COM_TRACO.sub(
-        lambda m: f" ({re.sub(r' (?:edition|version|edicao|versao)$', '', m.group(1))})",
+        lambda m: f" ({re.sub(r'^(?:edicao|versao) | (?:edition|version|edicao|versao)$', '', m.group(1))})",
         t,
     )
     # "(deluxe edition)"/"(expanded version)"/"(tour edition)" -> só a
     # palavra da edição; "(version)" sozinho já some logo abaixo.
     t = _PALAVRA_EDICAO_FINAL.sub(r"\1", t)
+    t = re.sub(r"\(\s*(?:edicao|versao)\s+(deluxe|expandida)\s*\)", r"(\1)", t)
     t = re.sub(
         r"\(\s*(?:version|versao|versão)\s*\)",
         " ",
@@ -535,6 +548,38 @@ def _titulos_audio(resultados: Any) -> list[str]:
     ]
 
 
+def _contagem_audio_pedida(
+    total_lista: int,
+    album_track_count: int | None,
+    album_video_count: int | None,
+    comuns: int | None = None,
+) -> int:
+    """Quantos títulos de ÁUDIO a lista do pedido representa.
+
+    `album_video_count` conta os clipes do total do álbum, mas a
+    lista (`album_tracks`) pode vir mista (áudio+clipes, qobuz/deezer)
+    ou já só de áudio (tidal filtra os vídeos da lista e passa o
+    total com vídeos à parte). Descontar os clipes de uma lista já
+    filtrada zerava o esperado e recusava o UPC certo (devin
+    PR #98): o total informado distingue os dois formatos e, sem
+    ele, os títulos em comum com a Apple decidem.
+    """
+    videos = int(album_video_count or 0)
+    if not videos or total_lista <= 0:
+        return total_lista
+    if album_track_count:
+        audio_total = int(album_track_count) - videos
+        if total_lista == audio_total:
+            return total_lista  # lista já só de áudio
+        if total_lista == int(album_track_count):
+            return max(0, audio_total)  # lista mista
+    candidatos = [total_lista, max(0, total_lista - videos)]
+    candidatos = [c for c in dict.fromkeys(candidatos) if c > 0] or [total_lista]
+    if comuns is not None:
+        return min(candidatos, key=lambda c: abs(c - comuns))
+    return candidatos[-1]
+
+
 def faixas_mesma_lista(pedidas: int, em_comum: int, na_apple: int) -> bool:
     """True se a lista de faixas da Apple é a MESMA do serviço (com tolerância de
     1 faixa por diferença de título). Deluxe x padrão tem faixas a mais, então
@@ -654,7 +699,7 @@ async def _buscar_apple_hq_cover(
     }
 
     q_artist = extrair_essencia(artist or "")
-    q_album = extrair_essencia(album or "")
+    q_album = extrair_essencia_album(album or "")
     q_track = extrair_essencia(track_title or "")
     q_album_full = titulo_album_comparavel(album or "")
     q_edition = edicao_album(album or "")
@@ -943,7 +988,7 @@ async def _buscar_apple_hq_cover(
             if ja_recusada(cand_info, label):
                 continue
 
-            candidate_album_norm = extrair_essencia(candidate_album)
+            candidate_album_norm = extrair_essencia_album(candidate_album)
             candidate_track_norm = extrair_essencia(candidate_track)
             artist_score = score_artista(artist or "", candidate_artist) if q_artist else 1.0
             album_score = (
@@ -1036,7 +1081,9 @@ async def _buscar_apple_hq_cover(
                     )
                     apple_titles = _titulos_audio((lookup_tracks or {}).get("results", []))
                     common = contar_faixas_em_comum(album_tracks, apple_titles, album or "", candidate_album)
-                    pedidas_audio = max(0, len(album_tracks) - (album_video_count or 0))
+                    pedidas_audio = _contagem_audio_pedida(
+                        len(album_tracks), album_track_count, album_video_count, common
+                    )
                     if apple_titles and not faixas_mesma_lista(pedidas_audio, common, len(apple_titles)):
                         motivo_upc = (
                             f"UPC aponta para outra edição (faixas diferentes: "
@@ -1159,6 +1206,19 @@ async def _buscar_apple_hq_cover(
                     continue
             else:
                 track_score = 1.0
+                if not track_title and marcadores_versao(candidate_album) != marcadores_versao(album or ""):
+                    # Álbum sem lista: "Greatest Hits Live (Deluxe)"
+                    # não é o álbum de estúdio pedido, nem pela
+                    # reserva com a arte igual (devin PR #98).
+                    reject(
+                        "versão do álbum incompatível "
+                        f"(pedido={sorted(marcadores_versao(album or '')) or 'estúdio'}, "
+                        f"Apple={sorted(marcadores_versao(candidate_album)) or 'estúdio'}; "
+                        f"álbum Apple={candidate_album!r})",
+                        label,
+                        closeness,
+                    )
+                    continue
                 if not track_title:
                     album_full_score = difflib.SequenceMatcher(
                         None,
@@ -1554,7 +1614,10 @@ async def _buscar_apple_hq_cover(
                 continue
             if score_artista(artist or "", str(result.get("artistName") or "")) < (thresholds["artist"]):
                 continue
-            if difflib.SequenceMatcher(None, q_album, extrair_essencia(name)).ratio() < thresholds["album"]:
+            if (
+                difflib.SequenceMatcher(None, q_album, extrair_essencia_album(name)).ratio()
+                < thresholds["album"]
+            ):
                 continue
             if marcadores_versao(name) != requested_markers:
                 continue
@@ -1619,7 +1682,7 @@ async def _buscar_apple_hq_cover(
             matched = contar_faixas_em_comum(album_tracks, titles, album or "", name)
             # Vídeos do pedido fora da conta: a lista da Apple aqui já é
             # só áudio (_titulos_audio) e o serviço pode listar clipes.
-            wanted_audio = max(0, wanted - (album_video_count or 0))
+            wanted_audio = _contagem_audio_pedida(wanted, album_track_count, album_video_count, matched)
             union = wanted_audio + len(titles) - matched
             jaccard = matched / union if union else 0.0
             note_album(f"{country}: {name!r} ({len(titles)} faixas, {matched}/{wanted} conferem)")
@@ -1702,7 +1765,7 @@ async def _buscar_apple_hq_cover(
             if score_artista(artist or "", str(result.get("artistName") or "")) < (thresholds["artist"]):
                 continue
             if (
-                difflib.SequenceMatcher(None, q_album, extrair_essencia(candidate_album)).ratio()
+                difflib.SequenceMatcher(None, q_album, extrair_essencia_album(candidate_album)).ratio()
                 < thresholds["album"]
             ):
                 continue
