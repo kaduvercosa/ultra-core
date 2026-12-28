@@ -48,7 +48,10 @@ MODO_ESTRITO = "estrito"
 MODO_NORMAL = "normal"
 
 # Sobe quando as regras mudam: anotações de erro antigas deixam de valer.
-REGRA_VERSAO = 1
+# 2: contagem/edição divergentes viraram reserva com prova de imagem
+# (capa.py) -- candidato anotado como erro pela regra 1 pode ser a capa
+# certa de um álbum com vídeos ou de edição Deluxe/padrão divergente.
+REGRA_VERSAO = 2
 
 DURACAO_TOLERANCIA_S = 3.0
 IMAGEM_DISTANCIA_HASH_MAX = 10  # de 64 bits
@@ -253,11 +256,24 @@ def duracao_confere(
     return abs(pedida - apple / 1000.0) <= tolerancia
 
 
-def contagem_confere(servico: Any, apple: Any) -> bool | None:
+def contagem_confere(servico: Any, apple: Any, videos: Any = 0) -> bool | None:
+    """Total do álbum confere com o `trackCount` da Apple?
+
+    `servico` é o total do álbum no serviço e `videos` quantos desses
+    itens são vídeos (clipes), não faixas de áudio. A Apple conta os
+    vídeos no `trackCount` em alguns álbuns e só o áudio em outros,
+    então as duas leituras conferem: total igual, ou Apple igual ao
+    total sem os vídeos. Divergência além disso (Deluxe x padrão,
+    coletânea) continua divergência -- quem chama trata como reserva
+    com prova de imagem, nunca como aceite direto.
+    """
     a, b = _numero(servico), _numero(apple)
     if a is None or b is None:
         return None
-    return int(a) == int(b)
+    if int(a) == int(b):
+        return True
+    v = _numero(videos)
+    return bool(v and int(v) < int(a) and int(a) - int(v) == int(b))
 
 
 def posicao_confere(

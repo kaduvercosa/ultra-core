@@ -135,10 +135,39 @@ def extrair_essencia(texto: str) -> str:
 
     texto = texto.translate(_TRANSLITERACAO_TABELA)
     texto = unicodedata.normalize("NFKD", texto).encode("ASCII", "ignore").decode("utf-8").lower()
-    texto = re.sub(r"\s+-\s+(?:single|ep)\s*$", "", texto)
+    texto = re.sub(r"\s+[-\u2013\u2014]\s+(?:single|ep)\s*$", "", texto)
     texto = re.sub(r"[\(\[].*?[\)\]]", "", texto)
     texto = re.sub(r"[^\w\s]", " ", texto)
     return " ".join(texto.split())
+
+
+@functools.lru_cache(maxsize=8192)
+def extrair_essencia_album(texto: str) -> str:
+    """Essência do nome do ÁLBUM: sufixo de edição com hífen fora.
+
+    "Rare - Deluxe Edition" e "Rare (Deluxe)" são a mesma edição: a
+    essência é só o nome-base, senão a similaridade do álbum vetava
+    a edição certa antes de qualquer prova. Só p/ álbum -- na faixa,
+    "Intro - Bonus" x "Intro Bonus" é o mesmo título e remover o
+    sufixo derrubava a similaridade da essência (devin PR #98).
+    """
+    # "- EP"/"- Single" explícitos saem antes de o hífen cair:
+    # "Glow - EP" x "Glow" derrubava a similaridade de título curto
+    # (0,73 < 0,80) e descartava o EP certo (devin PR #98).
+    sem_tipo = re.sub(
+        r"\s+[-\u2013\u2014]\s+(?:single|ep)\s*$", "", (texto or "").strip(), flags=re.IGNORECASE
+    )
+    base = extrair_titulo_completo(sem_tipo)
+    limpo = re.sub(
+        r"\s+\(?(?:(?:\d+(?:st|nd|rd|th)\s+)?(?:super\s+)?"
+        r"(?:deluxe|expanded|expandida|platinum|collectors?|anniversary|"
+        r"aniversario|tour|special|complete|ultimate|remaster(?:ed)?|bonus)"
+        r"(?:\s+(?:edition|version|edicao|versao))?"
+        r"|(?:edicao|versao)\s+(?:deluxe|expandida))\)?\s*$",
+        "",
+        base,
+    )
+    return extrair_essencia(limpo or base)
 
 
 @functools.lru_cache(maxsize=8192)
@@ -204,12 +233,46 @@ def edicao_album(texto: str) -> frozenset:
     return frozenset(nome for nome, rx in _EDICOES_ALBUM.items() if rx.search(base))
 
 
+# A mesma edição escrita de jeitos diferentes: "(Deluxe Edition)",
+# "(Deluxe Version)", "[Deluxe]" (colchete já vira parêntese) e o sufixo
+# com traço "- Deluxe Edition" são o mesmo "(deluxe)" da Apple. Sem
+# canonizar, "album x (deluxe edition)" x "album x (deluxe)" dava 0.80
+# de similaridade e a edição certa caía no limiar do título completo.
+_EDICAO_COM_TRACO = re.compile(
+    # O traço já caiu em extrair_titulo_completo: sobra a frase de
+    # edição solta no fim ("album x deluxe edition").
+    r"\s+((?:super\s+)?(?:deluxe|expanded|expandida|platinum|"
+    r"collectors?|anniversary|aniversario|tour|special|complete|ultimate|"
+    r"remaster(?:ed)?|bonus)"
+    r"\s+(?:edition|version|edicao|versao)"
+    r"|(?:edicao|versao)\s+(?:deluxe|expandida))\s*$"
+)
+_PALAVRA_EDICAO_FINAL = re.compile(
+    r"(\((?:\d+(?:st|nd|rd|th)\s+)?(?:super\s+)?(?:deluxe|expanded|expandida|platinum|collectors?|"
+    r"anniversary|aniversario|tour|special|complete|ultimate|"
+    r"remaster(?:ed)?|bonus))"
+    r"\s+(?:edition|version|edicao|versao)\s*(?=\))"
+)
+
+
 @functools.lru_cache(maxsize=8192)
 def titulo_album_comparavel(texto: str) -> str:
     """Título de álbum para comparar por similaridade: sem Explicit/Clean e
     sem parênteses repetidos ("Rare (Deluxe - Explicit) (Deluxe)" vira
     "rare (deluxe)"). A edição em si é conferida em edicao_album()."""
-    t = _PALAVRAS_NEUTRAS_ALBUM.sub(" ", extrair_titulo_completo(texto))
+    # Sufixo de tipo explícito "- EP" sai antes de o hífen cair;
+    # "EP" solto faz parte do nome ("Sessions EP" é outro lançamento
+    # que "Sessions") e fica no título completo (devin PR #98).
+    sem_tipo = re.sub(r"\s+[-\u2013\u2014]\s+ep\s*$", "", (texto or "").strip(), flags=re.IGNORECASE)
+    t = _PALAVRAS_NEUTRAS_ALBUM.sub(" ", extrair_titulo_completo(sem_tipo))
+    t = _EDICAO_COM_TRACO.sub(
+        lambda m: f" ({re.sub(r'^(?:edicao|versao) | (?:edition|version|edicao|versao)$', '', m.group(1))})",
+        t,
+    )
+    # "(deluxe edition)"/"(expanded version)"/"(tour edition)" -> só a
+    # palavra da edição; "(version)" sozinho já some logo abaixo.
+    t = _PALAVRA_EDICAO_FINAL.sub(r"\1", t)
+    t = re.sub(r"\(\s*(?:edicao|versao)\s+(deluxe|expandida)\s*\)", r"(\1)", t)
     t = re.sub(
         r"\(\s*(?:version|versao|versão)\s*\)",
         " ",
@@ -478,6 +541,55 @@ def score_artista(pedido: str, candidato: str) -> float:
     return melhor
 
 
+def _titulos_audio(resultados: Any) -> list[str]:
+    """Títulos das faixas de ÁUDIO de um lookup da Apple.
+
+    Álbum com clipes lista os vídeos junto (``kind="music-video"``) e
+    eles entram no ``trackCount``: comparar a lista do serviço (só
+    áudio) com vídeos dentro vetava a edição certa. Sem ``kind``
+    (resposta antiga/dublê), o item com ``trackName`` conta como áudio.
+    """
+    return [
+        str(item.get("trackName"))
+        for item in (resultados or [])
+        if isinstance(item, dict)
+        and item.get("trackName")
+        and str(item.get("kind") or "song") != "music-video"
+    ]
+
+
+def _contagem_audio_pedida(
+    total_lista: int,
+    album_track_count: int | None,
+    album_video_count: int | None,
+    comuns: int | None = None,
+) -> int:
+    """Quantos títulos de ÁUDIO a lista do pedido representa.
+
+    `album_video_count` conta os clipes do total do álbum, mas a
+    lista (`album_tracks`) pode vir mista (áudio+clipes, qobuz/deezer)
+    ou já só de áudio (tidal filtra os vídeos da lista e passa o
+    total com vídeos à parte). Descontar os clipes de uma lista já
+    filtrada zerava o esperado e recusava o UPC certo (devin
+    PR #98): o total informado distingue os dois formatos e, sem
+    ele, os títulos em comum com a Apple decidem.
+    """
+    videos = int(album_video_count or 0)
+    if not videos or total_lista <= 0:
+        return total_lista
+    if album_track_count:
+        audio_total = int(album_track_count) - videos
+        if total_lista == audio_total:
+            return total_lista  # lista já só de áudio
+        if total_lista == int(album_track_count):
+            return max(0, audio_total)  # lista mista
+    candidatos = [total_lista, max(0, total_lista - videos)]
+    candidatos = [c for c in dict.fromkeys(candidatos) if c > 0] or [total_lista]
+    if comuns is not None:
+        return min(candidatos, key=lambda c: abs(c - comuns))
+    return candidatos[-1]
+
+
 def faixas_mesma_lista(pedidas: int, em_comum: int, na_apple: int) -> bool:
     """True se a lista de faixas da Apple é a MESMA do serviço (com tolerância de
     1 faixa por diferença de título). Deluxe x padrão tem faixas a mais, então
@@ -506,6 +618,7 @@ async def _buscar_apple_hq_cover(
     track_number: int | None = None,
     disc_number: int | None = None,
     album_track_count: int | None = None,
+    album_video_count: int | None = None,
     reference_cover_url: str | None = None,
     prova_identidade: bool | None = None,
     vocabulario: VocabularioApple | None = None,
@@ -534,8 +647,19 @@ async def _buscar_apple_hq_cover(
     MESMA nos dois sentidos, sem presumir nada: pedido sem edição só aceita
     candidato sem edição, e Deluxe só aceita Deluxe. Explicit/Clean seguem
     neutros. Sem isso, um pedido padrão aceitava a Deluxe quando a faixa só
-    aparecia nela. Sem candidato da edição certa, devolve "não encontrada"
-    (quem chamou mantém a capa atual) em vez de arriscar a capa errada.
+    aparecia nela. RESERVA: candidato que só diverge na edição, no tipo
+    (single x álbum) ou no nº de faixas -- mas confere em artista, título,
+    versão, duração e posição -- não é aceito direto nem descartado: fica
+    de reserva e só entra no fim, se nenhum candidato da edição certa
+    existir E a imagem da Apple for provada a MESMA arte da capa de
+    referência (`reference_cover_url`). É o caso do álbum que na Apple só
+    existe em Deluxe (ou só padrão) com a mesma capa, e do total que
+    diverge por vídeos/edição. Sem referência ou sem imagem verificável,
+    a reserva não entra: devolve "não encontrada" (quem chamou mantém a
+    capa atual) em vez de arriscar a capa errada.
+    album_video_count: quantos itens do total (`album_track_count`) são
+    vídeos, não áudio. A Apple conta os vídeos no `trackCount` em alguns
+    álbuns e só o áudio em outros; as duas leituras conferem.
 
     PROVA DE IDENTIDADE (modo estrito, o padrão; ver apple_certeza.py): além do
     texto, o candidato precisa ter os mesmos números e a mesma versão no título
@@ -585,7 +709,7 @@ async def _buscar_apple_hq_cover(
     }
 
     q_artist = extrair_essencia(artist or "")
-    q_album = extrair_essencia(album or "")
+    q_album = extrair_essencia_album(album or "")
     q_track = extrair_essencia(track_title or "")
     q_album_full = titulo_album_comparavel(album or "")
     q_edition = edicao_album(album or "")
@@ -621,6 +745,14 @@ async def _buscar_apple_hq_cover(
     # Candidatos ACEITOS da busca textual (de todas as etapas e países):
     # (rank, ordem, url, perfeito). A escolha só acontece no fim, entre todos.
     accepted: list[tuple[float, int, str, bool]] = []
+    # Candidatos de RESERVA (só divergem em edição/tipo/contagem):
+    # (rank, ordem, url, motivo da divergência, rótulo). Só entram no
+    # fim da busca inteira, com a imagem provada a mesma arte.
+    reservas: list[tuple[float, int, str, str, str]] = []
+    # Sem capa de referência a reserva nunca entra (a imagem provada
+    # igual é quem decide): divergência volta a ser descarte imediato,
+    # sem lookup/HEAD extra por candidato divergente.
+    reserva_possivel = estrito and bool(reference_cover_url)
     # Resumo da etapa "faixa dentro do álbum" (aparece no motivo da falha, para
     # o log dizer se o álbum foi achado e se a faixa estava nele).
     album_notes: list[str] = []
@@ -694,12 +826,15 @@ async def _buscar_apple_hq_cover(
         )
         return True
 
-    def identidade(result: dict, titulos: bool = True) -> tuple[str | None, set]:
-        # (motivo do veto | None, provas positivas). Só veta por CONTRADIÇÃO:
-        # dado ausente não veta (a exigência de prova é feita em confirmar()).
+    def identidade(result: dict, titulos: bool = True) -> tuple[str | None, set, str | None]:
+        # (motivo do veto | None, provas positivas, divergência de reserva
+        # | None). Só veta por CONTRADIÇÃO: dado ausente não veta (a
+        # exigência de prova é feita em confirmar()). Contagem divergente
+        # não veta sozinha: vira reserva (vídeos/edição explicam a
+        # diferença; a imagem provada igual é quem decide no fim).
         provas: set = set()
         if not estrito:
-            return None, provas
+            return None, provas, None
         cand_album = str(result.get("collectionName") or "")
         cand_track = str(result.get("trackName") or "")
         if titulos:
@@ -708,13 +843,13 @@ async def _buscar_apple_hq_cover(
                 # O conjunto de artistas inteiro, não "algum parece com algum".
                 motivo = certeza.veto_artista(artist, str(result["artistName"]), vocab)
             if motivo:
-                return motivo, provas
+                return motivo, provas, None
             if track_title and cand_track:
                 motivo = certeza.veto_titulo(track_title, cand_track, album or "", cand_album)
             elif album and cand_album:
                 motivo = certeza.veto_titulo(album, cand_album)
             if motivo:
-                return motivo, provas
+                return motivo, provas, None
             if (
                 track_title
                 and album
@@ -724,6 +859,7 @@ async def _buscar_apple_hq_cover(
                 return (
                     f"números diferentes no álbum ({album!r} x {cand_album!r})",
                     provas,
+                    None,
                 )
         if cand_track:
             duracao = certeza.duracao_confere(duration, result.get("trackTimeMillis"))
@@ -732,6 +868,7 @@ async def _buscar_apple_hq_cover(
                     f"duração diferente ({vocab.nome_servico} {float(duration or 0):.0f}s, "
                     f"Apple {float(result.get('trackTimeMillis') or 0) / 1000:.0f}s)",
                     provas,
+                    None,
                 )
             if duracao:
                 provas.add("duração")
@@ -747,14 +884,18 @@ async def _buscar_apple_hq_cover(
                     f"faixa {track_number}, Apple disco {result.get('discNumber')} "
                     f"faixa {result.get('trackNumber')})",
                     provas,
+                    None,
                 )
-        if certeza.contagem_confere(album_track_count, result.get("trackCount")) is False:
-            return (
+        divergencia = None
+        if (
+            certeza.contagem_confere(album_track_count, result.get("trackCount"), album_video_count or 0)
+            is False
+        ):
+            divergencia = (
                 f"número de faixas do álbum diferente ({vocab.nome_servico} {album_track_count}, "
-                f"Apple {result.get('trackCount')})",
-                provas,
+                f"Apple {result.get('trackCount')})"
             )
-        return None, provas
+        return None, provas, divergencia
 
     def final_reason() -> str:
         if not search_had_results:
@@ -857,7 +998,7 @@ async def _buscar_apple_hq_cover(
             if ja_recusada(cand_info, label):
                 continue
 
-            candidate_album_norm = extrair_essencia(candidate_album)
+            candidate_album_norm = extrair_essencia_album(candidate_album)
             candidate_track_norm = extrair_essencia(candidate_track)
             artist_score = score_artista(artist or "", candidate_artist) if q_artist else 1.0
             album_score = (
@@ -881,18 +1022,22 @@ async def _buscar_apple_hq_cover(
             # mesma; pedido SEM edição continua aceitando a Deluxe quando a
             # faixa só existe nela (ex.: Jão, "Ressaca (Bonus Track)"), com
             # preferência pela edição idêntica.
+            divergencias: list[str] = []
             if q_album and exact != "upc" and (exact == "isrc" or q_edition or strict_edition):
                 candidate_edition = edicao_album(candidate_album)
                 if candidate_edition != q_edition:
-                    reject(
+                    motivo_edicao = (
                         f"edição do álbum incompatível "
                         f"(pedido={sorted(q_edition) or 'padrão'}, "
                         f"Apple={sorted(candidate_edition) or 'padrão'}; "
-                        f"álbum Apple={candidate_album!r})",
-                        label,
-                        closeness,
+                        f"álbum Apple={candidate_album!r})"
                     )
-                    continue
+                    if not reserva_possivel:
+                        reject(motivo_edicao, label, closeness)
+                        continue
+                    # Não descarta: se tudo o mais conferir, fica de
+                    # reserva (só entra com a imagem provada igual).
+                    divergencias.append(motivo_edicao)
 
             # --- Lookup exato por UPC/ISRC: o identificador ja' diz que e' a
             # mesma release/gravacao, entao nao reprovamos por artista/titulo
@@ -900,15 +1045,18 @@ async def _buscar_apple_hq_cover(
             if exact:
                 provas: set = set()
                 if exact == "isrc" and q_album and album_score < 0.45:
-                    # O mesmo ISRC pode aparecer em coletaneas: nesse caso so'
-                    # aceitamos se o album tiver pelo menos alguma relacao.
-                    reject(
+                    # O mesmo ISRC pode aparecer em coletâneas -- e o
+                    # single pedido pode só existir dentro do álbum na
+                    # Apple. Reserva: só entra com a imagem provada a
+                    # mesma arte da referência.
+                    motivo_isrc = (
                         f"ISRC encontrado em outro álbum ({album_score:.2f} < 0.45; "
-                        f"pedido={album!r}, Apple={candidate_album!r})",
-                        label,
-                        closeness,
+                        f"pedido={album!r}, Apple={candidate_album!r})"
                     )
-                    continue
+                    if not reserva_possivel:
+                        reject(motivo_isrc, label, closeness)
+                        continue
+                    divergencias.append(motivo_isrc)
                 if (
                     exact == "isrc"
                     and q_album
@@ -917,14 +1065,15 @@ async def _buscar_apple_hq_cover(
                 ):
                     # A mesma gravação (mesmo ISRC) aparece no single, no álbum
                     # e em coletâneas: só vale o lançamento do mesmo tipo.
-                    reject(
+                    motivo_tipo = (
                         f"ISRC encontrado em lançamento de outro tipo "
                         f"(pedido={'single' if release_kind == 'single' else 'álbum/EP'}"
-                        f"; álbum Apple={candidate_album!r})",
-                        label,
-                        closeness,
+                        f"; álbum Apple={candidate_album!r})"
                     )
-                    continue
+                    if not reserva_possivel:
+                        reject(motivo_tipo, label, closeness)
+                        continue
+                    divergencias.append(motivo_tipo)
                 # Edição estrita: o UPC do serviço nem sempre é o da edição que a
                 # Apple vende com esse código. Antes de aceitar, a lista de
                 # faixas da Apple tem que ser a mesma do serviço.
@@ -940,31 +1089,55 @@ async def _buscar_apple_hq_cover(
                         },
                         f"lookup álbum {country or 'us'}",
                     )
-                    apple_titles = [
-                        str(t.get("trackName"))
-                        for t in (lookup_tracks or {}).get("results", [])
-                        if t.get("trackName")
-                    ]
+                    apple_titles = _titulos_audio((lookup_tracks or {}).get("results", []))
                     common = contar_faixas_em_comum(album_tracks, apple_titles, album or "", candidate_album)
-                    if apple_titles and not faixas_mesma_lista(len(album_tracks), common, len(apple_titles)):
-                        reject(
+                    pedidas_audio = _contagem_audio_pedida(
+                        len(album_tracks), album_track_count, album_video_count, common
+                    )
+                    if apple_titles and not faixas_mesma_lista(pedidas_audio, common, len(apple_titles)):
+                        motivo_upc = (
                             f"UPC aponta para outra edição (faixas diferentes: "
                             f"{common}/{len(album_tracks)} {vocab.do_servico}, Apple tem "
-                            f"{len(apple_titles)}; álbum Apple={candidate_album!r})",
-                            label,
-                            closeness,
+                            f"{len(apple_titles)}; álbum Apple={candidate_album!r})"
                         )
-                        continue
-                    if apple_titles:
+                        # Reserva só com a lista menor contida na maior
+                        # (Deluxe contém o padrão), mesma tolerância da
+                        # busca por lista: UPC de outra obra, sem faixa
+                        # em comum, não entra nem com a arte igual
+                        # (devin PR #98).
+                        menor = min(pedidas_audio, len(apple_titles))
+                        tol = 0 if menor <= 3 else (1 if menor <= 15 else menor // 15)
+                        contida = bool(menor) and common >= menor - tol
+                        if not (reserva_possivel and contida):
+                            reject(motivo_upc, label, closeness)
+                            continue
+                        divergencias.append(motivo_upc)
+                    elif apple_titles:
                         provas.add("lista de faixas")
                 # Prova de identidade: o UPC/ISRC já diz que é a mesma release/
                 # gravação, mas o serviço erra UPC e o ISRC aparece em coletâneas;
                 # duração, posição e nº de faixas não podem contradizer.
-                motivo_id, provas_id = identidade(result, titulos=False)
+                motivo_id, provas_id, divergencia_id = identidade(result, titulos=False)
                 if motivo_id:
                     reject(f"prova de identidade: {motivo_id}", label, closeness)
                     anotar_erro("identidade", motivo_id, cand_info)
                     continue
+                if divergencia_id:
+                    if not reserva_possivel:
+                        reject(f"prova de identidade: {divergencia_id}", label, closeness)
+                        anotar_erro("identidade", divergencia_id, cand_info)
+                        continue
+                    divergencias.append(divergencia_id)
+                if divergencias and artist and candidate_artist:
+                    # Reserva por lookup exato não afrouxa o artista:
+                    # ISRC em álbum de outro artista não entra nem com
+                    # duração/posição/arte iguais (devin PR #98). O
+                    # título do álbum segue exceção (single x álbum).
+                    motivo_artista = certeza.veto_artista(artist, candidate_artist, vocab)
+                    if motivo_artista:
+                        reject(f"prova de identidade: {motivo_artista}", label, closeness)
+                        anotar_erro("identidade", motivo_artista, cand_info)
+                        continue
                 provas |= provas_id
                 valid_url, url_error = await artwork_url(client, str(result.get("artworkUrl100") or ""))
                 if not valid_url:
@@ -980,7 +1153,11 @@ async def _buscar_apple_hq_cover(
                             None, q_album_full, titulo_album_comparavel(candidate_album)
                         ).ratio()
                     )
-                if score > best_score or best_url is None:
+                if divergencias:
+                    reservas.append((score, len(reservas), valid_url, "; ".join(divergencias), label))
+                    provas_por_url[valid_url] = provas
+                    info_por_url[valid_url] = cand_info
+                elif score > best_score or best_url is None:
                     best_score = score
                     best_url = valid_url
                     provas_por_url[valid_url] = provas
@@ -998,15 +1175,16 @@ async def _buscar_apple_hq_cover(
             if release_kind in ("single", "full"):
                 candidate_kind = apple_release_kind(candidate_album)
                 if candidate_kind != release_kind:
-                    reject(
+                    motivo_tipo = (
                         f"tipo de lançamento incompatível "
                         f"(pedido={'single' if release_kind == 'single' else 'álbum/EP'}, "
                         f"Apple={'single' if candidate_kind == 'single' else 'álbum/EP'}; "
-                        f"álbum Apple={candidate_album!r})",
-                        label,
-                        closeness,
+                        f"álbum Apple={candidate_album!r})"
                     )
-                    continue
+                    if not reserva_possivel:
+                        reject(motivo_tipo, label, closeness)
+                        continue
+                    divergencias.append(motivo_tipo)
 
             if compare_track:
                 candidate_markers = marcadores_versao(candidate_track) | marcadores_versao(candidate_album)
@@ -1038,13 +1216,34 @@ async def _buscar_apple_hq_cover(
                     continue
             else:
                 track_score = 1.0
+                if not track_title and marcadores_versao(candidate_album) != marcadores_versao(album or ""):
+                    # Álbum sem lista: "Greatest Hits Live (Deluxe)"
+                    # não é o álbum de estúdio pedido, nem pela
+                    # reserva com a arte igual (devin PR #98).
+                    reject(
+                        "versão do álbum incompatível "
+                        f"(pedido={sorted(marcadores_versao(album or '')) or 'estúdio'}, "
+                        f"Apple={sorted(marcadores_versao(candidate_album)) or 'estúdio'}; "
+                        f"álbum Apple={candidate_album!r})",
+                        label,
+                        closeness,
+                    )
+                    continue
                 if not track_title:
                     album_full_score = difflib.SequenceMatcher(
                         None,
                         q_album_full,
                         titulo_album_comparavel(candidate_album),
                     ).ratio()
-                    if album_full_score < thresholds["full_album"]:
+                    # Reserva (edição/tipo divergentes): o título
+                    # completo inclui justamente a divergência já
+                    # registrada ("Rare (Deluxe)" x "Rare" = 0,47) e
+                    # vetava antes da prova de imagem. Com o nome-base
+                    # conferindo, quem decide é a arte provada igual
+                    # no fim (devin PR #98).
+                    if album_full_score < thresholds["full_album"] and not (
+                        divergencias and reserva_possivel and album_score >= thresholds["album"]
+                    ):
                         reject(
                             f"edição/título do álbum incompatível "
                             f"({album_full_score:.2f} < {thresholds['full_album']:.2f})",
@@ -1090,11 +1289,17 @@ async def _buscar_apple_hq_cover(
 
             # Prova de identidade: o texto aceitou, mas números, versão, duração,
             # posição e nº de faixas ainda podem desmentir.
-            motivo_id, provas_id = identidade(result)
+            motivo_id, provas_id, divergencia_id = identidade(result)
             if motivo_id:
                 reject(f"prova de identidade: {motivo_id}", label, closeness)
                 anotar_erro("identidade", motivo_id, cand_info)
                 continue
+            if divergencia_id:
+                if not reserva_possivel:
+                    reject(f"prova de identidade: {divergencia_id}", label, closeness)
+                    anotar_erro("identidade", divergencia_id, cand_info)
+                    continue
+                divergencias.append(divergencia_id)
 
             # Edição do álbum: entre candidatos igualmente válidos, o álbum de
             # título idêntico ao pedido (ex.: "Lobos" e não "LOBOS (Deluxe)")
@@ -1112,9 +1317,10 @@ async def _buscar_apple_hq_cover(
                     label,
                     closeness,
                     str(result.get("artworkUrl100") or ""),
-                    score >= 0.999 and album_full_sim >= 0.999,
+                    score >= 0.999 and album_full_sim >= 0.999 and not divergencias,
                     provas_id,
                     cand_info,
+                    "; ".join(divergencias),
                 )
             )
 
@@ -1130,14 +1336,25 @@ async def _buscar_apple_hq_cover(
                 perfect,
                 provas_cand,
                 info_cand,
+                divergencia_cand,
             ) in fuzzy_candidates:
                 valid_url, url_error = await artwork_url(client, artwork)
                 if not valid_url:
                     reject(f"URL da imagem não validada ({url_error})", label, closeness)
                     continue
-                accepted.append((rank, len(accepted), valid_url, perfect))
                 provas_por_url[valid_url] = provas_cand
                 info_por_url[valid_url] = info_cand
+                if divergencia_cand:
+                    # Reserva: não encerra a busca nem vence candidato
+                    # da edição certa; guarda (as 3 melhores) e segue
+                    # avaliando em busca do candidato estrito.
+                    if sum(1 for r in reservas if r[4] != label) < 3 or any(
+                        r[2] == valid_url for r in reservas
+                    ):
+                        reservas.append((rank, len(reservas), valid_url, divergencia_cand, label))
+                        trace_add({"type": "reserva", "rank": rank, "label": label})
+                    continue
+                accepted.append((rank, len(accepted), valid_url, perfect))
                 trace_add({"type": "accept", "rank": rank, "perfect": perfect, "label": label})
                 best_url = valid_url
                 break
@@ -1180,12 +1397,47 @@ async def _buscar_apple_hq_cover(
     ) -> tuple[str | None, str | None, str | None] | None:
         # Maior rank; em empate vale o primeiro avaliado (a Apple já ordena
         # por relevância). Candidato que não passa na confirmação sai da lista
-        # e vale o próximo.
+        # e vale o próximo. Só candidatos estritos: a reserva espera a
+        # busca inteira (todas as lojas/etapas) sem achar a edição certa.
         while accepted:
             best = max(accepted, key=lambda item: (item[0], -item[1]))
             accepted.remove(best)
             if await confirmar(client, best[2]):
                 return best[2], "Apple/iTunes", None
+        return None
+
+    async def pick_reserva(
+        client,
+    ) -> tuple[str | None, str | None, str | None] | None:
+        # Último recurso, depois de todas as lojas/etapas: candidato que
+        # só divergiu em edição/tipo/contagem (Deluxe x padrão, single x
+        # álbum, total com vídeos) entra SOMENTE com a imagem provada a
+        # mesma arte da capa de referência. Sem referência, sem Pillow ou
+        # imagem ilegível, a divergência continua valendo e o motivo
+        # original é o que explica a falha.
+        vistas: set[str] = set()
+        while reservas:
+            best = max(reservas, key=lambda item: (item[0], -item[1]))
+            reservas.remove(best)
+            _rank, _ordem, url, divergencia, label = best
+            if url in vistas:
+                continue
+            vistas.add(url)
+            info = info_por_url.get(url, {})
+            if not (estrito and reference_cover_url):
+                reject(divergencia, label, 0.5)
+                continue
+            igual, detalhe = await certeza.comparar_imagens(client, reference_cover_url, url, headers)
+            if igual:
+                trace_add({"type": "reserva-aceita", "divergencia": divergencia, "label": label})
+                return url, "Apple/iTunes", None
+            if igual is False:
+                motivo = f"a imagem da Apple não é a mesma arte {vocab.do_servico} ({detalhe})"
+                reject(f"{divergencia}; {motivo}", label, 0.5)
+                anotar_erro("imagem", motivo, info)
+            else:
+                network_errors.append(f"prova de imagem indisponível ({detalhe})")
+                reject(divergencia, label, 0.5)
         return None
 
     async def _buscar_json(client, url: str, params: dict, tag: str):
@@ -1313,9 +1565,10 @@ async def _buscar_apple_hq_cover(
             results.extend((data or {}).get("results", []))
         return results
 
-    async def accept_best(client, candidates: list) -> str | None:
+    async def accept_best(client, candidates: list, divergencia: str = "") -> str | None:
         # candidates: (rank, ordem, rótulo, proximidade, artwork, perfeito,
-        # provas, info). Valida a imagem só do melhor colocado e registra o aceito.
+        # provas, info). Valida a imagem só do melhor colocado e registra o
+        # aceito -- ou a reserva, quando `divergencia` vem preenchida.
         best_url = None
         for (
             rank,
@@ -1331,11 +1584,15 @@ async def _buscar_apple_hq_cover(
             if not valid_url:
                 reject(f"URL da imagem não validada ({url_error})", label, closeness)
                 continue
-            accepted.append((rank, len(accepted), valid_url, perfect))
             provas_por_url[valid_url] = provas_cand
             info_por_url[valid_url] = info_cand
-            trace_add({"type": "accept", "rank": rank, "perfect": perfect, "label": label})
-            best_url = valid_url
+            if divergencia:
+                reservas.append((rank, len(reservas), valid_url, divergencia, label))
+                trace_add({"type": "reserva", "rank": rank, "label": label})
+            else:
+                accepted.append((rank, len(accepted), valid_url, perfect))
+                trace_add({"type": "accept", "rank": rank, "perfect": perfect, "label": label})
+                best_url = valid_url
             break
         return best_url
 
@@ -1367,13 +1624,29 @@ async def _buscar_apple_hq_cover(
                 continue
             if score_artista(artist or "", str(result.get("artistName") or "")) < (thresholds["artist"]):
                 continue
-            if difflib.SequenceMatcher(None, q_album, extrair_essencia(name)).ratio() < thresholds["album"]:
+            if (
+                difflib.SequenceMatcher(None, q_album, extrair_essencia_album(name)).ratio()
+                < thresholds["album"]
+            ):
                 continue
             if marcadores_versao(name) != requested_markers:
                 continue
+            divergencias_album: list[str] = []
             if (q_edition or strict_edition) and edicao_album(name) != q_edition:
-                continue
+                divergencias_album.append(
+                    f"edição do álbum incompatível "
+                    f"(pedido={sorted(q_edition) or 'padrão'}, "
+                    f"Apple={sorted(edicao_album(name)) or 'padrão'}; "
+                    f"álbum Apple={name!r})"
+                )
             if release_kind in ("single", "full") and (apple_release_kind(name) != release_kind):
+                divergencias_album.append(
+                    f"tipo de lançamento incompatível "
+                    f"(pedido={'single' if release_kind == 'single' else 'álbum/EP'}, "
+                    f"Apple={'single' if apple_release_kind(name) == 'single' else 'álbum/EP'}; "
+                    f"álbum Apple={name!r})"
+                )
+            if divergencias_album and not reserva_possivel:
                 continue
             if any(w in name.casefold() and w not in requested_text for w in junk):
                 continue
@@ -1392,16 +1665,18 @@ async def _buscar_apple_hq_cover(
                     anotar_erro("identidade", motivo_id, info_album)
                     continue
             similarity = difflib.SequenceMatcher(None, q_album_full, titulo_album_comparavel(name)).ratio()
-            picks.append((-similarity, order, collection_id, name, result))
+            picks.append((-similarity, order, collection_id, name, result, "; ".join(divergencias_album)))
 
         if not picks:
             note_album(f"{country}: nenhum álbum compatível com {album!r} ({len(unique_albums)} vistos)")
             return
 
-        picks.sort(key=lambda item: (item[0], item[1]))
+        # Estritos primeiro: reserva não ocupa a vaga de lookup do certo.
+        picks.sort(key=lambda item: (bool(item[5]), item[0], item[1]))
         wanted = len(album_tracks or [])
         candidates = []
-        for neg_similarity, order, collection_id, name, result in picks[:8]:
+        candidates_reserva: list[tuple] = []
+        for neg_similarity, order, collection_id, name, result, divergencia_album in picks[:8]:
             data = await cached_get(
                 client,
                 "https://itunes.apple.com/lookup",
@@ -1413,21 +1688,28 @@ async def _buscar_apple_hq_cover(
                 },
                 f"lookup álbum {country}",
             )
-            titles = [
-                str(item.get("trackName"))
-                for item in (data or {}).get("results", [])
-                if item.get("trackName")
-            ]
+            titles = _titulos_audio((data or {}).get("results", []))
             matched = contar_faixas_em_comum(album_tracks, titles, album or "", name)
-            union = wanted + len(titles) - matched
+            # Vídeos do pedido fora da conta: a lista da Apple aqui já é
+            # só áudio (_titulos_audio) e o serviço pode listar clipes.
+            wanted_audio = _contagem_audio_pedida(wanted, album_track_count, album_video_count, matched)
+            union = wanted_audio + len(titles) - matched
             jaccard = matched / union if union else 0.0
             note_album(f"{country}: {name!r} ({len(titles)} faixas, {matched}/{wanted} conferem)")
             label = f"artist={result.get('artistName')!r}, album={name!r}, faixas Apple={len(titles)}"
-            if (
-                not faixas_mesma_lista(wanted, matched, len(titles))
+            mesma_lista = (
+                faixas_mesma_lista(wanted_audio, matched, len(titles))
                 if strict_edition
-                else (matched < max(1, -(-wanted // 2)) or jaccard < 0.5)
-            ):
+                else (matched >= max(1, -(-wanted_audio // 2)) and jaccard >= 0.5)
+            )
+            # Contenção: a lista menor está (quase) toda na maior --
+            # Deluxe contém o padrão e vice-versa; vídeos fora da lista
+            # de áudio também caem aqui. Só vira reserva: a imagem
+            # provada igual é quem decide no fim.
+            menor = min(wanted_audio, len(titles))
+            tol = 0 if menor <= 3 else (1 if menor <= 15 else menor // 15)
+            contida = bool(menor) and matched >= menor - tol
+            if not mesma_lista and not (contida and reserva_possivel):
                 reject(
                     f"faixas do álbum não conferem ({matched}/{wanted} {vocab.do_servico} "
                     f"estão no álbum Apple, que tem {len(titles)})",
@@ -1436,23 +1718,31 @@ async def _buscar_apple_hq_cover(
                 )
                 continue
             similarity = -neg_similarity
-            candidates.append(
-                (
-                    jaccard + 0.05 * similarity,
-                    order,
-                    label,
-                    jaccard,
-                    str(result.get("artworkUrl100") or ""),
-                    jaccard >= 0.999 and similarity >= 0.999,
-                    {"lista de faixas"},
-                    {
-                        "id": f"c{collection_id}",
-                        "label": label,
-                        "apple": apple_links.de_resultado(result),
-                    },
-                )
+            candidato = (
+                jaccard + 0.05 * similarity,
+                order,
+                label,
+                jaccard,
+                str(result.get("artworkUrl100") or ""),
+                jaccard >= 0.999 and similarity >= 0.999,
+                {"lista de faixas"},
+                {
+                    "id": f"c{collection_id}",
+                    "label": label,
+                    "apple": apple_links.de_resultado(result),
+                },
             )
+            if mesma_lista and not divergencia_album:
+                candidates.append(candidato)
+            else:
+                motivo_reserva = divergencia_album or (
+                    f"faixas do álbum não conferem ({matched}/{wanted} {vocab.do_servico} "
+                    f"estão no álbum Apple, que tem {len(titles)})"
+                )
+                candidates_reserva.append((candidato, motivo_reserva))
         await accept_best(client, candidates)
+        for candidato, motivo_reserva in candidates_reserva[:3]:
+            await accept_best(client, [candidato], divergencia=motivo_reserva)
 
     async def search_inside_album(client, country: str) -> None:
         # Acha os álbuns Apple que são o álbum pedido (mesmo artista, mesmo
@@ -1485,15 +1775,21 @@ async def _buscar_apple_hq_cover(
             if score_artista(artist or "", str(result.get("artistName") or "")) < (thresholds["artist"]):
                 continue
             if (
-                difflib.SequenceMatcher(None, q_album, extrair_essencia(candidate_album)).ratio()
+                difflib.SequenceMatcher(None, q_album, extrair_essencia_album(candidate_album)).ratio()
                 < thresholds["album"]
             ):
                 continue
             if marcadores_versao(candidate_album) != requested_album_markers:
                 continue
-            if (q_edition or strict_edition) and (edicao_album(candidate_album) != q_edition):
-                continue
-            if release_kind in ("single", "full") and (apple_release_kind(candidate_album) != release_kind):
+            # Edição/tipo divergentes não são descartados aqui: as
+            # faixas deles passam por evaluate(), que marca a reserva.
+            divergente = bool(
+                ((q_edition or strict_edition) and edicao_album(candidate_album) != q_edition)
+                or (
+                    release_kind in ("single", "full") and apple_release_kind(candidate_album) != release_kind
+                )
+            )
+            if divergente and not reserva_possivel:
                 continue
             lowered = candidate_album.casefold()
             if any(w in lowered and w not in requested_text for w in album_junk):
@@ -1501,12 +1797,12 @@ async def _buscar_apple_hq_cover(
             similarity = difflib.SequenceMatcher(
                 None, q_album_full, titulo_album_comparavel(candidate_album)
             ).ratio()
-            picks.append((-similarity, order, collection_id, candidate_album))
+            picks.append((divergente, -similarity, order, collection_id, candidate_album))
 
         if unique_albums and not picks:
             note_album(f"{country}: nenhum álbum compatível com {album!r} ({len(unique_albums)} vistos)")
-        picks.sort(key=lambda item: (item[0], item[1]))
-        for _similarity, _order, collection_id, collection_name in picks[:5]:
+        picks.sort(key=lambda item: (item[0], item[1], item[2]))
+        for _divergente, _similarity, _order, collection_id, collection_name in picks[:5]:
             tracks_data = await cached_get(
                 client,
                 lookup_url,
@@ -1518,7 +1814,11 @@ async def _buscar_apple_hq_cover(
                 },
                 f"lookup álbum {country}",
             )
-            tracks = [item for item in (tracks_data or {}).get("results", []) if item.get("trackName")]
+            tracks = [
+                item
+                for item in (tracks_data or {}).get("results", [])
+                if item.get("trackName") and str(item.get("kind") or "song") != "music-video"
+            ]
             note_album(f"{country}: {collection_name!r} ({len(tracks)} faixas)")
             if tracks:
                 await evaluate({"results": tracks}, client)
@@ -1680,10 +1980,15 @@ async def _buscar_apple_hq_cover(
 
     async def search(client) -> tuple[str | None, str | None, str | None]:
         # Lojas principais primeiro; as extras só se nada foi aceito.
+        # A reserva (edição/tipo/contagem divergentes) só entra depois
+        # de todas as lojas, com a imagem provada a mesma arte.
         for group in [countries] + ([fallback] if fallback else []):
             found = await run_group(client, group)
             if found:
                 return found
+        found = await pick_reserva(client)
+        if found:
+            return found
         return None, None, final_reason()
 
     async def preencher_links(client, url: str | None) -> dict | None:
@@ -1773,6 +2078,7 @@ async def get_apple_hq_cover(
     track_number: int | None = None,
     disc_number: int | None = None,
     album_track_count: int | None = None,
+    album_video_count: int | None = None,
     reference_cover_url: str | None = None,
     prova_identidade: bool | None = None,
     vocabulario: VocabularioApple | None = None,
@@ -1813,6 +2119,7 @@ async def get_apple_hq_cover(
         "track_number": track_number,
         "disc_number": disc_number,
         "album_track_count": album_track_count,
+        "album_video_count": album_video_count,
         "reference_cover_url": reference_cover_url,
         "prova_identidade": prova_identidade,
         "vocabulario": vocabulario,
@@ -1848,6 +2155,7 @@ async def get_apple_hq_cover(
         _numero_chave(track_number),
         _numero_chave(disc_number),
         _numero_chave(album_track_count),
+        _numero_chave(album_video_count),
         reference_cover_url or "",
         estrito,
         vocab.nome_servico,
