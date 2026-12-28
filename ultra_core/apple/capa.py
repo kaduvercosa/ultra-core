@@ -136,6 +136,18 @@ def extrair_essencia(texto: str) -> str:
     texto = texto.translate(_TRANSLITERACAO_TABELA)
     texto = unicodedata.normalize("NFKD", texto).encode("ASCII", "ignore").decode("utf-8").lower()
     texto = re.sub(r"\s+-\s+(?:single|ep)\s*$", "", texto)
+    # Sufixo de edição com hífen ("Rare - Deluxe Edition") é a mesma
+    # edição do "(Deluxe)" da Apple: a essência é só o nome-base,
+    # senão a similaridade do álbum vetava a edição certa antes de
+    # qualquer prova (devin PR #98).
+    texto = re.sub(
+        r"\s+-\s+(?:\d+(?:st|nd|rd|th)\s+)?(?:super\s+)?"
+        r"(?:deluxe|expanded|expandida|platinum|collectors?|anniversary|"
+        r"aniversario|tour|special|complete|ultimate|remaster(?:ed)?|bonus)"
+        r"(?:\s+(?:edition|version|edicao|versao))?\s*$",
+        "",
+        texto,
+    )
     texto = re.sub(r"[\(\[].*?[\)\]]", "", texto)
     texto = re.sub(r"[^\w\s]", " ", texto)
     return " ".join(texto.split())
@@ -1031,7 +1043,15 @@ async def _buscar_apple_hq_cover(
                             f"{common}/{len(album_tracks)} {vocab.do_servico}, Apple tem "
                             f"{len(apple_titles)}; álbum Apple={candidate_album!r})"
                         )
-                        if not reserva_possivel:
+                        # Reserva só com a lista menor contida na maior
+                        # (Deluxe contém o padrão), mesma tolerância da
+                        # busca por lista: UPC de outra obra, sem faixa
+                        # em comum, não entra nem com a arte igual
+                        # (devin PR #98).
+                        menor = min(pedidas_audio, len(apple_titles))
+                        tol = 0 if menor <= 3 else (1 if menor <= 15 else menor // 15)
+                        contida = bool(menor) and common >= menor - tol
+                        if not (reserva_possivel and contida):
                             reject(motivo_upc, label, closeness)
                             continue
                         divergencias.append(motivo_upc)
@@ -1051,6 +1071,16 @@ async def _buscar_apple_hq_cover(
                         anotar_erro("identidade", divergencia_id, cand_info)
                         continue
                     divergencias.append(divergencia_id)
+                if divergencias and artist and candidate_artist:
+                    # Reserva por lookup exato não afrouxa o artista:
+                    # ISRC em álbum de outro artista não entra nem com
+                    # duração/posição/arte iguais (devin PR #98). O
+                    # título do álbum segue exceção (single x álbum).
+                    motivo_artista = certeza.veto_artista(artist, candidate_artist, vocab)
+                    if motivo_artista:
+                        reject(f"prova de identidade: {motivo_artista}", label, closeness)
+                        anotar_erro("identidade", motivo_artista, cand_info)
+                        continue
                 provas |= provas_id
                 valid_url, url_error = await artwork_url(client, str(result.get("artworkUrl100") or ""))
                 if not valid_url:
@@ -1135,7 +1165,15 @@ async def _buscar_apple_hq_cover(
                         q_album_full,
                         titulo_album_comparavel(candidate_album),
                     ).ratio()
-                    if album_full_score < thresholds["full_album"]:
+                    # Reserva (edição/tipo divergentes): o título
+                    # completo inclui justamente a divergência já
+                    # registrada ("Rare (Deluxe)" x "Rare" = 0,47) e
+                    # vetava antes da prova de imagem. Com o nome-base
+                    # conferindo, quem decide é a arte provada igual
+                    # no fim (devin PR #98).
+                    if album_full_score < thresholds["full_album"] and not (
+                        divergencias and reserva_possivel and album_score >= thresholds["album"]
+                    ):
                         reject(
                             f"edição/título do álbum incompatível "
                             f"({album_full_score:.2f} < {thresholds['full_album']:.2f})",

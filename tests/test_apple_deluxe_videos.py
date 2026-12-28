@@ -24,9 +24,24 @@ REF = "https://ref.example/capa_600.jpg"
 
 
 @pytest.fixture(autouse=True)
-def _caches_limpos():
+def _caches_limpos(monkeypatch):
     capa.limpar_cache_capa()
     certeza.limpar_cache_assinaturas()
+    if not TEM_PILLOW:
+        # O CI do núcleo não instala o extra `covers` (Pillow): sem
+        # este dublê, todos os casos de reserva eram pulados lá e a
+        # lógica nova ficava sem cobertura justamente onde ela roda.
+        # A prova de imagem em si (hash perceptual) é do certeza.py;
+        # aqui o dublê só decide igual/diferente pelos bytes que a
+        # Apple falsa serve, e o caminho da reserva roda inteiro.
+        async def _comparar_por_bytes(client, url_ref, url_apple, headers=None):
+            ref = await client.get(url_ref)
+            apple = await client.get(url_apple)
+            if not ref.content or not apple.content:
+                return None, "imagem não pôde ser baixada/lida"
+            return ref.content == apple.content, "bytes do dublê"
+
+        monkeypatch.setattr(certeza, "comparar_imagens", _comparar_por_bytes)
     yield
     capa.limpar_cache_capa()
     certeza.limpar_cache_assinaturas()
@@ -123,6 +138,8 @@ except ImportError:  # pragma: no cover - Pillow é extra opcional
 
 
 def _arte(seed):
+    if not TEM_PILLOW:
+        return f"arte-{seed}".encode() * 64
     imagem = Image.new("RGB", (300, 300))
     desenho = ImageDraw.Draw(imagem)
     for y in range(300):
@@ -186,7 +203,6 @@ class TestContagemComVideos:
         url, _f, motivo = _buscar(_Apple([_faixa(trackCount=14)]), album_track_count=14, album_video_count=2)
         assert url is not None, motivo
 
-    @pytest.mark.skipif(not TEM_PILLOW, reason="Pillow não instalado")
     def test_trackcount_da_apple_com_videos_sem_contagem_do_servico(self):
         # Serviço só áudio (12), Apple 14 com clipes: sem saber dos
         # vídeos, a reserva entra pela imagem provada igual.
@@ -235,7 +251,6 @@ class TestContagemComVideos:
         assert url is not None, motivo
 
 
-@pytest.mark.skipif(not TEM_PILLOW, reason="Pillow não instalado")
 class TestReservaDeluxe:
     def test_deluxe_pedido_apple_so_padrao_mesma_arte(self):
         apple = _Apple([_faixa(trackCount=12)], imagens=_mesma_arte())
@@ -327,7 +342,6 @@ class TestHomonimoRecusado:
         url, _f, motivo = _buscar(apple, album_track_count=12)
         assert url is None and "artista" in motivo
 
-    @pytest.mark.skipif(not TEM_PILLOW, reason="Pillow não instalado")
     def test_homonimo_deluxe_mesma_arte_nao_entra_pela_reserva(self):
         # A reserva não afrouxa artista: homônimo de outro artista é
         # vetado antes, mesmo com a imagem igual à referência.
@@ -336,4 +350,202 @@ class TestHomonimoRecusado:
             imagens=_mesma_arte(),
         )
         url, _f, _m = _buscar(apple, album_track_count=12, reference_cover_url=REF)
+        assert url is None
+
+
+class TestReservaSemProvaEExatos:
+    def test_reserva_com_prova_de_imagem_indisponivel_recusada(self, monkeypatch):
+        # Sem Pillow/rede a imagem não prova nada: a divergência de
+        # edição continua valendo e o motivo nomeia a edição.
+        async def _indisponivel(client, url_ref, url_apple, headers=None):
+            return None, "Pillow não instalado; imagem não verificada"
+
+        monkeypatch.setattr(certeza, "comparar_imagens", _indisponivel)
+        apple = _Apple([_faixa(trackCount=12)], imagens=_mesma_arte())
+        url, _f, motivo = _buscar(
+            apple, album="Album X (Deluxe)", album_track_count=18, reference_cover_url=REF
+        )
+        assert url is None and "edição" in motivo
+
+    def test_isrc_em_outro_album_sem_referencia_recusado(self):
+        faixa = _faixa(album="Coletânea Z", trackCount=12)
+        apple = _Apple([faixa], exato=[faixa])
+        url, _f, _m = _buscar(
+            apple, isrc="XX123", album="Faixa Um", release_kind="single", album_track_count=1
+        )
+        assert url is None
+
+    def test_isrc_tipo_diferente_sem_referencia_recusado(self):
+        faixa = _faixa(trackCount=12)
+        apple = _Apple([faixa], exato=[faixa])
+        url, _f, _m = _buscar(
+            apple, isrc="XX123", album="Faixa Um", release_kind="single", album_track_count=1
+        )
+        assert url is None
+
+    def test_upc_lista_com_videos_confere_so_audio(self):
+        # UPC exato + lista do pedido com clipes: o lookup da Apple
+        # lista os vídeos como music-video e a comparação é só áudio.
+        titulos = [f"Faixa {i}" for i in range(12)]
+        lookup = [_faixa(faixa=t, trackCount=14) for t in titulos] + [
+            _faixa(faixa="Clipe Um", kind="music-video", trackCount=14),
+            _faixa(faixa="Clipe Dois", kind="music-video", trackCount=14),
+        ]
+        apple = _Apple([_faixa(trackCount=14)], album=lookup, exato=[_faixa(trackCount=14)])
+        url, _f, motivo = _buscar(
+            apple,
+            upc="123456789012",
+            album_track_count=14,
+            album_video_count=2,
+            album_tracks=[*titulos, "Clipe Um", "Clipe Dois"],
+        )
+        assert url is not None, motivo
+
+    def test_upc_lista_diferente_sem_referencia_recusado(self):
+        titulos = [f"Faixa {i}" for i in range(12)]
+        lookup = [_faixa(faixa=f"Outra {i}", trackCount=12) for i in range(12)]
+        apple = _Apple([_faixa(trackCount=12)], album=lookup, exato=[_faixa(trackCount=12)])
+        url, _f, _m = _buscar(
+            apple,
+            upc="123456789012",
+            track_title=None,
+            duration=None,
+            track_number=None,
+            album_track_count=12,
+            album_tracks=titulos,
+        )
+        assert url is None
+
+    def test_upc_lista_sem_faixa_em_comum_mesma_arte_recusado(self):
+        # UPC de outra obra: zero faixas em comum não entra pela
+        # reserva nem com a imagem igual (devin PR #98).
+        titulos = [f"Faixa {i}" for i in range(12)]
+        lookup = [_faixa(faixa=f"Outra {i}", trackCount=12) for i in range(12)]
+        apple = _Apple(
+            [_faixa(trackCount=12)],
+            album=lookup,
+            exato=[_faixa(trackCount=12)],
+            imagens=_mesma_arte(),
+        )
+        url, _f, _motivo = _buscar(
+            apple,
+            upc="123456789012",
+            track_title=None,
+            duration=None,
+            track_number=None,
+            album_track_count=12,
+            album_tracks=titulos,
+            reference_cover_url=REF,
+        )
+        assert url is None
+
+    def test_upc_lista_contida_mesma_arte_entra_pela_reserva(self):
+        # Pedido Deluxe (18) e UPC na Apple padrão (12 primeiras):
+        # lista menor contida na maior + mesma arte aceita.
+        titulos = [f"Faixa {i}" for i in range(12)]
+        lookup = [_faixa(faixa=t, trackCount=12) for t in titulos]
+        apple = _Apple(
+            [_faixa(trackCount=12)],
+            album=lookup,
+            exato=[_faixa(trackCount=12)],
+            imagens=_mesma_arte(),
+        )
+        url, _f, motivo = _buscar(
+            apple,
+            upc="123456789012",
+            album="Album X (Deluxe)",
+            track_title=None,
+            duration=None,
+            track_number=None,
+            album_track_count=18,
+            album_tracks=titulos + [f"Bonus {i}" for i in range(6)],
+            reference_cover_url=REF,
+        )
+        assert url is not None, motivo
+
+    def test_album_pedido_apple_so_single_mesma_arte(self):
+        # Modo álbum: pedido full, Apple só tem o single com a mesma
+        # arte -- tipo divergente vira reserva, não descarte.
+        lookup = [_faixa(album="Album X - Single", trackCount=1)]
+        apple = _Apple(
+            [_album(nome="Album X - Single", trackCount=1)],
+            album=lookup,
+            imagens=_mesma_arte(),
+        )
+        url, _f, motivo = _buscar(
+            apple,
+            track_title=None,
+            duration=None,
+            track_number=None,
+            album_track_count=1,
+            album_tracks=["Faixa Um"],
+            reference_cover_url=REF,
+        )
+        assert url is not None, motivo
+
+
+class TestDevinPr98:
+    def test_essencia_remove_sufixo_edicao_com_hifen(self):
+        assert capa.extrair_essencia("Rare - Deluxe Edition") == "rare"
+        assert capa.extrair_essencia("Rare (Deluxe)") == "rare"
+        assert capa.extrair_essencia("Rare - Single") == "rare"
+
+    def test_faixa_titulo_com_hifen_casa_edicao_certa(self):
+        apple = _Apple([_faixa(album="Rare (Deluxe)", trackCount=18)])
+        url, _f, motivo = _buscar(apple, album="Rare - Deluxe Edition", album_track_count=18)
+        assert url is not None, motivo
+
+    def test_album_lista_titulo_com_hifen_casa_edicao_certa(self):
+        titulos = [f"Faixa {i}" for i in range(12)]
+        lookup = [_faixa(album="Rare (Deluxe)", faixa=t, trackCount=12) for t in titulos]
+        apple = _Apple([_album(nome="Rare (Deluxe)", trackCount=12)], album=lookup)
+        url, _f, motivo = _buscar(
+            apple,
+            album="Rare - Deluxe Edition",
+            track_title=None,
+            duration=None,
+            track_number=None,
+            album_track_count=12,
+            album_tracks=titulos,
+        )
+        assert url is not None, motivo
+
+    def test_album_sem_lista_deluxe_reserva_mesma_arte(self):
+        # Sem lista de faixas, "Rare (Deluxe)" x "Rare" derrubava a
+        # similaridade do título completo antes da prova de imagem.
+        apple = _Apple([_album(nome="Rare", trackCount=12)], imagens=_mesma_arte())
+        url, _f, motivo = _buscar(
+            apple,
+            album="Rare (Deluxe)",
+            track_title=None,
+            duration=None,
+            track_number=None,
+            album_track_count=18,
+            reference_cover_url=REF,
+        )
+        assert url is not None, motivo
+
+    def test_album_sem_lista_deluxe_sem_referencia_recusado(self):
+        apple = _Apple([_album(nome="Rare", trackCount=12)])
+        url, _f, _m = _buscar(
+            apple,
+            album="Rare (Deluxe)",
+            track_title=None,
+            duration=None,
+            track_number=None,
+            album_track_count=18,
+        )
+        assert url is None
+
+    def test_isrc_reserva_outro_artista_recusado(self):
+        faixa = _faixa(artista="Outro Artista", trackCount=12)
+        apple = _Apple([faixa], exato=[faixa], imagens=_mesma_arte())
+        url, _f, _m = _buscar(
+            apple,
+            isrc="XX123",
+            album="Faixa Um",
+            release_kind="single",
+            album_track_count=1,
+            reference_cover_url=REF,
+        )
         assert url is None
