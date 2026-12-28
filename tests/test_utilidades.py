@@ -213,16 +213,37 @@ def test_httpx_http2_e_socks_declarados():
 
 
 def test_dependencias_declaradas_no_pyproject():
+    # Contrato dos pisos: cada piso é o mínimo que o código usa
+    # (conservador, abaixo do observado no a-Shell, sem forçar
+    # upgrade no aparelho), não a versão mais nova. Subir um piso é
+    # decisão revisada -- API nova de verdade ou segurança -- e
+    # exige atualizar este mapa junto, com a justificativa; bump
+    # automático para a última versão (Dependabot, PR #95) não
+    # passa. Quem prova compatibilidade com a versão mais nova é o
+    # CI, que instala sem lockfile. Espaços são normalizados para o
+    # contrato não quebrar com reformatação inocente.
     raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     with open(os.path.join(raiz, "pyproject.toml"), encoding="utf-8") as arquivo:
-        texto = arquivo.read()
+        texto = "".join(arquivo.read().split())
     for trecho in (
+        '"setuptools>=77"',
         '"httpx[http2,socks]>=0.24"',
         '"aiolimiter>=1.1"',
         '"filelock>=3.13"',
         '"wcwidth>=0.2.5"',
+        '"mutagen>=1.45"',
+        '"tqdm>=4.62"',
+        '"cryptography>=42"',
+        '"pytest>=8"',
+        '"vulture>=2.11"',
     ):
-        assert trecho in texto
+        assert trecho in texto, trecho
+    # Sem a estratégia, o Dependabot volta a subir os pisos para a
+    # última versão a cada semana e este contrato quebra de novo.
+    caminho = os.path.join(raiz, ".github", "dependabot.yml")
+    with open(caminho, encoding="utf-8") as arquivo:
+        dependabot = arquivo.read()
+    assert 'versioning-strategy: "increase-if-necessary"' in dependabot
 
 
 def test_trava_contencao_permissionerror_vira_timeout(monkeypatch, tmp_path):

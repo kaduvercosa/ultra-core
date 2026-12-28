@@ -2,6 +2,19 @@
 
 ## Em desenvolvimento
 
+- **Pisos de dependência de volta ao mínimo (master, não
+  lançado):** o PR #95 do Dependabot subiu os 10 pisos do
+  `pyproject.toml` para a versão mais nova (setuptools, httpx,
+  aiolimiter, filelock, wcwidth, mutagen, tqdm, cryptography,
+  pytest e vulture) e o pós-merge quebrou no teste de contrato.
+  Auditoria piso a piso: nenhum ganho de API (o código só usa a
+  API antiga de cada pacote), httpx/tqdm acima do observado no
+  a-Shell forçando upgrade no aparelho e wcwidth/cryptography
+  compilados sem necessidade -- pisos revertidos ao mínimo
+  documentado, teste de contrato ampliado para os 10 pisos e
+  Dependabot em `increase-if-necessary` para não repetir; o CI,
+  sem lockfile, segue provando a versão mais nova. PyPI segue a
+  0.10.6.
 - **Capa uma vez por grupo e `--force` por destino (master, não
   lançado):** `ItemPlano.grupo_capa` (aditivo) agrupa a pré-busca
   de capa do pipeline -- álbum busca uma vez e reaproveita em todas

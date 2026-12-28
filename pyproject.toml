@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=84.2.1", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -46,14 +46,18 @@ classifiers = [
 # constraints-ashell.txt do qobuz-dl-ultra): documentam o mínimo que o
 # código usa sem forçar upgrade no aparelho. Os três novos só usam a
 # API antiga e estável de cada pacote (AsyncLimiter(taxa, periodo),
-# FileLock(caminho, timeout=...), wcwidth(caractere)).
+# FileLock(caminho, timeout=...), wcwidth(caractere)). Piso é o
+# mínimo que o código usa, não a versão mais nova: o CI instala
+# sempre a mais nova (sem lockfile) e prova a compatibilidade,
+# e o Dependabot está em increase-if-necessary para não subir
+# piso sem ganho (foi o que o PR #95 fez e quebrou o pós-merge).
 dependencies = [
-    "httpx[http2,socks]>=0.29.0",
-    "aiolimiter>=1.3.0",
-    "filelock>=4.1.0",
-    "wcwidth>=0.9.6",
-    "mutagen>=1.48.1",
-    "tqdm>=4.70.2",
+    "httpx[http2,socks]>=0.24",
+    "aiolimiter>=1.1",
+    "filelock>=3.13",
+    "wcwidth>=0.2.5",
+    "mutagen>=1.45",
+    "tqdm>=4.62",
 ]
 
 [project.optional-dependencies]
@@ -75,7 +79,7 @@ speed = [
 ]
 # Criptografia autenticada opcional para arquivos/dados do próprio usuário.
 security = [
-    "cryptography>=51.0.1",
+    "cryptography>=42",
 ]
 all = [
     "ultra-core[covers,speed]",
@@ -83,7 +87,7 @@ all = [
 # Piso do Ruff = rev do .pre-commit-config.yaml (v0.17.8): subir os
 # dois juntos, o teste de contrato cobra a sincronia. pre-commit no
 # extra para o hook local funcionar com o mesmo `pip install -e ".[dev]"`.
-dev = ["pytest>=9.2.0", "pytest-cov", "ruff>=0.17.8", "pre-commit", "mypy", "vulture>=2.16"]
+dev = ["pytest>=8", "pytest-cov", "ruff>=0.17.8", "pre-commit", "mypy", "vulture>=2.11"]
 
 # Entry point OPCIONAL do orquestrador: a biblioteca continua
 # biblioteca (import ultra_core não carrega a CLI); o comando único

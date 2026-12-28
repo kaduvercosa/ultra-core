@@ -37,7 +37,17 @@ updates:
   # segurança sem nenhuma checagem automática de atualização. O núcleo
   # não tem arquivo de constraints validadas no a-Shell (isso fica nos
   # programas), então não há nada para excluir da varredura aqui.
+  # versioning-strategy increase-if-necessary: os pisos do
+  # pyproject.toml são o mínimo que o código usa (conservadores,
+  # abaixo do observado no a-Shell, sem forçar upgrade no aparelho),
+  # não a versão mais nova -- sem isto o Dependabot sobe cada piso
+  # para a última versão a cada semana (PR #95), forçando upgrade
+  # sem ganho de API e quebrando o teste de contrato dos pisos.
+  # Compatibilidade com a versão mais nova quem prova é o CI, que
+  # instala sem lockfile; atualização de segurança continua vindo
+  # e, se exigir piso maior, o teste de contrato cobra a revisão.
   - package-ecosystem: "pip"
+    versioning-strategy: "increase-if-necessary"
     directory: "/"
     schedule:
       interval: "weekly"
