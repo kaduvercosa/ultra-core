@@ -2,6 +2,16 @@
 
 ## Em desenvolvimento
 
+- **Pin do changelog automático atualizado (master, não
+  lançado):** o PR #97 do Dependabot subiu o workflow
+  reutilizável do qobuz de 2.8.0 para 2.8.2
+  (`e83b2578` -> `75e5979`) só no ativo, e o teste de modelo
+  colável derrubou Tests/cross-platform; modelo
+  `docs/ci-colavel/changelog.yml` sincronizado byte a byte com o
+  ativo e estado atual de README, SKILL e
+  `docs/ci-colavel/README.md` acompanhando o pin novo (menções
+  históricas ao pin antigo ficam). Sem mudança de código nem de
+  pisos pip; PyPI segue a 0.10.6.
 - **Pisos de dependência de volta ao mínimo (master, não
   lançado):** o PR #95 do Dependabot subiu os 10 pisos do
   `pyproject.toml` para a versão mais nova (setuptools, httpx,

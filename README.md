@@ -667,8 +667,10 @@ em `docs/ci-colavel/python-futuro.yml`. O changelog automático
 da release publica o resultado como artifact `changelog-<tag>`
 com um único `changelog.md` integral, para virar o corpo da
 release sem descrição manual; o reutilizável do qobuz é fixado
-por SHA (`e83b2578`, checkout do gerador por `job.workflow_sha` e
-provedor muse primeiro -- o pin anterior falhou no checkout na
+por SHA (`75e5979`, reutilizável 2.8.2 do qobuz via bump do
+Dependabot; checkout do gerador por `job.workflow_sha` e
+provedor muse primeiro desde o pin `e83b2578` -- o pin anterior
+a ele falhou no checkout na
 tag `v0.10.0`, cuja release nasceu com o corpo vazio e recebe as
 notas regeradas pelo botão manual).
 
