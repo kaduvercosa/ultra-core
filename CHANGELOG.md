@@ -2,6 +2,14 @@
 
 ## Em desenvolvimento
 
+- **Painel com um espaço antes e um depois (master, não
+  lançado):** `emit_box` não põe mais linha em branco extra no
+  fim da caixa -- sai um `\n` antes (`lead`) e um só depois, e o
+  respiro do bloco seguinte soma exatamente uma linha em branco
+  entre o retângulo e o próximo bloco (antes somava duas).
+  Snapshot do cabeçalho `ÁLBUM` atualizado e regressão nova
+  provando um espaço de cada lado, com e sem `lead`. PyPI segue
+  a 0.10.6.
 - **Pin do changelog automático atualizado (master, não
   lançado):** o PR #97 do Dependabot subiu o workflow
   reutilizável do qobuz de 2.8.0 para 2.8.2

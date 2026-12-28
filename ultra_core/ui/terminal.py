@@ -997,7 +997,11 @@ class TerminalUI:
         always: bool = False,
         lead: bool = True,
     ) -> None:
-        """Imprime a caixa numa escrita só, com linha em branco depois."""
+        """Imprime a caixa numa escrita só: um ``\\n`` antes (``lead``) e um depois.
+
+        Sem linha em branco extra no fim -- quem emite o bloco seguinte
+        põe o respiro único entre blocos, sem somar duas linhas.
+        """
         escrever = self.emit_always if always else self.emit
         inicio = "\n" if lead else ""
         escrever(inicio + "\n".join(self.box(title, lines, cols=cols, color=color)))
