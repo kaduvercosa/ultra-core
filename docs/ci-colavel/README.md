@@ -192,9 +192,10 @@ próxima release que Eduardo liberar.
 
 Changelog automático da release: em tag (e no botão manual com
 a tag informada) chama o workflow reutilizável do
-qobuz-dl-ultra **fixado por SHA** (`e83b2578`, master do qobuz
-em 2026-12-24), nunca `@master` -- mudança
-lá só entra com bump deliberado do pin aqui. Esse pin corrigiu o
+qobuz-dl-ultra **fixado por SHA** (`75e5979`, reutilizável 2.8.2
+do qobuz, bump do Dependabot em 2026-12-28), nunca `@master` --
+mudança lá só entra com bump deliberado do pin aqui, e modelo e
+ativo sobem juntos no mesmo PR. O pin `e83b2578` corrigiu o
 checkout do gerador para `job.workflow_sha` e pôs o provedor
 muse primeiro: com o pin anterior (`12f0d995`) o workflow da tag
 `v0.10.0` falhou no checkout, e o changelog dessa release é

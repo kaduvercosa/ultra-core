@@ -798,11 +798,13 @@ propósito; **falha antes do build se a tag não for
 `v<__version__>`**, e disparo manual sem tag também falha) e
 `changelog.yml` (changelog automático da release em tag e no botão
 manual com a tag informada, chamando o workflow reutilizável do
-qobuz-dl-ultra **fixado por SHA** `e83b2578`, não `@master`; entrou
+qobuz-dl-ultra **fixado por SHA** `75e5979` (reutilizável 2.8.2,
+bump do Dependabot no PR #97), não `@master`; entrou
 na 0.8.1 -- o reutilizável faz checkout do gerador por
-`job.workflow_sha` e põe o provedor muse primeiro desde esse pin,
-que corrigiu a falha de checkout da tag `v0.10.0` com o pin
-anterior `12f0d995`; resultado como artifact `changelog-<tag>` só
+`job.workflow_sha` e põe o provedor muse primeiro desde o pin
+`e83b2578`, que corrigiu a falha de checkout da tag `v0.10.0` com
+o pin anterior `12f0d995`; resultado como artifact
+`changelog-<tag>` só
 com `changelog.md` integral).
 Cobertura é medida, tem piso de 74% e sobe ao Codecov pelo
 `tests.yml` (`coverage.xml` + resultados de teste, token do
