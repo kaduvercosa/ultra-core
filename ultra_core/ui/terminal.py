@@ -1000,7 +1000,7 @@ class TerminalUI:
         """Imprime a caixa numa escrita só, com linha em branco depois."""
         escrever = self.emit_always if always else self.emit
         inicio = "\n" if lead else ""
-        escrever(inicio + "\n".join(self.box(title, lines, cols=cols, color=color)) + "\n")
+        escrever(inicio + "\n".join(self.box(title, lines, cols=cols, color=color)))
 
     def _linhas_kv(
         self,
