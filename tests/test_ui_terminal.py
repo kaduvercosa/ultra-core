@@ -47,8 +47,26 @@ def test_caixa_header_snapshot():
         "│ QUALIDADE  FLAC (24bit/88.2kHz)              │\n"
         "│ MODO       Paralelo (4 workers)              │\n"
         "╰──────────────────────────────────────────────╯\n"
-        "\n"
     )
+
+
+def test_caixa_um_espaco_antes_e_depois():
+    # Um "\n" antes (lead) e um só depois: a caixa não nasce com linha
+    # em branco final, então o respiro do bloco seguinte soma uma só.
+    ui, saida = terminal()
+    ui.header("ÁLBUM", [("Título", "X")])
+    texto = "".join(saida)
+    assert texto.startswith("\n╭")
+    assert not texto.startswith("\n\n")
+    assert texto.endswith("╯\n")
+    assert not texto.endswith("╯\n\n")
+    ui.separator()
+    ui.emit("seguinte")
+    assert "".join(saida).endswith("╯\n\nseguinte\n")
+
+    ui, saida = terminal()
+    ui.header("ÁLBUM", [("Título", "X")], lead=False)
+    assert "".join(saida).startswith("╭")
 
 
 @pytest.mark.parametrize(
