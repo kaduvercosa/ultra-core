@@ -19,8 +19,9 @@ dependência deles, junto com o comando `udl`/`ultra-dl`.
 
 ## O que tem aqui (0.10.7)
 
-> **Estado:** 0.10.7 preparada na `master`, ainda sem tag/release;
-> o PyPI segue em 0.10.6. `only_synced_lyrics=true` é o padrão compartilhado das
+> **Estado:** a 0.10.7 está preparada na `master`, ainda sem
+> tag/release; o PyPI segue na 0.10.6. `only_synced_lyrics=true`
+> é o padrão compartilhado das
 > letras: chave comum + `OpcoesLetra.only_synced_lyrics=True`,
 > plana/TTML sem tempos descartada sem apagar a existente;
 > `false` explícito no config fica preservado e libera a plana

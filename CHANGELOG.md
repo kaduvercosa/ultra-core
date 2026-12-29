@@ -4,14 +4,15 @@
 
 ## 0.10.7 - 2026-12-29
 
-
-- **Capa Apple com prazo de 30 s + diário de erros que aprende:** a busca de capa Apple ganha teto único
+- **Capa Apple com prazo de 30 s + diário de erros que aprende:**
+  a busca de capa Apple ganha teto único
   `PRAZO_BUSCA_CAPA_APPLE_S=30` (em `ultra_core.pipeline` e
   reexportado em `ultra_core.apple`), igual para os três
   programas -- 15 s cortava busca lenta que entregaria; vencido,
-  cai com motivo nomeado sem travar, e quem chama mostra o teto
-  na linha viva e avisa o fallback (adoção dos prazos locais do
-  tidal/deezer é a fatia seguinte). Novo
+  cai com motivo nomeado sem travar. O enriquecimento opcional dos links Apple tem prazo
+  próprio: timeout ou falha não descartam a capa validada; resultados incompletos
+  não viram cache positivo. Quem chama mostra o teto
+  na linha viva e avisa o fallback. Novo
   `ultra_core.diario_erros`: aprende fonte que falhou/demorou
   (operação/fonte/chave em hash, motivo sanitizado sem
   URL/token/cookie/segredo, prazo, duração, fallback que
@@ -28,14 +29,16 @@
   pedido/fonte não repete consulta inútil). Downloads dos irmãos
   adotam pela mesma API (`decisao`/`registrar_falha`/
   `registrar_sucesso`/`registrar_fallback`/`ordenar_fontes`).
-; validação no aparelho pendente.
-- **Painel com um espaço antes e um depois:** `emit_box` não põe mais linha em branco extra no
+  Validação no aparelho pendente.
+- **Painel com um espaço antes e um depois:**
+  `emit_box` não põe mais linha em branco extra no
   fim da caixa -- sai um `\n` antes (`lead`) e um só depois, e o
   respiro do bloco seguinte soma exatamente uma linha em branco
   entre o retângulo e o próximo bloco (antes somava duas).
   Snapshot do cabeçalho `ÁLBUM` atualizado e regressão nova
   provando um espaço de cada lado, com e sem `lead`.
-- **Pin do changelog automático atualizado:** o PR #97 do Dependabot subiu o workflow
+- **Pin do changelog automático atualizado:**
+  o PR #97 do Dependabot subiu o workflow
   reutilizável do qobuz de 2.8.0 para 2.8.2
   (`e83b2578` -> `75e5979`) só no ativo, e o teste de modelo
   colável derrubou Tests/cross-platform; modelo
@@ -43,8 +46,9 @@
   ativo e estado atual de README, SKILL e
   `docs/ci-colavel/README.md` acompanhando o pin novo (menções
   históricas ao pin antigo ficam). Sem mudança de código nem de
-  pisos pip; .
-- **Capa Apple com vídeos e Deluxe divergente:** título do álbum canoniza a edição ("(Deluxe
+  pisos pip.
+- **Capa Apple com vídeos e Deluxe divergente:**
+  título do álbum canoniza a edição ("(Deluxe
   Edition)", "- Deluxe Edition", "[Deluxe]" = "(Deluxe)"); total de
   faixas considera vídeos (`album_video_count`: Apple contando ou
   não os clipes no `trackCount` confere, e o lookup ignora
@@ -53,9 +57,10 @@
   reserva e só entra no fim da busca com a imagem provada a mesma
   arte da capa de referência -- sem prova, continua recusado, e
   homônimo de outro artista nunca entra pela reserva. Diário de
-  erros sobe para a regra 2.; validação no
-  aparelho pendente.
-- **Pisos de dependência de volta ao mínimo:** o PR #95 do Dependabot subiu os 10 pisos do
+  erros sobe para a regra 2.
+  Validação no aparelho pendente.
+- **Pisos de dependência de volta ao mínimo:**
+  o PR #95 do Dependabot subiu os 10 pisos do
   `pyproject.toml` para a versão mais nova (setuptools, httpx,
   aiolimiter, filelock, wcwidth, mutagen, tqdm, cryptography,
   pytest e vulture) e o pós-merge quebrou no teste de contrato.
@@ -68,7 +73,8 @@
   teste de contrato ampliado para os 10 pisos e
   Dependabot em `increase-if-necessary` para não repetir; o CI,
   sem lockfile, segue provando a versão mais nova.
-- **Capa uma vez por grupo e `--force` por destino:** `ItemPlano.grupo_capa` (aditivo) agrupa a pré-busca
+- **Capa uma vez por grupo e `--force` por destino:**
+  `ItemPlano.grupo_capa` (aditivo) agrupa a pré-busca
   de capa do pipeline -- álbum busca uma vez e reaproveita em todas
   as faixas, playlist agrupa pelo álbum de cada faixa (mesmo
   intercalada/parcial), avulsa busca só a dela, pulado não dispara
@@ -79,17 +85,19 @@
   a fonte do TTML (arquivo e embutido) vai gravada no próprio XML
   (`ultra-core:fonte=`), então `.ttml` externo monolíngue renova
   no force sem herdar a origem da embutida -- sem marca, origem
-  desconhecida segue conservadora.; validação
-  no aparelho pendente.
-- **Capa primeiro no pipeline:** a pré-busca
+  desconhecida segue conservadora.
+  Validação no aparelho pendente.
+- **Capa primeiro no pipeline:**
+  a pré-busca
   da capa resolve antes da largada do áudio (informação da capa
   primeiro), com prazo nomeado `prazo_capa_s` (padrão 30 s) --
   vencido, aviso único e o áudio começa sem esperar, com a busca
   seguindo em paralelo e a entrega no pós; letra continua paralela
   sem serializar, existente completo não busca capa nem baixa.
-; validação no aparelho pendente.
+  Validação no aparelho pendente.
 
-- **Letra certa, humana primeiro:** tradução
+- **Letra certa, humana primeiro:**
+  tradução
   humana/de provedor vence sem chamar o Google; Google Tradutor só
   último recurso, após a cascata sincronizada humana completa
   (teto total de 15 s e anúncio só na consulta real, como já era).
@@ -99,8 +107,10 @@
   aceita, ISRC exato vale mesmo em outra edição; parâmetro só onde
   a API aceita (Musixmatch `track_isrc`, LrcRed por ISRC,
   LyricsPlus `isrc`, BiniLyrics na seleção), nos demais validação
-  local da identidade declarada, sem inventar campo.; validação no aparelho pendente.
-- **Letra no `--force` sem rebaixar:** regra
+  local da identidade declarada, sem inventar campo.
+  Validação no aparelho pendente.
+- **Letra no `--force` sem rebaixar:**
+  regra
   compartilhada `decidir_substituicao_letra` +
   `fetch_and_inject(forcar=True)` -- existente sem sincronia é
   sobrescrita por sincronizada válida (verso + duração cabível);
@@ -110,8 +120,10 @@
   automática, empate renova só no force, rank desconhecido conta
   como boa). Sem `better_than`, o teto é derivado da letra já
   gravada (embutida/sidecar); destino só TTML completa o formato
-  sem teto.; validação no aparelho pendente.
-- **Ajuda completa do udl:** a home/`--help`
+  sem teto.
+  Validação no aparelho pendente.
+- **Ajuda completa do udl:**
+  a home/`--help`
   mostra tudo, sem esconder nada -- comandos, todos os modos
   compartilhados (não só tags/lyrics/library), subcomandos de
   fila/config/completion/hooks com aliases e todas as flags por
@@ -126,8 +138,10 @@
   aliases e flags do orquestrador; portas leves
   (`python3 -m ultra_core.fila` com alias `rodar`, `report_viewer`)
   com `--help` em pt-BR (`uso:`, toda flag/posicional descrito).
-  Teste de inventário parser x ajuda prova a completude. A versão 0.10.6 publicada ainda traz a home anterior; validação no aparelho pendente.
-- **Linhas de demora concisas:** a linha
+  Teste de inventário parser x ajuda prova a completude. A versão 0.10.6 publicada ainda trazia a home anterior.
+  Validação no aparelho pendente.
+- **Linhas de demora concisas:**
+  a linha
   viva/permanente do aviso de demora encurtou para
   `Rótulo: provedor · tempo` (`Capa: Apple · 5s`,
   `Aguardando: MusicBrainz · 17s`, `2 esperas: MusicBrainz · 17s`
@@ -136,16 +150,17 @@
   MusicBrainz · .. · aguardando vaga · há 17s` da foto no
   a-Shell/iPad vira a linha acima); espera conhecida mostra só a
   regressiva (`tenta em 20s`), motivo/tentativa só quando informam
-  (`limite (429) · 2/4`), fechamento `Encerrada: ..`, resumo e
+  (`limite (429) · 2/4`), fechamento `Encerrada..`, resumo e
   postfix (`sem dados · Xs`) no mesmo tamanho. Truncamento por
   células contando o prefixo, sem última coluna em 79/60/48/40/37,
   derrubando motivo/tentativa antes de etapa/provedor/tempo;
   rótulo antes de `:` em `accent_color` também na permanente.
   Evento JSON segue completo (item/motivo) e o Atalho não muda.
-  A versão 0.10.6 publicada ainda traz o formato anterior; validação no
-  aparelho pendente.
+  A versão 0.10.6 publicada ainda trazia o formato anterior.
+  Validação no aparelho pendente.
 
-- **Limpeza automática da lixeira do a-Shell/iOS:** novo `ultra_core.lixeira`
+- **Limpeza automática da lixeira do a-Shell/iOS:**
+  novo `ultra_core.lixeira`
   (`limpar_lixeira_automatica`/`inspecionar_lixeira`/
   `ResultadoLimpezaLixeira`) varre `~/Documents/.Trash` (e
   `~/.Trash`) só no iOS/a-Shell detectado -- fora disso, no-op com
@@ -164,8 +179,10 @@
   antes de delegar download/fila/retry (silencioso no Atalho/JSON/
   quiet, linha só quando libera no terminal humano) e no
   `doctor` (item Lixeira no painel, objeto `trash` no `--json`,
-  `--fix` força, `--dry-run` só simula). A versão 0.10.6 publicada ainda não tem esta API; validação no aparelho pendente.
+  `--fix` força, `--dry-run` só simula). A versão 0.10.6 publicada ainda não tinha esta API.
+  Validação no aparelho pendente.
 - **Pipeline de download compartilhado:**
+  
   novo `ultra_core.pipeline` com o contrato único dos três
   programas -- plano/índice, pré-busca de capa+letra em paralelo
   com o áudio, download, entrega capa/letra, tags/COMMENT,
@@ -182,7 +199,8 @@
   LyricsPlus, SimpMusic, LRCLIB, KuGou, Megalobiz), sem mudar
   `PROVEDORES_DE_LETRA` nem a cascata. Aditivo e retrocompatível:
   Programas com núcleo antigo continuam compatíveis.
-- **Teto total da tradução automática do Google:** o orçamento de 15 s do Google agora limita o timeout de
+- **Teto total da tradução automática do Google:**
+  o orçamento de 15 s do Google agora limita o timeout de
   verdade (`limitar_timeout=True`), não só esperas/cooldown: a fila do
   semáforo (2 traduções simultâneas) e todos os lotes sequenciais
   compartilham o mesmo prazo, o lote seguinte só recebe o timeout que
@@ -193,6 +211,7 @@
   `"Google Tradutor"` quando a consulta realmente vai acontecer (sem
   cache, com linhas enviáveis e prazo vivo), sem quebrar a API.
 - **Prazo total opcional da cascata de letras:**
+  
   `fetch_and_inject(total_budget=segundos)` compartilha um teto só
   entre todos os provedores e a tradução automática (Google) da
   entrega: o timeout de cada requisição é limitado ao tempo restante
@@ -205,7 +224,8 @@
   antes de cada consulta. Sem `total_budget`, os provedores seguem
   sem teto total e com o timeout da requisição intocado; só o Google
   mantém o teto próprio de 15 s do item acima.
-- **Linha viva única, sem "Aguardando" repetido:** a linha transitória de demora nunca ocupa a última
+- **Linha viva única, sem "Aguardando" repetido:**
+  a linha transitória de demora nunca ocupa a última
   coluna (prefixo `[*] ` conta na largura; truncamento pelo meio
   preserva contagem/motivo no fim) -- no a-Shell ela quebrava e
   cada redesenho virava linha permanente nova. Bytes fluindo não
@@ -217,6 +237,7 @@
   uma linha só.
 
 - **Idioma da letra é o do texto entregue:**
+  
   detecção confiante pelo texto (palavras comuns, evidência mínima)
   vence o metadado do provedor -- letra em português rotulada EN
   vira PT no `language`, na estruturada (campo `LYRICS-<LANG>`/
@@ -236,6 +257,7 @@
   descartar sincronizada boa por fade/intro dentro da folga nem
   por ser mais curta que a faixa (outro longo).
 - **Atalho: atual nunca maior que total:**
+  
   as primitivas de `ultra_core/atalho.py` não renderizam mais par
   inconsistente tipo `08/01` (faixa 8 do álbum contra total 1 da
   fila/link único): cabeçalho escalonado, faixa atual, progresso,
@@ -246,6 +268,7 @@
   `08/01` normaliza igual. Posição no álbum e posição/total do
   lote/fila seguem contagens separadas de quem emite.
 - **Letras só sincronizadas como padrão:**
+  
   `only_synced_lyrics=true` vira a chave comum da tabela de
   configuração e o campo `OpcoesLetra.only_synced_lyrics=True`
   (motor lê `getattr(settings, "only_synced_lyrics", True)`, objeto
@@ -261,7 +284,7 @@
   ganham `only_synced_lyrics=True` (padrão) sem gerar derivado de
   plana já gravada. Não achar sincronizada nunca apaga letra
   existente. Sem mudança nos padrões de tradução
-  automática/formato/local/word-sync e: .
+  automática/formato/local/word-sync.
 
 - **Pasta `skills/` do projeto (sem mudança de comportamento nem de versão):**
   skill curta do ultra-core e skill compartilhada dos programas ultra
@@ -270,7 +293,8 @@
   changelog automático integral, wiki pós-lançamento e segredos) como
   fonte única que qobuz, tidal e deezer apontam em vez de copiar.
   README e SKILL apontam para ela; nada lançado nesta fatia.
-- **Deezer editável/clone reconhecido em toda porta:** sem PyPI, PATH nem módulo instalado, o `udl` agora
+- **Deezer editável/clone reconhecido em toda porta:**
+  sem PyPI, PATH nem módulo instalado, o `udl` agora
   descobre o clone validado do deezer-dl-ultra irmão do clone do
   ultra-core ou em `~/deezer-dl-ultra` (marcadores + nome no
   `pyproject.toml`, nunca a pasta atual; explícito/PATH/módulo
@@ -283,6 +307,7 @@
   mais `pip install` impossível, e `udl update --check` não
   consulta o PyPI por ele.
 - **Deezer no orquestrador e na fila única:**
+  
   depois da 0.10.6 publicada no PyPI (que ainda não conhece o
   Deezer), o `udl` reconhece e roteia o deezer-dl-ultra direto
   (host `deezer.com`, link curto `link.deezer.com`/
@@ -302,7 +327,8 @@
   puro, parcial com a faixa que faltou em `.falhou` p/ `udl
   retry`, migração do `fila.json` antigo do Deezer (perfis,
   falho preservado, baixado não volta) e
-  `DEEZER_DL_FILA_DIR`/`DEEZER_DL_FILA_REDE` em paridade.: instalado pelo  só com Qobuz/Tidal até a próxima versão do núcleo.
+  `DEEZER_DL_FILA_DIR`/`DEEZER_DL_FILA_REDE` em paridade.
+  A versão 0.10.6 publicada ainda não incluía Deezer; a 0.10.7 preparada traz a integração compartilhada.
 
 ## 0.10.6 - 2026-12-25
 

@@ -9,7 +9,16 @@
 
 ## 1. O que é
 
-Pacote `ultra-core` (versão `0.10.7` no código, **preparada para release**, ainda sem tag/release; a última publicada no PyPI é a `0.10.6`, de 2026-12-25). A 0.10.7 reúne o acumulado desde a 0.10.6, incluindo o prazo Apple de 30 s e o enriquecimento de links opcionais fora do prazo da capa; a 0.10.6 saiu núcleo primeiro -- depois qobuz 2.8.3 e tidal 0.6.1 com TTML antes da tag --, com formato/local das letras e o campo `LYRICS-<LANG>` só da tradução no papel do núcleo; release `v0.10.6` com notas integrais do artifact do changelog automático; a 0.10.5 trouxe o buffer ordenado do Atalho; a
+Pacote `ultra-core` (versão `0.10.7` no código, **preparada para
+release**, ainda sem tag/release; a última publicada no PyPI é a
+`0.10.6`, de 2026-12-25). A 0.10.7 reúne o acumulado desde a
+0.10.6, incluindo o prazo Apple de 30 s e o enriquecimento dos links
+opcionais fora do prazo da capa; a 0.10.6 saiu núcleo primeiro --
+depois qobuz 2.8.3 e tidal 0.6.1 com TTML antes da tag --, com
+formato/local das letras e o campo `LYRICS-<LANG>` só da tradução
+no papel do núcleo; release `v0.10.6` com notas integrais do
+artifact do changelog automático; a 0.10.5 trouxe o buffer
+ordenado do Atalho; a
 0.10.3, também publicada em
 2026-12-25, trouxe o anel do Atalho cumulativo na rodada contra
 o timeout do álbum; a

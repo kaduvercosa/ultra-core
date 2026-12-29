@@ -33,7 +33,8 @@ plataforma impõe:
   case-insensitive/NFC-NFD resolvida com sufixo.
 - **Linux**: XDG (`~/.config`, `~/.cache`) respeitado.
 - **iOS/a-Shell**: `Documents/.ultra-dl`, como sempre. Na
-  0.10.7 preparada na `master` (PyPI segue a 0.10.6 até a release), a lixeira
+  0.10.7 preparada na `master` (PyPI 0.10.6 ainda sem esta API),
+  a lixeira
   `~/Documents/.Trash` é limpa automaticamente só no iOS
   (`trash_auto_clean=true`, retenção de 7 dias, teto de 1024 MB
   com graça de 1 hora, no máximo 1x/24h; `udl doctor --fix`
