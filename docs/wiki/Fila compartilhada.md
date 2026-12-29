@@ -29,12 +29,13 @@
 > misto), 1 s por tela, sem intercalar e sem descartar/
 > coalescer etapa, Pronta/Falha na ordem do item. Os programas
 > irmãos adotam a mesma fila
-> nas fatias deles. A **0.10.7 está preparada na `master`**, ainda
-> sem tag/release; o PyPI continua em 0.10.6 e ainda não inclui o
-> Deezer. A 0.10.7 traz a integração Deezer na mesma
-> fila/Atalho/nome/retry, no contrato de sessão JSON dos irmãos,
-> com link curto (`link.deezer.com`/`deezer.page.link`/
-> `dzr.page.link`) e migração do `fila.json` antigo dele.
+> nas fatias deles. A **0.10.7 publicada** (2026-12-29, release
+> `v0.10.7`) trouxe a integração Deezer na mesma fila/Atalho/
+> nome/retry, no contrato de sessão JSON dos irmãos, com links
+> curtos (`link.deezer.com`/`deezer.page.link`/`dzr.page.link`)
+> e migração do `fila.json` antigo. A **0.10.8 está
+> preparada** na `master`, sem tag/release, com o fix #102 para
+> não ler tags embutidas antes de o áudio existir.
 
 Uma fila só para os quatro programas. Não existe fila "do Qobuz",
 "do Tidal" nem "do Deezer": existe a fila, e cada item sabe qual

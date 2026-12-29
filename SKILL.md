@@ -9,12 +9,12 @@
 
 ## 1. O que é
 
-Pacote `ultra-core` (versão `0.10.7` no código, **preparada para
+Pacote `ultra-core` (versão `0.10.8` no código, **preparada para
 release**, ainda sem tag/release; a última publicada no PyPI é a
-`0.10.6`, de 2026-12-25). A 0.10.7 reúne o acumulado desde a
-0.10.6, incluindo o prazo Apple de 30 s e o enriquecimento dos links
-opcionais fora do prazo da capa; a 0.10.6 saiu núcleo primeiro --
-depois qobuz 2.8.3 e tidal 0.6.1 com TTML antes da tag --, com
+`0.10.7`, de 2026-12-29). A 0.10.8 inclui a correção do #102:
+antes de ler tags embutidas em FLAC/MP3/M4A, o motor confere se o
+áudio existe; sidecars continuam sendo lidos. A 0.10.7 publicada
+trouxe o roteamento do Deezer no `udl` e na fila; a 0.10.6 trouxe
 formato/local das letras e o campo `LYRICS-<LANG>` só da tradução
 no papel do núcleo; release `v0.10.6` com notas integrais do
 artifact do changelog automático; a 0.10.5 trouxe o buffer
@@ -38,10 +38,11 @@ canário de Python futuro ativo, artifact do changelog
 automático, Ruff unificado + pre-commit, modelos coláveis de
 todos os workflows e aviso de demora -- README/docs/wiki
 distinguem sempre a versão publicada no PyPI da `master`
-quando ela tiver código não lançado -- a 0.10.7 está preparada
-na `master`, ainda sem tag/release; o PyPI segue em 0.10.6 até a
-publicação. Esta versão inclui reconhecimento/roteamento do Deezer
-e a integração dele à fila única/Atalho/nome/retry), núcleo compartilhado do qobuz-dl-ultra, do
+quando ela tiver código não lançado -- a 0.10.8 está preparada
+na `master`, ainda sem tag/release; o PyPI segue em 0.10.7 até a
+publicação. A 0.10.7 inclui reconhecimento/roteamento do Deezer
+e a integração dele à fila única/Atalho/nome/retry; a 0.10.8 inclui
+a correção do #102 para áudio ainda inexistente), núcleo compartilhado do qobuz-dl-ultra, do
 tidal-dl-ultra e do deezer-dl-ultra. Nasceu na
 Fase 1 do plano do núcleo compartilhado (2026-12-13), com a pilha de
 letras extraída do qobuz-dl-ultra; a Fase 2a (2026-12-13) acrescentou o
@@ -131,7 +132,7 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
 
 - **Nenhuma espera possível fica muda** (`ultra_core.demora`,
   desenho aprovado em 2026-12-23, linhas encurtadas em
-  2026-12-27 na master não lançada): 0--4 s nada, linha viva TTY
+  2026-12-27 e incluídas na 0.10.7 publicada): 0--4 s nada, linha viva TTY
   aos 5 s (1x/s, curta `Rótulo: provedor · tempo`, sem repetir
   título/item da largada nem etapa/provedor/motivo redundante,
   rótulo antes de `:` em accent e resto padrão), espera
@@ -225,8 +226,7 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   `LYRICS_LANG`; bilíngue original e tradução separados; Qobuz sem
   `lang` é `unknown`, nunca chute `en`; sem evidência, `unknown`
   fica `unknown`).
-  Contrato `only_synced_lyrics=true` (aprovado 2026-12-26, `master`
-  não lançada; PyPI 0.10.6): chave comum na tabela +
+  Contrato `only_synced_lyrics=true` (aprovado 2026-12-26, incluído na 0.10.7 publicada no PyPI): chave comum na tabela +
   `OpcoesLetra.only_synced_lyrics=True`, motor lê
   `getattr(settings, "only_synced_lyrics", True)` (objeto antigo sem
   o atributo = padrão ligado). `false` explícito no config nunca é
@@ -237,7 +237,7 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   nem derivado (`gravar_sidecar_ttml`/`aplicar_derivados_letra` com
   `only_synced_lyrics=True` padrão; `False` explícito só para a
   plana já gravada). Não achar sincronizada nunca apaga a existente.
-  Regra do `--force` (2026-12-27, master não lançada):
+  Regra do `--force` (2026-12-27, incluída na 0.10.7 publicada):
   `decidir_substituicao_letra`/`letra_sincronizada_valida` +
   `fetch_and_inject(forcar=True)` -- plana/vazia aceita sincronizada
   válida (verso + duração), sem sincronizada que sirva a existente
@@ -250,7 +250,7 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   (`ultra-core:fonte=`, arquivo e embutido); irmãos passam
   `forcar` no `--force`.
   Humana primeiro/Google por último + identidade (2026-12-27,
-  master não lançada): humana de provedor entrega sem Google;
+  incluída na 0.10.7 publicada): humana de provedor entrega sem Google;
   Google só após a cascata humana completa (teto 15 s, anúncio só
   na consulta real). `LyricsCandidate` carrega identidade declarada
   (isrc/upc/duration/track/artist/album); barreira
@@ -937,3 +937,4 @@ de release são as do changelog automático, sem descrição manual.
 
 - Capa Apple 30 s + diário que aprende (2026-12-29, sem publicar): teto único `PRAZO_BUSCA_CAPA_APPLE_S=30` (`ultra_core.pipeline`, reexportado em `ultra_core.apple.capa`/`ultra_core.apple`), aplicado na busca em si com motivo nomeado ao vencer; programas adotam a constante nos prazos locais (tidal/deezer tinham 15 s) e mostram o teto na linha viva com fallback avisado. Novo `ultra_core.diario_erros` (`DiarioErros`/`DecisaoDiario`/`chave_segura`/`sanitizar_motivo`/`diario_compartilhado`): registro operação/fonte/chave-hash, motivo sanitizado sem URL/token/cookie/ARL/JWT, prazo/duração/fallback, backoff 60 s→6 h, validade 7 dias, teto 2000, atômico, corrompido `.corrompido`, env `ULTRA_DIARIO_ERROS` (ou `VocabularioApple.env_diario`/`OpcoesLetra.diario_erros*`) off/caminho, arquivo irmão `diario_erros.json` sem tocar `apple_cover_erros.json`; decisão tentar/reduzir_prazo/pular (pular só repetida 2+, chave global da fonte 3+), sucesso limpa, ausência não penaliza. Integrado no motor de letras (chave faixa + fonte global, fallback vencedor, `--force`/`--provedor` não pulam) e na capa Apple (pedido + fonte, `fallback_capa`, trace não pula); downloads adotam via `decisao`/`registrar_*`/`ordenar_fontes`. Testes em `tests/test_diario_erros.py`; PyPI segue 0.10.6, validação no aparelho pendente.
 | 2026-12-29 | **Fechamento da 0.10.7 (preparada para release):** bump `0.10.6` -> `0.10.7` em `ultra_core/__init__.py` (o `pyproject.toml` lê a versão dinamicamente), título do README, primeira seção datada do CHANGELOG e §1 deste SKILL.md; seção Em desenvolvimento fechada com o acumulado desde 0.10.6; README/SKILL/docs de plataforma, orquestrador e wiki distinguem a versão preparada do PyPI 0.10.6; PR #100 já está mergeado e os checks do master passaram (10 sucesso, 3 ignorados); sem tag, release ou publicação nesta preparação; validação no aparelho permanece pendente | `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Cross-platform.md`, `docs/wiki/Fila compartilhada.md` |
+| 2026-12-29 | **Preparação da 0.10.8:** PR #102 foi mergeado e a CI pós-merge concluiu (10 checks verdes, 3 ignorados); bump `0.10.7` -> `0.10.8`, changelog registra a guarda de existência para tags embutidas e a leitura preservada de sidecars; README/SKILL/docs/wiki distinguem a 0.10.8 preparada da 0.10.7 publicada; sem tag, release ou publicação até a verificação dos gates deste PR | `ultra_core/__init__.py`, `CHANGELOG.md`, `README.md`, `SKILL.md`, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Cross-platform.md`, `docs/wiki/Fila compartilhada.md` |

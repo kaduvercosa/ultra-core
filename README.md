@@ -17,19 +17,20 @@ a-Shell sem compilar). Quem usa o qobuz-dl-ultra, o
 tidal-dl-ultra ou o deezer-dl-ultra já recebe o núcleo como
 dependência deles, junto com o comando `udl`/`ultra-dl`.
 
-## O que tem aqui (0.10.7)
+## O que tem aqui (0.10.8)
 
-> **Estado:** a 0.10.7 está preparada na `master`, ainda sem
-> tag/release; o PyPI segue na 0.10.6. `only_synced_lyrics=true`
+> **Estado:** a 0.10.8 está preparada na `master`, ainda sem
+> tag/release; o PyPI serve a 0.10.7 (2026-12-29). A 0.10.8
+> corrige a leitura de tags quando o áudio não existe; sidecars
+> `.lrc` e `.ttml` continuam disponíveis. `only_synced_lyrics=true`
 > é o padrão compartilhado das
 > letras: chave comum + `OpcoesLetra.only_synced_lyrics=True`,
 > plana/TTML sem tempos descartada sem apagar a existente;
 > `false` explícito no config fica preservado e libera a plana
 > nativa do programa, com a cascata do núcleo seguindo só
-> sincronizada. A **0.10.6 está publicada** (2026-12-25,
-> release `v0.10.6` com notas integrais do changelog
-> automático; núcleo primeiro, depois qobuz 2.8.3 e tidal
-> 0.6.1). A 0.10.6 traz o
+> sincronizada. A **0.10.7 está publicada** (2026-12-29,
+> release `v0.10.7` com notas integrais do changelog
+> automático). A 0.10.6 trouxe o
 > **formato/local das letras** no papel do núcleo: a
 > principal continua o LRC intercalado de sempre (original
 > e tradução no mesmo timestamp, como o Neutron mostra),
@@ -86,16 +87,14 @@ dependência deles, junto com o comando `udl`/`ultra-dl`.
 > Python futuro ativo, artifact do changelog automático, Ruff
 > unificado + pre-commit, modelos coláveis de todos os workflows
 > e o **aviso de demora** abaixo. Quem instala do PyPI recebe
-> a 0.10.6 publicada ainda não conhece o Deezer; a 0.10.7
-> preparada na `master` traz, após a tag/release, o reconhecimento/
-> roteamento direto do Deezer no `udl`
-> (host, link curto, `deezer:<id>`, `--em deezer`, busca/doctor/
-> home/config) e a integração dele à fila única, ao Atalho, ao
-> nome ao adicionar e ao retry, no mesmo contrato dos irmãos.
+> a 0.10.7 publicada, que já inclui o reconhecimento/roteamento
+> do Deezer no `udl` (host, link curto, `deezer:<id>`, `--em deezer`,
+> busca/doctor/home/config) e integra a fila única, o Atalho, nome
+> e retry no mesmo contrato dos irmãos.
 
 A **limpeza automática da lixeira do a-Shell/iOS**
-(`ultra_core.lixeira`, na `master` **não lançada**; a 0.10.6 do
-PyPI ainda não tem esta API): no iPhone/iPad, apagar no a-Shell ou
+(`ultra_core.lixeira`, incluída na 0.10.7 publicada no
+PyPI): no iPhone/iPad, apagar no a-Shell ou
 no Arquivos manda o conteúdo para `~/Documents/.Trash` e nada
 esvazia essa pasta -- ela já chegou a 13 GB. O núcleo varre essa
 lixeira (e `~/.Trash`) só no iOS detectado, no máximo 1x/24h
@@ -256,13 +255,13 @@ mensagens, variáveis de ambiente, pasta do diário de erros), para Qobuz
 e Tidal buscarem a capa com a mesma prova de identidade por UPC/ISRC e
 gerarem os mesmos arquivos. Chaves comuns: `og_cover`, `no_credits`,
 `musicbrainz`. Pillow é opcional (sem ele a imagem não é verificada,
-mas duração/posição continuam vetando). Na `master` (não lançado),
-a busca canoniza o sufixo de edição do título ("(Deluxe Edition)" =
+mas duração/posição continuam vetando). A 0.10.7 publicada no PyPI
+canoniza o sufixo de edição do título ("(Deluxe Edition)" =
 "(Deluxe)"), conta vídeos à parte do total de faixas
 (`album_video_count`) e aceita edição/tipo/contagem divergentes
 (Deluxe x padrão, single x álbum) só como reserva no fim da busca,
 com a imagem provada a mesma arte da capa de referência. Também na
-`master` (não lançado): a busca tem teto único de 30 s
+0.10.7 publicada: a busca tem teto único de 30 s
 (`PRAZO_BUSCA_CAPA_APPLE_S`, em `ultra_core.pipeline` e
 `ultra_core.apple`; 15 s era pouco e cortava busca lenta que
 entregaria), vencido com motivo nomeado sem travar, e o **diário de
@@ -273,8 +272,8 @@ motivo sanitizado (sem URL/token/cookie/segredo; identidade só em
 hash), prazo, duração e fallback que funcionou; falha temporária
 repetida é pulada dentro do backoff (primeira só reduz prazo),
 sucesso limpa, ausência legítima não penaliza e
-`ULTRA_DIARIO_ERROS=off` desliga. Quem instala do PyPI (0.10.6)
-ainda não recebe nada disso.
+`ULTRA_DIARIO_ERROS=off` desliga. O diário está no PyPI desde
+a 0.10.7.
 
 Desde a 0.8.4, `ultra_core.auxiliares.destinos` oferece o mecanismo neutro de
 preflight de diretórios usado pelos dois programas: cria uma pasta ausente,
@@ -347,8 +346,9 @@ for faixa, resultado in zip(faixas, resultados):
         ...  # falha desta faixa; o lote seguiu
 ```
 
-O **pipeline de download compartilhado** (`ultra_core.pipeline`, na
-`master`, ainda não lançado -- PyPI segue a 0.10.6): contrato único
+O **pipeline de download compartilhado** (`ultra_core.pipeline`,
+incluído na 0.10.7 publicada; a 0.10.8 preparada corrige o caso
+de áudio ainda inexistente): contrato único
 dos três programas, plano/índice -> capa antes do áudio (prazo de 30 s, informação
 primeiro) + letra em paralelo -> download -> entrega capa/letra -> tags/COMMENT ->
 organizar -> resumo/Atalho, com ganchos da plataforma
@@ -584,8 +584,8 @@ caça a bugs do PR #36. Filho morto por sinal entrega `128 + sinal`
 (143/137), nunca código de saída negativo.
 Chega junto porque os três programas já dependem do
 núcleo; `import ultra_core` não carrega a CLI. Sem argumentos ou com
-`--help`, abre a home/ajuda completa da família (master não
-lançada; PyPI 0.10.6 ainda traz a home anterior): logo em bloco
+`--help`, abre a home/ajuda completa da família (publicada no
+PyPI desde a 0.10.7): logo em bloco
 `ULTRA`/`CORE` em `accent_color`, versão em cinza logo abaixo,
 `Uso: udl ...`, início rápido, comandos, modos compartilhados,
 subcomandos, todas as flags por contexto e dicas (com o estado dos
@@ -703,9 +703,8 @@ que a tela já mostra: o título/item da largada nunca volta,
 etapa e provedor aparecem uma vez só (`Capa: Apple · 5s`,
 `Aguardando: MusicBrainz · 17s`, `Letra: Musixmatch · 6s`) e
 motivo/tentativa só quando informam algo novo (`limite (429)`,
-`2/4`). Nunca token, URL com código/query ou segredo. As linhas
-curtas estão na `master` ainda não lançada; quem instala do PyPI
-(0.10.6) ainda recebe o formato anterior:
+`2/4`). Nunca token, URL com código/query ou segredo. A 0.10.7
+publicada já inclui estas linhas curtas no PyPI:
 
 - 0–4 s: nada. Aos 5 s: linha viva transitória sobrescritível em
   TTY, 1x/s, com flush, some ao terminar; rótulo antes de `:` em
