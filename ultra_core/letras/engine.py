@@ -3298,7 +3298,7 @@ class LyricsEngine:
         tipo = ""
         ext = os.path.splitext(str(file_path or ""))[1].lower()
         try:
-            if ext == ".flac":
+            if ext == ".flac" and os.path.isfile(file_path):
                 audio = FLAC(file_path)
                 texto = str((audio.get("LYRICS") or [""])[0] or "")
                 ttml_embutido_valores = [str(v or "") for v in (audio.get("LYRICS_TTML") or [])]
@@ -3314,7 +3314,7 @@ class LyricsEngine:
                         "bilingual": bilingual,
                         "tipo": tipo,
                     }
-            elif ext == ".mp3":
+            elif ext == ".mp3" and os.path.isfile(file_path):
                 audio_id3 = ID3(file_path)
                 frames = audio_id3.getall("USLT")
                 principal = next((f for f in frames if f.desc != "UNSYNCEDLYRICS"), None)
@@ -3346,7 +3346,7 @@ class LyricsEngine:
                         "bilingual": bilingual,
                         "tipo": tipo,
                     }
-            elif ext in (".m4a", ".mp4"):
+            elif ext in (".m4a", ".mp4") and os.path.isfile(file_path):
                 audio_mp4 = MP4(file_path)
                 tags = audio_mp4.tags or {}
                 texto = str((tags.get("\xa9lyr") or [""])[0] or "")
