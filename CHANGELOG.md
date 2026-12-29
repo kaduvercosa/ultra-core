@@ -2,6 +2,31 @@
 
 ## Em desenvolvimento
 
+- **Capa Apple com prazo de 30 s + diário de erros que aprende
+  (master, não lançado):** a busca de capa Apple ganha teto único
+  `PRAZO_BUSCA_CAPA_APPLE_S=30` (em `ultra_core.pipeline` e
+  reexportado em `ultra_core.apple`), igual para os três
+  programas -- 15 s cortava busca lenta que entregaria; vencido,
+  cai com motivo nomeado sem travar, e quem chama mostra o teto
+  na linha viva e avisa o fallback (adoção dos prazos locais do
+  tidal/deezer é a fatia seguinte). Novo
+  `ultra_core.diario_erros`: aprende fonte que falhou/demorou
+  (operação/fonte/chave em hash, motivo sanitizado sem
+  URL/token/cookie/segredo, prazo, duração, fallback que
+  funcionou, backoff com teto e validade de 7 dias), pula só
+  falha temporária repetida dentro do backoff, reduz prazo na
+  primeira, sucesso limpa, ausência legítima não penaliza;
+  persistência atômica limitada em `diario_erros.json` ao lado do
+  `apple_cover_erros.json` (intacto), corrompido separado sem
+  derrubar, `ULTRA_DIARIO_ERROS=off`/caminho trocam o local.
+  Integrado onde o núcleo é dono: motor de letras (provedor com
+  timeout/limite repetido é pulado/rebaixado, fallback vencedor
+  registrado, `--force`/`--provedor` explícito não são pulados)
+  e busca de capa Apple (timeout/sem resposta registrados, mesmo
+  pedido/fonte não repete consulta inútil). Downloads dos irmãos
+  adotam pela mesma API (`decisao`/`registrar_falha`/
+  `registrar_sucesso`/`registrar_fallback`/`ordenar_fontes`).
+  PyPI segue a 0.10.6; validação no aparelho pendente.
 - **Painel com um espaço antes e um depois (master, não
   lançado):** `emit_box` não põe mais linha em branco extra no
   fim da caixa -- sai um `\n` antes (`lead`) e um só depois, e o

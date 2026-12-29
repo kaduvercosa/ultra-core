@@ -28,6 +28,7 @@ from collections.abc import Iterator
 import pytest
 
 from ultra_core.demora import reiniciar_demora_para_testes
+from ultra_core.diario_erros import reiniciar_diarios_compartilhados
 
 
 @contextlib.contextmanager
@@ -55,3 +56,12 @@ def _demora_isolada() -> Iterator[None]:
     """Nenhum teste herda nem deixa superfície de demora para o próximo."""
     with demora_isolada():
         yield
+
+
+@pytest.fixture(autouse=True)
+def _diario_erros_isolado(monkeypatch) -> Iterator[None]:
+    """Diário que aprende não vaza entre testes (nem o env dele)."""
+    monkeypatch.delenv("ULTRA_DIARIO_ERROS", raising=False)
+    reiniciar_diarios_compartilhados()
+    yield
+    reiniciar_diarios_compartilhados()

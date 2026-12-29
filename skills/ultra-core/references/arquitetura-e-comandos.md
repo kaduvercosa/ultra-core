@@ -15,7 +15,8 @@ de confiar: este mapa acelera a leitura, não substitui `ultra_core/`.
 | Biblioteca | `biblioteca/` | catálogo `library.db`, dedup, sentinela, nomes, scan |
 | UI e config | `ui/`, `configuracao.py` | accent, painéis home/help/doctor, árvore de downloads, seletor, tabela única de chaves + migração |
 | Lixeira iOS | `lixeira.py` | limpeza automática segura de `~/Documents/.Trash` só no iOS/a-Shell (retenção/teto/graça 1h, throttle 24h por marcador, symlink nunca seguido; chaves `trash_*`; master não lançado, PyPI 0.10.6 sem a API) |
-| Capa Apple | `apple/` | capa HQ + links, prova de identidade por UPC/ISRC e total real do álbum |
+| Capa Apple | `apple/` | capa HQ + links, prova de identidade por UPC/ISRC e total real do álbum; busca com teto único `PRAZO_BUSCA_CAPA_APPLE_S=30` (master não lançado) |
+| Diário que aprende | `diario_erros.py` | falha/demora por operação/fonte/chave-hash, backoff/validade, fallback vencedor, motivo sanitizado sem segredo; integrado em letras e capa, downloads adotam pela API (master não lançado, PyPI 0.10.6 sem a API) |
 | Qualidade real | `qualidade.py` | `QualidadeReal`, agregação de misto, sondagem do arquivo entregue |
 | Concorrência e rede | `pool.py`, `executores.py`, `http_cliente.py`, `http_resiliente.py`, `http_streaming.py`, `cache.py` | pool com backpressure, HTTP compartilhado, streaming com retomada |
 | Auxiliares | `auxiliares/`, `demora.py`, `ffmpeg.py`, `replaygain.py`, `musicbrainz.py`, `plataforma.py`, `utilidades.py`, `criptografia.py` | Tracklist/relatórios/destinos, aviso de demora, descoberta do FFmpeg, ReplayGain, IDs opt-in, caminhos por plataforma |

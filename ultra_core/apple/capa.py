@@ -33,9 +33,11 @@ from typing import Optional as Optional  # reexport p/ shims dos programas
 from ultra_core.apple import links as apple_links
 from ultra_core.apple.vocabulario import VocabularioApple, vocabulario_de
 from ultra_core.demora import vigiar_async
+from ultra_core.diario_erros import DiarioErros, chave_segura, diario_compartilhado
 from ultra_core.executores import rodar
 from ultra_core.http_cliente import make_async_client
 from ultra_core.http_streaming import get_json_limitado
+from ultra_core.pipeline import PRAZO_BUSCA_CAPA_APPLE_S
 
 # --- Reuso da busca inteira -------------------------------------------------
 # Faixas paralelas do mesmo álbum (ou o mesmo pedido repetido numa
@@ -84,6 +86,11 @@ class _EstadoCliente:
         self.json_em_voo: dict = {}
         self.artwork_cache: OrderedDict = OrderedDict()
         self.artwork_em_voo: dict = {}
+        # Quantos chamadores aguardam cada tarefa compartilhada: o
+        # último a cancelar (prazo vencido) cancela a requisição,
+        # em vez de ela seguir sem consumidor tentando resoluções.
+        self.json_esperando: dict = {}
+        self.artwork_esperando: dict = {}
 
 
 def _estado_do_cliente(client: Any, local: _EstadoCliente) -> _EstadoCliente:
@@ -97,6 +104,22 @@ def _estado_do_cliente(client: Any, local: _EstadoCliente) -> _EstadoCliente:
     # Cliente sem atributo gravável: vale o estado local desta busca
     # (dedup dentro dela, sem reuso entre buscas).
     return local
+
+
+async def _aguardar_compartilhada(tarefa: Any, esperando: dict, chave: Any) -> Any:
+    esperando[chave] = esperando.get(chave, 0) + 1
+    try:
+        return await asyncio.shield(tarefa)
+    except asyncio.CancelledError:
+        if esperando.get(chave, 0) <= 1 and not tarefa.done():
+            tarefa.cancel()
+        raise
+    finally:
+        restantes = esperando.get(chave, 1) - 1
+        if restantes > 0:
+            esperando[chave] = restantes
+        else:
+            esperando.pop(chave, None)
 
 
 def _consumir_excecao(tarefa: Any) -> None:
@@ -624,6 +647,9 @@ async def _buscar_apple_hq_cover(
     vocabulario: VocabularioApple | None = None,
     fabrica_cliente=None,
     quer_links: bool = False,
+    prazo_s: float | None = None,
+    diario: DiarioErros | None = None,
+    fallback_capa: str = "",
 ) -> tuple[tuple[str | None, str | None, str | None], dict | None, bool]:
     """Busca uma capa Apple e devolve URL, fonte e motivo se não encontrar.
 
@@ -684,6 +710,17 @@ async def _buscar_apple_hq_cover(
     Retorno interno: (resultado, links do candidato ou None, cacheável).
     Quem expõe a API é ``get_apple_hq_cover``, que cuida do dedup/cache
     e de entregar os links na captura de cada chamador.
+
+    ``prazo_s`` é o teto da busca inteira (padrão
+    ``PRAZO_BUSCA_CAPA_APPLE_S`` = 30 s, igual nos três programas;
+    15 s cortava busca lenta que entregaria): vencido, cai com
+    motivo nomeado sem travar quem chama. O diário de erros que
+    aprende (``diario`` ou o compartilhado da pasta de config do
+    vocabulário) pula o mesmo pedido só após falha temporária
+    repetida dentro do backoff e registra timeout/sem resposta e o
+    ``fallback_capa`` que o programa usará; ausência legítima e
+    candidato recusado não viram penalidade, e sucesso limpa.
+    Com ``trace`` o diário não pula (diagnóstico vê a busca real).
     """
 
     estado_local = _EstadoCliente()
@@ -731,6 +768,42 @@ async def _buscar_apple_hq_cover(
     erros_conhecidos: dict = (
         await rodar("disco", memoria.erros_do_pedido, chave_pedido, vocab) if estrito else {}
     )
+    # Diário que aprende: identidade só em hash, decisão antes de
+    # consultar. Pular exige falha temporária repetida no backoff;
+    # reduzir prazo não se aplica à capa (30 s já é o teto nomeado
+    # e 15 s era pouco) -- só o pulo evita repetir consulta inútil.
+    prazo_busca_s = PRAZO_BUSCA_CAPA_APPLE_S if prazo_s is None else max(0.0, float(prazo_s))
+    diario_erros = diario or diario_compartilhado(vocab.pasta_config, env=vocab.env_diario)
+    chave_diario = chave_segura(upc, isrc, artist, album, track_title)
+    # Pedido (pula com 2+) e fonte Apple como um todo (pula só com
+    # 3+ falhas seguidas em pedidos diferentes: Apple fora do ar
+    # não é consultada álbum a álbum, mas um pedido ruim não
+    # penaliza os outros).
+    chaves_diario = (
+        [("capa_apple", chave_diario, 2), ("capa_apple_fonte", chave_segura("apple"), 3)]
+        if chave_diario
+        else []
+    )
+    if chave_diario and trace is None:
+        decisao = None
+        for operacao_diario, chave_op, limiar in chaves_diario:
+            candidata_decisao = await rodar(
+                "disco",
+                lambda op=operacao_diario, ch=chave_op, li=limiar: diario_erros.decisao(
+                    op, "apple", ch, min_vezes_pular=li
+                ),
+            )
+            if candidata_decisao.pular:
+                decisao = candidata_decisao
+                break
+        if decisao is not None:
+            motivo = (
+                f"capa Apple pulada pelo diário de erros ({decisao.vezes}x "
+                f"{decisao.tipo or 'falha'}: {decisao.motivo or 'sem resposta'})"
+            )
+            if fallback_capa or decisao.fallback_que_funcionou:
+                motivo += f"; fallback: {fallback_capa or decisao.fallback_que_funcionou}"
+            return (None, None, motivo), None, False
     # Por URL validada: provas positivas e dados do candidato (para o diário).
     provas_por_url: dict[str, set] = {}
     info_por_url: dict[str, dict] = {}
@@ -742,6 +815,10 @@ async def _buscar_apple_hq_cover(
     rejections: list[tuple[float, str, str]] = []
     search_had_results = False
     network_errors: list[str] = []
+    # Só erros de requisição FRESCA (não vindos do cache negativo da
+    # sessão): o diário aprende com falha confirmada, não conta o
+    # mesmo HTTP 503 cacheado de novo a cada repetição da busca.
+    network_errors_frescos: list[str] = []
     # Candidatos ACEITOS da busca textual (de todas as etapas e países):
     # (rank, ordem, url, perfeito). A escolha só acontece no fim, entre todos.
     accepted: list[tuple[float, int, str, bool]] = []
@@ -934,7 +1011,7 @@ async def _buscar_apple_hq_cover(
             tarefa = asyncio.ensure_future(_validar_artwork(client, artwork, estado))
             tarefa.add_done_callback(_consumir_excecao)
             estado.artwork_em_voo[artwork] = tarefa
-        return await asyncio.shield(tarefa)
+        return await _aguardar_compartilhada(tarefa, estado.artwork_esperando, artwork)
 
     async def _validar_artwork(client, artwork: str, estado: _EstadoCliente):
         try:
@@ -1461,6 +1538,7 @@ async def _buscar_apple_hq_cover(
             data, erro, _cacheavel = await _buscar_json(client, url, params, tag)
             if erro:
                 network_errors.append(erro)
+                network_errors_frescos.append(erro)
                 return None
             record_request(tag_trace or tag, url, params, data)
             return data
@@ -1480,9 +1558,10 @@ async def _buscar_apple_hq_cover(
             tarefa = asyncio.ensure_future(_buscar_json_e_guardar(client, url, params, tag, estado, key))
             tarefa.add_done_callback(_consumir_excecao)
             estado.json_em_voo[key] = tarefa
-        data, erro, _cacheavel = await asyncio.shield(tarefa)
+        data, erro, _cacheavel = await _aguardar_compartilhada(tarefa, estado.json_esperando, key)
         if erro:
             network_errors.append(erro)
+            network_errors_frescos.append(erro)
         return data
 
     async def _buscar_json_e_guardar(client, url: str, params: dict, tag: str, estado, key):
@@ -1846,6 +1925,7 @@ async def _buscar_apple_hq_cover(
                         return url, "Apple/iTunes", None
                 except Exception as exc:
                     network_errors.append(f"lookup {kind}/{country}: {type(exc).__name__}: {exc}")
+                    network_errors_frescos.append(network_errors[-1])
 
         # Busca textual. Nada aqui devolve "o primeiro que apareceu": todos os
         # candidatos de todas as etapas e países são avaliados e a escolha
@@ -1863,6 +1943,7 @@ async def _buscar_apple_hq_cover(
                         await verify_albums_by_tracklist(client, country)
                     except Exception as exc:
                         network_errors.append(f"álbuns {country}: {type(exc).__name__}: {exc}")
+                        network_errors_frescos.append(network_errors[-1])
                     if any(item[3] for item in accepted):
                         found = await pick_best(client)
                         if found:
@@ -1886,6 +1967,7 @@ async def _buscar_apple_hq_cover(
                         await evaluate(main_data, client)
                 except Exception as exc:
                     network_errors.append(f"search {country}: {type(exc).__name__}: {exc}")
+                    network_errors_frescos.append(network_errors[-1])
                 if any(item[3] for item in accepted):
                     found = await pick_best(client)
                     if found:
@@ -1910,6 +1992,7 @@ async def _buscar_apple_hq_cover(
                             await evaluate(album_songs, client)
                     except Exception as exc:
                         network_errors.append(f"faixas do álbum {country}: {type(exc).__name__}: {exc}")
+                        network_errors_frescos.append(network_errors[-1])
                     if any(item[3] for item in accepted):
                         found = await pick_best(client)
                         if found:
@@ -1936,6 +2019,7 @@ async def _buscar_apple_hq_cover(
                             await evaluate(clean_songs, client)
                     except Exception as exc:
                         network_errors.append(f"faixa limpa {country}: {type(exc).__name__}: {exc}")
+                        network_errors_frescos.append(network_errors[-1])
                     if any(item[3] for item in accepted):
                         found = await pick_best(client)
                         if found:
@@ -1954,6 +2038,7 @@ async def _buscar_apple_hq_cover(
                             await evaluate({"results": list(deep_results.values())}, client)
                     except Exception as exc:
                         network_errors.append(f"álbuns {country}: {type(exc).__name__}: {exc}")
+                        network_errors_frescos.append(network_errors[-1])
                     if any(item[3] for item in accepted):
                         found = await pick_best(client)
                         if found:
@@ -1967,6 +2052,7 @@ async def _buscar_apple_hq_cover(
                         await search_inside_album(client, country)
                     except Exception as exc:
                         network_errors.append(f"álbum {country}: {type(exc).__name__}: {exc}")
+                        network_errors_frescos.append(network_errors[-1])
                     if any(item[3] for item in accepted):
                         found = await pick_best(client)
                         if found:
@@ -1991,17 +2077,17 @@ async def _buscar_apple_hq_cover(
             return found
         return None, None, final_reason()
 
-    async def preencher_links(client, url: str | None) -> dict | None:
+    async def preencher_links(client, url: str | None) -> tuple[dict | None, bool]:
         # Links do Apple Music do candidato escolhido. Só busca se alguém
         # pediu a captura (quer_links); sem ela, nenhuma consulta extra.
         # Devolve o payload em vez de escrever na captura: com dedup, cada
         # chamador recebe a própria cópia. É um bônus: nunca derruba a capa.
         if not quer_links or not url:
-            return None
+            return None, True
         try:
             apple = dict((info_por_url.get(url) or {}).get("apple") or {})
             if not apple:
-                return None
+                return None, True
             colecao = apple.get("album_id")
             if colecao:
                 pais = apple_links.pais_da_url(apple.get("album_url")) or "us"
@@ -2011,31 +2097,89 @@ async def _buscar_apple_hq_cover(
                     {"id": colecao, "entity": "song", "country": pais, "limit": 200},
                     f"lookup álbum {pais}",
                 )
+                if dados is None:
+                    # Lookup falhou: links incompletos, resultado não
+                    # pode ficar 6 h no cache como se estivesse completo.
+                    return apple, False
                 apple["faixas"] = apple_links.faixas_de_lookup(dados)
-            return apple
+            return apple, True
         except Exception:
             # Bônus: sem os links a capa segue normal; o COMMENT só fica sem a linha Apple.
-            return None
+            return None, False
 
     async def search_e_anotar(client):
+        # O prazo é da BUSCA da capa: os links opcionais são bônus
+        # depois da capa validada e não podem descartá-la nem virar
+        # falha no diário se demorarem.
         try:
-            resultado = await search(client)
-            links_payload = await preencher_links(client, resultado[0])
-            # Cacheável só sem erro de rede/prova indisponível: achou com
-            # prova faltando ou não achou por falha não fica guardado
-            # como definitivo.
-            cacheavel = not network_errors
-            return resultado, links_payload, cacheavel
+            resultado = await asyncio.wait_for(search(client), timeout=prazo_busca_s)
         finally:
             if erros_novos:
                 await rodar("disco", memoria.anotar, list(erros_novos), vocab)
+        # Cacheável só sem erro de rede/prova indisponível: achou com
+        # prova faltando ou não achou por falha não fica guardado
+        # como definitivo.
+        cacheavel = not network_errors
+        links_payload = None
+        if resultado[0]:
+            try:
+                links_payload, links_completos = await asyncio.wait_for(
+                    preencher_links(client, resultado[0]), timeout=5
+                )
+                cacheavel = cacheavel and links_completos
+            except (asyncio.TimeoutError, TimeoutError):
+                links_payload = None  # capa entregue sem os links
+                cacheavel = False  # e sem guardar incompleto por 6 h
+        return resultado, links_payload, cacheavel
 
-    if session is not None:
-        return await search_e_anotar(session)
+    async def executar_busca():
+        if session is not None:
+            return await search_e_anotar(session)
+        fabrica = fabrica_cliente or make_async_client
+        async with fabrica() as client:
+            return await search_e_anotar(client)
 
-    fabrica = fabrica_cliente or make_async_client
-    async with fabrica() as client:
-        return await search_e_anotar(client)
+    def _anotar_falha_diario(tipo_falha: str, motivo_falha: str, duracao: float) -> None:
+        for operacao_diario, chave_op, _limiar in chaves_diario:
+            diario_erros.registrar_falha(
+                operacao_diario,
+                "apple",
+                chave_op,
+                tipo=tipo_falha,
+                motivo=motivo_falha,
+                prazo_s=prazo_busca_s,
+                duracao_s=duracao,
+                fallback=fallback_capa,
+            )
+
+    inicio_busca = time.monotonic()
+    try:
+        resultado, links_payload, cacheavel = await executar_busca()
+    except (asyncio.TimeoutError, TimeoutError):
+        # Teto nomeado vencido: cai sem travar, motivo diz o prazo e
+        # o diário aprende (repetido, o mesmo pedido é pulado).
+        motivo = f"busca de capa Apple excedeu o prazo de {prazo_busca_s:g}s"
+        if chaves_diario:
+            await rodar("disco", _anotar_falha_diario, "prazo", motivo, time.monotonic() - inicio_busca)
+        return (None, None, motivo), None, False
+    if chaves_diario:
+        duracao_busca = time.monotonic() - inicio_busca
+        erros_diario = list(dict.fromkeys(network_errors_frescos))
+        if resultado[0]:
+            await rodar(
+                "disco",
+                lambda: [
+                    diario_erros.registrar_sucesso(op, "apple", ch) for op, ch, _limiar in chaves_diario
+                ],
+            )
+        elif erros_diario:
+            # Sem resposta/erro temporário FRESCO aprende; ausência
+            # legítima, candidato recusado, prova de imagem
+            # indisponível (sem Pillow não é a Apple fora do ar) e
+            # erro vindo do cache negativo não penalizam.
+            tipo_falha = "prazo" if any("timeout" in erro.lower() for erro in erros_diario) else "rede"
+            await rodar("disco", _anotar_falha_diario, tipo_falha, erros_diario[0], duracao_busca)
+    return resultado, links_payload, cacheavel
 
 
 def _numero_chave(valor: Any) -> float | str | None:
@@ -2083,12 +2227,18 @@ async def get_apple_hq_cover(
     prova_identidade: bool | None = None,
     vocabulario: VocabularioApple | None = None,
     fabrica_cliente=None,
+    prazo_s: float | None = None,
+    diario: DiarioErros | None = None,
+    fallback_capa: str = "",
 ) -> tuple[str | None, str | None, str | None]:
     """Busca uma capa Apple e devolve URL, fonte e motivo se não encontrar.
 
     Mesma assinatura e mesmo resultado de sempre (a busca em si é
     ``_buscar_apple_hq_cover``, onde estão as regras e os parâmetros
-    explicados). Por cima dela, reuso sem mudar o que volta:
+    explicados). ``prazo_s`` padrão é ``PRAZO_BUSCA_CAPA_APPLE_S``
+    (30 s nos três programas); ``diario``/``fallback_capa`` são o
+    diário que aprende e o fallback que o programa usará se a Apple
+    falhar. Por cima dela, reuso sem mudar o que volta:
 
     - pedidos idênticos em voo dividem uma busca só (faixas paralelas
       do mesmo álbum não consultam a Apple N vezes); cancelar um
@@ -2124,6 +2274,9 @@ async def get_apple_hq_cover(
         "prova_identidade": prova_identidade,
         "vocabulario": vocabulario,
         "fabrica_cliente": fabrica_cliente,
+        "prazo_s": prazo_s,
+        "diario": diario,
+        "fallback_capa": fallback_capa,
     }
     quer_links = apple_links.destino_atual() is not None
     if trace is not None:
@@ -2164,6 +2317,9 @@ async def get_apple_hq_cover(
         vocab.preposicao,
         memoria.caminho(vocab) if estrito else None,
         quer_links,
+        PRAZO_BUSCA_CAPA_APPLE_S if prazo_s is None else float(prazo_s),
+        id(diario) if diario is not None else vocab.env_diario,
+        fallback_capa,
     )
     # O cache persistente só guarda se dá para amarrar a entrada ao
     # escopo vivo (weakref): sem isso, o id() de uma sessão morta
