@@ -2,6 +2,14 @@
 
 ## Em desenvolvimento
 
+## 0.10.8 - 2026-12-29
+
+- **Tags embutidas com áudio ainda inexistente:** o motor de letras
+  não abre FLAC/MP3/M4A antes de o arquivo existir, evitando erro
+  durante a busca antecipada de letras. Sidecars `.lrc` e `.ttml`
+  continuam sendo lidos; teste de regressão cobre áudio FLAC ausente
+  e preservação da letra `.lrc` existente.
+
 ## 0.10.7 - 2026-12-29
 
 - **Capa Apple com prazo de 30 s + diário de erros que aprende:**

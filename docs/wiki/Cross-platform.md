@@ -7,11 +7,11 @@
 > partir da branch temporária e a apaga após o sucesso (foi o
 > caminho da republicação completa na 0.10.4, em 2026-12-25).
 
-> Estado: a **0.10.7 está preparada** na `master`, ainda sem
-> tag/release; quem instala do PyPI continua recebendo a
-> **0.10.6 publicada** (2026-12-25, release `v0.10.6`; a
+> Estado: a **0.10.8 está preparada** na `master`, ainda sem
+> tag/release; quem instala do PyPI recebe a **0.10.7 publicada**
+> (2026-12-29, release `v0.10.7`). A 0.10.8 inclui o fix de
+> letras para áudio ausente; a 0.10.6 trouxe formato/local e a
 > 0.10.5 trouxe o buffer ordenado do Atalho no papel do
-> núcleo; a 0.10.3, também de 2026-12-25, trouxe o anel do
 > Atalho cumulativo). Com a API compartilhada de
 > FFmpeg da
 > 0.10.1 descrita abaixo e a restauração de handler de sinal
@@ -32,10 +32,9 @@ plataforma impõe:
   cache em `~/Library/Caches/ultra-dl`, colisão de nome
   case-insensitive/NFC-NFD resolvida com sufixo.
 - **Linux**: XDG (`~/.config`, `~/.cache`) respeitado.
-- **iOS/a-Shell**: `Documents/.ultra-dl`, como sempre. Na
-  0.10.7 preparada na `master` (PyPI 0.10.6 ainda sem esta API),
-  a lixeira
-  `~/Documents/.Trash` é limpa automaticamente só no iOS
+- **iOS/a-Shell**: `Documents/.ultra-dl`, como sempre. Desde a
+  0.10.7 publicada no PyPI, a API limpa
+  `~/Documents/.Trash` automaticamente só no iOS
   (`trash_auto_clean=true`, retenção de 7 dias, teto de 1024 MB
   com graça de 1 hora, no máximo 1x/24h; `udl doctor --fix`
   força e `--dry-run` só simula). Fora do iOS, nada é tocado.

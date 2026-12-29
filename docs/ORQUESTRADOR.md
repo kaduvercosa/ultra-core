@@ -6,11 +6,10 @@ Ele não baixa nada por conta própria: quem baixa continua sendo o
 qobuz-dl-ultra, o tidal-dl-ultra ou o deezer-dl-ultra, com login,
 config e biblioteca próprios.
 
-> Estado: a 0.10.7 está preparada na `master`, ainda sem tag/release.
-> O PyPI continua em 0.10.6, que não conhece o Deezer; a 0.10.7
-> inclui o reconhecimento/roteamento e a integração à fila, Atalho,
-> nome e retry. O `udl` instalado pelo PyPI recebe isso após a
-> publicação do núcleo.
+> Estado: a 0.10.8 está preparada na `master`, ainda sem tag/release.
+> O PyPI 0.10.7 já reconhece e roteia Deezer, incluindo fila, Atalho,
+> nome e retry. A 0.10.8 traz a correção do #102 para arquivos de
+> áudio ainda inexistentes; não muda o contrato de integração do `udl`.
 
 O comando mora no ultra-core como entry point opcional
 (`udl`/`ultra-dl`): os três programas já dependem do núcleo, então o
@@ -24,8 +23,8 @@ comandos, flags e códigos de saída do `udl`.
 
 Sem argumentos ou com `--help`/`-h` (no `udl`, no `ultra-dl` e no
 `python3 -m ultra_core`), o orquestrador abre a ajuda completa no
-desenho da família (master não lançada; PyPI 0.10.6 ainda traz a
-home anterior): logo em bloco `ULTRA`/`CORE` em `accent_color`, a
+desenho da família (a home completa está no PyPI desde a 0.10.7;
+a 0.10.8 não altera a CLI): logo em bloco `ULTRA`/`CORE` em `accent_color`, a
 versão (`ultra-core vX.Y.Z`) em cinza logo abaixo,
 `Uso: udl [FLAGS] COMANDO [ARGUMENTOS]...`, **Início rápido**,
 **Comandos**, **Modos compartilhados** (todos, não só
@@ -406,8 +405,8 @@ têm pip próprio.
 
 - Antes de delegar download/fila/retry (e no `cleanup`
   compartilhado, como força), o `udl` varre a lixeira do
-  a-Shell/iOS (`ultra_core.lixeira`, master não lançado): fora do
-  iOS é no-op; no terminal humano, linha concisa só quando
+  a-Shell/iOS (`ultra_core.lixeira`, incluída na 0.10.7 publicada):
+  fora do iOS é no-op; no terminal humano, linha concisa só quando
   libera algo (aviso antes se o volume é grande); Atalho/JSON/
   `--quiet` nunca recebem a linha e `--dry-run` nunca apaga.
   Chaves no config do orquestrador: `trash_auto_clean`,

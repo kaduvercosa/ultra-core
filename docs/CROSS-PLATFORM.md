@@ -24,11 +24,10 @@ permite testar Windows/Termux rodando no Linux.
   real do processo nem para a pasta atual.
 ## FFmpeg/ffprobe (`ultra_core.ffmpeg`, desde a 0.10.1 publicada)
 
-> Estado: a 0.10.7 está preparada na `master`, sem tag/release;
-> PyPI ainda serve a 0.10.6 (2026-12-25, release `v0.10.6`;
-> a 0.10.5 trouxe o buffer
-> ordenado do Atalho; a 0.10.3, também de 2026-12-25,
-> trouxe o anel do Atalho cumulativo); a API abaixo veio
+> Estado: a 0.10.8 está preparada na `master`, sem tag/release;
+> PyPI serve a 0.10.7 (2026-12-29, release `v0.10.7`). A 0.10.8
+> corrige a leitura de tags quando o áudio ainda não existe; a
+> 0.10.6 trouxe formato/local das letras, e a API abaixo veio
 > na 0.10.1 e a
 > restauração de handler de sinal descrita abaixo, na
 > 0.10.2. O progresso escalonado do Atalho da 0.10.4/0.10.5
@@ -115,7 +114,7 @@ grava `config.ini.backup.ini` ao lado do config (ocupado ganha
 nunca sobrescreve backup anterior; destino explícito existente é
 erro claro.
 
-## Lixeira do a-Shell/iOS (0.10.7 preparada)
+## Lixeira do a-Shell/iOS (0.10.7 publicada)
 
 `ultra_core.lixeira` limpa `~/Documents/.Trash` (e `~/.Trash`) só
 no iOS/a-Shell detectado; fora disso é no-op com motivo. Candidata
@@ -131,7 +130,7 @@ marcador `~/Documents/.ultra-dl/.trash-auto-clean` (1x/24h;
 espaço livre < 2 GiB ou força explícita destravam; marcador que
 não grava não quebra). `ULTRA_TRASH_AUTO_CLEAN=0/1` sobrescreve o
 ligado. Erro por entrada é coletado, não derruba a varredura.
-PyPI segue a 0.10.6 sem esta API; validação no aparelho pendente.
+API incluída no PyPI desde a 0.10.7; validação no aparelho pendente.
 
 ## Termux
 
