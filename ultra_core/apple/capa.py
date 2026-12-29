@@ -819,7 +819,6 @@ async def _buscar_apple_hq_cover(
     # sessão): o diário aprende com falha confirmada, não conta o
     # mesmo HTTP 503 cacheado de novo a cada repetição da busca.
     network_errors_frescos: list[str] = []
-    network_errors_cacheados: list[str] = []
     # Candidatos ACEITOS da busca textual (de todas as etapas e países):
     # (rank, ordem, url, perfeito). A escolha só acontece no fim, entre todos.
     accepted: list[tuple[float, int, str, bool]] = []
@@ -1552,7 +1551,6 @@ async def _buscar_apple_hq_cover(
                 estado.json_cache.move_to_end(key)
                 if erro:
                     network_errors.append(erro)
-                    network_errors_cacheados.append(erro)
                 return data
             del estado.json_cache[key]
         tarefa = estado.json_em_voo.get(key)
@@ -1927,6 +1925,7 @@ async def _buscar_apple_hq_cover(
                         return url, "Apple/iTunes", None
                 except Exception as exc:
                     network_errors.append(f"lookup {kind}/{country}: {type(exc).__name__}: {exc}")
+                    network_errors_frescos.append(network_errors[-1])
 
         # Busca textual. Nada aqui devolve "o primeiro que apareceu": todos os
         # candidatos de todas as etapas e países são avaliados e a escolha
@@ -1944,6 +1943,7 @@ async def _buscar_apple_hq_cover(
                         await verify_albums_by_tracklist(client, country)
                     except Exception as exc:
                         network_errors.append(f"álbuns {country}: {type(exc).__name__}: {exc}")
+                        network_errors_frescos.append(network_errors[-1])
                     if any(item[3] for item in accepted):
                         found = await pick_best(client)
                         if found:
@@ -1967,6 +1967,7 @@ async def _buscar_apple_hq_cover(
                         await evaluate(main_data, client)
                 except Exception as exc:
                     network_errors.append(f"search {country}: {type(exc).__name__}: {exc}")
+                    network_errors_frescos.append(network_errors[-1])
                 if any(item[3] for item in accepted):
                     found = await pick_best(client)
                     if found:
@@ -1991,6 +1992,7 @@ async def _buscar_apple_hq_cover(
                             await evaluate(album_songs, client)
                     except Exception as exc:
                         network_errors.append(f"faixas do álbum {country}: {type(exc).__name__}: {exc}")
+                        network_errors_frescos.append(network_errors[-1])
                     if any(item[3] for item in accepted):
                         found = await pick_best(client)
                         if found:
@@ -2017,6 +2019,7 @@ async def _buscar_apple_hq_cover(
                             await evaluate(clean_songs, client)
                     except Exception as exc:
                         network_errors.append(f"faixa limpa {country}: {type(exc).__name__}: {exc}")
+                        network_errors_frescos.append(network_errors[-1])
                     if any(item[3] for item in accepted):
                         found = await pick_best(client)
                         if found:
@@ -2035,6 +2038,7 @@ async def _buscar_apple_hq_cover(
                             await evaluate({"results": list(deep_results.values())}, client)
                     except Exception as exc:
                         network_errors.append(f"álbuns {country}: {type(exc).__name__}: {exc}")
+                        network_errors_frescos.append(network_errors[-1])
                     if any(item[3] for item in accepted):
                         found = await pick_best(client)
                         if found:
@@ -2048,6 +2052,7 @@ async def _buscar_apple_hq_cover(
                         await search_inside_album(client, country)
                     except Exception as exc:
                         network_errors.append(f"álbum {country}: {type(exc).__name__}: {exc}")
+                        network_errors_frescos.append(network_errors[-1])
                     if any(item[3] for item in accepted):
                         found = await pick_best(client)
                         if found:
@@ -2072,17 +2077,17 @@ async def _buscar_apple_hq_cover(
             return found
         return None, None, final_reason()
 
-    async def preencher_links(client, url: str | None) -> dict | None:
+    async def preencher_links(client, url: str | None) -> tuple[dict | None, bool]:
         # Links do Apple Music do candidato escolhido. Só busca se alguém
         # pediu a captura (quer_links); sem ela, nenhuma consulta extra.
         # Devolve o payload em vez de escrever na captura: com dedup, cada
         # chamador recebe a própria cópia. É um bônus: nunca derruba a capa.
         if not quer_links or not url:
-            return None
+            return None, True
         try:
             apple = dict((info_por_url.get(url) or {}).get("apple") or {})
             if not apple:
-                return None
+                return None, True
             colecao = apple.get("album_id")
             if colecao:
                 pais = apple_links.pais_da_url(apple.get("album_url")) or "us"
@@ -2092,11 +2097,15 @@ async def _buscar_apple_hq_cover(
                     {"id": colecao, "entity": "song", "country": pais, "limit": 200},
                     f"lookup álbum {pais}",
                 )
+                if dados is None:
+                    # Lookup falhou: links incompletos, resultado não
+                    # pode ficar 6 h no cache como se estivesse completo.
+                    return apple, False
                 apple["faixas"] = apple_links.faixas_de_lookup(dados)
-            return apple
+            return apple, True
         except Exception:
             # Bônus: sem os links a capa segue normal; o COMMENT só fica sem a linha Apple.
-            return None
+            return None, False
 
     async def search_e_anotar(client):
         # O prazo é da BUSCA da capa: os links opcionais são bônus
@@ -2114,9 +2123,13 @@ async def _buscar_apple_hq_cover(
         links_payload = None
         if resultado[0]:
             try:
-                links_payload = await asyncio.wait_for(preencher_links(client, resultado[0]), timeout=5)
+                links_payload, links_completos = await asyncio.wait_for(
+                    preencher_links(client, resultado[0]), timeout=5
+                )
+                cacheavel = cacheavel and links_completos
             except (asyncio.TimeoutError, TimeoutError):
                 links_payload = None  # capa entregue sem os links
+                cacheavel = False  # e sem guardar incompleto por 6 h
         return resultado, links_payload, cacheavel
 
     async def executar_busca():
@@ -2151,11 +2164,7 @@ async def _buscar_apple_hq_cover(
         return (None, None, motivo), None, False
     if chaves_diario:
         duracao_busca = time.monotonic() - inicio_busca
-        erros_diario = [
-            erro
-            for erro in network_errors
-            if not erro.startswith("prova de imagem indisponível") and erro not in network_errors_cacheados
-        ]
+        erros_diario = list(dict.fromkeys(network_errors_frescos))
         if resultado[0]:
             await rodar(
                 "disco",

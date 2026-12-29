@@ -544,3 +544,28 @@ def test_capa_links_lentos_nao_descartam_capa_validada(tmp_path):
     assert url and "10000x10000bb" in url
     assert motivo is None
     assert diario.listar() == []
+
+
+def test_capa_prazo_cancela_requisicao_sem_consumidor(tmp_path):
+    diario = _diario(tmp_path)
+    canceladas = []
+
+    class _AppleLenta(_AppleFake):
+        async def get(self, url, params=None, headers=None, timeout=None, **kw):
+            try:
+                await asyncio.sleep(2)
+            except asyncio.CancelledError:
+                canceladas.append(url)
+                raise
+            return _Resposta({"results": []})
+
+    async def fluxo():
+        url, _f, motivo = await capa.get_apple_hq_cover(
+            session=_AppleLenta(), prazo_s=0.05, diario=diario, **_PEDIDO
+        )
+        assert url is None and "excedeu o prazo" in motivo
+        await asyncio.sleep(0.1)
+
+    asyncio.run(fluxo())
+    # A requisição compartilhada não segue sem consumidor após o prazo.
+    assert canceladas

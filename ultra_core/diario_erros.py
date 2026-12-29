@@ -335,7 +335,7 @@ class DiarioErros:
         if identidade is None:
             return DecisaoDiario()
         try:
-            with self._trava:
+            with self._travar(self.caminho()):
                 dados = self._ler(self.caminho())
                 entrada = (dados.get("entradas") or {}).get(self._chave_composta(*identidade))
             if not isinstance(entrada, dict):
@@ -491,7 +491,7 @@ class DiarioErros:
         if self.desligado:
             return []
         try:
-            with self._trava:
+            with self._travar(self.caminho()):
                 dados = self._ler(self.caminho())
             linhas = [
                 dict(entrada)
