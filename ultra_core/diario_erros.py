@@ -35,6 +35,7 @@ como já faz com o diário da capa. Só biblioteca padrão.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import hashlib
 import json
@@ -43,12 +44,13 @@ import os
 import re
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, ClassVar
 
 from ultra_core.auxiliares.arquivos import atomic_write_json, replace_atomic
+from ultra_core.utilidades import trava_de_arquivo
 
 logger = logging.getLogger(__name__)
 
@@ -218,6 +220,27 @@ class DiarioErros:
         return valor is not None and valor.strip().lower() in _DESLIGADO
 
     # -- leitura/gravação ---------------------------------------------
+    # Trava por caminho entre INSTÂNCIAS do mesmo processo (capa e
+    # letra abrem diários distintos para o mesmo arquivo): sem ela,
+    # duas leituras simultâneas gravavam por cima e uma entrada
+    # sumia. Entre processos, a trava de arquivo completa.
+    _travas_por_caminho: ClassVar[dict[str, threading.Lock]] = {}
+    _trava_travas: ClassVar[threading.Lock] = threading.Lock()
+
+    @contextlib.contextmanager
+    def _travar(self, arquivo: str | None) -> Iterator[None]:
+        if arquivo is None:
+            with self._trava:
+                yield
+            return
+        chave_trava = os.path.abspath(arquivo)
+        with DiarioErros._trava_travas:
+            trava = DiarioErros._travas_por_caminho.setdefault(chave_trava, threading.Lock())
+        with trava:
+            os.makedirs(os.path.dirname(arquivo) or ".", exist_ok=True)
+            with trava_de_arquivo(arquivo, timeout=5):
+                yield
+
     def _assinatura(self, arquivo: str) -> tuple | None:
         try:
             st = os.stat(arquivo)
@@ -385,7 +408,7 @@ class DiarioErros:
         try:
             agora = self._agora()
             arquivo = self.caminho()
-            with self._trava:
+            with self._travar(arquivo):
                 dados = copy.deepcopy(self._ler(arquivo))
                 entradas = dados.setdefault("entradas", {})
                 composta = self._chave_composta(*identidade)
@@ -431,7 +454,7 @@ class DiarioErros:
             return False
         try:
             arquivo = self.caminho()
-            with self._trava:
+            with self._travar(arquivo):
                 dados = copy.deepcopy(self._ler(arquivo))
                 entrada = (dados.get("entradas") or {}).get(self._chave_composta(*identidade))
                 if not isinstance(entrada, dict):
@@ -452,7 +475,7 @@ class DiarioErros:
             return False
         try:
             arquivo = self.caminho()
-            with self._trava:
+            with self._travar(arquivo):
                 dados = copy.deepcopy(self._ler(arquivo))
                 entradas = dados.get("entradas") or {}
                 if entradas.pop(self._chave_composta(*identidade), None) is None:

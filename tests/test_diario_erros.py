@@ -170,11 +170,15 @@ def test_diario_env_off_e_caminho_por_env(tmp_path, monkeypatch):
 
 
 def test_diario_concorrencia_nao_corrompe(tmp_path):
-    diario = _diario(tmp_path)
+    # Instâncias distintas no mesmo arquivo (capa x letra): nenhuma
+    # entrada pode sumir na gravação simultânea da outra.
+    diarios = [_diario(tmp_path), _diario(tmp_path)]
 
     def anotar(n):
         for i in range(20):
-            diario.registrar_falha("letra", "lrcred", chave_segura(f"faixa-{n}-{i}"), motivo="timeout")
+            diarios[n % 2].registrar_falha(
+                "letra", "lrcred", chave_segura(f"faixa-{n}-{i}"), motivo="timeout"
+            )
 
     threads = [threading.Thread(target=anotar, args=(n,)) for n in range(4)]
     for thread in threads:
@@ -278,9 +282,9 @@ def test_capa_lenta_dentro_do_prazo_entrega_e_fora_cai_nomeada(tmp_path):
     # (como 16-30 s no teto de 30 s) ainda entrega; acima do teto
     # cai com motivo nomeado, sem travar quem chama.
     diario = _diario(tmp_path)
-    lenta = _AppleFake(atraso=0.12)
+    lenta = _AppleFake(atraso=0.2)
     url, _fonte, motivo = asyncio.run(
-        capa.get_apple_hq_cover(session=lenta, prazo_s=0.5, diario=diario, **_PEDIDO)
+        capa.get_apple_hq_cover(session=lenta, prazo_s=2, diario=diario, **_PEDIDO)
     )
     assert url and "10000x10000bb" in url
     assert motivo is None
@@ -288,11 +292,12 @@ def test_capa_lenta_dentro_do_prazo_entrega_e_fora_cai_nomeada(tmp_path):
     capa.limpar_cache_capa()
     inicio = time.monotonic()
     url, _fonte, motivo = asyncio.run(
-        capa.get_apple_hq_cover(session=_AppleFake(atraso=0.12), prazo_s=0.05, diario=diario, **_PEDIDO)
+        capa.get_apple_hq_cover(session=_AppleFake(atraso=2), prazo_s=0.05, diario=diario, **_PEDIDO)
     )
     assert url is None
     assert "excedeu o prazo de 0.05s" in motivo
-    assert time.monotonic() - inicio < 0.3  # não esperou a busca inteira
+    # Não esperou a busca inteira (2 s): margem larga p/ CI lento.
+    assert time.monotonic() - inicio < 1.0
     assert any(e["tipo"] == "prazo" for e in diario.listar())
 
 
@@ -444,3 +449,98 @@ def test_letra_provedor_explicito_nao_e_pulado(tmp_path, monkeypatch):
     resultado = _buscar(engine, tmp_path)
     assert chamadas["qobuz"] == 1  # --provedor explícito manda consultar
     assert resultado["success"] is True
+
+
+def test_diario_bordas_sem_identidade_e_compartilhado(tmp_path, monkeypatch):
+    from ultra_core.diario_erros import diario_compartilhado, reiniciar_diarios_compartilhados
+
+    diario = _diario(tmp_path)
+    # Sem identidade/fonte não aprende nem pula.
+    assert chave_segura() == ""
+    assert diario.registrar_falha("letra", "lrcred", "", motivo="timeout") is False
+    assert diario.registrar_falha("", "", chave_segura("x"), motivo="timeout") is False
+    assert diario.decisao("letra", "lrcred", "").acao == "tentar"
+    assert diario.registrar_fallback("letra", "lrcred", chave_segura("x"), "lrclib") is False
+    assert diario.registrar_fallback("letra", "lrcred", chave_segura("x"), "") is False
+    assert sanitizar_motivo(None) == ""
+
+    # Pasta de config que levanta: cai para memória, sem derrubar.
+    def pasta_quebrada():
+        raise RuntimeError("sem pasta")
+
+    diario_memoria = DiarioErros(pasta_config=pasta_quebrada)
+    assert diario_memoria.caminho() is None
+    assert diario_memoria.registrar_falha("letra", "lrcred", chave_segura("y"), motivo="timeout")
+
+    # Compartilhado: mesma pasta/env devolve a mesma instância.
+    reiniciar_diarios_compartilhados()
+    um = diario_compartilhado(str(tmp_path))
+    assert diario_compartilhado(lambda: str(tmp_path)) is um
+    reiniciar_diarios_compartilhados()
+    assert diario_compartilhado(str(tmp_path)) is not um
+
+    # Entrada adulterada no arquivo não derruba a decisão.
+    arquivo = tmp_path / "diario_erros.json"
+    arquivo.write_text(
+        json.dumps({"formato": 1, "entradas": {"letra|lrcred|abc": {"ultima_vez": "nunca"}}}),
+        encoding="utf-8",
+    )
+    assert _diario(tmp_path).decisao("letra", "lrcred", "abc").acao == "tentar"
+    monkeypatch.setenv("ULTRA_DIARIO_ERROS", "off")
+    assert _diario(tmp_path).listar() == []
+
+
+def test_capa_erro_cacheado_nao_reconta_no_diario(tmp_path):
+    diario = _diario(tmp_path)
+
+    class _Apple503(_AppleFake):
+        async def get(self, url, params=None, headers=None, timeout=None, **kw):
+            self.gets += 1
+            resposta = _Resposta({"results": []})
+            resposta.status_code = 503
+            return resposta
+
+    apple = _Apple503()
+
+    async def fluxo():
+        for _ in range(3):
+            url, _f, _m = await capa.get_apple_hq_cover(session=apple, diario=diario, **_PEDIDO)
+            assert url is None
+            capa.limpar_cache_capa()  # força nova busca; o JSON segue cacheado na sessão
+
+    asyncio.run(fluxo())
+    # Só a falha fresca contou: repetir sobre o cache negativo não
+    # antecipa o bloqueio do pedido/fonte.
+    assert diario.listar()
+    assert all(e["vezes"] == 1 for e in diario.listar())
+
+
+def test_capa_links_lentos_nao_descartam_capa_validada(tmp_path):
+    from ultra_core.apple import links
+
+    diario = _diario(tmp_path)
+    faixa = _faixa_apple()
+    faixa["trackViewUrl"] = "https://music.apple.com/br/album/debut/111?i=222&uo=4"
+    faixa["collectionViewUrl"] = "https://music.apple.com/br/album/debut/111?uo=4"
+
+    class _AppleLinksLentos(_AppleFake):
+        async def get(self, url, params=None, headers=None, timeout=None, **kw):
+            if (params or {}).get("id"):  # lookup dos links: lento
+                await asyncio.sleep(0.3)
+            return await super().get(url, params=params, headers=headers, timeout=timeout, **kw)
+
+    async def fluxo():
+        token = links.iniciar_captura()
+        try:
+            # Prazo da busca curto; o lookup dos links passa dele,
+            # mas a capa já validada é entregue (links são bônus).
+            return await capa.get_apple_hq_cover(
+                session=_AppleLinksLentos(faixas=[faixa]), prazo_s=0.1, diario=diario, **_PEDIDO
+            )
+        finally:
+            links.finalizar_captura(token, 111, 222)
+
+    url, _fonte, motivo = asyncio.run(fluxo())
+    assert url and "10000x10000bb" in url
+    assert motivo is None
+    assert diario.listar() == []

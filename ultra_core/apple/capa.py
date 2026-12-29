@@ -86,6 +86,11 @@ class _EstadoCliente:
         self.json_em_voo: dict = {}
         self.artwork_cache: OrderedDict = OrderedDict()
         self.artwork_em_voo: dict = {}
+        # Quantos chamadores aguardam cada tarefa compartilhada: o
+        # último a cancelar (prazo vencido) cancela a requisição,
+        # em vez de ela seguir sem consumidor tentando resoluções.
+        self.json_esperando: dict = {}
+        self.artwork_esperando: dict = {}
 
 
 def _estado_do_cliente(client: Any, local: _EstadoCliente) -> _EstadoCliente:
@@ -99,6 +104,22 @@ def _estado_do_cliente(client: Any, local: _EstadoCliente) -> _EstadoCliente:
     # Cliente sem atributo gravável: vale o estado local desta busca
     # (dedup dentro dela, sem reuso entre buscas).
     return local
+
+
+async def _aguardar_compartilhada(tarefa: Any, esperando: dict, chave: Any) -> Any:
+    esperando[chave] = esperando.get(chave, 0) + 1
+    try:
+        return await asyncio.shield(tarefa)
+    except asyncio.CancelledError:
+        if esperando.get(chave, 0) <= 1 and not tarefa.done():
+            tarefa.cancel()
+        raise
+    finally:
+        restantes = esperando.get(chave, 1) - 1
+        if restantes > 0:
+            esperando[chave] = restantes
+        else:
+            esperando.pop(chave, None)
 
 
 def _consumir_excecao(tarefa: Any) -> None:
@@ -794,6 +815,11 @@ async def _buscar_apple_hq_cover(
     rejections: list[tuple[float, str, str]] = []
     search_had_results = False
     network_errors: list[str] = []
+    # Só erros de requisição FRESCA (não vindos do cache negativo da
+    # sessão): o diário aprende com falha confirmada, não conta o
+    # mesmo HTTP 503 cacheado de novo a cada repetição da busca.
+    network_errors_frescos: list[str] = []
+    network_errors_cacheados: list[str] = []
     # Candidatos ACEITOS da busca textual (de todas as etapas e países):
     # (rank, ordem, url, perfeito). A escolha só acontece no fim, entre todos.
     accepted: list[tuple[float, int, str, bool]] = []
@@ -986,7 +1012,7 @@ async def _buscar_apple_hq_cover(
             tarefa = asyncio.ensure_future(_validar_artwork(client, artwork, estado))
             tarefa.add_done_callback(_consumir_excecao)
             estado.artwork_em_voo[artwork] = tarefa
-        return await asyncio.shield(tarefa)
+        return await _aguardar_compartilhada(tarefa, estado.artwork_esperando, artwork)
 
     async def _validar_artwork(client, artwork: str, estado: _EstadoCliente):
         try:
@@ -1513,6 +1539,7 @@ async def _buscar_apple_hq_cover(
             data, erro, _cacheavel = await _buscar_json(client, url, params, tag)
             if erro:
                 network_errors.append(erro)
+                network_errors_frescos.append(erro)
                 return None
             record_request(tag_trace or tag, url, params, data)
             return data
@@ -1525,6 +1552,7 @@ async def _buscar_apple_hq_cover(
                 estado.json_cache.move_to_end(key)
                 if erro:
                     network_errors.append(erro)
+                    network_errors_cacheados.append(erro)
                 return data
             del estado.json_cache[key]
         tarefa = estado.json_em_voo.get(key)
@@ -1532,9 +1560,10 @@ async def _buscar_apple_hq_cover(
             tarefa = asyncio.ensure_future(_buscar_json_e_guardar(client, url, params, tag, estado, key))
             tarefa.add_done_callback(_consumir_excecao)
             estado.json_em_voo[key] = tarefa
-        data, erro, _cacheavel = await asyncio.shield(tarefa)
+        data, erro, _cacheavel = await _aguardar_compartilhada(tarefa, estado.json_esperando, key)
         if erro:
             network_errors.append(erro)
+            network_errors_frescos.append(erro)
         return data
 
     async def _buscar_json_e_guardar(client, url: str, params: dict, tag: str, estado, key):
@@ -2070,17 +2099,25 @@ async def _buscar_apple_hq_cover(
             return None
 
     async def search_e_anotar(client):
+        # O prazo é da BUSCA da capa: os links opcionais são bônus
+        # depois da capa validada e não podem descartá-la nem virar
+        # falha no diário se demorarem.
         try:
-            resultado = await search(client)
-            links_payload = await preencher_links(client, resultado[0])
-            # Cacheável só sem erro de rede/prova indisponível: achou com
-            # prova faltando ou não achou por falha não fica guardado
-            # como definitivo.
-            cacheavel = not network_errors
-            return resultado, links_payload, cacheavel
+            resultado = await asyncio.wait_for(search(client), timeout=prazo_busca_s)
         finally:
             if erros_novos:
                 await rodar("disco", memoria.anotar, list(erros_novos), vocab)
+        # Cacheável só sem erro de rede/prova indisponível: achou com
+        # prova faltando ou não achou por falha não fica guardado
+        # como definitivo.
+        cacheavel = not network_errors
+        links_payload = None
+        if resultado[0]:
+            try:
+                links_payload = await asyncio.wait_for(preencher_links(client, resultado[0]), timeout=5)
+            except (asyncio.TimeoutError, TimeoutError):
+                links_payload = None  # capa entregue sem os links
+        return resultado, links_payload, cacheavel
 
     async def executar_busca():
         if session is not None:
@@ -2104,7 +2141,7 @@ async def _buscar_apple_hq_cover(
 
     inicio_busca = time.monotonic()
     try:
-        resultado, links_payload, cacheavel = await asyncio.wait_for(executar_busca(), timeout=prazo_busca_s)
+        resultado, links_payload, cacheavel = await executar_busca()
     except (asyncio.TimeoutError, TimeoutError):
         # Teto nomeado vencido: cai sem travar, motivo diz o prazo e
         # o diário aprende (repetido, o mesmo pedido é pulado).
@@ -2114,6 +2151,11 @@ async def _buscar_apple_hq_cover(
         return (None, None, motivo), None, False
     if chaves_diario:
         duracao_busca = time.monotonic() - inicio_busca
+        erros_diario = [
+            erro
+            for erro in network_errors
+            if not erro.startswith("prova de imagem indisponível") and erro not in network_errors_cacheados
+        ]
         if resultado[0]:
             await rodar(
                 "disco",
@@ -2121,11 +2163,13 @@ async def _buscar_apple_hq_cover(
                     diario_erros.registrar_sucesso(op, "apple", ch) for op, ch, _limiar in chaves_diario
                 ],
             )
-        elif network_errors:
-            # Sem resposta/erro temporário aprende; ausência legítima
-            # e candidato recusado (sem erro de rede) não penalizam.
-            tipo_falha = "prazo" if any("timeout" in erro.lower() for erro in network_errors) else "rede"
-            await rodar("disco", _anotar_falha_diario, tipo_falha, network_errors[0], duracao_busca)
+        elif erros_diario:
+            # Sem resposta/erro temporário FRESCO aprende; ausência
+            # legítima, candidato recusado, prova de imagem
+            # indisponível (sem Pillow não é a Apple fora do ar) e
+            # erro vindo do cache negativo não penalizam.
+            tipo_falha = "prazo" if any("timeout" in erro.lower() for erro in erros_diario) else "rede"
+            await rodar("disco", _anotar_falha_diario, tipo_falha, erros_diario[0], duracao_busca)
     return resultado, links_payload, cacheavel
 
 
