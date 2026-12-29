@@ -9,13 +9,16 @@
 
 ## 1. O que é
 
-Pacote `ultra-core` (versão `0.10.6` no código, **publicada**
-em 2026-12-25 núcleo primeiro -- depois qobuz 2.8.3 e tidal
-0.6.1 com TTML antes da tag --, com formato/local das letras
-e o campo `LYRICS-<LANG>` só da tradução no papel do núcleo;
-quem instala do PyPI recebe a **0.10.6 publicada**, release
-`v0.10.6` com notas integrais do artifact do changelog
-automático; a 0.10.5 trouxe o buffer ordenado do Atalho; a
+Pacote `ultra-core` (versão `0.10.7` no código, **preparada para
+release**, ainda sem tag/release; a última publicada no PyPI é a
+`0.10.6`, de 2026-12-25). A 0.10.7 reúne o acumulado desde a
+0.10.6, incluindo o prazo Apple de 30 s e o enriquecimento dos links
+opcionais fora do prazo da capa; a 0.10.6 saiu núcleo primeiro --
+depois qobuz 2.8.3 e tidal 0.6.1 com TTML antes da tag --, com
+formato/local das letras e o campo `LYRICS-<LANG>` só da tradução
+no papel do núcleo; release `v0.10.6` com notas integrais do
+artifact do changelog automático; a 0.10.5 trouxe o buffer
+ordenado do Atalho; a
 0.10.3, também publicada em
 2026-12-25, trouxe o anel do Atalho cumulativo na rodada contra
 o timeout do álbum; a
@@ -35,11 +38,10 @@ canário de Python futuro ativo, artifact do changelog
 automático, Ruff unificado + pre-commit, modelos coláveis de
 todos os workflows e aviso de demora -- README/docs/wiki
 distinguem sempre a versão publicada no PyPI da `master`
-quando ela tiver código não lançado -- hoje o PyPI serve a
-0.10.6 publicada, que não conhece o Deezer, e a `master` traz
-depois da tag o reconhecimento/roteamento direto do Deezer e a
-integração dele à fila única/Atalho/nome/retry, ainda não
-lançados), núcleo compartilhado do qobuz-dl-ultra, do
+quando ela tiver código não lançado -- a 0.10.7 está preparada
+na `master`, ainda sem tag/release; o PyPI segue em 0.10.6 até a
+publicação. Esta versão inclui reconhecimento/roteamento do Deezer
+e a integração dele à fila única/Atalho/nome/retry), núcleo compartilhado do qobuz-dl-ultra, do
 tidal-dl-ultra e do deezer-dl-ultra. Nasceu na
 Fase 1 do plano do núcleo compartilhado (2026-12-13), com a pilha de
 letras extraída do qobuz-dl-ultra; a Fase 2a (2026-12-13) acrescentou o
@@ -934,3 +936,4 @@ de release são as do changelog automático, sem descrição manual.
 - Painel um espaço antes/depois (2026-12-28, sem publicar): `emit_box` sai com um `\n` antes (`lead`) e um só depois, sem linha em branco extra no fim da caixa -- o respiro do bloco seguinte soma exatamente uma linha entre o retângulo e o próximo bloco (antes o `\n` final da caixa somava com o respiro e viravam duas); snapshot `ÁLBUM` de `tests/test_ui_terminal.py` atualizado e regressão `test_caixa_um_espaco_antes_e_depois` provando os dois lados, com e sem `lead`; PyPI segue 0.10.6.
 
 - Capa Apple 30 s + diário que aprende (2026-12-29, sem publicar): teto único `PRAZO_BUSCA_CAPA_APPLE_S=30` (`ultra_core.pipeline`, reexportado em `ultra_core.apple.capa`/`ultra_core.apple`), aplicado na busca em si com motivo nomeado ao vencer; programas adotam a constante nos prazos locais (tidal/deezer tinham 15 s) e mostram o teto na linha viva com fallback avisado. Novo `ultra_core.diario_erros` (`DiarioErros`/`DecisaoDiario`/`chave_segura`/`sanitizar_motivo`/`diario_compartilhado`): registro operação/fonte/chave-hash, motivo sanitizado sem URL/token/cookie/ARL/JWT, prazo/duração/fallback, backoff 60 s→6 h, validade 7 dias, teto 2000, atômico, corrompido `.corrompido`, env `ULTRA_DIARIO_ERROS` (ou `VocabularioApple.env_diario`/`OpcoesLetra.diario_erros*`) off/caminho, arquivo irmão `diario_erros.json` sem tocar `apple_cover_erros.json`; decisão tentar/reduzir_prazo/pular (pular só repetida 2+, chave global da fonte 3+), sucesso limpa, ausência não penaliza. Integrado no motor de letras (chave faixa + fonte global, fallback vencedor, `--force`/`--provedor` não pulam) e na capa Apple (pedido + fonte, `fallback_capa`, trace não pula); downloads adotam via `decisao`/`registrar_*`/`ordenar_fontes`. Testes em `tests/test_diario_erros.py`; PyPI segue 0.10.6, validação no aparelho pendente.
+| 2026-12-29 | **Fechamento da 0.10.7 (preparada para release):** bump `0.10.6` -> `0.10.7` em `ultra_core/__init__.py` (o `pyproject.toml` lê a versão dinamicamente), título do README, primeira seção datada do CHANGELOG e §1 deste SKILL.md; seção Em desenvolvimento fechada com o acumulado desde 0.10.6; README/SKILL/docs de plataforma, orquestrador e wiki distinguem a versão preparada do PyPI 0.10.6; PR #100 já está mergeado e os checks do master passaram (10 sucesso, 3 ignorados); sem tag, release ou publicação nesta preparação; validação no aparelho permanece pendente | `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Cross-platform.md`, `docs/wiki/Fila compartilhada.md` |

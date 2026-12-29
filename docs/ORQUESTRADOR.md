@@ -6,11 +6,11 @@ Ele não baixa nada por conta própria: quem baixa continua sendo o
 qobuz-dl-ultra, o tidal-dl-ultra ou o deezer-dl-ultra, com login,
 config e biblioteca próprios.
 
-> Estado: a 0.10.6 publicada no PyPI ainda não conhece o Deezer. O
-> reconhecimento/roteamento direto do Deezer e a integração dele à
-> fila única/Atalho/nome descritos aqui estão no `master` ainda não
-> lançado (sem tag/release); instalado pelo PyPI, o `udl` segue só
-> com Qobuz/Tidal até a próxima versão do núcleo.
+> Estado: a 0.10.7 está preparada na `master`, ainda sem tag/release.
+> O PyPI continua em 0.10.6, que não conhece o Deezer; a 0.10.7
+> inclui o reconhecimento/roteamento e a integração à fila, Atalho,
+> nome e retry. O `udl` instalado pelo PyPI recebe isso após a
+> publicação do núcleo.
 
 O comando mora no ultra-core como entry point opcional
 (`udl`/`ultra-dl`): os três programas já dependem do núcleo, então o

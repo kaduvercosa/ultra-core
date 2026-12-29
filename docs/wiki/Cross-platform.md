@@ -7,8 +7,8 @@
 > partir da branch temporária e a apaga após o sucesso (foi o
 > caminho da republicação completa na 0.10.4, em 2026-12-25).
 
-> Estado: a **0.10.6 está publicada** (formato/local das
-> letras no núcleo); quem instala do PyPI recebe a
+> Estado: a **0.10.7 está preparada** na `master`, ainda sem
+> tag/release; quem instala do PyPI continua recebendo a
 > **0.10.6 publicada** (2026-12-25, release `v0.10.6`; a
 > 0.10.5 trouxe o buffer ordenado do Atalho no papel do
 > núcleo; a 0.10.3, também de 2026-12-25, trouxe o anel do
@@ -33,7 +33,8 @@ plataforma impõe:
   case-insensitive/NFC-NFD resolvida com sufixo.
 - **Linux**: XDG (`~/.config`, `~/.cache`) respeitado.
 - **iOS/a-Shell**: `Documents/.ultra-dl`, como sempre. Na
-  `master` **não lançada** (PyPI segue a 0.10.6), a lixeira
+  0.10.7 preparada na `master` (PyPI 0.10.6 ainda sem esta API),
+  a lixeira
   `~/Documents/.Trash` é limpa automaticamente só no iOS
   (`trash_auto_clean=true`, retenção de 7 dias, teto de 1024 MB
   com graça de 1 hora, no máximo 1x/24h; `udl doctor --fix`

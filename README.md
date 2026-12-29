@@ -17,10 +17,11 @@ a-Shell sem compilar). Quem usa o qobuz-dl-ultra, o
 tidal-dl-ultra ou o deezer-dl-ultra já recebe o núcleo como
 dependência deles, junto com o comando `udl`/`ultra-dl`.
 
-## O que tem aqui (0.10.6)
+## O que tem aqui (0.10.7)
 
-> **Estado:** na `master` **não lançada** (depois da 0.10.6 do
-> PyPI), `only_synced_lyrics=true` é o padrão compartilhado das
+> **Estado:** a 0.10.7 está preparada na `master`, ainda sem
+> tag/release; o PyPI segue na 0.10.6. `only_synced_lyrics=true`
+> é o padrão compartilhado das
 > letras: chave comum + `OpcoesLetra.only_synced_lyrics=True`,
 > plana/TTML sem tempos descartada sem apagar a existente;
 > `false` explícito no config fica preservado e libera a plana
@@ -85,9 +86,9 @@ dependência deles, junto com o comando `udl`/`ultra-dl`.
 > Python futuro ativo, artifact do changelog automático, Ruff
 > unificado + pre-commit, modelos coláveis de todos os workflows
 > e o **aviso de demora** abaixo. Quem instala do PyPI recebe
-> a 0.10.6 publicada, que ainda não conhece o Deezer; a
-> `master` (ainda não lançada, sem tag/release) traz, depois da
-> tag, o reconhecimento/roteamento direto do Deezer no `udl`
+> a 0.10.6 publicada ainda não conhece o Deezer; a 0.10.7
+> preparada na `master` traz, após a tag/release, o reconhecimento/
+> roteamento direto do Deezer no `udl`
 > (host, link curto, `deezer:<id>`, `--em deezer`, busca/doctor/
 > home/config) e a integração dele à fila única, ao Atalho, ao
 > nome ao adicionar e ao retry, no mesmo contrato dos irmãos.
