@@ -33,6 +33,7 @@ from mutagen.mp4 import MP4, AtomDataType, MP4FreeForm
 from tqdm import tqdm
 
 from ultra_core import __version__
+from ultra_core.diario_erros import DiarioErros, chave_segura
 from ultra_core.http_cliente import make_sync_client
 from ultra_core.http_resiliente import (
     HttpBudgetExceeded,
@@ -596,6 +597,7 @@ class LyricsEngine:
         settings: Any = None,
         user_agent: Any = None,
         terminal: Any = None,
+        diario_erros: Any = None,
     ) -> None:
         """Motor de letras com dependências injetáveis.
 
@@ -611,10 +613,23 @@ class LyricsEngine:
         `settings`, valem os padrões de `OpcoesLetra`. `user_agent` troca a identificação HTTP e
         `terminal` troca o módulo de UI (precisa de `tree_last`,
         `tree_mid`, `tail`, `join_meta`, `tagged_lines` e `print_lock`).
+        `diario_erros` é o diário que aprende (`DiarioErros`); sem ele,
+        valem `settings.diario_erros*` (instância/caminho/pasta de
+        config do programa) e, sem nenhum, aprendizado só de sessão
+        com a variável `ULTRA_DIARIO_ERROS` (`off` desliga).
         """
         self.genius_token = genius_token
         self.genius = None
         self.settings = settings or OpcoesLetra()
+        self.diario_erros = (
+            diario_erros
+            or getattr(self.settings, "diario_erros", None)
+            or DiarioErros(
+                caminho=getattr(self.settings, "diario_erros_caminho", None),
+                pasta_config=getattr(self.settings, "diario_erros_pasta_config", None),
+                env=getattr(self.settings, "diario_erros_env", None) or "ULTRA_DIARIO_ERROS",
+            )
+        )
         self.user_agent = user_agent or USER_AGENT_PADRAO
         self.terminal = terminal or _ui_padrao
         self._mxm_token: Any = None
@@ -637,6 +652,15 @@ class LyricsEngine:
             self._build_bilingual_lrc,
             user_agent=self.user_agent,
         )
+
+    def _diario(self) -> Any:
+        # Instância criada sem __init__ (testes/shims antigos) ganha
+        # o diário de sessão na primeira consulta, sem quebrar.
+        diario = self.__dict__.get("diario_erros")
+        if diario is None:
+            diario = DiarioErros()
+            self.__dict__["diario_erros"] = diario
+        return diario
 
     def close(self) -> None:
         """
@@ -2965,15 +2989,78 @@ class LyricsEngine:
                     _agregar_indicadores(antes)
             return entregue
 
+        # Diário que aprende: falhas desta cascata, para marcar o
+        # fallback vencedor nelas quando uma fonte seguinte entregar.
+        falhas_diario: list[tuple[str, str, str]] = []
+
         def _consultar(provider_name: str) -> Any:
             nonlocal last_error
+            fonte = provider_name.removeprefix("_provider_")
+            rotulo = self.PROVIDER_LABELS.get(provider_name, provider_name)
+            diario = self._diario()
+            # Chave da faixa (hash, nunca identidade crua) e chave
+            # global da fonte (limiar maior): provedor fora do ar
+            # não é consultado faixa a faixa, mas uma faixa ruim não
+            # penaliza as outras. Ausência (candidata None) não é
+            # falha e não entra no diário.
+            chave_faixa = chave_segura(query.track_id, query.isrc, query.artist, query.track, query.album)
+            chaves_diario = [("letra_fonte", chave_segura("fonte", fonte), 3)]
+            if chave_faixa:
+                chaves_diario.insert(0, ("letra", chave_faixa, 2))
+            # --force e --provedor explícito mandam consultar: o
+            # diário não bloqueia pedido expresso do usuário.
+            pedido_expresso = bool(forcar or getattr(self.settings, "lyrics_providers", ()))
+            orcamento_fonte = network_budget
+            if not pedido_expresso:
+                for operacao_diario, chave_op, limiar in chaves_diario:
+                    decisao = diario.decisao(operacao_diario, fonte, chave_op, min_vezes_pular=limiar)
+                    if decisao.pular:
+                        nome_limitada = f"{rotulo} (diário de erros)"
+                        if nome_limitada not in limitadas:
+                            limitadas.append(nome_limitada)
+                        logger.debug(
+                            "fonte %s pulada pelo diário (%sx %s: %s)",
+                            provider_name,
+                            decisao.vezes,
+                            decisao.tipo,
+                            decisao.motivo,
+                        )
+                        return None
+                    if decisao.acao == "reduzir_prazo" and decisao.prazo_sugerido_s:
+                        orcamento_fonte = (
+                            decisao.prazo_sugerido_s
+                            if not orcamento_fonte
+                            else min(float(orcamento_fonte), decisao.prazo_sugerido_s)
+                        )
+
+            def _anotar_falha(tipo: str, erro: BaseException, duracao: float) -> None:
+                # Dedup em voo entrega a MESMA exceção ao líder e aos
+                # seguidores da mesma faixa: uma consulta, um registro
+                # (senão o paralelo inflaria `vezes` e pularia cedo).
+                if getattr(erro, "_ultra_diario_registrado", False):
+                    return
+                with contextlib.suppress(Exception):
+                    erro._ultra_diario_registrado = True  # type: ignore[attr-defined]
+                for operacao_diario, chave_op, _limiar in chaves_diario:
+                    diario.registrar_falha(
+                        operacao_diario,
+                        fonte,
+                        chave_op,
+                        tipo=tipo,
+                        motivo=f"{type(erro).__name__}: {erro}",
+                        prazo_s=float(orcamento_fonte) if orcamento_fonte else None,
+                        duracao_s=duracao,
+                    )
+                    falhas_diario.append((operacao_diario, fonte, chave_op))
+
             if on_provider is not None:
                 try:
-                    on_provider(self.PROVIDER_LABELS.get(provider_name, provider_name))
+                    on_provider(rotulo)
                 except Exception:  # evento é só aviso: nunca derruba a cascata
                     logger.debug("on_provider falhou para %s", provider_name, exc_info=True)
+            inicio_fonte = time.monotonic()
             try:
-                return self._consultar_fonte_dedup(provider_name, query, network_budget)
+                candidata = self._consultar_fonte_dedup(provider_name, query, orcamento_fonte)
             except HttpBudgetExceeded as e:
                 if _prazo_vencido(com_tolerancia=True):
                     # Prazo total vencido no meio da fonte: não é limite
@@ -2982,8 +3069,10 @@ class LyricsEngine:
                     logger.debug(f"prazo total vencido em {provider_name} para {track}: {e}")
                     return None
                 # Fonte em cooldown (429) ou sem prazo: pula para a proxima em
-                # vez de esperar. Nao conta como erro da faixa.
-                rotulo = self.PROVIDER_LABELS.get(provider_name, provider_name)
+                # vez de esperar. Nao conta como erro da faixa. O
+                # diário aprende: repetido, nem consulta dentro do
+                # backoff.
+                _anotar_falha("limite", e, time.monotonic() - inicio_fonte)
                 if rotulo not in limitadas:
                     limitadas.append(rotulo)
                 logger.debug(f"fonte {provider_name} pulada para {track}: {e}")
@@ -2995,9 +3084,24 @@ class LyricsEngine:
                     logger.debug(f"prazo total vencido em {provider_name} para {track}: {e}")
                     return None
                 # Uma fonte com problema nao pode impedir as seguintes.
+                tipo_falha = (
+                    "prazo"
+                    if "timeout" in type(e).__name__.lower() or "timeout" in str(e).lower()
+                    else "rede"
+                )
+                _anotar_falha(tipo_falha, e, time.monotonic() - inicio_fonte)
                 last_error = e
                 logger.debug(f"fonte {provider_name} falhou para {track}: {e}", exc_info=True)
                 return None
+            if candidata is not None:
+                # Sucesso limpa a penalidade desta fonte e marca o
+                # fallback vencedor nas fontes que falharam antes
+                # nesta cascata (aprender o que funcionou).
+                for operacao_diario, chave_op, _limiar in chaves_diario:
+                    diario.registrar_sucesso(operacao_diario, fonte, chave_op)
+                for operacao_diario, fonte_falha, chave_op in falhas_diario:
+                    diario.registrar_fallback(operacao_diario, fonte_falha, chave_op, fonte)
+            return candidata
 
         provedores = self._provedores_ativos()
         for indice_provedor, provider_name in enumerate(provedores):

@@ -218,6 +218,15 @@ class OpcoesLetra:
     # Legada: True migra para formato=ambos/local=ambos quando os dois
     # estão no padrão (superset do sidecar antigo, sem apagar nada).
     lyrics_ttml: bool = False
+    # Diário de erros que aprende (ultra_core.diario_erros): instância
+    # pronta, ou caminho/pasta de config do programa onde mora
+    # diario_erros.json. Sem nenhum, vale o aprendizado de sessão do
+    # motor + a variável ULTRA_DIARIO_ERROS (off desliga). kw_only
+    # para não deslocar posicionais já publicados.
+    diario_erros: Any = field(default=None, kw_only=True)
+    diario_erros_caminho: str | None = field(default=None, kw_only=True)
+    diario_erros_pasta_config: Any = field(default=None, kw_only=True)
+    diario_erros_env: str = field(default="ULTRA_DIARIO_ERROS", kw_only=True)
 
     def __post_init__(self) -> None:
         formato = normalizar_formato_letra(self.lyrics_format)

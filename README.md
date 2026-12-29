@@ -260,7 +260,20 @@ a busca canoniza o sufixo de edição do título ("(Deluxe Edition)" =
 "(Deluxe)"), conta vídeos à parte do total de faixas
 (`album_video_count`) e aceita edição/tipo/contagem divergentes
 (Deluxe x padrão, single x álbum) só como reserva no fim da busca,
-com a imagem provada a mesma arte da capa de referência.
+com a imagem provada a mesma arte da capa de referência. Também na
+`master` (não lançado): a busca tem teto único de 30 s
+(`PRAZO_BUSCA_CAPA_APPLE_S`, em `ultra_core.pipeline` e
+`ultra_core.apple`; 15 s era pouco e cortava busca lenta que
+entregaria), vencido com motivo nomeado sem travar, e o **diário de
+erros que aprende** (`ultra_core.diario_erros`, arquivo
+`diario_erros.json` ao lado do `apple_cover_erros.json`, que fica
+intacto): fonte que falhou/demorou em letras e capa é anotada com
+motivo sanitizado (sem URL/token/cookie/segredo; identidade só em
+hash), prazo, duração e fallback que funcionou; falha temporária
+repetida é pulada dentro do backoff (primeira só reduz prazo),
+sucesso limpa, ausência legítima não penaliza e
+`ULTRA_DIARIO_ERROS=off` desliga. Quem instala do PyPI (0.10.6)
+ainda não recebe nada disso.
 
 Desde a 0.8.4, `ultra_core.auxiliares.destinos` oferece o mecanismo neutro de
 preflight de diretórios usado pelos dois programas: cria uma pasta ausente,

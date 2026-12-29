@@ -34,6 +34,10 @@ class VocabularioApple:
     - ``titulo_faixa``: monta o título completo de uma faixa do serviço a
       partir do dict dela (título + versão, como a Apple junta); sem ela,
       vale ``item["title"]``.
+    - ``env_diario``: variável do diário de erros que aprende
+      (``ultra_core.diario_erros``; ``=off`` desliga, ``=/caminho.json``
+      troca o local). O arquivo mora na mesma ``pasta_config``, ao lado
+      do ``apple_cover_erros.json`` (que continua intacto).
     """
 
     nome_servico: str = "serviço"
@@ -44,6 +48,7 @@ class VocabularioApple:
     env_erros: str = "ULTRA_APPLE_COVER_ERROS"
     pasta_config: Callable[[], str | None] | None = None
     titulo_faixa: Callable[[dict[str, Any]], str] | None = None
+    env_diario: str = "ULTRA_DIARIO_ERROS"
 
     @property
     def do_servico(self) -> str:

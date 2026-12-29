@@ -73,6 +73,15 @@ anuncie como lançado o que só está na `master`.
   [design e superfícies](../ultra-compartilhado/references/design-e-superficies.md#atalho-do-ios-superfície-de-primeira-classe).
   Mudança aqui se testa nos três programas e só fecha com validação no
   aparelho do dono.
+- **Capa Apple 30 s + diário que aprende** (`pipeline.PRAZO_BUSCA_CAPA_APPLE_S`,
+  `diario_erros.py`, master não lançado; PyPI 0.10.6 sem a API): teto
+  único de busca de capa igual nos três (15 s era pouco), aplicado na
+  busca com motivo nomeado; diário compartilhado aprende
+  falha/demora (hash, motivo sanitizado sem segredo, backoff/validade,
+  fallback vencedor), pula só repetida, sucesso limpa, ausência não
+  penaliza -- integrado em letras e capa; irmão adota prazo local pela
+  constante, mostra teto na linha viva/fallback avisado e usa
+  `decisao`/`registrar_*` nos downloads, com pasta/env pelo vocabulário.
 - **Descoberta de programa irmão** (`orquestrador/clone.py`): instalado,
   editável e clone irmão são reconhecidos igual para qobuz/tidal/deezer em
   fila, Atalho, nome, doctor, direto e retry; ausente avisa com instrução

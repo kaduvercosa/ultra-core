@@ -67,6 +67,7 @@ from ultra_core.pool import run_pool
 __all__ = [
     "ETAPAS_PIPELINE",
     "ETAPA_ATALHO",
+    "PRAZO_BUSCA_CAPA_APPLE_S",
     "PRAZO_CAPA_ANTES_AUDIO_S",
     "GanchosPipeline",
     "ItemPlano",
@@ -109,6 +110,15 @@ ETAPA_ATALHO: dict[str, str] = {
 
 # Prazo da capa antes do áudio: capa demorada não trava o lote.
 PRAZO_CAPA_ANTES_AUDIO_S = 30.0
+
+# Prazo da BUSCA de capa Apple, igual nos três programas: 15 s era
+# pouco (decisão do dono) e cortava busca lenta que entregaria.
+# Quem chama mostra o teto na linha viva e avisa o fallback; vencido
+# o prazo, a busca cai com motivo nomeado, sem espera muda. A busca
+# em si (``ultra_core.apple.capa.get_apple_hq_cover``) já aplica
+# este teto; os programas adotam a constante nos prazos locais
+# deles (antes 15 s no tidal/deezer) em vez de número próprio.
+PRAZO_BUSCA_CAPA_APPLE_S = 30.0
 
 ESTADOS = ("pronta", "ja_existia", "parcial", "falha")
 EXISTENTES = ("ausente", "completo", "incompleto")
