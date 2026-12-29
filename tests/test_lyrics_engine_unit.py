@@ -279,6 +279,22 @@ def test_save_lrc_file(engine, tmp_path):
     assert "[00:01.000]Teste" in content
 
 
+def test_missing_audio_skips_embedded_lyrics_but_reads_lrc_sidecar(tmp_path, monkeypatch):
+    audio_file = tmp_path / "prefetch.flac"
+    sidecar = audio_file.with_suffix(".lrc")
+    sidecar.write_text("[by:Qobuz]\n[la:pt]\n[00:01.000]Linha de teste\n", encoding="utf-8")
+
+    chamadas_flac = []
+    monkeypatch.setattr(le_module, "FLAC", lambda path: chamadas_flac.append(path) or {})
+
+    existentes = LyricsEngine._letras_existentes(str(audio_file))
+
+    assert chamadas_flac == []
+    assert existentes["lrc_embutida"] is None
+    assert existentes["lrc_arquivo"]["source"] == "Qobuz"
+    assert "Linha de teste" in existentes["lrc_arquivo"]["texto"]
+
+
 class FakeFLAC(dict):
     def __init__(self, *args, **kwargs):
         super().__init__()
