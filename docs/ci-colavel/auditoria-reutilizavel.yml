@@ -136,14 +136,28 @@ jobs:
           # intocada e a rodada usa branch datada nova -- mudança de
           # PR fechado não ressuscita.
           bot="41898282+github-actions[bot]@users.noreply.github.com"
+          # Só PR criado pela própria automação neste repositório, com
+          # nome fixo ou datado gerado aqui: PR manual com prefixo
+          # parecido nunca é selecionado nem sobrescrito.
           pr_existente="$(gh pr list --state open --base "$BASE" \
-            --json headRefName,url \
-            --jq '[.[] | select(.headRefName | startswith("auditoria/semanal"))][0] | if . then .headRefName + "\t" + .url else empty end')"
+            --json headRefName,url,author,isCrossRepository \
+            --jq '[.[] | select((.headRefName | test("^auditoria/semanal(-[0-9]{14})?$")) and (.isCrossRepository | not) and ((.author.login == "app/github-actions") or (.author.login == "github-actions[bot]")))][0] | if . then .headRefName + "\t" + .url else empty end')"
           branch="auditoria/semanal"
           pr_aberto=""
           if [ -n "$pr_existente" ]; then
             branch="$(printf '%s' "$pr_existente" | cut -f1)"
             pr_aberto="$(printf '%s' "$pr_existente" | cut -f2)"
+          fi
+          if [ -z "$pr_aberto" ]; then
+            # Branch fixa é origem de PR aberto não selecionado (manual):
+            # ela e o PR ficam intactos; a rodada usa branch datada.
+            pr_manual="$(gh pr list --head auditoria/semanal --state open \
+              --json isCrossRepository \
+              --jq '[.[] | select(.isCrossRepository | not)][0] | if . then "sim" else empty end')"
+            if [ -n "$pr_manual" ]; then
+              echo "::warning::branch auditoria/semanal pertence a PR aberto não selecionado; preservada intocada, rodada usa branch datada nova"
+              branch="auditoria/semanal-$(date +%Y%m%d%H%M%S)"
+            fi
           fi
           git fetch origin "$branch" || true
           humano=""
@@ -198,7 +212,7 @@ jobs:
             git commit -m "chore(auditoria): melhorias semanais automáticas"
             git push --force-with-lease origin "$branch"
           fi
-          pr_url="$(gh pr list --head "$branch" --state open --json url --jq '.[0].url // empty')"
+          pr_url="$pr_aberto"
           if [ -n "$pr_url" ]; then
             gh pr edit "$pr_url" \
               --title "chore(auditoria): melhorias semanais" \
