@@ -123,7 +123,10 @@ def _versoes_pypi_declaradas(texto: str) -> set[str]:
     # Registro histórico (seção Registro do SKILL.md) declara o estado da época de cada
     # fatia; só o estado atual, antes do registro, pode contradizer.
     atual = re.split(r"(?m)^##\s+.*Registro.*$", texto, maxsplit=1)[0]
-    normalizado = re.sub(r"\s+", " ", atual)
+    # Citação Markdown divide a frase entre linhas com "> " no começo;
+    # sem tirar o prefixo, "instala do PyPI recebe\n> a X" não casa.
+    sem_citacao = re.sub(r"(?m)^\s*>\s?", "", atual)
+    normalizado = re.sub(r"\s+", " ", sem_citacao)
     return {versao for padrao in PADROES_PYPI_ATUAL for versao in padrao.findall(normalizado)}
 
 
@@ -478,10 +481,23 @@ def auditar(raiz: Path) -> list[dict[str, Any]]:
             # tempo outra como a que o PyPI serve. Versão do código ainda
             # não lançada com PyPI anterior declarada é estado legítimo.
             declaradas = _versoes_pypi_declaradas(texto)
+            # Só construção afirmativa explícita conta: "a X ainda não foi
+            # publicada" com PyPI anterior declarado é estado legítimo,
+            # não contradição (proximidade de "publicada" não basta).
+            corpo_atual = re.sub(
+                r"\s+",
+                " ",
+                re.sub(
+                    r"(?m)^\s*>\s?",
+                    "",
+                    re.split(r"(?m)^##\s+.*Registro.*$", texto, maxsplit=1)[0],
+                ),
+            )
             codigo_publicado = bool(
                 re.search(
-                    rf"{re.escape(versao)}[^.]{{0,80}}publicada|publicada[^.]{{0,80}}{re.escape(versao)}",
-                    re.split(r"(?m)^##\s+.*Registro.*$", texto, maxsplit=1)[0],
+                    rf"{re.escape(versao)}\s+(?:está\s+)?publicada"
+                    rf"|versão\s+{re.escape(versao)}\s+publicada",
+                    corpo_atual,
                 )
             )
             if len(declaradas) > 1 or (codigo_publicado and declaradas - {versao}):

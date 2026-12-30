@@ -87,7 +87,7 @@ jobs:
       - name: Instala só o Ruff
         run: pip install ruff
 
-      - name: Auditoria determinística (docs, marcadores, workflows, pin)
+      - name: Auditoria determinística (foco async, docs, marcadores, workflows, pin)
         run: |
           python .auditoria-ultra/tools/auditoria_semanal.py \
             --raiz . --saida "$RUNNER_TEMP/relatorio-auditoria.md"
@@ -125,42 +125,57 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           # Commit humano enviado durante a revisão do PR anterior nunca
           # é descartado: com commit que a automação não gerou na branch
-          # remota, o diff do Ruff entra como commit novo sobre ela (sem
-          # force); sem commit humano, a branch é recriada da padrão.
+          # remota e PR aberto, o diff do Ruff entra como commit novo
+          # sobre ela, aplicado num worktree limpo da ponta remota (a
+          # árvore atual está suja com as correções e o checkout as
+          # carregaria, confundindo a verificação). Sem PR aberto, a
+          # branch antiga é preservada intocada e a rodada usa branch
+          # datada nova -- mudança de PR fechado não ressuscita.
+          branch="auditoria/semanal"
           git fetch origin auditoria/semanal || true
           humano=""
           if git rev-parse --verify -q origin/auditoria/semanal > /dev/null; then
             humano="$(git log --format='%ae' "HEAD..origin/auditoria/semanal" \
               | grep -v '^41898282+github-actions\[bot\]@' | head -n 1 || true)"
           fi
+          pr_aberto="$(gh pr list --head auditoria/semanal --state open --json url --jq '.[0].url // empty')"
+          if [ -n "$humano" ] && [ -z "$pr_aberto" ]; then
+            branch="auditoria/semanal-$(date +%Y%m%d)"
+            echo "::warning::branch auditoria/semanal tem commit humano sem PR aberto; preservada intocada, rodada usa $branch"
+            humano=""
+          fi
           if [ -n "$humano" ]; then
             git diff > "$RUNNER_TEMP/ruff.patch"
-            git checkout -B auditoria/semanal origin/auditoria/semanal
+            git worktree add --detach "$RUNNER_TEMP/auditoria-wt" origin/auditoria/semanal
+            cd "$RUNNER_TEMP/auditoria-wt"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             if git apply --reverse --check "$RUNNER_TEMP/ruff.patch" 2> /dev/null; then
               echo "Correções do Ruff já estão na branch com commit humano; nada novo a commitar."
             elif git apply --check "$RUNNER_TEMP/ruff.patch"; then
               git apply "$RUNNER_TEMP/ruff.patch"
               git add -A
               git commit -m "chore(auditoria): melhorias semanais automáticas"
-              git push origin auditoria/semanal
+              git push origin "HEAD:$branch"
             else
-              echo "::warning::diff do Ruff não aplica sobre os commits humanos de auditoria/semanal; PR preservado sem atualização automática"
+              echo "::warning::diff do Ruff não aplica sobre os commits humanos de $branch; PR preservado sem atualização automática"
               echo "Diff do Ruff não aplicou sobre os commits humanos; PR anterior preservado." >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
+            cd "$GITHUB_WORKSPACE"
           else
-            git checkout -B auditoria/semanal
+            git checkout -B "$branch"
             git add -A
             git commit -m "chore(auditoria): melhorias semanais automáticas"
-            git push --force-with-lease origin auditoria/semanal
+            git push --force-with-lease origin "$branch"
           fi
-          pr_url="$(gh pr list --head auditoria/semanal --state open --json url --jq '.[0].url // empty')"
+          pr_url="$(gh pr list --head "$branch" --state open --json url --jq '.[0].url // empty')"
           if [ -n "$pr_url" ]; then
             gh pr edit "$pr_url" \
               --title "chore(auditoria): melhorias semanais" \
               --body-file "$RUNNER_TEMP/relatorio-auditoria.md"
           else
-            pr_url="$(gh pr create --base "$BASE" --head auditoria/semanal \
+            pr_url="$(gh pr create --base "$BASE" --head "$branch" \
               --title "chore(auditoria): melhorias semanais" \
               --body-file "$RUNNER_TEMP/relatorio-auditoria.md")"
           fi
@@ -171,7 +186,7 @@ jobs:
           # validação que o repositório chamador realmente tem.
           for wf in ruff.yml tests.yml qualidade.yml tests-crossplatform.yml; do
             if [ -f ".github/workflows/$wf" ]; then
-              gh workflow run "$wf" --ref auditoria/semanal || \
-                echo "::warning::não consegui redisparar $wf na branch auditoria/semanal"
+              gh workflow run "$wf" --ref "$branch" || \
+                echo "::warning::não consegui redisparar $wf na branch $branch"
             fi
           done
