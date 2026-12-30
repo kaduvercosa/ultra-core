@@ -364,7 +364,7 @@ dos três programas, plano/índice -> capa antes do áudio (prazo de 30 s, infor
 primeiro) + letra em paralelo -> download -> entrega capa/letra -> tags/COMMENT ->
 organizar -> resumo/Atalho, com ganchos da plataforma
 (`GanchosPipeline`) sobre o pool acima. Existente completo pula sem
-pré-busca, incompleto só completa e `--force` rebaixa; capa é uma
+pré-busca, incompleto só completa e `--force` rebaixa; Matriz `--force` das rotas compartilhadas (auditoria 2026-12-30): download existente completo pula, incompleto completa e `--force` rebaixa pela configuração atual (`decisao_existente`); retry refaz só falha/parcial; letra sobrescreve plana por sincronizada válida, empate renova só no force, boa/humana nunca rebaixa e sem substituto a existente fica; conversão local completa/sobe formato/local da configuração sem tocar destino fora da matriz; tags sobrescrevem com valor novo e valor vazio nunca apaga (remover é `remover_chaves`, limpeza total é `preservar_desconhecidas=False`, ambas opções destrutivas explícitas); `config completar` só acrescenta faltante e `config definir` sobrescreve só a chave nomeada; lixeira só limpa em `doctor --fix`/`cleanup` (flag própria, `--force` só ignora o throttle); `udl` delega `--force` fiel ao programa dono. Dry-run não grava, JSON/quiet/Atalho seguem os contratos de saída e repetir a mesma operação é idempotente. Capa é uma
 busca por `ItemPlano.grupo_capa` (álbum uma vez reaproveitada,
 playlist agrupada pelo álbum de cada faixa, avulsa só a dela);
 falha de pré-busca é aviso do item (único por grupo), falha de

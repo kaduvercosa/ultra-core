@@ -1363,7 +1363,7 @@ def aplicar_derivados_letra(
         ttml_embutido_acrescentado = True
     if quer_campo and campo is None:
         texto_traducao = estruturada.texto_traducao()
-        if texto_traducao and novas_tags.get("LYRICS") and principal:
+        if texto_traducao and novas_tags.get("LYRICS") and principal and lyrics_word_sync:
             # Campo nos mesmos timestamps da principal gravada, mesmo
             # quando a fonte bilíngue usava tempos diferentes dos dela.
             # Os pares vêm da estruturada (nunca deduzidos de versos

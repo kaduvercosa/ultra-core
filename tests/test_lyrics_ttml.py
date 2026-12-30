@@ -296,7 +296,9 @@ class TestTags:
 
     def test_remocao_do_campo_e_da_principal(self, arquivo):
         gravar_tags(arquivo, {"LYRICS": PRINCIPAL, "LYRICS-PT": TRADUCAO, "TITLE": "X"})
-        gravar_tags(arquivo, {"LYRICS-PT": ""})
+        gravar_tags(arquivo, {"LYRICS-PT": ""})  # vazio nunca apaga
+        assert ler_tags(arquivo)["LYRICS-PT"] == [TRADUCAO]
+        gravar_tags(arquivo, {}, opcoes=OpcoesTags(remover_chaves={"LYRICS-PT"}))
         lidas = ler_tags(arquivo)
         assert lidas["LYRICS"] == [PRINCIPAL] and "LYRICS-PT" not in lidas
         gravar_tags(arquivo, {"LYRICS-PT": TRADUCAO})
@@ -322,8 +324,8 @@ class TestTags:
         gravar_tags(arquivo, {"LYRICS": ORIGINAL})
         assert ler_tags(arquivo)["LYRICS"] == [ORIGINAL]
         assert ler_tags(arquivo)["LYRICS-PT"] == [TRADUCAO]
-        # Remover o campo tira só o USLT de tradução.
-        gravar_tags(arquivo, {"LYRICS-PT": ""})
+        # Remover o campo (flag própria) tira só o USLT de tradução.
+        gravar_tags(arquivo, {}, opcoes=OpcoesTags(remover_chaves={"LYRICS-PT"}))
         lidas = ler_tags(arquivo)
         assert lidas["LYRICS"] == [ORIGINAL] and "LYRICS-PT" not in lidas
         assert lidas["UNSYNCEDLYRICS"] == ["plana"]

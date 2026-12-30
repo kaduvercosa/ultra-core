@@ -257,7 +257,15 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   destino vazio preenche sem teto do outro, candidata grava só
   onde não rebaixa, fonte do TTML vai no próprio XML
   (`ultra-core:fonte=`, arquivo e embutido); irmãos passam
-  `forcar` no `--force`.
+  `forcar` no `--force`. Matriz `--force` auditada (2026-12-30):
+  download completo pula/incompleto completa/force rebaixa pela
+  configuração atual; retry só falha/parcial; tags sobrescrevem com
+  valor novo e vazio nunca apaga (corrigido: `gravar_tags`/sessão
+  apagavam com `""`/`[]`; remover é `remover_chaves`, limpeza total
+  é `preservar_desconhecidas=False`); config completar só acrescenta
+  faltante, definir só a chave nomeada; lixeira só em
+  `doctor --fix`/`cleanup`; `udl` delega fiel; dry-run não grava,
+  idempotente (`tests/test_force_matriz.py`).
   Humana primeiro/Google por último + identidade (2026-12-27,
   incluída na 0.10.7 publicada): humana de provedor entrega sem Google;
   Google só após a cascata humana completa (teto 15 s, anúncio só

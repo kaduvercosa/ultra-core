@@ -535,6 +535,31 @@ def test_campo_nos_tempos_da_principal(tmp_path):
     assert lidas["LYRICS-PT"] == [TRADUCAO]
 
 
+def test_campo_nos_tempos_da_principal_no_padrao(tmp_path):
+    # Padrão sem word-sync: principal usa os tempos da fonte bilíngue
+    # e o campo acompanha esses tempos efetivos, não os antigos.
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    gravar_tags(
+        arquivo,
+        {
+            "LYRICS": "[00:01.000]<00:01.000>Hello <00:01.300>world\n[00:03.000]Again",
+            "LYRICS_LANG": "en",
+            "LYRICS_SOURCE": "Qobuz",
+        },
+    )
+    (tmp_path / "faixa.lrc").write_text(
+        "[by:Qobuz]\n[la:en+pt]\n"
+        "[00:02.000]Hello world\n[00:02.000]Olá mundo\n"
+        "[00:04.000]Again\n[00:04.000]De novo\n",
+        encoding="utf-8",
+    )
+    aplicar_derivados_letra(arquivo, formato="lrc", local="embutida")
+    lidas = ler_tags(arquivo)
+    assert "[00:02.000]Hello world" in lidas["LYRICS"][0]
+    assert "<00:01.000>" not in lidas["LYRICS"][0]
+    assert lidas["LYRICS-PT"] == ["[00:02.000]Olá mundo\n[00:04.000]De novo"]
+
+
 def test_campo_nao_confunde_versos_simultaneos_sem_traducao(tmp_path):
     from ultra_core.letras import LetraEstruturada, LinhaLetra, renderizar_ttml
 

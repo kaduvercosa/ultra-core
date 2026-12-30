@@ -145,6 +145,11 @@ está na skill de cada programa.
   sincronizada válida; sem sincronizada que sirva, a existente fica
   e sincronizada boa nunca é rebaixada (regra do núcleo:
   `decidir_substituicao_letra`/`fetch_and_inject(forcar=True)`).
+  Matriz `--force` igual em todos os modos: sobrescrever/completar
+  pela configuração atual, sem apagar com vazio nem rebaixar sem
+  substituto válido; destrutivo exige flag própria
+  (`remover_chaves`, limpeza total, `doctor --fix`/`cleanup`);
+  dry-run não grava, JSON/quiet/Atalho limpos, idempotente.
   Tradução humana/de provedor primeiro, Google só por último após a
   cascata humana completa; ISRC/UPC provam a gravação (divergente
   rejeita, certo aceita, sem inventar parâmetro que a API não tem).

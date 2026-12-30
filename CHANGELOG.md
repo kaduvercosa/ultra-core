@@ -28,6 +28,19 @@ Preparada na `master`, ainda sem tag/release; o PyPI serve a
   (`lyrics_word_sync=false`) e só fica com escolha explícita. Só
   sincronizada por padrão e valor vazio nunca apaga existente.
 
+- **Matriz `--force` auditada:** nas rotas compartilhadas, `--force`
+  sobrescreve/completa pela configuração atual sem apagar com vazio
+  nem rebaixar sem substituto válido. Divergência corrigida:
+  `gravar_tags`/sessão apagavam tag com valor vazio (`""`/`[]`) --
+  agora vazio nunca apaga e remover é só `remover_chaves` (limpeza
+  total segue `preservar_desconhecidas=False`, ambas explícitas).
+  Download completo pula/incompleto completa/force rebaixa, retry só
+  falha/parcial, letra plana vira sincronizada válida sem rebaixar
+  boa/humana, conversão local respeita formato/local, config
+  completar não sobrescreve, lixeira só em `doctor --fix`/`cleanup`
+  e `udl` delega a flag fiel ao dono; dry-run não grava e repetir é
+  idempotente (`tests/test_force_matriz.py`).
+
 - **Correções de assincronicidade (#107):** a leitura e a gravação
   do cache persistente do MusicBrainz e a checagem `Path.is_dir`
   da raiz do scan da biblioteca saem do laço de eventos para o
