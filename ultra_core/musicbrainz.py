@@ -37,6 +37,7 @@ import httpx
 from ultra_core import __version__ as _versao_nucleo
 from ultra_core.cache import CacheCompartilhado
 from ultra_core.demora import vigiar_async
+from ultra_core.executores import rodar
 from ultra_core.http_cliente import make_async_client as make_client
 from ultra_core.http_resiliente import request_async
 from ultra_core.utilidades import criar_limitador
@@ -99,6 +100,24 @@ def _persistente_gravar(cache: CacheCompartilhado | None, chave: str, valor: Any
         logger.debug("MusicBrainz: cache persistente não gravou", exc_info=True)
 
 
+async def _persistente_obter_async(cache: CacheCompartilhado | None, chave: str) -> Any:
+    if cache is None:
+        return None
+    return await rodar("disco", _persistente_obter, cache, chave)
+
+
+async def _persistente_gravar_async(
+    cache: CacheCompartilhado | None,
+    chave: str,
+    valor: Any,
+    *,
+    positivo: bool,
+) -> None:
+    if cache is None:
+        return
+    await rodar("disco", _persistente_gravar, cache, chave, valor, positivo=positivo)
+
+
 # Semaphore de 1 slot: serializa as consultas ao MusicBrainz
 # globalmente, independente de quantas faixas estao baixando em
 # paralelo. O intervalo de 1 req/s quem impõe é o limitador abaixo
@@ -156,7 +175,7 @@ async def lookup_by_isrc(
     if isrc in _MB_CACHE:
         return _MB_CACHE[isrc]
     chave_persistente = f"musicbrainz:isrc:{isrc}"
-    guardado = _persistente_obter(cache, chave_persistente)
+    guardado = await _persistente_obter_async(cache, chave_persistente)
     if isinstance(guardado, list) and len(guardado) == 3:
         resultado_cache = (guardado[0], guardado[1], guardado[2])
         _MB_CACHE[isrc] = resultado_cache
@@ -196,7 +215,9 @@ async def lookup_by_isrc(
                 if not recordings:
                     _MB_CACHE[isrc] = (None, None, None)
                     _aparar_cache(_MB_CACHE)
-                    _persistente_gravar(cache, chave_persistente, [None, None, None], positivo=False)
+                    await _persistente_gravar_async(
+                        cache, chave_persistente, [None, None, None], positivo=False
+                    )
                     return None, None, None
 
                 rec = recordings[0]
@@ -219,7 +240,7 @@ async def lookup_by_isrc(
                 result = (track_mbid, album_mbid, artist_mbid)
                 _MB_CACHE[isrc] = result
                 _aparar_cache(_MB_CACHE)
-                _persistente_gravar(cache, chave_persistente, list(result), positivo=True)
+                await _persistente_gravar_async(cache, chave_persistente, list(result), positivo=True)
 
                 logger.debug(
                     f"MusicBrainz: ISRC {isrc} → track={track_mbid} album={album_mbid} artist={artist_mbid}"
@@ -454,7 +475,7 @@ async def lookup_matching(
     chave_persistente = "musicbrainz:match:v2:" + json.dumps(
         [str(parte) for parte in chave], ensure_ascii=False, separators=(",", ":")
     )
-    guardado = _persistente_obter(cache, chave_persistente)
+    guardado = await _persistente_obter_async(cache, chave_persistente)
     if isinstance(guardado, dict) and "resultado" in guardado:
         resultado_cache = guardado["resultado"]
         _MB_MATCH_CACHE[chave] = resultado_cache
@@ -512,7 +533,7 @@ async def lookup_matching(
             # Resposta valida sem correspondencia tambem entra no cache.
             _MB_MATCH_CACHE[chave] = resultado
             _aparar_cache(_MB_MATCH_CACHE)
-            _persistente_gravar(
+            await _persistente_gravar_async(
                 cache,
                 chave_persistente,
                 {"resultado": resultado},

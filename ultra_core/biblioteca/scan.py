@@ -810,7 +810,7 @@ async def run_scan(
         "dry_run": not apply,
     }
     root_path = Path(root)
-    if not root_path.is_dir():
+    if not await rodar("disco", root_path.is_dir):
         report["status"] = "root_not_found"
         return report
 

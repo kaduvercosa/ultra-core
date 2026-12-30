@@ -3,6 +3,7 @@
 import asyncio
 import json
 import struct
+import threading
 
 import pytest
 from mutagen.flac import FLAC
@@ -98,6 +99,27 @@ def _catalogo(caminho, vocab):
     lib = LibraryDB(str(caminho), vocab)
     lib.upsert_album(None, "fav3", "Álbum Três", "Artista Três", track_count=1, bit_depth=24)
     return lib
+
+
+def test_scan_verifica_raiz_no_executor_de_disco(tmp_path, monkeypatch):
+    raiz = tmp_path / "musica"
+    raiz.mkdir()
+    lib = _catalogo(tmp_path / "library.db", VOCAB_QOBUZ)
+    chamadas = []
+    tipo_caminho = type(raiz)
+    is_dir_original = tipo_caminho.is_dir
+
+    def is_dir_rastreado(caminho):
+        if caminho == raiz:
+            chamadas.append(threading.current_thread().name)
+        return is_dir_original(caminho)
+
+    monkeypatch.setattr(tipo_caminho, "is_dir", is_dir_rastreado)
+    relatorio = asyncio.run(run_scan(lib, raiz, vocabulario=VOCAB_QOBUZ, sentinel_enabled=False))
+
+    assert relatorio["status"] == "complete"
+    assert chamadas
+    assert all(nome.startswith("ultra-disco") for nome in chamadas)
 
 
 def test_find_album_folders_multidisco_e_estados(tmp_path):
