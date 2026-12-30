@@ -337,3 +337,12 @@ def test_publicada_no_github_nao_e_pypi(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert [a["tipo"] for a in auditoria.auditar(raiz)] == ["versao-docs"]
+
+
+def test_publicada_github_e_pypi_conta(tmp_path: Path) -> None:
+    raiz = _repo(tmp_path)
+    (raiz / "README.md").write_text(
+        "# Programa\n\nA 1.2.3 foi publicada no GitHub e no PyPI; o PyPI serve a 1.2.2.\n",
+        encoding="utf-8",
+    )
+    assert [a["tipo"] for a in auditoria.auditar(raiz)] == ["versao-docs"]
