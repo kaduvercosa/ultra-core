@@ -59,9 +59,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Checkout do repositório chamador
+      # Sempre a branch padrão, mesmo em disparo manual a partir de uma
+      # branch de trabalho: o PR de auditoria mira a padrão e não pode
+      # carregar commits alheios ao Ruff.
+      - name: Checkout do repositório chamador (branch padrão)
         uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
 
       - name: Checkout das ferramentas do ultra-core (mesmo commit do workflow)
@@ -119,10 +123,37 @@ jobs:
           } >> "$RUNNER_TEMP/relatorio-auditoria.md"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -B auditoria/semanal
-          git add -A
-          git commit -m "chore(auditoria): melhorias semanais automáticas"
-          git push --force-with-lease origin auditoria/semanal
+          # Commit humano enviado durante a revisão do PR anterior nunca
+          # é descartado: com commit que a automação não gerou na branch
+          # remota, o diff do Ruff entra como commit novo sobre ela (sem
+          # force); sem commit humano, a branch é recriada da padrão.
+          git fetch origin auditoria/semanal || true
+          humano=""
+          if git rev-parse --verify -q origin/auditoria/semanal > /dev/null; then
+            humano="$(git log --format='%ae' "HEAD..origin/auditoria/semanal" \
+              | grep -v '^41898282+github-actions\[bot\]@' | head -n 1 || true)"
+          fi
+          if [ -n "$humano" ]; then
+            git diff > "$RUNNER_TEMP/ruff.patch"
+            git checkout -B auditoria/semanal origin/auditoria/semanal
+            if git apply --reverse --check "$RUNNER_TEMP/ruff.patch" 2> /dev/null; then
+              echo "Correções do Ruff já estão na branch com commit humano; nada novo a commitar."
+            elif git apply --check "$RUNNER_TEMP/ruff.patch"; then
+              git apply "$RUNNER_TEMP/ruff.patch"
+              git add -A
+              git commit -m "chore(auditoria): melhorias semanais automáticas"
+              git push origin auditoria/semanal
+            else
+              echo "::warning::diff do Ruff não aplica sobre os commits humanos de auditoria/semanal; PR preservado sem atualização automática"
+              echo "Diff do Ruff não aplicou sobre os commits humanos; PR anterior preservado." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          else
+            git checkout -B auditoria/semanal
+            git add -A
+            git commit -m "chore(auditoria): melhorias semanais automáticas"
+            git push --force-with-lease origin auditoria/semanal
+          fi
           pr_url="$(gh pr list --head auditoria/semanal --state open --json url --jq '.[0].url // empty')"
           if [ -n "$pr_url" ]; then
             gh pr edit "$pr_url" \
