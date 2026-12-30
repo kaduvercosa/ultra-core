@@ -87,7 +87,7 @@ dependência deles, junto com o comando `udl`/`ultra-dl`.
 > Python futuro ativo, artifact do changelog automático, Ruff
 > unificado + pre-commit, modelos coláveis de todos os workflows
 > e o **aviso de demora** abaixo. Quem instala do PyPI recebe
-> a 0.10.7 publicada, que já inclui o reconhecimento/roteamento
+> a 0.10.8 publicada, que já inclui o reconhecimento/roteamento
 > do Deezer no `udl` (host, link curto, `deezer:<id>`, `--em deezer`,
 > busca/doctor/home/config) e integra a fila única, o Atalho, nome
 > e retry no mesmo contrato dos irmãos.
@@ -455,8 +455,8 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
   Unison, LyricsPlus, SimpMusic, LRCLIB, KuGou e Megalobiz. Só letra
   sincronizada é aceita; letra plana é sempre descartada.
   É o contrato `only_synced_lyrics=true` (padrão compartilhado na
-  tabela comum e em `OpcoesLetra`, `master` não lançada; PyPI segue
-  0.10.6): `config completar` só acrescenta a chave faltante com
+  tabela comum e em `OpcoesLetra`, incluído na 0.10.7 publicada):
+  `config completar` só acrescenta a chave faltante com
   `true`, nunca sobrescreve `false` explícito -- e esse `false`
   libera a letra plana nativa do programa que a tem, enquanto a
   cascata do núcleo continua só sincronizada. Não achar

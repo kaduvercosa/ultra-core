@@ -14,9 +14,11 @@ repositório chamador sem instalar o ultra-core.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import re
 import sys
+import tokenize
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +29,13 @@ EXCLUIR = {"tools/auditoria_semanal.py", "tests/test_auditoria_semanal.py"}
 PADRAO_MARCADOR = re.compile(r"\b(TODO|FIXME|XXX|HACK)\b")
 PADRAO_VERSAO = re.compile(r"\b(\d+\.\d+\.\d+)\b")
 PADRAO_BRANCH_MOVEL = re.compile(r"uses:\s*[\w.-]+/[\w./-]+@(main|master)\b")
+# Declarações de estado atual do PyPI (não histórico): "quem instala do
+# PyPI recebe a X", "o PyPI serve/segue em X", "última publicada é a X".
+PADROES_PYPI_ATUAL = (
+    re.compile(r"instala do PyPI recebe\s+(?:a\s+)?(\d+\.\d+\.\d+)"),
+    re.compile(r"PyPI\s+(?:serve|instala|segue em|segue|está em)\s+(?:a\s+)?(\d+\.\d+\.\d+)"),
+    re.compile(r"última publicada[^0-9]{0,40}?(\d+\.\d+\.\d+)"),
+)
 
 
 def _arquivos(raiz: Path, sufixos: tuple[str, ...]) -> list[Path]:
@@ -88,6 +97,35 @@ def _achado(
     return achado
 
 
+def _marcadores_em_comentarios(caminho: Path) -> list[int]:
+    """Linhas com marcador pendente em comentário (string não conta).
+
+    ``XXX`` dentro de um ISRC de teste é dado, não pendência; por isso a
+    busca usa ``tokenize`` e só olha tokens COMMENT. Arquivo que não
+    tokeniza (sintaxe quebrada) cai para a busca por linha de comentário.
+    """
+    linhas: list[int] = []
+    try:
+        tokens = tokenize.generate_tokens(io.StringIO(_texto(caminho)).readline)
+        for token in tokens:
+            if token.type == tokenize.COMMENT and PADRAO_MARCADOR.search(token.string):
+                linhas.append(token.start[0])
+    except (tokenize.TokenError, SyntaxError, IndentationError):
+        for numero, linha in enumerate(_texto(caminho).splitlines(), 1):
+            comentario = linha.split("#", 1)[1] if "#" in linha else ""
+            if PADRAO_MARCADOR.search(comentario):
+                linhas.append(numero)
+    return linhas
+
+
+def _versoes_pypi_declaradas(texto: str) -> set[str]:
+    # Registro histórico (SKILL.md §5) declara o estado da época de cada
+    # fatia; só o estado atual, antes do registro, pode contradizer.
+    atual = re.split(r"(?m)^##\s+5\.\s+Registro", texto, maxsplit=1)[0]
+    normalizado = re.sub(r"\s+", " ", atual)
+    return {versao for padrao in PADROES_PYPI_ATUAL for versao in padrao.findall(normalizado)}
+
+
 def auditar(raiz: Path) -> list[dict[str, Any]]:
     """Achados determinísticos do repositório, cada um com motivo e melhoria."""
     raiz = raiz.resolve()
@@ -103,7 +141,8 @@ def auditar(raiz: Path) -> list[dict[str, Any]]:
             )
             continue
         if versao:
-            citadas = set(PADRAO_VERSAO.findall(_texto(caminho)))
+            texto = _texto(caminho)
+            citadas = set(PADRAO_VERSAO.findall(texto))
             if citadas and versao not in citadas:
                 outras = ", ".join(sorted(citadas)[:3])
                 achados.append(
@@ -114,13 +153,33 @@ def auditar(raiz: Path) -> list[dict[str, Any]]:
                         "sincronizar a documentação com a versão atual, distinguindo PyPI de branch padrão",
                     )
                 )
+            # Contradição de estado atual: declarar duas versões vigentes
+            # do PyPI, ou declarar a versão do código publicada e ao mesmo
+            # tempo outra como a que o PyPI serve. Versão do código ainda
+            # não lançada com PyPI anterior declarada é estado legítimo.
+            declaradas = _versoes_pypi_declaradas(texto)
+            codigo_publicado = bool(
+                re.search(
+                    rf"{re.escape(versao)}[^.]{{0,80}}publicada|publicada[^.]{{0,80}}{re.escape(versao)}",
+                    re.split(r"(?m)^##\s+5\.\s+Registro", texto, maxsplit=1)[0],
+                )
+            )
+            if len(declaradas) > 1 or (codigo_publicado and declaradas - {versao}):
+                achados.append(
+                    _achado(
+                        "versao-docs",
+                        nome,
+                        f"{nome} declara o PyPI em {', '.join(sorted(declaradas))}, "
+                        f"mas a versão do código é {versao}",
+                        "deixar uma única declaração de estado atual do PyPI, igual à publicada de verdade",
+                    )
+                )
 
     # 2) Marcadores de trabalho pendente acumulados no código.
     marcadores: list[str] = []
     for caminho in _arquivos(raiz, (".py",)):
-        for numero, linha in enumerate(_texto(caminho).splitlines(), 1):
-            if PADRAO_MARCADOR.search(linha):
-                marcadores.append(f"{caminho.relative_to(raiz).as_posix()}:{numero}")
+        for numero in _marcadores_em_comentarios(caminho):
+            marcadores.append(f"{caminho.relative_to(raiz).as_posix()}:{numero}")
     if marcadores:
         achados.append(
             _achado(

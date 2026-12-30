@@ -71,6 +71,47 @@ def test_marcadores_com_evidencia_arquivo_linha(tmp_path: Path) -> None:
     assert achados[0]["evidencia"] == ["modulo.py:1", "modulo.py:2"]
 
 
+def test_marcador_em_string_nao_e_pendencia(tmp_path: Path) -> None:
+    raiz = _repo(tmp_path)
+    (raiz / "modulo.py").write_text(
+        'isrc = "BR-XXX-26-00001"\n# TODO: pendência de verdade\n', encoding="utf-8"
+    )
+    achados = [a for a in auditoria.auditar(raiz) if a["tipo"] == "marcadores"]
+    assert len(achados) == 1
+    assert achados[0]["evidencia"] == ["modulo.py:2"]
+
+
+def test_contradicao_de_versao_do_pypi(tmp_path: Path) -> None:
+    raiz = _repo(tmp_path)
+    (raiz / "README.md").write_text(
+        "# Programa\n\nA 1.2.3 está publicada. Quem instala do PyPI recebe a 1.2.2 publicada.\n",
+        encoding="utf-8",
+    )
+    achados = [a for a in auditoria.auditar(raiz) if a["tipo"] == "versao-docs"]
+    assert len(achados) == 1
+    assert "1.2.2" in achados[0]["motivo"]
+
+
+def test_pypi_anterior_com_codigo_nao_lancado_e_legitimo(tmp_path: Path) -> None:
+    raiz = _repo(tmp_path)
+    (raiz / "README.md").write_text(
+        "# Programa\n\nVersão 1.2.3 preparada na master; o PyPI serve a 1.2.2.\n", encoding="utf-8"
+    )
+    assert auditoria.auditar(raiz) == []
+
+
+def test_registro_historico_nao_e_contradicao(tmp_path: Path) -> None:
+    raiz = _repo(tmp_path)
+    (raiz / "SKILL.md").write_text(
+        "# Memória\n\nVersão 1.2.3 publicada no PyPI.\n\n"
+        "## 5. Registro de alterações\n\n"
+        "| 2026-01-01 | fatia antiga; PyPI segue 1.2.0 |\n"
+        "| 2026-01-02 | outra fatia; PyPI segue 1.2.1 |\n",
+        encoding="utf-8",
+    )
+    assert auditoria.auditar(raiz) == []
+
+
 def test_workflow_sem_permissions_e_branch_movel(tmp_path: Path) -> None:
     raiz = _repo(tmp_path)
     pasta = raiz / ".github" / "workflows"
@@ -114,6 +155,11 @@ def test_workflows_da_auditoria_com_modelo_colavel() -> None:
     assert "workflow_call:" in reutilizavel
     assert "job.workflow_sha" in reutilizavel
     assert "uses: kaduvercosa/ultra-core" not in reutilizavel
+    # Base auditada é sempre a branch padrão e commit humano no PR de
+    # auditoria nunca é descartado por force-push da rodada seguinte.
+    assert "ref: ${{ github.event.repository.default_branch }}" in reutilizavel
+    assert "origin/auditoria/semanal" in reutilizavel
+    assert "git apply" in reutilizavel
     chamador = (RAIZ / ".github" / "workflows" / "auditoria-semanal.yml").read_text(encoding="utf-8")
     assert 'cron: "0 12 * * 1"' in chamador
     assert "workflow_dispatch:" in chamador
