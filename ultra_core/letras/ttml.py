@@ -1363,6 +1363,20 @@ def aplicar_derivados_letra(
         ttml_embutido_acrescentado = True
     if quer_campo and campo is None:
         texto_traducao = estruturada.texto_traducao()
+        if texto_traducao and novas_tags.get("LYRICS"):
+            # Campo nos mesmos timestamps da principal gravada, mesmo
+            # quando a fonte bilíngue usava tempos diferentes dos dela.
+            derivada_principal = derivar_de_principal(
+                novas_tags["LYRICS"],
+                idioma=(
+                    f"{estruturada.idioma_original}+{estruturada.idioma_traducao}"
+                    if estruturada.idioma_original and estruturada.idioma_traducao
+                    else idioma
+                ),
+                tipo_traducao=estruturada.tipo_traducao,
+            )
+            if derivada_principal is not None and derivada_principal.texto_traducao():
+                texto_traducao = derivada_principal.texto_traducao()
         campo_novo = estruturada.campo_traducao
         if campo_novo and texto_traducao:
             novas_tags[campo_novo] = texto_traducao
@@ -1442,6 +1456,10 @@ def aplicar_derivados_letra(
         elif _intercalada_timestamps_iguais(principal):
             # Já intercalada alinhada: exporta como está, removendo
             # word-sync no padrão Neutron.
+            corpo = principal if lyrics_word_sync else remover_sincronizacao_palavra_lrc(principal)
+        elif not estruturada.bilingue:
+            # Monolíngue: exporta a principal como está (word-sync só
+            # com escolha explícita; padrão remove).
             corpo = principal if lyrics_word_sync else remover_sincronizacao_palavra_lrc(principal)
         else:
             # Intercalada com timestamps diferentes (--force) ou outra

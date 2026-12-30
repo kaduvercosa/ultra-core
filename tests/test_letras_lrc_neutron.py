@@ -472,3 +472,64 @@ def test_ttml_da_candidata_lrc_estendido_preserva_spans(tmp_path):
     ttml = ler_tags(arquivo)["LYRICS_TTML"][0]
     assert "00:00:01.300" in ttml
     assert "LYRICS" not in ler_tags(arquivo)
+
+
+def test_automatica_ttml_nao_troca_sidecar_humano(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    gravar_tags(arquivo, {"LYRICS_TTML": ttml_bilingue()})
+    # TTML de teste é humano; marca automática no COMMENT não basta:
+    # usa sidecar humano intercalado desalinhado + TTML automático.
+    from ultra_core.letras import letra_de_lrcs, renderizar_ttml
+
+    automatica = letra_de_lrcs(
+        ORIGINAL,
+        "[00:01.000]Olá, mundo automático\n[00:03.000]Novamente automático",
+        idioma_original="en",
+        idioma_traducao="pt",
+        tipo_traducao="automatica",
+    )
+    assert automatica is not None
+    gravar_tags(arquivo, {"LYRICS_TTML": renderizar_ttml(automatica, fonte="LrcRed")})
+    sidecar = tmp_path / "faixa.lrc"
+    humano = (
+        "[by:Qobuz]\n[la:en+pt]\n"
+        "[00:01.000]Hello world\n[00:01.400]Olá mundo\n"
+        "[00:03.000]Again\n[00:03.400]De novo\n"
+    )
+    sidecar.write_text(humano, encoding="utf-8")
+    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="arquivo")
+    assert resultado.alterou is False
+    assert sidecar.read_text(encoding="utf-8") == humano
+
+
+def test_exportacao_monolingue_word_sync_explicito(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    principal = "[00:01.000]<00:01.000>Hello <00:01.300>world\n[00:03.000]Again"
+    gravar_tags(arquivo, {"LYRICS": principal, "LYRICS_LANG": "en"})
+    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="arquivo", lyrics_word_sync=True)
+    assert resultado.lrc_acrescentado is True
+    assert principal in (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
+
+
+def test_campo_nos_tempos_da_principal(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    gravar_tags(
+        arquivo,
+        {
+            "LYRICS": "[00:01.000]<00:01.000>Hello <00:01.300>world\n[00:03.000]Again",
+            "LYRICS_LANG": "en",
+            "LYRICS_SOURCE": "Qobuz",
+        },
+    )
+    sidecar = tmp_path / "faixa.lrc"
+    sidecar.write_text(
+        "[by:Qobuz]\n[la:en+pt]\n"
+        "[00:02.000]Hello world\n[00:02.000]Olá mundo\n"
+        "[00:04.000]Again\n[00:04.000]De novo\n",
+        encoding="utf-8",
+    )
+    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", lyrics_word_sync=True)
+    assert resultado.principal_atualizada is True
+    lidas = ler_tags(arquivo)
+    assert "[00:01.000]Olá mundo" in lidas["LYRICS"][0]
+    assert lidas["LYRICS-PT"] == [TRADUCAO]
