@@ -366,3 +366,66 @@ def test_publicada_github_pypi_segue_anterior(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert auditoria.auditar(raiz) == []
+
+
+def test_excecao_async_justificada_sai_dos_achados_e_aparece_no_relatorio(tmp_path: Path) -> None:
+    raiz = _repo(tmp_path)
+    pacote = raiz / "programa"
+    pacote.mkdir()
+    arquivo = pacote / "modulo.py"
+    arquivo.write_text(
+        "import time\n"
+        "\n"
+        "async def aguardar():\n"
+        "    # async-audit: accept[async-bloqueio] — o runtime legado exige execução na thread principal\n"
+        "    time.sleep(0.01)\n",
+        encoding="utf-8",
+    )
+
+    achados, metricas = auditoria.auditar_assincronicidade(raiz)
+
+    assert achados == []
+    assert metricas["excecoes_async"] == [
+        "programa/modulo.py:5 async-bloqueio — o runtime legado exige execução na thread principal"
+    ]
+    relatorio = auditoria.relatorio_markdown(achados, metricas)
+    assert "Exceções async justificadas" in relatorio
+    assert "runtime legado exige execução na thread principal" in relatorio
+
+
+def test_excecao_async_sem_motivo_nao_suprime_achado(tmp_path: Path) -> None:
+    raiz = _repo(tmp_path)
+    pacote = raiz / "programa"
+    pacote.mkdir()
+    (pacote / "modulo.py").write_text(
+        "import time\n"
+        "\n"
+        "async def aguardar():\n"
+        "    # async-audit: accept[async-bloqueio]\n"
+        "    time.sleep(0.01)\n",
+        encoding="utf-8",
+    )
+
+    achados, metricas = auditoria.auditar_assincronicidade(raiz)
+
+    assert any(a["tipo"] == "async-bloqueio" for a in achados)
+    assert metricas["excecoes_async"] == []
+
+
+def test_excecao_async_de_outra_categoria_nao_suprime_achado(tmp_path: Path) -> None:
+    raiz = _repo(tmp_path)
+    pacote = raiz / "programa"
+    pacote.mkdir()
+    (pacote / "modulo.py").write_text(
+        "import time\n"
+        "\n"
+        "async def aguardar():\n"
+        "    # async-audit: accept[async-io-sincrono] — o runtime legado exige execução na thread principal\n"
+        "    time.sleep(0.01)\n",
+        encoding="utf-8",
+    )
+
+    achados, metricas = auditoria.auditar_assincronicidade(raiz)
+
+    assert any(a["tipo"] == "async-bloqueio" for a in achados)
+    assert metricas["excecoes_async"] == []

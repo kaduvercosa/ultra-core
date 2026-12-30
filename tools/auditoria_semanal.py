@@ -268,6 +268,47 @@ def _params_cache_disco(no: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
     }
 
 
+_CATEGORIAS_ASYNC = {
+    "async-bloqueio",
+    "async-io-sincrono",
+    "async-bloqueio-indireto",
+    "async-loop-aninhado",
+    "async-pool-padrao",
+    "async-pool-sem-teto",
+    "async-fila-sem-teto",
+    "async-task-sem-referencia",
+    "async-offload-errado",
+    "async-concorrencia-sem-teto",
+}
+_PADRAO_EXCECAO_ASYNC = re.compile(
+    r"async-audit:\s*accept\[(?P<tipo>async-[a-z-]+)\]\s*(?:--|—|:)\s*(?P<motivo>.+?)\s*$"
+)
+
+
+def _anotacoes_async(caminho: Path) -> dict[tuple[int, str], str]:
+    """Anotações explícitas, com motivo, para uma ocorrência async justificada.
+
+    A anotação fica na própria linha ou imediatamente antes da chamada:
+    ``# async-audit: accept[async-bloqueio] — motivo e restrição``.
+    Anotação sem categoria conhecida ou sem motivo útil não suprime nada.
+    """
+    anotacoes: dict[tuple[int, str], str] = {}
+    for numero, linha in enumerate(_texto(caminho).splitlines(), 1):
+        antes, separador, comentario = linha.partition("#")
+        if not separador:
+            continue
+        achado = _PADRAO_EXCECAO_ASYNC.search(comentario)
+        if not achado:
+            continue
+        tipo = achado.group("tipo")
+        motivo = achado.group("motivo").strip()
+        if tipo not in _CATEGORIAS_ASYNC or len(motivo) < 12:
+            continue
+        alvo = numero if antes.strip() else numero + 1
+        anotacoes[(alvo, tipo)] = motivo
+    return anotacoes
+
+
 def _categoria_bloqueio(
     nome: str, chamada: ast.Call | None = None, caminhos: set[str] | None = None
 ) -> str | None:
@@ -294,25 +335,37 @@ def _categoria_bloqueio(
     return None
 
 
-def auditar_assincronicidade(raiz: Path) -> tuple[list[dict[str, Any]], dict[str, int]]:
+def auditar_assincronicidade(raiz: Path) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Achados async + inventário (async def, offloads, pools, filas)."""
     raiz = raiz.resolve()
     evidencias: dict[str, list[str]] = {}
-    metricas = {
+    excecoes: set[str] = set()
+    metricas: dict[str, Any] = {
         "funcoes_async": 0,
         "offloads_to_thread_rodar": 0,
         "semaforos": 0,
         "filas_com_teto": 0,
         "taskgroups_gathers": 0,
+        "excecoes_async": [],
     }
 
     def registrar(tipo: str, evidencia: str) -> None:
         evidencias.setdefault(tipo, []).append(evidencia)
 
+    def registrar_async(
+        tipo: str, evidencia: str, *, linha: int, relativo: str, anotacoes: dict[tuple[int, str], str]
+    ) -> None:
+        motivo = anotacoes.get((linha, tipo))
+        if motivo:
+            excecoes.add(f"{relativo}:{linha} {tipo} — {motivo}")
+            return
+        registrar(tipo, evidencia)
+
     for caminho in _arquivos(raiz, (".py",)):
         relativo = caminho.relative_to(raiz).as_posix()
         if any(parte in _FORA_PRODUCAO for parte in caminho.relative_to(raiz).parts):
             continue
+        anotacoes = _anotacoes_async(caminho)
         try:
             arvore = ast.parse(_texto(caminho))
         except SyntaxError:
@@ -412,9 +465,12 @@ def auditar_assincronicidade(raiz: Path) -> tuple[list[dict[str, Any]], dict[str
                     and isinstance(filho.value, ast.Call)
                     and _nome_chamada(filho.value.func).rsplit(".", 1)[-1] == "create_task"
                 ):
-                    registrar(
+                    registrar_async(
                         "async-task-sem-referencia",
                         f"{relativo}:{filho.lineno} create_task sem guardar referência em {no.name}",
+                        linha=filho.lineno,
+                        relativo=relativo,
+                        anotacoes=anotacoes,
                     )
                 if not isinstance(filho, ast.Call):
                     continue
@@ -423,24 +479,39 @@ def auditar_assincronicidade(raiz: Path) -> tuple[list[dict[str, Any]], dict[str
                 if atributo in {"gather", "TaskGroup"}:
                     metricas["taskgroups_gathers"] += 1
                 if nome in _LOOP_ANINHADO or atributo == "run_until_complete":
-                    registrar(
+                    registrar_async(
                         "async-loop-aninhado",
                         f"{relativo}:{filho.lineno} {nome} dentro de async {no.name}",
+                        linha=filho.lineno,
+                        relativo=relativo,
+                        anotacoes=anotacoes,
                     )
                     continue
                 if nome.split(".")[0] in cache_async and atributo in {"obter", "gravar"}:
-                    registrar(
+                    registrar_async(
                         "async-io-sincrono",
                         f"{relativo}:{filho.lineno} {nome} (cache em disco) em async {no.name}",
+                        linha=filho.lineno,
+                        relativo=relativo,
+                        anotacoes=anotacoes,
                     )
                     continue
                 categoria = _categoria_bloqueio(nome, filho, caminhos_async)
                 if categoria:
-                    registrar(categoria, f"{relativo}:{filho.lineno} {nome} em async {no.name}")
+                    registrar_async(
+                        categoria,
+                        f"{relativo}:{filho.lineno} {nome} em async {no.name}",
+                        linha=filho.lineno,
+                        relativo=relativo,
+                        anotacoes=anotacoes,
+                    )
                 elif nome in sincronas_bloqueantes:
-                    registrar(
+                    registrar_async(
                         "async-bloqueio-indireto",
                         f"{relativo}:{filho.lineno} {nome}() síncrona bloqueante chamada de async {no.name}",
+                        linha=filho.lineno,
+                        relativo=relativo,
+                        anotacoes=anotacoes,
                     )
                 if (
                     atributo == "gather"
@@ -449,10 +520,15 @@ def auditar_assincronicidade(raiz: Path) -> tuple[list[dict[str, Any]], dict[str
                     and isinstance(filho.args[0].value, (ast.ListComp, ast.GeneratorExp))
                     and not tem_teto
                 ):
-                    registrar(
+                    registrar_async(
                         "async-concorrencia-sem-teto",
                         f"{relativo}:{filho.lineno} gather(*compreensão) sem semáforo/pool em {no.name}",
+                        linha=filho.lineno,
+                        relativo=relativo,
+                        anotacoes=anotacoes,
                     )
+
+    metricas["excecoes_async"] = sorted(excecoes)
 
     descricoes = {
         "async-bloqueio": (
@@ -645,7 +721,7 @@ def auditar(raiz: Path) -> list[dict[str, Any]]:
     return achados
 
 
-def relatorio_markdown(achados: list[dict[str, Any]], metricas: dict[str, int] | None = None) -> str:
+def relatorio_markdown(achados: list[dict[str, Any]], metricas: dict[str, Any] | None = None) -> str:
     linhas = [
         "# Auditoria semanal ultra",
         "",
@@ -669,6 +745,15 @@ def relatorio_markdown(achados: list[dict[str, Any]], metricas: dict[str, int] |
             f"- TaskGroup/gather: {metricas['taskgroups_gathers']}",
             "",
         ]
+        excecoes = metricas.get("excecoes_async", [])
+        if excecoes:
+            linhas += [
+                "## Exceções async justificadas",
+                "",
+                "Estas ocorrências foram mantidas por uma restrição explícita; não são achados abertos.",
+                *[f"- `{item}`" for item in excecoes],
+                "",
+            ]
     if not achados:
         linhas.append("Nenhum achado determinístico nesta semana.")
     for achado in achados:
