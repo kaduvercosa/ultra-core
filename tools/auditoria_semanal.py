@@ -183,6 +183,12 @@ _IO_SINCRONO_ATRIBUTO = {
     "replace",
     "rmdir",
     "touch",
+    "is_dir",
+    "is_file",
+    "exists",
+    "stat",
+    "lstat",
+    "iterdir",
 }
 _LOOP_ANINHADO = {"asyncio.run", "asyncio.new_event_loop", "asyncio.get_event_loop"}
 # Métodos com o mesmo nome em str/dict (replace/join) só são I/O quando o
@@ -195,8 +201,6 @@ _RECEPTOR_CAMINHO = (
     "origem",
     "pasta",
     "dir",
-    "artwork",
-    "capa",
     "tmp",
     "temporario",
     "temporário",
@@ -225,7 +229,48 @@ def _escopo_proprio(no: ast.AST) -> list[ast.AST]:
     return resultado
 
 
-def _categoria_bloqueio(nome: str, chamada: ast.Call | None = None) -> str | None:
+def _caminhos_locais(no: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+    """Variáveis provadamente Path: anotação, ``Path(...)`` ou ``caminho / x``."""
+    caminhos: set[str] = set()
+    for arg in [*no.args.args, *no.args.kwonlyargs]:
+        if arg.annotation is not None and "Path" in ast.dump(arg.annotation):
+            caminhos.add(arg.arg)
+    escopo = _escopo_proprio(no)
+    for _ in range(3):
+        for filho in escopo:
+            valor: ast.expr | None = None
+            alvos: list[ast.expr] = []
+            if isinstance(filho, ast.Assign):
+                valor, alvos = filho.value, list(filho.targets)
+            elif isinstance(filho, ast.AnnAssign):
+                valor, alvos = filho.value, [filho.target]
+            if valor is None:
+                continue
+            eh_caminho = (
+                isinstance(valor, ast.Call) and _nome_chamada(valor.func) in {"Path", "pathlib.Path"}
+            ) or (
+                isinstance(valor, ast.BinOp)
+                and isinstance(valor.op, ast.Div)
+                and isinstance(valor.left, ast.Name)
+                and valor.left.id in caminhos
+            )
+            if eh_caminho:
+                caminhos.update(alvo.id for alvo in alvos if isinstance(alvo, ast.Name))
+    return caminhos
+
+
+def _params_cache_disco(no: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+    """Parâmetros anotados CacheCompartilhado: obter/gravar é disco síncrono."""
+    return {
+        arg.arg
+        for arg in [*no.args.args, *no.args.kwonlyargs]
+        if arg.annotation is not None and "CacheCompartilhado" in ast.dump(arg.annotation)
+    }
+
+
+def _categoria_bloqueio(
+    nome: str, chamada: ast.Call | None = None, caminhos: set[str] | None = None
+) -> str | None:
     if nome in _BLOQUEIO_DIRETO:
         return "async-bloqueio"
     if nome in _IO_SINCRONO:
@@ -235,6 +280,8 @@ def _categoria_bloqueio(nome: str, chamada: ast.Call | None = None) -> str | Non
         return "async-io-sincrono"
     if atributo in _IO_SINCRONO_ATRIBUTO:
         receptor = nome.rsplit(".", 1)[0].lower() if "." in nome else ""
+        if caminhos and receptor.split(".")[0] in caminhos:
+            return "async-io-sincrono"
         if any(token in receptor for token in _RECEPTOR_CAMINHO):
             return "async-io-sincrono"
         if (
@@ -276,9 +323,18 @@ def auditar_assincronicidade(raiz: Path) -> tuple[list[dict[str, Any]], dict[str
         sincronas_bloqueantes: dict[str, str] = {}
         for no in ast.walk(arvore):
             if isinstance(no, ast.FunctionDef):
+                caminhos_sync = _caminhos_locais(no)
+                cache_sync = _params_cache_disco(no)
                 for filho in _escopo_proprio(no):
                     if isinstance(filho, ast.Call):
-                        categoria = _categoria_bloqueio(_nome_chamada(filho.func), filho)
+                        nome_sync = _nome_chamada(filho.func)
+                        if nome_sync.split(".")[0] in cache_sync and nome_sync.rsplit(".", 1)[-1] in {
+                            "obter",
+                            "gravar",
+                        }:
+                            sincronas_bloqueantes[no.name] = "async-io-sincrono"
+                            break
+                        categoria = _categoria_bloqueio(nome_sync, filho, caminhos_sync)
                         if categoria:
                             sincronas_bloqueantes[no.name] = categoria
                             break
@@ -342,6 +398,8 @@ def auditar_assincronicidade(raiz: Path) -> tuple[list[dict[str, Any]], dict[str
                 continue
             metricas["funcoes_async"] += 1
             escopo = _escopo_proprio(no)
+            caminhos_async = _caminhos_locais(no)
+            cache_async = _params_cache_disco(no)
             nomes_escopo = {filho.id for filho in escopo if isinstance(filho, ast.Name)} | {
                 filho.attr for filho in escopo if isinstance(filho, ast.Attribute)
             }
@@ -370,7 +428,13 @@ def auditar_assincronicidade(raiz: Path) -> tuple[list[dict[str, Any]], dict[str
                         f"{relativo}:{filho.lineno} {nome} dentro de async {no.name}",
                     )
                     continue
-                categoria = _categoria_bloqueio(nome, filho)
+                if nome.split(".")[0] in cache_async and atributo in {"obter", "gravar"}:
+                    registrar(
+                        "async-io-sincrono",
+                        f"{relativo}:{filho.lineno} {nome} (cache em disco) em async {no.name}",
+                    )
+                    continue
+                categoria = _categoria_bloqueio(nome, filho, caminhos_async)
                 if categoria:
                     registrar(categoria, f"{relativo}:{filho.lineno} {nome} em async {no.name}")
                 elif nome in sincronas_bloqueantes:
@@ -488,15 +552,19 @@ def auditar(raiz: Path) -> list[dict[str, Any]]:
                 r"\s+",
                 " ",
                 re.sub(
-                    r"(?m)^\s*>\s?",
+                    r"[*`]",
                     "",
-                    re.split(r"(?m)^##\s+.*Registro.*$", texto, maxsplit=1)[0],
+                    re.sub(
+                        r"(?m)^\s*>\s?",
+                        "",
+                        re.split(r"(?m)^##\s+.*Registro.*$", texto, maxsplit=1)[0],
+                    ),
                 ),
             )
             codigo_publicado = bool(
                 re.search(
-                    rf"{re.escape(versao)}\s+(?:está\s+)?publicada"
-                    rf"|versão\s+{re.escape(versao)}\s+publicada",
+                    rf"{re.escape(versao)}\s+(?:(?:está|foi)\s+)?publicada"
+                    rf"|versão\s+{re.escape(versao)}\s+(?:(?:está|foi)\s+)?publicada",
                     corpo_atual,
                 )
             )

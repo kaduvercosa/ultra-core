@@ -164,7 +164,7 @@ def test_workflows_da_auditoria_com_modelo_colavel() -> None:
     assert "git worktree add" in reutilizavel
     # Branch com commit humano e sem PR aberto é preservada; rodada
     # usa branch datada, sem ressuscitar mudança de PR fechado.
-    assert "auditoria/semanal-$(date +%Y%m%d)" in reutilizavel
+    assert "auditoria/semanal-$(date +%Y%m%d%H%M%S)" in reutilizavel
     chamador = (RAIZ / ".github" / "workflows" / "auditoria-semanal.yml").read_text(encoding="utf-8")
     assert 'cron: "0 12 * * 1"' in chamador
     assert "workflow_dispatch:" in chamador
@@ -280,6 +280,46 @@ def test_pypi_em_citacao_quebrada_e_negacao(tmp_path: Path) -> None:
     # Negação: código ainda não publicado + PyPI anterior é legítimo.
     (raiz / "README.md").write_text(
         "# Programa\n\nA 1.2.3 ainda não foi publicada; o PyPI serve a 1.2.2.\n",
+        encoding="utf-8",
+    )
+    assert auditoria.auditar(raiz) == []
+
+
+def test_async_path_cache_e_artwork_str(tmp_path: Path) -> None:
+    raiz = _repo(tmp_path)
+    pacote = raiz / "programa"
+    pacote.mkdir()
+    (pacote / "modulo.py").write_text(
+        "from pathlib import Path\n"
+        "\n"
+        "def _obter(cache: CacheCompartilhado | None, chave):\n"
+        "    return cache.obter(chave) if cache else None\n"
+        "\n"
+        "async def buscar(root, artwork: str, cache):\n"
+        "    root_path = Path(root)\n"
+        "    if not root_path.is_dir():\n"
+        "        return None\n"
+        "    url = artwork.replace('100x100bb', '600x600bb')\n"
+        "    return url, _obter(cache, 'k')\n",
+        encoding="utf-8",
+    )
+    achados, _metricas = auditoria.auditar_assincronicidade(raiz)
+    evidencias = " ".join(e for a in achados for e in a.get("evidencia", []))
+    assert "root_path.is_dir" in evidencias
+    assert "_obter" in evidencias
+    assert "artwork.replace" not in evidencias
+
+
+def test_pypi_foi_publicada_markdown(tmp_path: Path) -> None:
+    raiz = _repo(tmp_path)
+    (raiz / "README.md").write_text(
+        "# Programa\n\nA **1.2.3** foi publicada no PyPI. Quem instala do PyPI recebe a 1.2.2.\n",
+        encoding="utf-8",
+    )
+    achados = [a for a in auditoria.auditar(raiz) if a["tipo"] == "versao-docs"]
+    assert len(achados) == 1
+    (raiz / "README.md").write_text(
+        "# Programa\n\nA **1.2.3** não foi publicada; o PyPI serve a 1.2.2.\n",
         encoding="utf-8",
     )
     assert auditoria.auditar(raiz) == []

@@ -140,7 +140,7 @@ jobs:
           fi
           pr_aberto="$(gh pr list --head auditoria/semanal --state open --json url --jq '.[0].url // empty')"
           if [ -n "$humano" ] && [ -z "$pr_aberto" ]; then
-            branch="auditoria/semanal-$(date +%Y%m%d)"
+            branch="auditoria/semanal-$(date +%Y%m%d%H%M%S)"
             echo "::warning::branch auditoria/semanal tem commit humano sem PR aberto; preservada intocada, rodada usa $branch"
             humano=""
           fi
