@@ -209,12 +209,19 @@ CHAVES_COMUNS: tuple[ChaveConfig, ...] = (
         antigas=(("fetch_lyrics", False), ("embed_lyrics", False)),
         descricao="buscar e embutir letra sincronizada",
     ),
+    # Legada: quem manda no destino é lyrics_location (padrão
+    # embutida). save_lrc não entra no completar -- completar com
+    # save_lrc=true fazia tidal/deezer gravarem .lrc arquivo mesmo com
+    # lyrics_location=embutida. Explícito antigo sem lyrics_location
+    # migra o local (ambos/arquivo); com lyrics_location presente, o
+    # valor lido deriva dele (ver valor_bruto).
     ChaveConfig(
         "save_lrc",
         "bool",
-        "true",
+        "false",
         antigas=(("no_lrc_files", True),),
-        descricao="gravar arquivo .lrc",
+        completavel=False,
+        descricao="legada: deriva de lyrics_location (arquivo/ambos grava .lrc)",
     ),
     # Só sincronizada é o padrão compartilhado (aprovado 2026-12-26):
     # letra plana/TTML sem tempos é descartada e nunca apaga a existente.
@@ -448,6 +455,16 @@ def valor_bruto(cfg: configparser.ConfigParser, secao: str, chave: ChaveConfig) 
     ``origem`` é o nome da chave de onde o valor veio (para diagnóstico).
     Nas antigas com inversão, o booleano já volta invertido em texto.
     """
+    if chave.nome == "save_lrc" and cfg.has_option(secao, "lyrics_location"):
+        # lyrics_location é a escolha atual e manda no destino: com
+        # embutida, save_lrc lido é false mesmo se um completar antigo
+        # gravou save_lrc=true no arquivo (o arquivo não é reescrito,
+        # só a leitura deriva). arquivo/ambos -> true.
+        local = cfg.get(secao, "lyrics_location").strip().lower()
+        return ("true" if local in ("arquivo", "ambos") else "false"), "lyrics_location"
+    if chave.nome == "save_lrc" and _bool_opcao(cfg, secao, "lyrics_ttml"):
+        # lyrics_ttml=true legado migra local para ambos (superset).
+        return "true", "lyrics_ttml"
     if cfg.has_option(secao, chave.nome):
         return cfg.get(secao, chave.nome), chave.nome
     if chave.nome in ("lyrics_format", "lyrics_location"):

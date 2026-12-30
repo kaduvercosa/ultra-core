@@ -47,7 +47,11 @@ def test_leitura_defaults_unificados(tmp_path):
     assert valores["max_workers"] == 3
     assert valores["allow_quality_fallback"] is True
     assert valores["lyrics"] is True
-    assert valores["save_lrc"] is True
+    # Padrão lrc + embutida: save_lrc legado deriva do local (false).
+    assert valores["save_lrc"] is False
+    assert valores["lyrics_format"] == "lrc"
+    assert valores["lyrics_location"] == "embutida"
+    assert valores["lyrics_word_sync"] is False
     assert valores["lyrics_translation_lang"] == "pt"
     # Tradução automática é opt-in: desligada por padrão.
     assert valores["lyrics_auto_translation"] is False

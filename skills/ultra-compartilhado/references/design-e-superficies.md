@@ -163,8 +163,14 @@ está na skill de cada programa.
   `lyrics_word_sync` independente e desligado por padrão. Original e
   tradução intercalados no mesmo timestamp é o que o player do dono
   (Neutron) mostra certo; sidecar/campo separado não substitui a principal
-  embutida. Destino fora da matriz nunca apaga letra existente; valor
-  inválido é erro claro nomeando a chave e os aceitos.
+  embutida. `save_lrc` é legado: fora do completar, valor lido derivado
+  de `lyrics_location` (embutida = false, sem vazar arquivo); explícito
+  antigo sem local migra o local. Monolíngue + tradução sincronizada sobe
+  para intercalada de timestamps iguais sem rebaixar; no `--force`, TTML/
+  campo/timestamps diferentes convertem localmente quando nenhuma
+  candidata serve; sidecar `.lrc` é fonte e só é completado/subido
+  conforme o destino. Destino fora da matriz nunca apaga letra existente;
+  valor inválido é erro claro nomeando a chave e os aceitos.
 
 ## Capa
 

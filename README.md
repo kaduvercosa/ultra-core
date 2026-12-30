@@ -26,7 +26,11 @@ dependência deles, junto com o comando `udl`/`ultra-dl`.
 > assincronicidade, exceções async documentadas e validadas),
 > o cache persistente do MusicBrainz e a checagem da raiz do
 > scan fora do laço de eventos e o prazo da busca de nome da
-> fila sem passar do orçamento concedido. A **0.10.8
+> fila sem passar do orçamento concedido e as letras
+> LRC/Neutron do núcleo (padrão `lrc`+`embutida`,
+> `save_lrc` legado fora do completar e derivado do local,
+> upgrade bilíngue intercalado e conversão local no
+> `--force`). A **0.10.8
 > publicada** corrige a leitura de tags quando o áudio não
 > existe; sidecars
 > `.lrc` e `.ttml` continuam disponíveis. `only_synced_lyrics=true`
@@ -522,8 +526,15 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
   automática, humana vence), `xml:id`/`for` por linha, `end` só
   conhecido ou da próxima linha e spans de palavra da fonte mesmo
   com o LRC só por linha. Retroativo sem rede/Google
-  (`aplicar_derivados_letra`) só acrescenta campo/TTML derivável
-  inequívoco, sem apagar nem substituir existente, idempotente;
+  (`aplicar_derivados_letra`) completa o destino que falta a partir
+  de principal+campo, TTML embutido/arquivo e sidecar `.lrc`, sobe
+  principal/sidecar monolíngue ou plano para a bilíngue intercalada
+  de timestamps iguais sem rebaixar, e com `forcar=True` converte
+  campo/intercalada com timestamps diferentes pareando pela ordem;
+  campo/TTML/sidecar fora do destino nunca é apagado, idempotente.
+  `save_lrc` é legado: não entra no `config completar` e o valor
+  lido deriva de `lyrics_location` (embutida = `false`), sem vazar
+  destino arquivo; explícito antigo sem local migra o local;
   `.ttml` é relacionado da faixa no `organize`
   (`relacionados_letra`/`destino_relacionado`).
 - HTTP resiliente (cooldown de 429, orçamento de espera por fonte).

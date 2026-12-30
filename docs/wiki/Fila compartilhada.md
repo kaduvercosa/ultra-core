@@ -37,7 +37,8 @@
 > (2026-12-29, release `v0.10.8`) traz o fix #102 para não ler
 > tags embutidas antes de o áudio existir. A **0.10.9 está
 > preparada** na `master`, sem tag/release: o prazo da busca de
-> nome ao adicionar nunca passa do orçamento concedido (#109).
+> nome ao adicionar nunca passa do orçamento concedido (#109) e
+> as letras LRC/Neutron do núcleo entram no acumulado.
 
 Uma fila só para os quatro programas. Não existe fila "do Qobuz",
 "do Tidal" nem "do Deezer": existe a fila, e cada item sabe qual

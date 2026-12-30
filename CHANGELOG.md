@@ -7,6 +7,24 @@
 Preparada na `master`, ainda sem tag/release; o PyPI serve a
 0.10.8 (2026-12-29, release `v0.10.8`) até o lançamento.
 
+- **Letras LRC/Neutron no núcleo:** padrão `lyrics_format=lrc`,
+  `lyrics_location=embutida`, `lyrics_word_sync=false` fechado na
+  configuração: `save_lrc` legado sai do `config completar` (completar
+  com `save_lrc=true` fazia tidal/deezer gravarem `.lrc` arquivo mesmo
+  com local embutida) e o valor lido deriva de `lyrics_location`
+  (embutida = `false`, arquivo/ambos = `true`); explícito antigo sem
+  local continua migrando o local e escolha explícita ttml/ambos é
+  preservada. Existente monolíngue + campo de tradução sincronizado
+  sobe para a LRC bilíngue intercalada original/tradução com
+  timestamps iguais (Neutron), sem rebaixar e sem apagar o campo;
+  candidata monolíngue não rebaixa principal+campo. Quando nenhuma
+  candidata nova serve, o motor converte/completa localmente a partir
+  de TTML embutido/arquivo, campo separado e sidecar `.lrc` existente
+  (fonte sempre; completado/subido só conforme o destino, intacto
+  fora dele); com `--force`, campo/intercalada com timestamps
+  diferentes também convertem pareando pela ordem. Só sincronizada
+  por padrão e valor vazio nunca apaga existente.
+
 - **Correções de assincronicidade (#107):** a leitura e a gravação
   do cache persistente do MusicBrainz e a checagem `Path.is_dir`
   da raiz do scan da biblioteca saem do laço de eventos para o
