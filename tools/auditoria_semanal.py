@@ -292,20 +292,28 @@ def _anotacoes_async(caminho: Path) -> dict[tuple[int, str], str]:
     ``# async-audit: accept[async-bloqueio] — motivo e restrição``.
     Anotação sem categoria conhecida ou sem motivo útil não suprime nada.
     """
+    texto = _texto(caminho)
+    linhas = texto.splitlines()
     anotacoes: dict[tuple[int, str], str] = {}
-    for numero, linha in enumerate(_texto(caminho).splitlines(), 1):
-        antes, separador, comentario = linha.partition("#")
-        if not separador:
-            continue
-        achado = _PADRAO_EXCECAO_ASYNC.search(comentario)
-        if not achado:
-            continue
-        tipo = achado.group("tipo")
-        motivo = achado.group("motivo").strip()
-        if tipo not in _CATEGORIAS_ASYNC or len(motivo) < 12:
-            continue
-        alvo = numero if antes.strip() else numero + 1
-        anotacoes[(alvo, tipo)] = motivo
+    try:
+        tokens = tokenize.generate_tokens(io.StringIO(texto).readline)
+        comentarios = (token for token in tokens if token.type == tokenize.COMMENT)
+        for token in comentarios:
+            numero = token.start[0]
+            prefixo = linhas[numero - 1][: token.start[1]]
+            achado = _PADRAO_EXCECAO_ASYNC.search(token.string)
+            if not achado:
+                continue
+            tipo = achado.group("tipo")
+            motivo = achado.group("motivo").strip()
+            if tipo not in _CATEGORIAS_ASYNC or len(motivo) < 12:
+                continue
+            alvo = numero if prefixo.strip() else numero + 1
+            anotacoes[(alvo, tipo)] = motivo
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        # Em arquivo que não tokeniza, não confiar em uma possível
+        # supressão; os avisos originais continuam visíveis.
+        return {}
     return anotacoes
 
 
@@ -405,37 +413,61 @@ def auditar_assincronicidade(raiz: Path) -> tuple[list[dict[str, Any]], dict[str
                         and isinstance(no.args[0].value, int)
                         and (no.args[0].value == 0 or no.args[0].value > 64)
                     ):
-                        registrar(
+                        registrar_async(
                             "async-pool-sem-teto",
                             f"{relativo}:{no.lineno} {nome}({no.args[0].value})",
+                            linha=no.lineno,
+                            relativo=relativo,
+                            anotacoes=anotacoes,
                         )
                 if nome in {"asyncio.Queue", "queue.Queue"}:
                     if no.args or any(chave.arg == "maxsize" for chave in no.keywords):
                         metricas["filas_com_teto"] += 1
                     else:
-                        registrar("async-fila-sem-teto", f"{relativo}:{no.lineno} {nome}() sem maxsize")
+                        registrar_async(
+                            "async-fila-sem-teto",
+                            f"{relativo}:{no.lineno} {nome}() sem maxsize",
+                            linha=no.lineno,
+                            relativo=relativo,
+                            anotacoes=anotacoes,
+                        )
                 if atributo in {"ThreadPoolExecutor", "ProcessPoolExecutor"}:
                     maximo = next((c.value for c in no.keywords if c.arg == "max_workers"), None)
                     if maximo is None and not no.args:
-                        registrar("async-pool-sem-teto", f"{relativo}:{no.lineno} {nome}() sem max_workers")
+                        registrar_async(
+                            "async-pool-sem-teto",
+                            f"{relativo}:{no.lineno} {nome}() sem max_workers",
+                            linha=no.lineno,
+                            relativo=relativo,
+                            anotacoes=anotacoes,
+                        )
                     elif isinstance(maximo, ast.Constant) and (
                         maximo.value is None or (isinstance(maximo.value, int) and maximo.value > 32)
                     ):
-                        registrar(
+                        registrar_async(
                             "async-pool-sem-teto",
                             f"{relativo}:{no.lineno} {nome}(max_workers={maximo.value})",
+                            linha=no.lineno,
+                            relativo=relativo,
+                            anotacoes=anotacoes,
                         )
                 if atributo == "run_in_executor" and no.args:
                     primeiro = no.args[0]
                     if isinstance(primeiro, ast.Constant) and primeiro.value is None:
-                        registrar(
+                        registrar_async(
                             "async-pool-padrao",
                             f"{relativo}:{no.lineno} run_in_executor(None, ...) pool padrão compartilhado",
+                            linha=no.lineno,
+                            relativo=relativo,
+                            anotacoes=anotacoes,
                         )
                     if len(no.args) > 1 and isinstance(no.args[1], ast.Name) and no.args[1].id in nomes_async:
-                        registrar(
+                        registrar_async(
                             "async-offload-errado",
                             f"{relativo}:{no.lineno} run_in_executor de função async {no.args[1].id}",
+                            linha=no.lineno,
+                            relativo=relativo,
+                            anotacoes=anotacoes,
                         )
                 if (
                     atributo == "to_thread"
@@ -443,9 +475,12 @@ def auditar_assincronicidade(raiz: Path) -> tuple[list[dict[str, Any]], dict[str
                     and isinstance(no.args[0], ast.Name)
                     and no.args[0].id in nomes_async
                 ):
-                    registrar(
+                    registrar_async(
                         "async-offload-errado",
                         f"{relativo}:{no.lineno} to_thread de função async {no.args[0].id}",
+                        linha=no.lineno,
+                        relativo=relativo,
+                        anotacoes=anotacoes,
                     )
             if not isinstance(no, ast.AsyncFunctionDef):
                 continue
