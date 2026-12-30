@@ -41,6 +41,18 @@ Preparada na `master`, ainda sem tag/release; o PyPI serve a
   e `udl` delega a flag fiel ao dono; dry-run não grava e repetir é
   idempotente (`tests/test_force_matriz.py`).
 
+- **Explicação de cada opção do `config.ini`:** auditoria do
+  inventário achou 17 chaves comuns sem `descricao`
+  (`interactive_sort_date`, `default_limit`, `max_workers`,
+  `retries`, `requests_per_minute`, modelos de nome
+  `folder/track/multiple_disc_track_format`/`playlist_folder`,
+  `embedded/saved_art_size`, `lyrics_providers`,
+  `lyrics_word_sync`, `lyrics_translation_lang`, `no_database`,
+  `write_sentinel`, `disable_keyring`) e descrições que não chegavam
+  ao usuário. Agora toda chave comum tem descrição (teste de
+  inventário) e o `config completar` grava cada chave acrescentada
+  com `# chave: descrição` no próprio `config.ini`.
+
 - **Correções de assincronicidade (#107):** a leitura e a gravação
   do cache persistente do MusicBrainz e a checagem `Path.is_dir`
   da raiz do scan da biblioteca saem do laço de eventos para o

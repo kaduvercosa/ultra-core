@@ -794,14 +794,17 @@ def gravar_tags(
     suporte e propaga erros do mutagen -- quem chama decide.
     """
     opcoes = opcoes or OpcoesTags()
-    novas = _sem_valores_vazios(normalizar_tags(tags, opcoes), opcoes)
+    brutas = normalizar_tags(tags, opcoes)
+    # Chave entregue vazia continua explícita: não apaga o gravado e
+    # também não libera a derivação de link do COMMENT por cima dele.
+    explicitas = set(brutas)
+    novas = _sem_valores_vazios(brutas, opcoes)
     if novas.get("COMMENT"):
         valores_comentario = novas["COMMENT"]
         ordenado = ordenar_comentario(
             valores_comentario[0] if len(valores_comentario) == 1 else valores_comentario
         )
         novas["COMMENT"] = [ordenado] if ordenado else []
-    explicitas = set(novas)
     # remover_chaves não ressuscita par número/total nem vence o dicionário.
     for chave in opcoes.remover_chaves:
         if chave not in explicitas:
@@ -1101,12 +1104,13 @@ class SessaoArquivo:
         novas: dict[str, list[str]] = {}
         explicitas: set[str] = set()
         if tags is not None:
-            novas = _sem_valores_vazios(normalizar_tags(tags, opcoes), opcoes)
+            brutas = normalizar_tags(tags, opcoes)
+            explicitas = set(brutas)  # vazio entregue continua explícito
+            novas = _sem_valores_vazios(brutas, opcoes)
             if novas.get("COMMENT"):
                 valores = novas["COMMENT"]
                 ordenado = ordenar_comentario(valores[0] if len(valores) == 1 else valores)
                 novas["COMMENT"] = [ordenado] if ordenado else []
-            explicitas = set(novas)
             for chave in opcoes.remover_chaves:
                 if chave not in explicitas:
                     novas.setdefault(chave, [])

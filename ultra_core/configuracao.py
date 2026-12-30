@@ -116,7 +116,12 @@ CHAVES_COMUNS: tuple[ChaveConfig, ...] = (
         opcoes=LAYOUTS_INTERATIVOS,
         descricao="layout da lista interativa",
     ),
-    ChaveConfig("interactive_sort_date", "bool", "false"),
+    ChaveConfig(
+        "interactive_sort_date",
+        "bool",
+        "false",
+        descricao="ordenar a lista interativa por data (false = ordem do serviço)",
+    ),
     ChaveConfig("progress_bar", "bool", "true", descricao="barra de progresso sequencial"),
     ChaveConfig("progress_json", "bool", "false", descricao="progresso em JSON"),
     # Pasta e qualidade (default do programa/serviço)
@@ -142,12 +147,38 @@ CHAVES_COMUNS: tuple[ChaveConfig, ...] = (
         antigas=(("no_fallback", True),),
         descricao="aceitar qualidade menor quando a pedida não existe",
     ),
-    ChaveConfig("default_limit", "int", "500", minimo=1),
+    ChaveConfig(
+        "default_limit",
+        "int",
+        "500",
+        minimo=1,
+        descricao="limite padrão de itens por listagem/busca",
+    ),
     # Desempenho e rede
-    ChaveConfig("max_workers", "int", "3", minimo=1, maximo=16),
+    ChaveConfig(
+        "max_workers",
+        "int",
+        "3",
+        minimo=1,
+        maximo=16,
+        descricao="downloads em paralelo (1 = barra sequencial)",
+    ),
     ChaveConfig("delay", "float", "0", minimo=0, descricao="pausa (s) entre faixas"),
-    ChaveConfig("retries", "int", "5", minimo=1, maximo=10),
-    ChaveConfig("requests_per_minute", "int", "240", minimo=1),
+    ChaveConfig(
+        "retries",
+        "int",
+        "5",
+        minimo=1,
+        maximo=10,
+        descricao="tentativas por faixa antes de marcar falha",
+    ),
+    ChaveConfig(
+        "requests_per_minute",
+        "int",
+        "240",
+        minimo=1,
+        descricao="teto de requisições por minuto ao serviço",
+    ),
     # FFmpeg explícito estilo yt-dlp (ultra_core.ffmpeg): pasta ou
     # arquivo, ~/$VAR/%VAR% expandidos na descoberta. Vazio =
     # ULTRA_CORE_FFMPEG_LOCATION > $APPDIR/bin > PATH seguro. O
@@ -161,10 +192,30 @@ CHAVES_COMUNS: tuple[ChaveConfig, ...] = (
         descricao="pasta ou arquivo do FFmpeg (vazio = ambiente/$APPDIR/bin/PATH)",
     ),
     # Nomes de pasta e arquivo (templates únicos da biblioteca)
-    ChaveConfig("folder_format", "texto", DEFAULT_FOLDER),
-    ChaveConfig("track_format", "texto", DEFAULT_TRACK),
-    ChaveConfig("multiple_disc_track_format", "texto", DEFAULT_MULTIPLE_DISC_TRACK),
-    ChaveConfig("playlist_folder", "texto", TEMPLATE_PASTA_PLAYLIST),
+    ChaveConfig(
+        "folder_format",
+        "texto",
+        DEFAULT_FOLDER,
+        descricao="modelo do nome da pasta do álbum ({artist}, {album}, {year}...)",
+    ),
+    ChaveConfig(
+        "track_format",
+        "texto",
+        DEFAULT_TRACK,
+        descricao="modelo do nome do arquivo da faixa ({tracknumber}, {title}...)",
+    ),
+    ChaveConfig(
+        "multiple_disc_track_format",
+        "texto",
+        DEFAULT_MULTIPLE_DISC_TRACK,
+        descricao="modelo do nome da faixa em álbum com vários discos",
+    ),
+    ChaveConfig(
+        "playlist_folder",
+        "texto",
+        TEMPLATE_PASTA_PLAYLIST,
+        descricao="modelo do nome da pasta de playlist",
+    ),
     # Capas
     ChaveConfig(
         "embed_art",
@@ -174,8 +225,20 @@ CHAVES_COMUNS: tuple[ChaveConfig, ...] = (
         descricao="embutir a capa no arquivo",
     ),
     ChaveConfig("save_cover_file", "bool", "true", descricao="gravar cover.jpg solto"),
-    ChaveConfig("embedded_art_size", "texto", "org", antigas=(("cover_size", False),)),
-    ChaveConfig("saved_art_size", "texto", "org", antigas=(("cover_size", False),)),
+    ChaveConfig(
+        "embedded_art_size",
+        "texto",
+        "org",
+        antigas=(("cover_size", False),),
+        descricao="tamanho da capa embutida (org = original; ou largura em px)",
+    ),
+    ChaveConfig(
+        "saved_art_size",
+        "texto",
+        "org",
+        antigas=(("cover_size", False),),
+        descricao="tamanho da capa solta cover.jpg (org = original; ou largura em px)",
+    ),
     # Capa Apple HQ + links Apple Music (ultra_core.apple): og_cover liga a
     # busca da capa original na Apple (mesma chave/default históricos do
     # qobuz); desligada, vale só a capa do serviço, sem links Apple novos.
@@ -234,9 +297,24 @@ CHAVES_COMUNS: tuple[ChaveConfig, ...] = (
         "true",
         descricao="só letra sincronizada (false libera plana nativa do programa)",
     ),
-    ChaveConfig("lyrics_providers", "texto", ""),
-    ChaveConfig("lyrics_word_sync", "bool", "false"),
-    ChaveConfig("lyrics_translation_lang", "texto", "pt"),
+    ChaveConfig(
+        "lyrics_providers",
+        "texto",
+        "",
+        descricao="ordem/subconjunto de provedores de letra (vazio = cascata padrão)",
+    ),
+    ChaveConfig(
+        "lyrics_word_sync",
+        "bool",
+        "false",
+        descricao="sincronização por palavra/letra na LRC (false = linha por linha, Neutron)",
+    ),
+    ChaveConfig(
+        "lyrics_translation_lang",
+        "texto",
+        "pt",
+        descricao="idioma alvo da tradução da letra",
+    ),
     # Tradução automática é opt-in e vem desligada: ligada, quando nenhuma
     # fonte traz tradução humana, as linhas da letra são enviadas ao Google
     # Tradutor web não oficial (pode limitar/mudar sem aviso; falha mantém
@@ -308,9 +386,24 @@ CHAVES_COMUNS: tuple[ChaveConfig, ...] = (
         descricao="teto da lixeira do iOS em MB (0 = sem teto; graça de 1 hora)",
     ),
     # Estado/biblioteca
-    ChaveConfig("no_database", "bool", "false"),
-    ChaveConfig("write_sentinel", "bool", "true"),
-    ChaveConfig("disable_keyring", "bool", "false"),
+    ChaveConfig(
+        "no_database",
+        "bool",
+        "false",
+        descricao="não usar o banco local de downloads/biblioteca",
+    ),
+    ChaveConfig(
+        "write_sentinel",
+        "bool",
+        "true",
+        descricao="gravar o marcador de download completo na pasta",
+    ),
+    ChaveConfig(
+        "disable_keyring",
+        "bool",
+        "false",
+        descricao="não guardar credenciais no chaveiro do sistema",
+    ),
 )
 
 # Chaves que nunca são impressas nem aceitas no `set` genérico.
@@ -919,9 +1012,28 @@ def completar(
         return []
     with open(caminho, encoding="utf-8") as arquivo:
         texto = arquivo.read()
+    tabela = tabela_completa(extras)
     acrescentadas: list[str] = []
     for nome, valor in ausentes.items():
-        texto, _antigo = definir_no_texto(texto, secao_real, nome, valor, criar=True)
+        # Cada chave acrescentada leva a explicação da tabela como
+        # comentário no próprio config.ini: é onde o usuário lê o
+        # que a opção faz, sem caçar em outro lugar.
+        descricao = tabela[nome].descricao.strip()
+        if descricao:
+            texto, _antigo = definir_no_texto(texto, secao_real, nome, valor, criar=True)
+            linhas = texto.splitlines()
+            dentro = False
+            for indice, linha in enumerate(linhas):
+                secao_linha = _SECAO.match(linha)
+                if secao_linha:
+                    dentro = secao_linha.group("nome").strip().lower() == secao_real.lower()
+                    continue
+                if dentro and linha.strip().lower().startswith(f"{nome} ="):
+                    linhas.insert(indice, f"# {nome}: {descricao}")
+                    break
+            texto = "\n".join(linhas) + ("\n" if texto.endswith("\n") else "")
+        else:
+            texto, _antigo = definir_no_texto(texto, secao_real, nome, valor, criar=True)
         acrescentadas.append(nome)
     gravar_texto(caminho, texto)
     return acrescentadas

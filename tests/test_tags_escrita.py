@@ -310,6 +310,20 @@ class TestLinkTags:
         lidas = ler_tags(arquivo, VOCAB_QOBUZ)
         assert lidas["QOBUZ_APP_TRACK_URL"] == ["https://exemplo.invalid/x"]
 
+    def test_campo_de_link_vazio_nao_libera_derivacao(self, arquivo):
+        gravar_tags(
+            arquivo,
+            {"COMMENT": COMENTARIO, "QOBUZ_APP_TRACK_URL": "https://exemplo.invalid/x"},
+            vocabulario=VOCAB_QOBUZ,
+        )
+        gravar_tags(
+            arquivo,
+            {"TITLE": "Y", "QOBUZ_APP_TRACK_URL": ""},
+            vocabulario=VOCAB_QOBUZ,
+        )
+        lidas = ler_tags(arquivo, VOCAB_QOBUZ)
+        assert lidas["QOBUZ_APP_TRACK_URL"] == ["https://exemplo.invalid/x"]
+
     def test_desligado_nao_mexe_nas_tags_de_link(self, arquivo):
         gravar_tags(arquivo, {"COMMENT": COMENTARIO}, vocabulario=VOCAB_QOBUZ)
         gravar_tags(
