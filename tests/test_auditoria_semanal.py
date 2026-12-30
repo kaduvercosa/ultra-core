@@ -168,7 +168,9 @@ def test_workflows_da_auditoria_com_modelo_colavel() -> None:
     # PR datado aberto é reutilizado (sem duplicar), emenda do commit
     # do bot conta como humano (autor e committer) e patch parcial já
     # presente não bloqueia a parte nova; build/docker redisparados.
-    assert 'startswith("auditoria/semanal")' in reutilizavel
+    assert 'test("^auditoria/semanal(-[0-9]{14})?$")' in reutilizavel
+    assert "isCrossRepository" in reutilizavel
+    assert "app/github-actions" in reutilizavel
     assert "'%ae %ce'" in reutilizavel
     assert 'grep -Fvx -- "$bot $bot"' in reutilizavel
     assert "ruff-patches" in reutilizavel
