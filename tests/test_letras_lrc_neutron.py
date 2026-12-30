@@ -268,3 +268,80 @@ def test_motor_force_converte_ttml_quando_nenhuma_candidata_serve(tmp_path):
     assert lidas["LYRICS_TTML"][0].strip() == ttml.strip()
     assert not (tmp_path / "faixa.lrc").exists()
     assert not (tmp_path / "faixa.ttml").exists()
+
+
+def test_upgrade_preserva_word_sync_e_pausa(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    principal = "[00:01.000]<00:01.000>Hello <00:01.300>world\n[00:02.000]♪ ♪ ♪\n[00:03.000]<00:03.000>Again"
+    gravar_tags(
+        arquivo,
+        {
+            "LYRICS": principal,
+            "LYRICS-PT": TRADUCAO,
+            "LYRICS_LANG": "en",
+            "LYRICS_SOURCE": "Qobuz",
+        },
+    )
+    sidecar = tmp_path / "faixa.lrc"
+    sidecar.write_text(f"[by:Qobuz]\n[la:en]\n{principal}\n", encoding="utf-8")
+    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="ambos")
+    assert resultado.principal_atualizada is True
+    assert resultado.lrc_atualizado is True
+    esperado = (
+        "[00:01.000]<00:01.000>Hello <00:01.300>world\n"
+        "[00:01.000]Olá mundo\n"
+        "[00:02.000]♪ ♪ ♪\n"
+        "[00:03.000]<00:03.000>Again\n"
+        "[00:03.000]De novo"
+    )
+    assert ler_tags(arquivo)["LYRICS"] == [esperado]
+    assert esperado in sidecar.read_text(encoding="utf-8")
+
+
+def test_save_lrc_deriva_de_lyrics_ttml_legado(tmp_path):
+    caminho = tmp_path / "config.ini"
+    caminho.write_text("[tidal]\nlyrics_ttml = true\n", encoding="utf-8")
+    valores = ler_valores(ler_config(str(caminho)), "tidal")
+    assert valores["save_lrc"] is True
+    assert (valores["lyrics_format"], valores["lyrics_location"]) == ("ambos", "ambos")
+
+
+def test_motor_legado_arquivo_converte_do_sidecar(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    sidecar = tmp_path / "faixa.lrc"
+    sidecar.write_text(f"[by:Qobuz]\n[la:en]\n{ORIGINAL}\n", encoding="utf-8")
+    gravar_tags(arquivo, {"LYRICS-PT": TRADUCAO, "LYRICS_LANG": "en"})
+    engine = LyricsEngine(
+        session=MagicMock(),
+        settings=MagicMock(
+            lyrics_providers=("lrclib",),
+            lyrics_word_sync=False,
+            lyrics_translation_lang="pt",
+            lyrics_auto_translation=False,
+            lyrics_ttml=False,
+            only_synced_lyrics=True,
+            spec_set=[
+                "lyrics_providers",
+                "lyrics_word_sync",
+                "lyrics_translation_lang",
+                "lyrics_auto_translation",
+                "lyrics_ttml",
+                "only_synced_lyrics",
+            ],
+        ),
+    )
+    engine._provider_lrclib = MagicMock(return_value=None)
+    resultado = engine.fetch_and_inject(
+        arquivo,
+        "Artista",
+        "Faixa",
+        "Álbum",
+        quiet=True,
+        embed_lyrics=False,
+        save_lrc=True,
+        forcar=True,
+    )
+    assert resultado["success"] is True
+    assert resultado["saved_external"] is True
+    assert INTERCALADA in sidecar.read_text(encoding="utf-8")
+    assert "LYRICS" not in ler_tags(arquivo)

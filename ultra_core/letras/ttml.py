@@ -1198,6 +1198,59 @@ def aplicar_derivados_letra(
         linhas_texto, _offset = _analisar_lrc(texto)
         return any(linha_texto.inicio_ms is not None and linha_texto.texto for linha_texto in linhas_texto)
 
+    def _intercalar_preservando(texto_existente: str) -> str:
+        """Intercala a tradução preservando as linhas já gravadas.
+
+        Tempos por palavra (LRC estendido) e marcas de pausa do texto
+        existente ficam byte a byte; só a linha da tradução entra,
+        no timestamp do original. Sem correspondência verso a verso
+        com a estruturada, cai no texto derivado por linha.
+        """
+        if not texto_existente.strip() or not estruturada.bilingue:
+            return texto_principal_lrc(estruturada)
+        linhas_existentes, offset_existente = _analisar_lrc(texto_existente)
+        if offset_existente:
+            return texto_principal_lrc(estruturada)
+        uteis_existentes = [
+            linha.texto
+            for linha in linhas_existentes
+            if linha.inicio_ms is not None and linha.texto and linha.texto != _PAUSA
+        ]
+        originais = [linha.texto for linha in estruturada.linhas if linha.texto and linha.texto != _PAUSA]
+        if uteis_existentes != originais:
+            return texto_principal_lrc(estruturada)
+        traducoes_por_tempo: dict[int, list[str]] = {}
+        fila_posicional: list[str] = []
+        for linha_estruturada in estruturada.linhas:
+            if linha_estruturada.traducao and linha_estruturada.inicio_ms is not None:
+                traducoes_por_tempo.setdefault(linha_estruturada.inicio_ms, []).append(
+                    linha_estruturada.traducao
+                )
+                fila_posicional.append(linha_estruturada.traducao)
+        saida: list[str] = []
+        for bruta in texto_existente.splitlines():
+            marcas = list(_TAG_LRC_RE.finditer(bruta.strip()))
+            if not marcas or not bruta.strip().startswith("["):
+                if bruta.strip():
+                    saida.append(bruta)
+                continue
+            resto = _TAG_LRC_RE.sub("", bruta.strip()).strip()
+            visivel, _palavras = _palavras_de_lrc(resto)
+            for tag in marcas:
+                tempo = _ms(tag.group(1), tag.group(2), tag.group(3))
+                saida.append(f"{_marca_lrc(tempo)}{resto}" if resto else _marca_lrc(tempo))
+                if not visivel or visivel == _PAUSA:
+                    continue
+                fila = traducoes_por_tempo.get(tempo, [])
+                traducao_linha = fila.pop(0) if fila else None
+                if traducao_linha is None and forcar and fila_posicional:
+                    traducao_linha = fila_posicional.pop(0)
+                elif traducao_linha is not None and traducao_linha in fila_posicional:
+                    fila_posicional.remove(traducao_linha)
+                if traducao_linha:
+                    saida.append(f"{_marca_lrc(tempo)}{traducao_linha}")
+        return "\n".join(saida)
+
     quer_campo = campo_traducao_padrao and (destinos is None or destinos.lrc_embutida)
     quer_ttml_arquivo = gravar_ttml if destinos is None else destinos.ttml_arquivo
     quer_ttml_embutido = bool(destinos and destinos.ttml_embutida)
@@ -1243,7 +1296,7 @@ def aplicar_derivados_letra(
     principal_acrescentada = False
     principal_atualizada = False
     if quer_principal:
-        texto_principal = texto_principal_lrc(estruturada)
+        texto_principal = _intercalar_preservando(principal)
         if texto_principal and texto_principal.strip() != principal.strip():
             novas_tags["LYRICS"] = texto_principal
             principal_acrescentada = not principal
@@ -1328,9 +1381,11 @@ def aplicar_derivados_letra(
             cabecalho.append("[tr:automatica]")
         # Campo separado confirmado: intercala no exportado; principal
         # já intercalada fica bruta (sintaxe de tempos preservada).
-        # Subindo sidecar existente, o corpo é sempre o intercalado de
-        # timestamps iguais derivado da melhor fonte local.
-        if quer_subir_lrc or not principal or not estruturada_da_principal:
+        # Subindo sidecar existente, o corpo é o intercalado de
+        # timestamps iguais preservando word tags/pausas do sidecar.
+        if quer_subir_lrc:
+            corpo = _intercalar_preservando(sidecar_texto)
+        elif not principal or not estruturada_da_principal:
             corpo = texto_principal_lrc(estruturada)
         elif campo_existente and "+" not in idioma:
             # Intercala cada tradução na sua ocorrência, expandindo
