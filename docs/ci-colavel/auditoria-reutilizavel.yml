@@ -148,6 +148,17 @@ jobs:
             branch="$(printf '%s' "$pr_existente" | cut -f1)"
             pr_aberto="$(printf '%s' "$pr_existente" | cut -f2)"
           fi
+          if [ -z "$pr_aberto" ]; then
+            # Branch fixa é origem de PR aberto não selecionado (manual):
+            # ela e o PR ficam intactos; a rodada usa branch datada.
+            pr_manual="$(gh pr list --head auditoria/semanal --state open \
+              --json isCrossRepository \
+              --jq '[.[] | select(.isCrossRepository | not)][0] | if . then "sim" else empty end')"
+            if [ -n "$pr_manual" ]; then
+              echo "::warning::branch auditoria/semanal pertence a PR aberto não selecionado; preservada intocada, rodada usa branch datada nova"
+              branch="auditoria/semanal-$(date +%Y%m%d%H%M%S)"
+            fi
+          fi
           git fetch origin "$branch" || true
           humano=""
           if git rev-parse --verify -q "origin/$branch" > /dev/null; then

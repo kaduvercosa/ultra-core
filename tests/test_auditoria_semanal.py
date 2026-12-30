@@ -171,6 +171,7 @@ def test_workflows_da_auditoria_com_modelo_colavel() -> None:
     assert 'test("^auditoria/semanal(-[0-9]{14})?$")' in reutilizavel
     assert "isCrossRepository" in reutilizavel
     assert "app/github-actions" in reutilizavel
+    assert "pr_manual" in reutilizavel
     assert "'%ae %ce'" in reutilizavel
     assert 'grep -Fvx -- "$bot $bot"' in reutilizavel
     assert "ruff-patches" in reutilizavel
