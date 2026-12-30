@@ -7,6 +7,7 @@ que a busca usa: ``get``/``head`` -> status_code/headers/json/content).
 import asyncio
 import json
 import os
+import threading
 from pathlib import Path
 
 import pytest
@@ -311,6 +312,17 @@ class _MBFake:
         return _R(self.dados)
 
 
+class _MBTrackingCache:
+    def __init__(self):
+        self.calls = []
+
+    def obter(self, chave):
+        self.calls.append(("obter", threading.current_thread().name))
+
+    def gravar(self, chave, valor, **kwargs):
+        self.calls.append(("gravar", threading.current_thread().name))
+
+
 class TestMusicBrainz:
     def test_lookup_matching_estrito_com_ua_do_programa(self, monkeypatch):
         monkeypatch.setattr(musicbrainz.asyncio, "sleep", lambda *_: _coro())
@@ -373,6 +385,68 @@ class TestMusicBrainz:
             )
         )
         assert resultado is None
+
+    def test_lookup_by_isrc_cache_persistente_roda_no_executor_de_disco(self):
+        cache = _MBTrackingCache()
+        isrc = "USXXX2000011"
+        musicbrainz._MB_CACHE.pop(isrc, None)
+        resultado = asyncio.run(
+            musicbrainz.lookup_by_isrc(
+                isrc,
+                session=_MBFake(
+                    {
+                        "recordings": [
+                            {
+                                "id": "rec-11",
+                                "releases": [{"id": "rel-11"}],
+                                "artist-credit": [{"artist": {"id": "art-11"}}],
+                            }
+                        ]
+                    }
+                ),
+                cache=cache,
+            )
+        )
+
+        assert resultado == ("rec-11", "rel-11", "art-11")
+        assert [chamada for chamada, _ in cache.calls] == ["obter", "gravar"]
+        assert all(nome.startswith("ultra-disco") for _, nome in cache.calls)
+
+    def test_lookup_matching_cache_persistente_roda_no_executor_de_disco(self):
+        cache = _MBTrackingCache()
+        resultado = asyncio.run(
+            musicbrainz.lookup_matching(
+                isrc="USXXX2000012",
+                title="Love Me",
+                album="Debut Album",
+                artists=["Artist X"],
+                upc="123456789012",
+                duration=180,
+                session=_MBFake(
+                    {
+                        "count": 1,
+                        "recordings": [
+                            {
+                                "id": "rec-12",
+                                "title": "Love Me",
+                                "length": 180000,
+                                "artist-credit": [
+                                    {"name": "Artist X", "artist": {"id": "art-12", "name": "Artist X"}}
+                                ],
+                                "releases": [
+                                    {"id": "rel-12", "title": "Debut Album", "barcode": "0123456789012"}
+                                ],
+                            }
+                        ],
+                    }
+                ),
+                cache=cache,
+            )
+        )
+
+        assert resultado == {"track": "rec-12", "album": "rel-12", "artists": ["art-12"]}
+        assert [chamada for chamada, _ in cache.calls] == ["obter", "gravar"]
+        assert all(nome.startswith("ultra-disco") for _, nome in cache.calls)
 
 
 async def _coro():
