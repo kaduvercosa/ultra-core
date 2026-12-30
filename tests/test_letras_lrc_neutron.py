@@ -396,3 +396,79 @@ def test_motor_preserva_word_sync_com_escolha_explicita(tmp_path):
     resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True)
     assert resultado["success"] is True
     assert ler_tags(arquivo)["LYRICS"] == [texto]
+
+
+def test_automatica_nao_substitui_humana_existente(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    gravar_tags(
+        arquivo,
+        {
+            "LYRICS": ORIGINAL,
+            "LYRICS-PT": TRADUCAO_TEMPOS_DIFERENTES,
+            "LYRICS_LANG": "en",
+            "LYRICS_SOURCE": "Qobuz",
+        },
+    )
+    sidecar = tmp_path / "faixa.lrc"
+    sidecar.write_text(
+        "[by:LrcRed]\n[la:en+pt]\n[tr:automatica]\n"
+        "[00:01.000]Hello world\n[00:01.000]Olá, mundo automático\n"
+        "[00:03.000]Again\n[00:03.000]Novamente automático\n",
+        encoding="utf-8",
+    )
+    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida")
+    assert resultado.alterou is False
+    assert "humana" in resultado.motivo
+    assert ler_tags(arquivo)["LYRICS"] == [ORIGINAL]
+
+
+def test_conversao_local_respeita_duracao(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    sidecar = tmp_path / "faixa.lrc"
+    sidecar.write_text("[by:Qobuz]\n[la:en]\n[09:59.000]Longe demais\n", encoding="utf-8")
+    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", duracao=180)
+    assert resultado.alterou is False
+    assert "duração" in resultado.motivo
+    assert "LYRICS" not in ler_tags(arquivo)
+
+
+def test_exportacao_lrc_nova_alinhada_sem_word_sync(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    gravar_tags(
+        arquivo,
+        {
+            "LYRICS": (
+                "[00:01.000]<00:01.000>Hello <00:01.300>world\n"
+                "[00:01.400]Olá mundo\n"
+                "[00:03.000]Again\n"
+                "[00:03.400]De novo"
+            ),
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_SOURCE": "Qobuz",
+        },
+    )
+    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="arquivo", forcar=True)
+    assert resultado.lrc_acrescentado is True
+    texto = (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
+    assert INTERCALADA in texto
+    assert "<00:" not in texto
+
+
+def test_ttml_da_candidata_lrc_estendido_preserva_spans(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    candidata = LyricsCandidate(
+        text="[00:01.000]<00:01.000>Hello <00:01.300>world\n[00:03.000]Again",
+        source="LRCLIB",
+        synchronized=True,
+        language="en",
+    )
+    engine = LyricsEngine(
+        session=MagicMock(),
+        settings=OpcoesLetra(lyrics_providers=("lrclib",), lyrics_format="ttml", lyrics_location="embutida"),
+    )
+    engine._provider_lrclib = MagicMock(return_value=candidata)
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True)
+    assert resultado["success"] is True
+    ttml = ler_tags(arquivo)["LYRICS_TTML"][0]
+    assert "00:00:01.300" in ttml
+    assert "LYRICS" not in ler_tags(arquivo)

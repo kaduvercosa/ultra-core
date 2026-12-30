@@ -1630,11 +1630,6 @@ class LyricsEngine:
                 local=destinos.local,
             )
         candidate = self._reconciliar_idioma(candidate)
-        if not getattr(self.settings, "lyrics_word_sync", False):
-            # Neutron é linha por linha: word-sync da candidata só
-            # fica com lyrics_word_sync=true explícito. A estruturada
-            # (spans) continua alimentando campo/TTML.
-            candidate.text = remover_sincronizacao_palavra_lrc(candidate.text)
         result["synchronized"] = candidate.synchronized
         result["bilingual"] = candidate.bilingual
         result["translation_kind"] = getattr(candidate, "translation_kind", "") or ""
@@ -1649,6 +1644,11 @@ class LyricsEngine:
         # Fonte dentro do próprio TTML (arquivo e embutido): a próxima
         # atualização lê o rank dele, sem herdar o da LRC independente.
         texto_ttml = renderizar_ttml(estruturada, fonte=candidate.source) if estruturada is not None else None
+        if not getattr(self.settings, "lyrics_word_sync", False):
+            # Neutron é linha por linha: word-sync da candidata só
+            # fica com lyrics_word_sync=true explícito. A estruturada
+            # já derivada (spans) continua alimentando campo/TTML.
+            candidate.text = remover_sincronizacao_palavra_lrc(candidate.text)
 
         if dry_run:
             result["embedded_lrc"] = bool(destinos.lrc_embutida)
@@ -3271,6 +3271,7 @@ class LyricsEngine:
                     only_synced_lyrics=self._somente_sincronizadas(),
                     forcar=forcar,
                     lyrics_word_sync=bool(getattr(self.settings, "lyrics_word_sync", False)),
+                    duracao=duration,
                     destinos_exatos=(
                         _DestinosExatos(
                             _lrc_embutida="lrc_embutida" in escrita,

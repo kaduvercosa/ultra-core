@@ -999,6 +999,7 @@ def aplicar_derivados_letra(
     forcar: bool = False,
     destinos_exatos: DestinosLetra | None = None,
     lyrics_word_sync: bool = False,
+    duracao: object = None,
 ) -> ResultadoDerivadosLetra:
     """Retroativo sem rede: completa/converte destinos formato x local.
 
@@ -1196,6 +1197,38 @@ def aplicar_derivados_letra(
     # (principal+campo vence TTML/sidecar equivalentes).
     estruturada, fonte_estruturada, estruturada_da_principal = max(candidatas, key=_chave_candidata)
 
+    def _resultado_sem_tocar(motivo: str) -> ResultadoDerivadosLetra:
+        return ResultadoDerivadosLetra(
+            campo_traducao=campo_existente,
+            ttml=ttml_existente,
+            ttml_embutido=bool(ttml_embutido_existente),
+            lrc=lrc_existente,
+            motivo=motivo,
+            bilingue=estruturada.bilingue,
+            sincronizada=estruturada.sincronizada,
+            fonte=fonte_estruturada or fonte_tags,
+        )
+
+    # Tradução humana já gravada (campo ou intercalada, sem marca de
+    # automática) nunca é substituída/completada por automática de
+    # outro formato, nem sem --force.
+    humana_existente = bool(
+        (tipo != "automatica" and (campo_existente or "+" in idioma))
+        or (sidecar_tipo != "automatica" and "+" in sidecar_idioma)
+    )
+    if estruturada.tipo_traducao == "automatica" and humana_existente:
+        return _resultado_sem_tocar("tradução humana existente preservada (automática não substitui)")
+    # Verso além do fim da faixa (+ folga de 5 s, mesma da cascata) é
+    # versão errada: conversão local não importa alinhamento inválido.
+    try:
+        duracao_s = float(duracao) if duracao is not None else 0.0  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        duracao_s = 0.0
+    if duracao_s > 0 and estruturada.linhas:
+        ultimo_ms = max((linha.inicio_ms or 0) for linha in estruturada.linhas if linha.texto)
+        if ultimo_ms > (duracao_s + 5) * 1000:
+            return _resultado_sem_tocar("letra local além da duração da faixa (versão errada)")
+
     def _intercalada_timestamps_iguais(texto: str) -> bool:
         """Principal já bilíngue intercalada com timestamps iguais."""
         linhas_texto, offset_texto = _analisar_lrc(texto)
@@ -1236,14 +1269,14 @@ def aplicar_derivados_letra(
         originais = [linha.texto for linha in estruturada.linhas if linha.texto and linha.texto != _PAUSA]
         if uteis_existentes != originais:
             return texto_principal_lrc(estruturada)
-        traducoes_por_tempo: dict[int, list[str]] = {}
-        fila_posicional: list[str] = []
-        for linha_estruturada in estruturada.linhas:
-            if linha_estruturada.traducao and linha_estruturada.inicio_ms is not None:
-                traducoes_por_tempo.setdefault(linha_estruturada.inicio_ms, []).append(
-                    linha_estruturada.traducao
-                )
-                fila_posicional.append(linha_estruturada.traducao)
+        # Versos conferidos um a um acima: tradução casa pela posição,
+        # mesmo se a fonte bilíngue usa timestamps diferentes dos da
+        # linha existente (procurar pelo tempo omitia/trocava versos).
+        fila_posicional: list[str | None] = [
+            linha_estruturada.traducao
+            for linha_estruturada in estruturada.linhas
+            if linha_estruturada.texto and linha_estruturada.texto != _PAUSA
+        ]
         saida: list[str] = []
         for bruta in texto_existente.splitlines():
             marcas = list(_TAG_LRC_RE.finditer(bruta.strip()))
@@ -1258,14 +1291,10 @@ def aplicar_derivados_letra(
                 saida.append(f"{_marca_lrc(tempo)}{resto}" if resto else _marca_lrc(tempo))
                 if not visivel or visivel == _PAUSA:
                     continue
-                fila = traducoes_por_tempo.get(tempo, [])
-                traducao_linha = fila.pop(0) if fila else None
-                if traducao_linha is None and forcar and fila_posicional:
+                if fila_posicional:
                     traducao_linha = fila_posicional.pop(0)
-                elif traducao_linha is not None and traducao_linha in fila_posicional:
-                    fila_posicional.remove(traducao_linha)
-                if traducao_linha:
-                    saida.append(f"{_marca_lrc(tempo)}{traducao_linha}")
+                    if traducao_linha:
+                        saida.append(f"{_marca_lrc(tempo)}{traducao_linha}")
         return "\n".join(saida)
 
     quer_campo = campo_traducao_padrao and (destinos is None or destinos.lrc_embutida)
@@ -1407,28 +1436,18 @@ def aplicar_derivados_letra(
         elif not principal or not estruturada_da_principal:
             corpo = texto_principal_lrc(estruturada)
         elif campo_existente and "+" not in idioma:
-            # Intercala cada tradução na sua ocorrência, expandindo
-            # linhas com vários timestamps e preservando word tags.
-            traducoes: dict[int, list[str]] = {}
-            for linha_traducao in estruturada.linhas:
-                if linha_traducao.traducao and linha_traducao.inicio_ms is not None:
-                    traducoes.setdefault(linha_traducao.inicio_ms, []).append(linha_traducao.traducao)
-            saida: list[str] = []
-            for bruta in principal.splitlines():
-                marcas = list(_TAG_LRC_RE.finditer(bruta.strip()))
-                if not marcas or not bruta.strip().startswith("["):
-                    saida.append(bruta)
-                    continue
-                resto = _TAG_LRC_RE.sub("", bruta.strip()).strip()
-                for tag in marcas:
-                    tempo = _ms(tag.group(1), tag.group(2), tag.group(3))
-                    saida.append(f"{_marca_lrc(tempo)}{resto}" if resto else _marca_lrc(tempo))
-                    fila = traducoes.get(tempo, [])
-                    if fila and resto and resto != _PAUSA:
-                        saida.append(f"{_marca_lrc(tempo)}{fila.pop(0)}")
-            corpo = "\n".join(saida)
+            # Intercala preservando as linhas da principal (word tags
+            # só com escolha explícita; padrão é linha por linha).
+            corpo = _intercalar_preservando(principal)
+        elif _intercalada_timestamps_iguais(principal):
+            # Já intercalada alinhada: exporta como está, removendo
+            # word-sync no padrão Neutron.
+            corpo = principal if lyrics_word_sync else remover_sincronizacao_palavra_lrc(principal)
         else:
-            corpo = principal
+            # Intercalada com timestamps diferentes (--force) ou outra
+            # forma: exporta alinhada de timestamps iguais, nunca o
+            # texto antigo desalinhado.
+            corpo = _intercalar_preservando(principal)
         if not estruturada.sincronizada:
             corpo = ""
         try:
