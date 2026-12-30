@@ -170,6 +170,7 @@ def test_workflows_da_auditoria_com_modelo_colavel() -> None:
     # presente não bloqueia a parte nova; build/docker redisparados.
     assert 'startswith("auditoria/semanal")' in reutilizavel
     assert "'%ae %ce'" in reutilizavel
+    assert 'grep -Fvx -- "$bot $bot"' in reutilizavel
     assert "ruff-patches" in reutilizavel
     assert "build.yml docker.yml" in reutilizavel
     chamador = (RAIZ / ".github" / "workflows" / "auditoria-semanal.yml").read_text(encoding="utf-8")

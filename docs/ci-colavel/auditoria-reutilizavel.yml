@@ -149,7 +149,7 @@ jobs:
           humano=""
           if git rev-parse --verify -q "origin/$branch" > /dev/null; then
             humano="$(git log --format='%ae %ce' "HEAD..origin/$branch" \
-              | grep -v "^$bot $bot\$" | head -n 1 || true)"
+              | grep -Fvx -- "$bot $bot" | head -n 1 || true)"
           fi
           if [ -n "$humano" ] && [ -z "$pr_aberto" ]; then
             echo "::warning::branch $branch tem commit humano sem PR aberto; preservada intocada, rodada usa branch datada nova"
