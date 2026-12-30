@@ -564,8 +564,11 @@ def auditar(raiz: Path) -> list[dict[str, Any]]:
             codigo_publicado = bool(
                 re.search(
                     rf"{re.escape(versao)}\s+(?:(?:está|foi)\s+)?publicada"
-                    rf"|versão\s+{re.escape(versao)}\s+(?:(?:está|foi)\s+)?publicada",
+                    rf"(?!\s+(?:no|na|em)\s+(?:GitHub|release))"
+                    rf"|versão\s+{re.escape(versao)}\s+(?:(?:está|foi)\s+)?publicada"
+                    rf"(?!\s+(?:no|na|em)\s+(?:GitHub|release))",
                     corpo_atual,
+                    re.IGNORECASE,
                 )
             )
             if len(declaradas) > 1 or (codigo_publicado and declaradas - {versao}):
