@@ -19,9 +19,9 @@ dependência deles, junto com o comando `udl`/`ultra-dl`.
 
 ## O que tem aqui (0.10.8)
 
-> **Estado:** a 0.10.8 está preparada na `master`, ainda sem
-> tag/release; o PyPI serve a 0.10.7 (2026-12-29). A 0.10.8
-> corrige a leitura de tags quando o áudio não existe; sidecars
+> **Estado:** a 0.10.8 está publicada no PyPI (2026-12-29,
+> release `v0.10.8`). Ela corrige a leitura de tags quando o
+> áudio não existe; sidecars
 > `.lrc` e `.ttml` continuam disponíveis. `only_synced_lyrics=true`
 > é o padrão compartilhado das
 > letras: chave comum + `OpcoesLetra.only_synced_lyrics=True`,
@@ -87,7 +87,7 @@ dependência deles, junto com o comando `udl`/`ultra-dl`.
 > Python futuro ativo, artifact do changelog automático, Ruff
 > unificado + pre-commit, modelos coláveis de todos os workflows
 > e o **aviso de demora** abaixo. Quem instala do PyPI recebe
-> a 0.10.7 publicada, que já inclui o reconhecimento/roteamento
+> a 0.10.8 publicada, que já inclui o reconhecimento/roteamento
 > do Deezer no `udl` (host, link curto, `deezer:<id>`, `--em deezer`,
 > busca/doctor/home/config) e integra a fila única, o Atalho, nome
 > e retry no mesmo contrato dos irmãos.
@@ -347,7 +347,7 @@ for faixa, resultado in zip(faixas, resultados):
 ```
 
 O **pipeline de download compartilhado** (`ultra_core.pipeline`,
-incluído na 0.10.7 publicada; a 0.10.8 preparada corrige o caso
+incluído na 0.10.7 publicada; a 0.10.8 publicada corrige o caso
 de áudio ainda inexistente): contrato único
 dos três programas, plano/índice -> capa antes do áudio (prazo de 30 s, informação
 primeiro) + letra em paralelo -> download -> entrega capa/letra -> tags/COMMENT ->
@@ -455,8 +455,8 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
   Unison, LyricsPlus, SimpMusic, LRCLIB, KuGou e Megalobiz. Só letra
   sincronizada é aceita; letra plana é sempre descartada.
   É o contrato `only_synced_lyrics=true` (padrão compartilhado na
-  tabela comum e em `OpcoesLetra`, `master` não lançada; PyPI segue
-  0.10.6): `config completar` só acrescenta a chave faltante com
+  tabela comum e em `OpcoesLetra`, incluído na 0.10.7 publicada):
+  `config completar` só acrescenta a chave faltante com
   `true`, nunca sobrescreve `false` explícito -- e esse `false`
   libera a letra plana nativa do programa que a tem, enquanto a
   cascata do núcleo continua só sincronizada. Não achar
@@ -832,5 +832,21 @@ Todos os workflows usam `actions/checkout@v7` (o
 `docs/ci-colavel/publicar-wiki.yml`); o Dependabot semanal
 (pip + github-actions) etiqueta os PRs com
 `dependencies`/`github-actions`/`python`.
+
+A **auditoria semanal compartilhada** mora aqui
+(`.github/workflows/auditoria-reutilizavel.yml` +
+`tools/auditoria_semanal.py`, só biblioteca padrão): cada
+repositório ultra tem só o chamador `auditoria-semanal.yml`
+(segunda 09:00 America/Recife + manual, fora de PR/push; os
+programas fixam o reutilizável por SHA). Com foco principal em assincronicidade (bloqueios no laço de
+eventos, pools/filas sem teto, tasks e offload com
+`to_thread`/`rodar`, com inventário async no relatório), ela
+verifica também documentação x versão do código, marcadores
+pendentes, workflows
+sem `permissions:`/action em branch móvel e pin do ultra-core sem
+faixa, aplica só correções seguras do Ruff e, havendo diff, abre
+ou atualiza um PR `auditoria/semanal` com motivo, melhoria e
+evidência de cada achado -- nunca merge automático; sem diff,
+nenhum PR, só o relatório no resumo do job.
 
 Licença: GPL-3.0-or-later (ver `LICENSE`).

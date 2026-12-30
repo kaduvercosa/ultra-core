@@ -34,6 +34,19 @@ repositórios; o comando exato de cada suíte está na skill do programa.
   `ruff format .` e `ruff check --select I --fix`). Unificar nunca
   enfraquece o portão. Modelos coláveis em `docs/ci-colavel/` ficam byte
   a byte iguais a `.github/workflows/` onde o repositório tem esse teste.
+- Auditoria semanal compartilhada: o reutilizável
+  `auditoria-reutilizavel.yml` + `tools/auditoria_semanal.py` moram no
+  ultra-core; cada repositório ultra tem só o chamador
+  `auditoria-semanal.yml` (segunda 09:00 America/Recife + manual, fora
+  de PR/push), fixando o reutilizável por SHA (no ultra-core, chamada
+  local). Auditoria determinística com foco principal em assincronicidade
+  (bloqueios no laço, pools/filas sem teto, tasks, offload
+  `to_thread`/`rodar` + inventário async; docs x versão, marcadores,
+  workflows sem `permissions:`/branch móvel, pin sem faixa) + só
+  correções seguras do Ruff; havendo diff, um PR `auditoria/semanal`
+  com motivo/melhoria/evidência e validação redisparada na branch;
+  sem diff, nenhum PR; nunca merge automático. Bump do pin é
+  deliberado, como o do changelog.
 - Dependabot: minor/patch pode auto-mergear só após todos os checks
   verdes; major é manual, conferindo breaking changes, o mesmo pacote nos
   irmãos e todos os manifestos/templates (piso em `pyproject.toml`,

@@ -1,0 +1,29 @@
+# Arquivo: .github/workflows/auditoria-semanal.yml
+#
+# Chamador da auditoria semanal compartilhada: o desenho mora no
+# workflow reutilizável auditoria-reutilizavel.yml do ultra-core
+# (auditoria determinística + correções seguras do Ruff + um PR de
+# melhoria com motivo/melhoria/evidência, nunca merge automático).
+# No ultra-core a chamada é local; qobuz/tidal/deezer chamam o mesmo
+# reutilizável fixado por SHA. Semanal e manual, fora de PR/push para
+# não pesar no CI do dia a dia.
+
+name: Auditoria semanal
+
+on:
+  schedule:
+    # Toda segunda-feira, 09:00 em America/Recife (12:00 UTC).
+    - cron: "0 12 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+jobs:
+  auditoria:
+    uses: ./.github/workflows/auditoria-reutilizavel.yml
+    with:
+      python-version: "3.12"
+      abrir-pr: true

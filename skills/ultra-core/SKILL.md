@@ -26,10 +26,10 @@ contrato do Atalho e o orquestrador `udl`/`ultra-dl` (também
 
 Estado a conferir sempre ao vivo antes de afirmar: versão do código
 (`ultra_core/__init__.py`), versão no PyPI e o que a `master` tem além da
-tag. Exemplo do cuidado: a integração do Deezer (reconhecimento no `udl`,
-fila/Atalho/nome/retry, clone editável) entrou na `master` depois da
-0.10.6 publicada, então quem instala do PyPI ainda não a recebe. Nunca
-anuncie como lançado o que só está na `master`.
+tag. Exemplo do cuidado: a 0.10.8 está publicada no PyPI
+(2026-12-29); trabalho posterior na `master` (ex.: auditoria semanal
+compartilhada) quem instala do PyPI ainda não recebe. Nunca anuncie
+como lançado o que só está na `master`.
 
 ## Regras específicas do núcleo
 

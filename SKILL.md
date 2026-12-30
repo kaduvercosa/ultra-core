@@ -9,9 +9,9 @@
 
 ## 1. O que é
 
-Pacote `ultra-core` (versão `0.10.8` no código, **preparada para
-release**, ainda sem tag/release; a última publicada no PyPI é a
-`0.10.7`, de 2026-12-29). A 0.10.8 inclui a correção do #102:
+Pacote `ultra-core` (versão `0.10.8` no código e **publicada no
+PyPI** em 2026-12-29, release `v0.10.8`). A 0.10.8 inclui a
+correção do #102:
 antes de ler tags embutidas em FLAC/MP3/M4A, o motor confere se o
 áudio existe; sidecars continuam sendo lidos. A 0.10.7 publicada
 trouxe o roteamento do Deezer no `udl` e na fila; a 0.10.6 trouxe
@@ -38,9 +38,8 @@ canário de Python futuro ativo, artifact do changelog
 automático, Ruff unificado + pre-commit, modelos coláveis de
 todos os workflows e aviso de demora -- README/docs/wiki
 distinguem sempre a versão publicada no PyPI da `master`
-quando ela tiver código não lançado -- a 0.10.8 está preparada
-na `master`, ainda sem tag/release; o PyPI segue em 0.10.7 até a
-publicação. A 0.10.7 inclui reconhecimento/roteamento do Deezer
+quando ela tiver código não lançado -- a 0.10.8 está publicada
+no PyPI desde 2026-12-29. A 0.10.7 inclui reconhecimento/roteamento do Deezer
 e a integração dele à fila única/Atalho/nome/retry; a 0.10.8 inclui
 a correção do #102 para áudio ainda inexistente), núcleo compartilhado do qobuz-dl-ultra, do
 tidal-dl-ultra e do deezer-dl-ultra. Nasceu na
@@ -816,7 +815,18 @@ cobertura com testes reais, nunca baixar meta para fechar
 check. `python-futuro.yml` está **ativo desde 2026-12-24**
 (terça 06:00 UTC/manual, 3.15t + 3.16-dev allow-failure),
 idêntico ao modelo em `docs/ci-colavel/`. Desde 2026-12-24
-**todos** os 8 workflows ativos têm modelo em `docs/ci-colavel/`
+**todos** os 10 workflows ativos têm modelo em `docs/ci-colavel/`
+(entraram `auditoria-reutilizavel.yml` + chamador
+`auditoria-semanal.yml` da auditoria compartilhada: reutilizável
+aqui, chamador semanal/manual em cada repositório ultra fixando o
+reutilizável por SHA, ferramentas no mesmo commit via
+`job.workflow_sha`, auditoria determinística de
+`tools/auditoria_semanal.py` com foco principal em
+assincronicidade (bloqueios no laço, pools/filas sem teto, tasks,
+offload `to_thread`/`rodar` + inventário async) + correções
+seguras do Ruff abrindo
+um PR `auditoria/semanal` com motivo/melhoria/evidência, nunca
+merge automático)
 byte a byte idêntico ao ativo (entraram `tests.yml`,
 `qualidade.yml`, `pypi.yml` e `changelog.yml`, que faltavam;
 paridade com qobuz/tidal), com teste de contrato
@@ -937,4 +947,4 @@ de release são as do changelog automático, sem descrição manual.
 
 - Capa Apple 30 s + diário que aprende (2026-12-29, sem publicar): teto único `PRAZO_BUSCA_CAPA_APPLE_S=30` (`ultra_core.pipeline`, reexportado em `ultra_core.apple.capa`/`ultra_core.apple`), aplicado na busca em si com motivo nomeado ao vencer; programas adotam a constante nos prazos locais (tidal/deezer tinham 15 s) e mostram o teto na linha viva com fallback avisado. Novo `ultra_core.diario_erros` (`DiarioErros`/`DecisaoDiario`/`chave_segura`/`sanitizar_motivo`/`diario_compartilhado`): registro operação/fonte/chave-hash, motivo sanitizado sem URL/token/cookie/ARL/JWT, prazo/duração/fallback, backoff 60 s→6 h, validade 7 dias, teto 2000, atômico, corrompido `.corrompido`, env `ULTRA_DIARIO_ERROS` (ou `VocabularioApple.env_diario`/`OpcoesLetra.diario_erros*`) off/caminho, arquivo irmão `diario_erros.json` sem tocar `apple_cover_erros.json`; decisão tentar/reduzir_prazo/pular (pular só repetida 2+, chave global da fonte 3+), sucesso limpa, ausência não penaliza. Integrado no motor de letras (chave faixa + fonte global, fallback vencedor, `--force`/`--provedor` não pulam) e na capa Apple (pedido + fonte, `fallback_capa`, trace não pula); downloads adotam via `decisao`/`registrar_*`/`ordenar_fontes`. Testes em `tests/test_diario_erros.py`; PyPI segue 0.10.6, validação no aparelho pendente.
 | 2026-12-29 | **Fechamento da 0.10.7 (preparada para release):** bump `0.10.6` -> `0.10.7` em `ultra_core/__init__.py` (o `pyproject.toml` lê a versão dinamicamente), título do README, primeira seção datada do CHANGELOG e §1 deste SKILL.md; seção Em desenvolvimento fechada com o acumulado desde 0.10.6; README/SKILL/docs de plataforma, orquestrador e wiki distinguem a versão preparada do PyPI 0.10.6; PR #100 já está mergeado e os checks do master passaram (10 sucesso, 3 ignorados); sem tag, release ou publicação nesta preparação; validação no aparelho permanece pendente | `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Cross-platform.md`, `docs/wiki/Fila compartilhada.md` |
-| 2026-12-29 | **Preparação da 0.10.8:** PR #102 foi mergeado e a CI pós-merge concluiu (10 checks verdes, 3 ignorados); bump `0.10.7` -> `0.10.8`, changelog registra a guarda de existência para tags embutidas e a leitura preservada de sidecars; README/SKILL/docs/wiki distinguem a 0.10.8 preparada da 0.10.7 publicada; sem tag, release ou publicação até a verificação dos gates deste PR | `ultra_core/__init__.py`, `CHANGELOG.md`, `README.md`, `SKILL.md`, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Cross-platform.md`, `docs/wiki/Fila compartilhada.md` |
+| 2026-12-29 | **Preparação da 0.10.8:** PR #102 foi mergeado e a CI pós-merge concluiu (10 checks verdes, 3 ignorados); bump `0.10.7` -> `0.10.8`, changelog registra a guarda de existência para tags embutidas e a leitura preservada de sidecars; README/SKILL/docs/wiki distinguem a 0.10.8 preparada da 0.10.7 publicada; sem tag, release ou publicação até a verificação dos gates deste PR | `ultra_core/__init__.py`, `CHANGELOG.md`, `README.md`, `SKILL.md`, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Cross-platform.md`, `docs/wiki/Fila compartilhada.md` || 2026-12-29 | **Auditoria semanal compartilhada (sem publicar):** Eduardo aprovou o protótipo e confirmou prosseguir; novo reutilizável `auditoria-reutilizavel.yml` + `tools/auditoria_semanal.py` (só biblioteca padrão, Python 3.10+) e chamador `auditoria-semanal.yml` aqui (chamada local) e nos três programas (pin por SHA do ultra-core, ferramentas no mesmo commit via `job.workflow_sha`): segunda 09:00 America/Recife + manual, fora de PR/push, auditoria determinística (docs x versão, marcadores arquivo:linha, workflows sem `permissions:`/branch móvel, pin sem faixa) com motivo/melhoria/evidência, única alteração automática é Ruff seguro, havendo diff um PR `auditoria/semanal` via `gh` puro com validação redisparada na branch, sem diff nenhum PR, nunca merge automático; modelos coláveis dos dois workflows byte a byte, 8 testes novos, estado pós-release sincronizado (0.10.8 publicada); sem tag/release/PyPI | `.github/workflows/auditoria-reutilizavel.yml`, `.github/workflows/auditoria-semanal.yml`, `tools/auditoria_semanal.py`, `tests/test_auditoria_semanal.py`, `docs/ci-colavel/`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `skills/` |

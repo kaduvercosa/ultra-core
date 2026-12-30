@@ -10,7 +10,8 @@ documentação. Desde 2026-12-24 **todos** os workflows ativos têm
 modelo aqui, byte a byte idêntico ao ativo (paridade com
 qobuz/tidal): `tests.yml`, `tests-crossplatform.yml`,
 `python-futuro.yml`, `ruff.yml`, `qualidade.yml`, `pypi.yml`,
-`changelog.yml` e `publicar-wiki.yml`. O teste de contrato
+`changelog.yml`, `publicar-wiki.yml`, `auditoria-reutilizavel.yml`
+e `auditoria-semanal.yml`. O teste de contrato
 `test_todos_workflows_tem_modelo_colavel_identico` derruba a
 suíte se um workflow novo nascer sem modelo ou se modelo e ativo
 divergirem -- atualizar um workflow é atualizar os dois juntos.
@@ -209,3 +210,30 @@ a este modelo desde 2026-12-24; o teste
 e ativo byte a byte iguais. Para atualizar, cole o conteúdo
 inteiro de `changelog.yml` desta pasta sobre o ativo (ou grave
 pelo conector de workflows).
+
+## `auditoria-reutilizavel.yml` + `auditoria-semanal.yml`
+
+Auditoria semanal compartilhada dos repositórios ultra: o
+reutilizável mora aqui no ultra-core e cada repositório tem só o
+chamador `auditoria-semanal.yml` (segunda 09:00 America/Recife +
+manual, fora de PR/push; no ultra-core a chamada é local, nos
+programas o chamador fixa o reutilizável por SHA do ultra-core,
+nunca branch móvel). O reutilizável baixa `tools/` no mesmo
+commit referenciado (`job.workflow_sha`), roda a auditoria
+determinística de `tools/auditoria_semanal.py` (foco principal
+em assincronicidade: bloqueios no laço, pools/filas sem teto,
+tasks e offload `to_thread`/`rodar`, com inventário async;
+documentação x versão do código, marcadores pendentes, workflows sem
+`permissions:`/action em branch móvel, pin do ultra-core sem
+faixa -- cada achado com motivo, melhoria e evidência), aplica só
+correções seguras do Ruff e, havendo diff, abre/atualiza um PR
+`auditoria/semanal` com o relatório no corpo, redisparando a
+validação na branch. Sem diff, nenhum PR; nunca merge automático.
+
+**Estado:** ativos (`.github/workflows/auditoria-reutilizavel.yml`
+e `.github/workflows/auditoria-semanal.yml`), idênticos a estes
+modelos; o teste `test_todos_workflows_tem_modelo_colavel_identico`
+exige modelo e ativo byte a byte iguais. Para atualizar, cole o
+conteúdo inteiro dos dois modelos sobre os ativos (ou grave pelo
+conector de workflows) e confira na aba **Actions** →
+**Auditoria semanal** → **Run workflow**.
