@@ -419,13 +419,25 @@ def letra_de_lrcs(
     )
 
 
+def remover_sincronizacao_palavra_lrc(texto: str) -> str:
+    """LRC linha por linha: remove tags ``<mm:ss.mmm>`` de palavra/letra.
+
+    O Neutron só mostra LRC linha por linha; sincronização por
+    palavra/letra só fica com ``lyrics_word_sync=true`` explícito.
+    Timestamps de linha, pausas e o texto visível ficam intactos.
+    """
+    return _TAG_PALAVRA_RE.sub("", str(texto or ""))
+
+
 def texto_principal_lrc(letra: LetraEstruturada) -> str:
     """Principal LRC intercalada: original e tradução no mesmo timestamp."""
     linhas: list[str] = []
     for linha in letra.linhas:
-        if not linha.texto:
-            continue
         marca = _marca_lrc(linha.inicio_ms) if linha.inicio_ms is not None else ""
+        if not linha.texto:
+            if marca:
+                linhas.append(marca)  # pausa temporizada fica
+            continue
         linhas.append(f"{marca}{linha.texto}")
         if linha.traducao and letra.bilingue:
             linhas.append(f"{marca}{linha.traducao}")
@@ -986,6 +998,7 @@ def aplicar_derivados_letra(
     only_synced_lyrics: bool = True,
     forcar: bool = False,
     destinos_exatos: DestinosLetra | None = None,
+    lyrics_word_sync: bool = False,
 ) -> ResultadoDerivadosLetra:
     """Retroativo sem rede: completa/converte destinos formato x local.
 
@@ -1006,7 +1019,9 @@ def aplicar_derivados_letra(
     para a LRC bilíngue intercalada de timestamps iguais (Neutron),
     sem rebaixar o que já é bilíngue. ``forcar`` (``--force``) também
     converte localmente campo/intercalada com timestamps diferentes,
-    pareando pela ordem quando as contagens casam. Destino fora da
+    pareando pela ordem quando as contagens casam. Sincronização por
+    palavra/letra é removida na conversão (Neutron é linha por linha);
+    só ``lyrics_word_sync=True`` explícito a preserva. Destino fora da
     matriz nunca é escrito nem apagado: sidecar existente com local
     ``embutida`` serve de fonte e fica intacto; com local
     ``arquivo``/``ambos`` ele é completado/subido conforme o destino.
@@ -1206,7 +1221,9 @@ def aplicar_derivados_letra(
         no timestamp do original. Sem correspondência verso a verso
         com a estruturada, cai no texto derivado por linha.
         """
-        if not texto_existente.strip() or not estruturada.bilingue:
+        if not texto_existente.strip() or not estruturada.bilingue or not lyrics_word_sync:
+            # Padrão Neutron: linha por linha, sem word-sync. Pausas
+            # temporizadas e timestamps iguais ficam.
             return texto_principal_lrc(estruturada)
         linhas_existentes, offset_existente = _analisar_lrc(texto_existente)
         if offset_existente:
@@ -1266,6 +1283,7 @@ def aplicar_derivados_letra(
             not principal
             or not _tem_verso_sincronizado(principal)
             or (estruturada.bilingue and not _intercalada_timestamps_iguais(principal))
+            or (not lyrics_word_sync and _TAG_PALAVRA_RE.search(principal))
         )
     )
     # Só sincronizada (padrão): sem tempos, nenhum derivado novo de
@@ -1361,6 +1379,7 @@ def aplicar_derivados_letra(
         and (
             not _tem_verso_sincronizado(sidecar_texto)
             or (estruturada.bilingue and not _intercalada_timestamps_iguais(sidecar_texto))
+            or (not lyrics_word_sync and _TAG_PALAVRA_RE.search(sidecar_texto))
         )
     )
     if quer_lrc_arquivo and (not lrc_presente or quer_subir_lrc):

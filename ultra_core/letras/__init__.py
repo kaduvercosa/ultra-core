@@ -36,6 +36,7 @@ from ultra_core.letras.ttml import (
     letra_de_lrcs,
     letra_de_ttml,
     relacionados_letra,
+    remover_sincronizacao_palavra_lrc,
     renderizar_ttml,
 )
 
@@ -71,5 +72,6 @@ __all__ = [
     "normalizar_local_letra",
     "ordem_provedores_de_letra",
     "relacionados_letra",
+    "remover_sincronizacao_palavra_lrc",
     "renderizar_ttml",
 ]

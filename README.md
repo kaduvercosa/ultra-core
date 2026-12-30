@@ -534,7 +534,10 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
   campo/TTML/sidecar fora do destino nunca é apagado, idempotente.
   `save_lrc` é legado: não entra no `config completar` e o valor
   lido deriva de `lyrics_location` (embutida = `false`), sem vazar
-  destino arquivo; explícito antigo sem local migra o local;
+  destino arquivo; explícito antigo sem local migra o local.
+  Neutron é linha por linha: word-sync da candidata/existente é
+  removido na entrega/conversão/`--force` no padrão e só fica com
+  `lyrics_word_sync=true` explícito;
   `.ttml` é relacionado da faixa no `organize`
   (`relacionados_letra`/`destino_relacionado`).
 - HTTP resiliente (cooldown de 429, orçamento de espera por fonte).

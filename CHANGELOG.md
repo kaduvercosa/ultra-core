@@ -22,8 +22,11 @@ Preparada na `master`, ainda sem tag/release; o PyPI serve a
   de TTML embutido/arquivo, campo separado e sidecar `.lrc` existente
   (fonte sempre; completado/subido só conforme o destino, intacto
   fora dele); com `--force`, campo/intercalada com timestamps
-  diferentes também convertem pareando pela ordem. Só sincronizada
-  por padrão e valor vazio nunca apaga existente.
+  diferentes também convertem pareando pela ordem. Neutron é linha
+  por linha: sincronização por palavra/letra da candidata/existente
+  é removida na entrega/conversão/`--force` no padrão
+  (`lyrics_word_sync=false`) e só fica com escolha explícita. Só
+  sincronizada por padrão e valor vazio nunca apaga existente.
 
 - **Correções de assincronicidade (#107):** a leitura e a gravação
   do cache persistente do MusicBrainz e a checagem `Path.is_dir`

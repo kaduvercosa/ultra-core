@@ -169,7 +169,9 @@ está na skill de cada programa.
   para intercalada de timestamps iguais sem rebaixar; no `--force`, TTML/
   campo/timestamps diferentes convertem localmente quando nenhuma
   candidata serve; sidecar `.lrc` é fonte e só é completado/subido
-  conforme o destino. Destino fora da matriz nunca apaga letra existente;
+  conforme o destino. Neutron não mostra palavra/letra: word-sync da
+  candidata/existente sai na entrega/conversão/`--force` no padrão e
+  só fica com `lyrics_word_sync=true` explícito. Destino fora da matriz nunca apaga letra existente;
   valor inválido é erro claro nomeando a chave e os aceitos.
 
 ## Capa

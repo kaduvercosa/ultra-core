@@ -270,7 +270,7 @@ def test_motor_force_converte_ttml_quando_nenhuma_candidata_serve(tmp_path):
     assert not (tmp_path / "faixa.ttml").exists()
 
 
-def test_upgrade_preserva_word_sync_e_pausa(tmp_path):
+def test_upgrade_preserva_word_sync_so_com_escolha_explicita(tmp_path):
     arquivo = flac_minimo(tmp_path / "faixa.flac")
     principal = "[00:01.000]<00:01.000>Hello <00:01.300>world\n[00:02.000]♪ ♪ ♪\n[00:03.000]<00:03.000>Again"
     gravar_tags(
@@ -284,7 +284,7 @@ def test_upgrade_preserva_word_sync_e_pausa(tmp_path):
     )
     sidecar = tmp_path / "faixa.lrc"
     sidecar.write_text(f"[by:Qobuz]\n[la:en]\n{principal}\n", encoding="utf-8")
-    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="ambos")
+    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="ambos", lyrics_word_sync=True)
     assert resultado.principal_atualizada is True
     assert resultado.lrc_atualizado is True
     esperado = (
@@ -345,3 +345,54 @@ def test_motor_legado_arquivo_converte_do_sidecar(tmp_path):
     assert resultado["saved_external"] is True
     assert INTERCALADA in sidecar.read_text(encoding="utf-8")
     assert "LYRICS" not in ler_tags(arquivo)
+
+
+def test_padrao_remove_word_sync_da_existente_e_do_force(tmp_path):
+    # Neutron é linha por linha: no padrão (lyrics_word_sync=false),
+    # conversão e --force removem tags de palavra/letra da existente.
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    principal = (
+        "[00:01.000]<00:01.000>Hello <00:01.300>world\n"
+        "[00:01.000]Olá mundo\n"
+        "[00:03.000]<00:03.000>Again\n"
+        "[00:03.000]De novo"
+    )
+    gravar_tags(
+        arquivo,
+        {"LYRICS": principal, "LYRICS_LANG": "en+pt", "LYRICS_SOURCE": "Qobuz"},
+    )
+    sidecar = tmp_path / "faixa.lrc"
+    sidecar.write_text(f"[by:Qobuz]\n[la:en+pt]\n{principal}\n", encoding="utf-8")
+    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="ambos", forcar=True)
+    assert resultado.principal_atualizada is True
+    assert resultado.lrc_atualizado is True
+    assert ler_tags(arquivo)["LYRICS"] == [INTERCALADA]
+    assert "<00:" not in sidecar.read_text(encoding="utf-8")
+    assert INTERCALADA in sidecar.read_text(encoding="utf-8")
+
+
+def test_motor_remove_word_sync_da_candidata_no_padrao(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    candidata = LyricsCandidate(
+        text="[00:01.000]<00:01.000>Hello <00:01.300>world\n[00:03.000]Again",
+        source="LRCLIB",
+        synchronized=True,
+        language="en",
+    )
+    resultado = _engine(candidata).fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True)
+    assert resultado["success"] is True
+    assert ler_tags(arquivo)["LYRICS"] == [ORIGINAL]
+
+
+def test_motor_preserva_word_sync_com_escolha_explicita(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    texto = "[00:01.000]<00:01.000>Hello <00:01.300>world\n[00:03.000]Again"
+    candidata = LyricsCandidate(text=texto, source="LRCLIB", synchronized=True, language="en")
+    engine = LyricsEngine(
+        session=MagicMock(),
+        settings=OpcoesLetra(lyrics_providers=("lrclib",), lyrics_word_sync=True),
+    )
+    engine._provider_lrclib = MagicMock(return_value=candidata)
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True)
+    assert resultado["success"] is True
+    assert ler_tags(arquivo)["LYRICS"] == [texto]

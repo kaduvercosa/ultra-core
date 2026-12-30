@@ -60,6 +60,7 @@ from ultra_core.letras.ttml import (
     gravar_sidecar_ttml,
     letra_de_lrcs,
     letra_de_ttml,
+    remover_sincronizacao_palavra_lrc,
     renderizar_ttml,
 )
 
@@ -1629,6 +1630,11 @@ class LyricsEngine:
                 local=destinos.local,
             )
         candidate = self._reconciliar_idioma(candidate)
+        if not getattr(self.settings, "lyrics_word_sync", False):
+            # Neutron é linha por linha: word-sync da candidata só
+            # fica com lyrics_word_sync=true explícito. A estruturada
+            # (spans) continua alimentando campo/TTML.
+            candidate.text = remover_sincronizacao_palavra_lrc(candidate.text)
         result["synchronized"] = candidate.synchronized
         result["bilingual"] = candidate.bilingual
         result["translation_kind"] = getattr(candidate, "translation_kind", "") or ""
@@ -3264,6 +3270,7 @@ class LyricsEngine:
                     local=destinos.local if destinos else None,
                     only_synced_lyrics=self._somente_sincronizadas(),
                     forcar=forcar,
+                    lyrics_word_sync=bool(getattr(self.settings, "lyrics_word_sync", False)),
                     destinos_exatos=(
                         _DestinosExatos(
                             _lrc_embutida="lrc_embutida" in escrita,
@@ -3655,6 +3662,8 @@ class LyricsEngine:
         Retorna True/False para indicar sucesso. Letra plana (sem timestamps)
         nunca e' salva: devolve False sem tocar no disco.
         """
+        if not getattr(self.settings, "lyrics_word_sync", False):
+            synced_lyrics = remover_sincronizacao_palavra_lrc(synced_lyrics)
         if not letra_sincronizada_valida(synced_lyrics):
             logger.debug("Letra plana/sem verso recusada: .lrc nao gravado")
             return False
@@ -3738,6 +3747,8 @@ class LyricsEngine:
         traceback resumido), nao mais engolidas em silencio.
         Retorna True/False para permitir que o chamador confira o resultado real.
         """
+        if lyrics and not getattr(self.settings, "lyrics_word_sync", False):
+            lyrics = remover_sincronizacao_palavra_lrc(str(lyrics))
         tem_lrc = bool(str(lyrics or "").strip())
         tem_ttml = bool(str(texto_ttml or "").strip())
         if tem_lrc and not letra_sincronizada_valida(lyrics):
