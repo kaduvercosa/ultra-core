@@ -26,7 +26,11 @@ dependência deles, junto com o comando `udl`/`ultra-dl`.
 > assincronicidade, exceções async documentadas e validadas),
 > o cache persistente do MusicBrainz e a checagem da raiz do
 > scan fora do laço de eventos e o prazo da busca de nome da
-> fila sem passar do orçamento concedido. A **0.10.8
+> fila sem passar do orçamento concedido e as letras
+> LRC/Neutron do núcleo (padrão `lrc`+`embutida`,
+> `save_lrc` legado fora do completar e derivado do local,
+> upgrade bilíngue intercalado e conversão local no
+> `--force`). A **0.10.8
 > publicada** corrige a leitura de tags quando o áudio não
 > existe; sidecars
 > `.lrc` e `.ttml` continuam disponíveis. `only_synced_lyrics=true`
@@ -117,7 +121,7 @@ varre antes de delegar download/fila/retry e mostra o item
 **Lixeira** no `doctor` (objeto `trash` no `--json`; `--dry-run`
 só simula).
 
-A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a **base de configuração unificada** (`ultra_core.configuracao`): o mesmo terminal nos dois programas -- caixas coloridas com `accent_color` (`R;G;B` ou nome de cor, ex.: `red`/`vermelho`; inválido degrada para o padrão com aviso, sem bloquear comando), árvore de downloads paralelos com bloco atômico, home/help/doctor em painéis -- e uma tabela única de chaves de `config.ini` com migração das chaves antigas dos dois. O específico de cada serviço (nome do programa, comandos, qualidade, métricas, env de caixa) entra como parâmetro; o núcleo não lê env de programa nem ganha dependência nova (sem colorama/prompt_toolkit: ANSI à mão, tema do seletor como dict).
+A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a **base de configuração unificada** (`ultra_core.configuracao`): o mesmo terminal nos dois programas -- caixas coloridas com `accent_color` (`R;G;B` ou nome de cor, ex.: `red`/`vermelho`; inválido degrada para o padrão com aviso, sem bloquear comando), árvore de downloads paralelos com bloco atômico, home/help/doctor em painéis -- e uma tabela única de chaves de `config.ini` com migração das chaves antigas dos dois. Toda chave comum tem `descricao` na tabela (`CHAVES_COMUNS`, inventário testado) e o `config completar` grava cada chave acrescentada com a explicação como comentário `# chave: descrição` no próprio `config.ini` -- é onde o usuário lê o que cada opção faz; as específicas de cada programa entram como `extras` com a mesma descrição. O específico de cada serviço (nome do programa, comandos, qualidade, métricas, env de caixa) entra como parâmetro; o núcleo não lê env de programa nem ganha dependência nova (sem colorama/prompt_toolkit: ANSI à mão, tema do seletor como dict).
 
 ```python
 from ultra_core.configuracao import ler_config, ler_valores
@@ -360,7 +364,7 @@ dos três programas, plano/índice -> capa antes do áudio (prazo de 30 s, infor
 primeiro) + letra em paralelo -> download -> entrega capa/letra -> tags/COMMENT ->
 organizar -> resumo/Atalho, com ganchos da plataforma
 (`GanchosPipeline`) sobre o pool acima. Existente completo pula sem
-pré-busca, incompleto só completa e `--force` rebaixa; capa é uma
+pré-busca, incompleto só completa e `--force` rebaixa; Matriz `--force` das rotas compartilhadas (auditoria 2026-12-30): download existente completo pula, incompleto completa e `--force` rebaixa pela configuração atual (`decisao_existente`); retry refaz só falha/parcial; letra sobrescreve plana por sincronizada válida, empate renova só no force, boa/humana nunca rebaixa e sem substituto a existente fica; conversão local completa/sobe formato/local da configuração sem tocar destino fora da matriz; tags sobrescrevem com valor novo e valor vazio nunca apaga (remover é `remover_chaves`, limpeza total é `preservar_desconhecidas=False`, ambas opções destrutivas explícitas); `config completar` só acrescenta faltante e `config definir` sobrescreve só a chave nomeada; lixeira só limpa em `doctor --fix`/`cleanup` (flag própria, `--force` só ignora o throttle); `udl` delega `--force` fiel ao programa dono. Dry-run não grava, JSON/quiet/Atalho seguem os contratos de saída e repetir a mesma operação é idempotente. Capa é uma
 busca por `ItemPlano.grupo_capa` (álbum uma vez reaproveitada,
 playlist agrupada pelo álbum de cada faixa, avulsa só a dela);
 falha de pré-busca é aviso do item (único por grupo), falha de
@@ -522,8 +526,18 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
   automática, humana vence), `xml:id`/`for` por linha, `end` só
   conhecido ou da próxima linha e spans de palavra da fonte mesmo
   com o LRC só por linha. Retroativo sem rede/Google
-  (`aplicar_derivados_letra`) só acrescenta campo/TTML derivável
-  inequívoco, sem apagar nem substituir existente, idempotente;
+  (`aplicar_derivados_letra`) completa o destino que falta a partir
+  de principal+campo, TTML embutido/arquivo e sidecar `.lrc`, sobe
+  principal/sidecar monolíngue ou plano para a bilíngue intercalada
+  de timestamps iguais sem rebaixar, e com `forcar=True` converte
+  campo/intercalada com timestamps diferentes pareando pela ordem;
+  campo/TTML/sidecar fora do destino nunca é apagado, idempotente.
+  `save_lrc` é legado: não entra no `config completar` e o valor
+  lido deriva de `lyrics_location` (embutida = `false`), sem vazar
+  destino arquivo; explícito antigo sem local migra o local.
+  Neutron é linha por linha: word-sync da candidata/existente é
+  removido na entrega/conversão/`--force` no padrão e só fica com
+  `lyrics_word_sync=true` explícito;
   `.ttml` é relacionado da faixa no `organize`
   (`relacionados_letra`/`destino_relacionado`).
 - HTTP resiliente (cooldown de 429, orçamento de espera por fonte).

@@ -7,6 +7,67 @@
 Preparada na `master`, ainda sem tag/release; o PyPI serve a
 0.10.8 (2026-12-29, release `v0.10.8`) até o lançamento.
 
+- **Letras LRC/Neutron no núcleo:** padrão `lyrics_format=lrc`,
+  `lyrics_location=embutida`, `lyrics_word_sync=false` fechado na
+  configuração: `save_lrc` legado sai do `config completar` (completar
+  com `save_lrc=true` fazia tidal/deezer gravarem `.lrc` arquivo mesmo
+  com local embutida) e o valor lido deriva de `lyrics_location`
+  (embutida = `false`, arquivo/ambos = `true`); explícito antigo sem
+  local continua migrando o local e escolha explícita ttml/ambos é
+  preservada. Existente monolíngue + campo de tradução sincronizado
+  sobe para a LRC bilíngue intercalada original/tradução com
+  timestamps iguais (Neutron), sem rebaixar e sem apagar o campo;
+  candidata monolíngue não rebaixa principal+campo. Quando nenhuma
+  candidata nova serve, o motor converte/completa localmente a partir
+  de TTML embutido/arquivo, campo separado e sidecar `.lrc` existente
+  (fonte sempre; completado/subido só conforme o destino, intacto
+  fora dele); com `--force`, campo/intercalada com timestamps
+  diferentes também convertem pareando pela ordem. Neutron é linha
+  por linha: sincronização por palavra/letra da candidata/existente
+  é removida na entrega/conversão/`--force` no padrão
+  (`lyrics_word_sync=false`) e só fica com escolha explícita. Só
+  sincronizada por padrão e valor vazio nunca apaga existente.
+
+- **Matriz `--force` auditada:** nas rotas compartilhadas, `--force`
+  sobrescreve/completa pela configuração atual sem apagar com vazio
+  nem rebaixar sem substituto válido. Divergência corrigida:
+  `gravar_tags`/sessão apagavam tag com valor vazio (`""`/`[]`) --
+  agora vazio nunca apaga e remover é só `remover_chaves` (limpeza
+  total segue `preservar_desconhecidas=False`, ambas explícitas).
+  Download completo pula/incompleto completa/force rebaixa, retry só
+  falha/parcial, letra plana vira sincronizada válida sem rebaixar
+  boa/humana, conversão local respeita formato/local, config
+  completar não sobrescreve, lixeira só em `doctor --fix`/`cleanup`
+  e `udl` delega a flag fiel ao dono; dry-run não grava e repetir é
+  idempotente (`tests/test_force_matriz.py`).
+
+- **Explicação de cada opção do `config.ini`:** auditoria do
+  inventário achou 17 chaves comuns sem `descricao`
+  (`interactive_sort_date`, `default_limit`, `max_workers`,
+  `retries`, `requests_per_minute`, modelos de nome
+  `folder/track/multiple_disc_track_format`/`playlist_folder`,
+  `embedded/saved_art_size`, `lyrics_providers`,
+  `lyrics_word_sync`, `lyrics_translation_lang`, `no_database`,
+  `write_sentinel`, `disable_keyring`) e descrições que não chegavam
+  ao usuário. Agora toda chave comum tem descrição (teste de
+  inventário) e o `config completar` grava cada chave acrescentada
+  com `# chave: descrição` no próprio `config.ini`.
+
+- **Ajuda `-h`/`--help` reauditada:** inventário parser x home
+  (comandos, modos, subcomandos, aliases e flags, cada um uma vez
+  com descrição concisa) já estava completo; a divergência era
+  `udl dl --help` sem link cair em erro de uso -- agora abre a home,
+  como os demais comandos próprios. Com link, `--help` continua
+  repassado fiel ao programa dono.
+
+- **Emissor ordenado p/ `tags` streaming:** novo
+  `ultra_core.ui.EmissorOrdenado` -- processamento paralelo, bloco
+  de cada arquivo em flush na ordem certa, agrupado por álbum
+  (álbuns na ordem da varredura, faixas na ordem dentro do álbum,
+  painel do álbum uma vez no início do grupo); quem conclui fora de
+  ordem bufferiza até o anterior sair, linha viva só após 5 s sem
+  bloco e Ctrl+C descarta o buffer sem fantasma.
+
 - **Correções de assincronicidade (#107):** a leitura e a gravação
   do cache persistente do MusicBrainz e a checagem `Path.is_dir`
   da raiz do scan da biblioteca saem do laço de eventos para o

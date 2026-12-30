@@ -15,8 +15,11 @@ no PyPI é a `0.10.8`, de 2026-12-29, release `v0.10.8`). A
 0.10.9 reúne o acumulado desde a 0.10.8: auditoria semanal
 compartilhada dos repositórios ultra (#104-#106, exceções async
 documentadas no #108), cache persistente do MusicBrainz e
-checagem da raiz do scan fora do laço de eventos (#107) e prazo
-da busca de nome da fila limitado ao orçamento (#109). A 0.10.8
+checagem da raiz do scan fora do laço de eventos (#107), prazo
+da busca de nome da fila limitado ao orçamento (#109) e letras
+LRC/Neutron do núcleo (save_lrc legado fora do completar e
+derivado do local, upgrade bilíngue intercalado, conversão local
+no --force a partir de TTML/campo/sidecar). A 0.10.8
 publicada inclui a correção do #102:
 antes de ler tags embutidas em FLAC/MP3/M4A, o motor confere se o
 áudio existe; sidecars continuam sendo lidos. A 0.10.7 publicada
@@ -254,7 +257,15 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   destino vazio preenche sem teto do outro, candidata grava só
   onde não rebaixa, fonte do TTML vai no próprio XML
   (`ultra-core:fonte=`, arquivo e embutido); irmãos passam
-  `forcar` no `--force`.
+  `forcar` no `--force`. Matriz `--force` auditada (2026-12-30):
+  download completo pula/incompleto completa/force rebaixa pela
+  configuração atual; retry só falha/parcial; tags sobrescrevem com
+  valor novo e vazio nunca apaga (corrigido: `gravar_tags`/sessão
+  apagavam com `""`/`[]`; remover é `remover_chaves`, limpeza total
+  é `preservar_desconhecidas=False`); config completar só acrescenta
+  faltante, definir só a chave nomeada; lixeira só em
+  `doctor --fix`/`cleanup`; `udl` delega fiel; dry-run não grava,
+  idempotente (`tests/test_force_matriz.py`).
   Humana primeiro/Google por último + identidade (2026-12-27,
   incluída na 0.10.7 publicada): humana de provedor entrega sem Google;
   Google só após a cascata humana completa (teto 15 s, anúncio só
@@ -956,3 +967,4 @@ de release são as do changelog automático, sem descrição manual.
 | 2026-12-29 | **Fechamento da 0.10.7 (preparada para release):** bump `0.10.6` -> `0.10.7` em `ultra_core/__init__.py` (o `pyproject.toml` lê a versão dinamicamente), título do README, primeira seção datada do CHANGELOG e §1 deste SKILL.md; seção Em desenvolvimento fechada com o acumulado desde 0.10.6; README/SKILL/docs de plataforma, orquestrador e wiki distinguem a versão preparada do PyPI 0.10.6; PR #100 já está mergeado e os checks do master passaram (10 sucesso, 3 ignorados); sem tag, release ou publicação nesta preparação; validação no aparelho permanece pendente | `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Cross-platform.md`, `docs/wiki/Fila compartilhada.md` |
 | 2026-12-29 | **Preparação da 0.10.8:** PR #102 foi mergeado e a CI pós-merge concluiu (10 checks verdes, 3 ignorados); bump `0.10.7` -> `0.10.8`, changelog registra a guarda de existência para tags embutidas e a leitura preservada de sidecars; README/SKILL/docs/wiki distinguem a 0.10.8 preparada da 0.10.7 publicada; sem tag, release ou publicação até a verificação dos gates deste PR | `ultra_core/__init__.py`, `CHANGELOG.md`, `README.md`, `SKILL.md`, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Cross-platform.md`, `docs/wiki/Fila compartilhada.md` || 2026-12-29 | **Auditoria semanal compartilhada (sem publicar):** Eduardo aprovou o protótipo e confirmou prosseguir; novo reutilizável `auditoria-reutilizavel.yml` + `tools/auditoria_semanal.py` (só biblioteca padrão, Python 3.10+) e chamador `auditoria-semanal.yml` aqui (chamada local) e nos três programas (pin por SHA do ultra-core, ferramentas no mesmo commit via `job.workflow_sha`): segunda 09:00 America/Recife + manual, fora de PR/push, auditoria determinística (docs x versão, marcadores arquivo:linha, workflows sem `permissions:`/branch móvel, pin sem faixa) com motivo/melhoria/evidência, única alteração automática é Ruff seguro, havendo diff um PR `auditoria/semanal` via `gh` puro com validação redisparada na branch, sem diff nenhum PR, nunca merge automático; modelos coláveis dos dois workflows byte a byte, 8 testes novos, estado pós-release sincronizado (0.10.8 publicada); sem tag/release/PyPI | `.github/workflows/auditoria-reutilizavel.yml`, `.github/workflows/auditoria-semanal.yml`, `tools/auditoria_semanal.py`, `tests/test_auditoria_semanal.py`, `docs/ci-colavel/`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `skills/` |
 | 2026-12-30 | **Preparação da 0.10.9 (sem publicar):** bump `0.10.8` -> `0.10.9` fechando o acumulado pós-tag (#104-#109: auditoria semanal compartilhada + exceções async documentadas/validadas, cache persistente do MusicBrainz e `Path.is_dir` do scan fora do laço, prazo da busca de nome da fila limitado ao orçamento); CHANGELOG fecha a seção Em desenvolvimento como `0.10.9 - 2026-12-30` e README/SKILL/docs/wiki-fonte/skills distinguem a 0.10.9 preparada na `master` do PyPI 0.10.8, corrigindo também estados velhos (pipeline/lixeira/diário/capa/`--force` já na 0.10.7 publicada); auditoria semanal determinística no HEAD: 0 achados; validação local: suíte 1698 testes + 1 skip (cryptography ausente), cobertura 86,99% (piso 74%), Ruff check + format (154 arquivos), mypy (78 arquivos) e Vulture verdes, build sdist/wheel 0.10.9 (`py3-none-any`) e clean install da wheel com `udl --version` = 0.10.9, dependências obrigatórias sem mudança e com wheel pura (wcwidth novo tem extensão C opcional com fallback Python e wheel `py3-none-any`); sem tag, release, PyPI ou wiki publicada -- lançamento só com decisão do Eduardo, núcleo primeiro | `ultra_core/__init__.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/CROSS-PLATFORM.md`, `docs/ORQUESTRADOR.md`, `docs/wiki/Cross-platform.md`, `docs/wiki/Fila compartilhada.md`, `skills/` |
+| 2026-12-30 | **Letras LRC/Neutron no núcleo (0.10.9 preparada, sem publicar):** padrão `lyrics_format=lrc`/`lyrics_location=embutida`/`lyrics_word_sync=false` fechado: `save_lrc` legado sai do completar e o valor lido deriva de `lyrics_location` (embutida=false, sem vazar arquivo em tidal/deezer; explícito antigo sem local migra, ttml/ambos preservado); monolíngue+campo sincronizado sobe para intercalada de timestamps iguais sem rebaixar/apagar campo e candidata monolíngue não rebaixa principal+campo; sem candidata que sirva, motor converte/completa local de TTML embutido/arquivo, campo e sidecar `.lrc` (fonte sempre, completado/subido só conforme destino), `--force` pareia timestamps diferentes pela ordem; só sincronizada por padrão, vazio nunca apaga; docs/CHANGELOG/skills/wiki-fonte sincronizados distinguindo 0.10.9 preparada do PyPI 0.10.8, sem tag/release/PyPI/wiki publicada | `ultra_core/configuracao.py`, `ultra_core/letras/ttml.py`, `ultra_core/letras/engine.py`, `tests/test_letras_lrc_neutron.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/`, `skills/` |

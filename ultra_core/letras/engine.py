@@ -53,12 +53,14 @@ from ultra_core.letras.traducao_automatica import (
 )
 from ultra_core.letras.ttml import (
     LetraEstruturada,
+    aplicar_derivados_letra,
     com_traducao,
     derivar_de_principal,
     eh_campo_traducao,
     gravar_sidecar_ttml,
     letra_de_lrcs,
     letra_de_ttml,
+    remover_sincronizacao_palavra_lrc,
     renderizar_ttml,
 )
 
@@ -1642,6 +1644,11 @@ class LyricsEngine:
         # Fonte dentro do próprio TTML (arquivo e embutido): a próxima
         # atualização lê o rank dele, sem herdar o da LRC independente.
         texto_ttml = renderizar_ttml(estruturada, fonte=candidate.source) if estruturada is not None else None
+        if not getattr(self.settings, "lyrics_word_sync", False):
+            # Neutron é linha por linha: word-sync da candidata só
+            # fica com lyrics_word_sync=true explícito. A estruturada
+            # já derivada (spans) continua alimentando campo/TTML.
+            candidate.text = remover_sincronizacao_palavra_lrc(candidate.text)
 
         if dry_run:
             result["embedded_lrc"] = bool(destinos.lrc_embutida)
@@ -3250,6 +3257,57 @@ class LyricsEngine:
         # Última fonte pode retornar normalmente (sem letra) já depois
         # do prazo: confere o relógio antes de decidir o aviso.
         _prazo_vencido()
+        # Nenhuma candidata nova serviu: conversão/completude local a
+        # partir do que já está gravado (principal monolíngue + campo
+        # de tradução, TTML embutido/arquivo, sidecar .lrc), só nos
+        # destinos da matriz e sem apagar campo/TTML/sidecar fora dela.
+        # Com --force, também pareia timestamps diferentes pela ordem.
+        if not dry_run and file_path and os.path.isfile(file_path):
+            try:
+                local_resultado = aplicar_derivados_letra(
+                    file_path,
+                    formato=destinos.formato if destinos else None,
+                    local=destinos.local if destinos else None,
+                    only_synced_lyrics=self._somente_sincronizadas(),
+                    forcar=forcar,
+                    lyrics_word_sync=bool(getattr(self.settings, "lyrics_word_sync", False)),
+                    duracao=duration,
+                    destinos_exatos=(
+                        _DestinosExatos(
+                            _lrc_embutida="lrc_embutida" in escrita,
+                            _lrc_arquivo="lrc_arquivo" in escrita,
+                            _ttml_embutida="ttml_embutida" in escrita,
+                            _ttml_arquivo="ttml_arquivo" in escrita,
+                            formato=destinos.formato if destinos else "lrc",
+                            local=destinos.local if destinos else "embutida",
+                        )
+                        if destinos is None
+                        else None
+                    ),
+                )
+            except Exception:
+                logger.debug("conversão local da letra falhou em %s", file_path, exc_info=True)
+                local_resultado = None
+            if local_resultado is not None and local_resultado.alterou:
+                result["success"] = True
+                result["kept_existing"] = False
+                result["error"] = None
+                result["source"] = local_resultado.fonte or result["source"]
+                result["synchronized"] = local_resultado.sincronizada
+                result["bilingual"] = local_resultado.bilingue
+                result["embedded_lrc"] = bool(
+                    local_resultado.principal_acrescentada
+                    or local_resultado.principal_atualizada
+                    or local_resultado.campo_acrescentado
+                )
+                result["embedded_ttml"] = bool(local_resultado.ttml_embutido_acrescentado)
+                result["embedded"] = bool(result["embedded_lrc"] or result["embedded_ttml"])
+                result["saved_external"] = bool(
+                    local_resultado.lrc_acrescentado or local_resultado.lrc_atualizado
+                )
+                result["saved_ttml"] = bool(local_resultado.ttml_acrescentado)
+                result["translation_field"] = local_resultado.campo_traducao
+                return result
         if existente and existente["texto"].strip() and (principal_no_destino or better_than is not None):
             # Nada que servisse: a existente fica, sem erro nem aviso
             # de "sem letra" -- ela existe e não foi rebaixada.
@@ -3293,6 +3351,7 @@ class LyricsEngine:
         """
         embutida: dict[str, Any] | None = None
         ttml_embutido_valores: list[str] = []
+        campo_traducao_texto = ""
         source = ""
         bilingual = False
         tipo = ""
@@ -3302,6 +3361,12 @@ class LyricsEngine:
                 audio = FLAC(file_path)
                 texto = str((audio.get("LYRICS") or [""])[0] or "")
                 ttml_embutido_valores = [str(v or "") for v in (audio.get("LYRICS_TTML") or [])]
+                for chave_audio in list(audio.keys()):
+                    if eh_campo_traducao(chave_audio):
+                        valores_campo = [str(v or "") for v in (audio.get(chave_audio) or [])]
+                        campo_traducao_texto = next(
+                            (v for v in valores_campo if v.strip()), campo_traducao_texto
+                        )
                 source = str((audio.get("LYRICS_SOURCE") or [""])[0] or "")
                 bilingual = str((audio.get("LYRICS_BILINGUAL") or [""])[0]) == "1"
                 tipo = lyrics_comment.tipo_traducao_da_linha(audio.get("COMMENT"))
@@ -3317,13 +3382,19 @@ class LyricsEngine:
             elif ext == ".mp3" and os.path.isfile(file_path):
                 audio_id3 = ID3(file_path)
                 frames = audio_id3.getall("USLT")
-                principal = next((f for f in frames if f.desc != "UNSYNCEDLYRICS"), None)
+                principal = next(
+                    (f for f in frames if f.desc != "UNSYNCEDLYRICS" and not eh_campo_traducao(f.desc)),
+                    None,
+                )
                 texto = ""
                 if principal is not None:
                     texto = str(principal.text or "")
                     source = str(principal.desc or "")
                 elif frames:
                     texto = str(frames[0].text or "")  # plana de outro programa
+                for frame_uslt in frames:
+                    if eh_campo_traducao(frame_uslt.desc) and str(frame_uslt.text or "").strip():
+                        campo_traducao_texto = str(frame_uslt.text)
                 for frame in audio_id3.getall("TXXX"):
                     if frame.desc == "LYRICS_SOURCE" and frame.text:
                         source = str(frame.text[0])
@@ -3331,6 +3402,8 @@ class LyricsEngine:
                         bilingual = str(frame.text[0]) == "1"
                     elif frame.desc == "LYRICS_TTML" and frame.text:
                         ttml_embutido_valores.extend(str(v) for v in frame.text)
+                    elif eh_campo_traducao(frame.desc) and frame.text:
+                        campo_traducao_texto = str(frame.text[0])
                 comm = next(
                     (f for f in audio_id3.getall("COMM") if any(str(t).strip() for t in (f.text or []))),
                     None,
@@ -3364,6 +3437,11 @@ class LyricsEngine:
 
                 source = _livre("LYRICS_SOURCE")
                 bilingual = _livre("LYRICS_BILINGUAL") == "1"
+                for chave_mp4 in tags:
+                    if chave_mp4.startswith("----:com.apple.iTunes:"):
+                        nome_livre = chave_mp4[len("----:com.apple.iTunes:") :]
+                        if eh_campo_traducao(nome_livre) and _livre(nome_livre).strip():
+                            campo_traducao_texto = _livre(nome_livre)
                 for objeto in tags.get("----:com.apple.iTunes:LYRICS_TTML") or []:
                     formato = getattr(objeto, "dataformat", AtomDataType.UTF8)
                     bruto_objeto = bytes(objeto) if isinstance(objeto, (bytes, bytearray)) else b""
@@ -3394,6 +3472,17 @@ class LyricsEngine:
             logger.debug("letra existente ilegível em %s", file_path, exc_info=True)
             embutida = None
             ttml_embutido_valores = []
+            campo_traducao_texto = ""
+        if (
+            embutida
+            and not embutida["bilingual"]
+            and letra_sincronizada_valida(embutida["texto"], duracao)
+            and letra_sincronizada_valida(campo_traducao_texto, duracao)
+        ):
+            # Principal monolíngue + campo de tradução sincronizado já
+            # é bilíngue: candidata sem tradução não rebaixa nem apaga
+            # o campo; a conversão local intercala os dois.
+            embutida = {**embutida, "bilingual": True}
 
         def _sidecar_lrc() -> dict[str, Any] | None:
             if not file_path:
@@ -3574,6 +3663,8 @@ class LyricsEngine:
         Retorna True/False para indicar sucesso. Letra plana (sem timestamps)
         nunca e' salva: devolve False sem tocar no disco.
         """
+        if not getattr(self.settings, "lyrics_word_sync", False):
+            synced_lyrics = remover_sincronizacao_palavra_lrc(synced_lyrics)
         if not letra_sincronizada_valida(synced_lyrics):
             logger.debug("Letra plana/sem verso recusada: .lrc nao gravado")
             return False
@@ -3657,6 +3748,8 @@ class LyricsEngine:
         traceback resumido), nao mais engolidas em silencio.
         Retorna True/False para permitir que o chamador confira o resultado real.
         """
+        if lyrics and not getattr(self.settings, "lyrics_word_sync", False):
+            lyrics = remover_sincronizacao_palavra_lrc(str(lyrics))
         tem_lrc = bool(str(lyrics or "").strip())
         tem_ttml = bool(str(texto_ttml or "").strip())
         if tem_lrc and not letra_sincronizada_valida(lyrics):

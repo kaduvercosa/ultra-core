@@ -10,8 +10,8 @@ config e biblioteca próprios.
 > O PyPI serve a 0.10.8, que já reconhece e roteia Deezer,
 > incluindo fila, Atalho, nome e retry. A 0.10.9 limita o prazo
 > da busca de nome da fila ao orçamento concedido (#109) e traz
-> a auditoria semanal compartilhada; não muda o contrato de
-> integração do `udl`.
+> a auditoria semanal compartilhada e as letras LRC/Neutron do
+> núcleo; não muda o contrato de integração do `udl`.
 
 O comando mora no ultra-core como entry point opcional
 (`udl`/`ultra-dl`): os três programas já dependem do núcleo, então o

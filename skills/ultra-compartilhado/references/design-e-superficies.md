@@ -145,6 +145,11 @@ está na skill de cada programa.
   sincronizada válida; sem sincronizada que sirva, a existente fica
   e sincronizada boa nunca é rebaixada (regra do núcleo:
   `decidir_substituicao_letra`/`fetch_and_inject(forcar=True)`).
+  Matriz `--force` igual em todos os modos: sobrescrever/completar
+  pela configuração atual, sem apagar com vazio nem rebaixar sem
+  substituto válido; destrutivo exige flag própria
+  (`remover_chaves`, limpeza total, `doctor --fix`/`cleanup`);
+  dry-run não grava, JSON/quiet/Atalho limpos, idempotente.
   Tradução humana/de provedor primeiro, Google só por último após a
   cascata humana completa; ISRC/UPC provam a gravação (divergente
   rejeita, certo aceita, sem inventar parâmetro que a API não tem).
@@ -163,8 +168,16 @@ está na skill de cada programa.
   `lyrics_word_sync` independente e desligado por padrão. Original e
   tradução intercalados no mesmo timestamp é o que o player do dono
   (Neutron) mostra certo; sidecar/campo separado não substitui a principal
-  embutida. Destino fora da matriz nunca apaga letra existente; valor
-  inválido é erro claro nomeando a chave e os aceitos.
+  embutida. `save_lrc` é legado: fora do completar, valor lido derivado
+  de `lyrics_location` (embutida = false, sem vazar arquivo); explícito
+  antigo sem local migra o local. Monolíngue + tradução sincronizada sobe
+  para intercalada de timestamps iguais sem rebaixar; no `--force`, TTML/
+  campo/timestamps diferentes convertem localmente quando nenhuma
+  candidata serve; sidecar `.lrc` é fonte e só é completado/subido
+  conforme o destino. Neutron não mostra palavra/letra: word-sync da
+  candidata/existente sai na entrega/conversão/`--force` no padrão e
+  só fica com `lyrics_word_sync=true` explícito. Destino fora da matriz nunca apaga letra existente;
+  valor inválido é erro claro nomeando a chave e os aceitos.
 
 ## Capa
 

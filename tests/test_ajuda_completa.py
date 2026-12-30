@@ -264,3 +264,14 @@ def test_busca_tipo_alias_traduzido_sem_vazar_no_termo():
     termo, qobuz = cli._args_busca("qobuz", ["--tipo", "album", "artista"])
     assert termo == "artista"
     assert qobuz == ["search"]
+
+
+def test_dl_sem_link_com_help_abre_home(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "_mostrar_home", lambda config: 0)
+    assert cli.main(["dl", "--help"]) == 0
+    assert cli.main(["download", "-h"]) == 0
+    assert cli.main(["baixar", "--help"]) == 0
+
+
+def test_dl_help_apos_dois_tracos_nao_e_ajuda(capsys):
+    assert cli.main(["dl", "--", "--help"]) == 2

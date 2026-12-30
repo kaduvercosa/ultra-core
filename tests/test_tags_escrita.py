@@ -158,12 +158,16 @@ class TestIdaEVolta:
         gravar_tags(arquivo, {"ARTIST": "A, B"}, opcoes=opcoes)
         assert ler_tags(arquivo)["ARTIST"] == ["A, B"]
 
-    def test_chave_com_valor_vazio_remove(self, arquivo):
+    def test_chave_com_valor_vazio_nao_apaga(self, arquivo):
+        # --force pela configuração atual: vazio nunca apaga; remover
+        # é só remover_chaves (flag própria).
         gravar_tags(arquivo, {"TITLE": "X", "GENRE": "Rock"})
         gravar_tags(arquivo, {"GENRE": ""})
         lidas = ler_tags(arquivo)
         assert lidas["TITLE"] == ["X"]
-        assert "GENRE" not in lidas
+        assert lidas["GENRE"] == ["Rock"]
+        gravar_tags(arquivo, {}, opcoes=OpcoesTags(remover_chaves={"GENRE"}))
+        assert "GENRE" not in ler_tags(arquivo)
 
     def test_par_numero_total_preserva_outro_lado(self, arquivo):
         gravar_tags(arquivo, {"TRACKNUMBER": "3", "TRACKTOTAL": "10"})
@@ -171,6 +175,8 @@ class TestIdaEVolta:
         lidas = ler_tags(arquivo)
         assert (lidas["TRACKNUMBER"], lidas["TRACKTOTAL"]) == (["4"], ["10"])
         gravar_tags(arquivo, {"TRACKTOTAL": ""})
+        assert ler_tags(arquivo)["TRACKTOTAL"] == ["10"]  # vazio não apaga
+        gravar_tags(arquivo, {}, opcoes=OpcoesTags(remover_chaves={"TRACKTOTAL"}))
         lidas = ler_tags(arquivo)
         assert lidas["TRACKNUMBER"] == ["4"]
         assert "TRACKTOTAL" not in lidas
@@ -299,6 +305,20 @@ class TestLinkTags:
         gravar_tags(
             arquivo,
             {"COMMENT": COMENTARIO, "QOBUZ_APP_TRACK_URL": "https://exemplo.invalid/x"},
+            vocabulario=VOCAB_QOBUZ,
+        )
+        lidas = ler_tags(arquivo, VOCAB_QOBUZ)
+        assert lidas["QOBUZ_APP_TRACK_URL"] == ["https://exemplo.invalid/x"]
+
+    def test_campo_de_link_vazio_nao_libera_derivacao(self, arquivo):
+        gravar_tags(
+            arquivo,
+            {"COMMENT": COMENTARIO, "QOBUZ_APP_TRACK_URL": "https://exemplo.invalid/x"},
+            vocabulario=VOCAB_QOBUZ,
+        )
+        gravar_tags(
+            arquivo,
+            {"TITLE": "Y", "QOBUZ_APP_TRACK_URL": ""},
             vocabulario=VOCAB_QOBUZ,
         )
         lidas = ler_tags(arquivo, VOCAB_QOBUZ)

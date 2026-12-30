@@ -47,7 +47,11 @@ def test_leitura_defaults_unificados(tmp_path):
     assert valores["max_workers"] == 3
     assert valores["allow_quality_fallback"] is True
     assert valores["lyrics"] is True
-    assert valores["save_lrc"] is True
+    # Padrão lrc + embutida: save_lrc legado deriva do local (false).
+    assert valores["save_lrc"] is False
+    assert valores["lyrics_format"] == "lrc"
+    assert valores["lyrics_location"] == "embutida"
+    assert valores["lyrics_word_sync"] is False
     assert valores["lyrics_translation_lang"] == "pt"
     # Tradução automática é opt-in: desligada por padrão.
     assert valores["lyrics_auto_translation"] is False
@@ -216,3 +220,31 @@ def test_definir_no_texto_remove_continuacao_apos_branco():
     # Comentário do usuário entre continuações fica no arquivo.
     assert "# comentário" in novo
     assert "quality = 27" in novo
+
+
+def test_toda_chave_comum_tem_descricao_e_completar_explica(tmp_path):
+    # Inventário: nenhuma opção do config.ini sem explicação; o
+    # completar grava a descrição como comentário no próprio arquivo.
+    sem_descricao = [c.nome for c in CHAVES_COMUNS if not c.descricao.strip()]
+    assert sem_descricao == []
+    caminho = tmp_path / "config.ini"
+    caminho.write_text("[qobuz]\n", encoding="utf-8")
+    acrescentadas = completar(str(caminho), "qobuz")
+    texto = caminho.read_text(encoding="utf-8")
+    tabela = {c.nome: c for c in CHAVES_COMUNS}
+    for nome in acrescentadas:
+        assert f"# {nome}: {tabela[nome].descricao}" in texto
+    assert completar(str(caminho), "qobuz") == []  # idempotente
+
+
+def test_completar_extras_iterador_e_descricao_multilinha(tmp_path):
+    from ultra_core.configuracao import ChaveConfig
+
+    caminho = tmp_path / "config.ini"
+    caminho.write_text("[qobuz]\n", encoding="utf-8")
+    extras = iter([ChaveConfig("extra_x", "bool", "true", descricao="primeira linha\nsegunda linha")])
+    acrescentadas = completar(str(caminho), "qobuz", extras=extras)
+    assert "extra_x" in acrescentadas
+    texto = caminho.read_text(encoding="utf-8")
+    assert "# extra_x: primeira linha\n# segunda linha" in texto
+    ler_config(str(caminho))  # continua INI válido

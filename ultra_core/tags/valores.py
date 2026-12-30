@@ -84,8 +84,9 @@ def normalizar_tags(
 
     Chaves são normalizadas para maiúsculas (estilo Vorbis), exceto chaves
     de átomo MP4 (``©nam``, ``----:...``), que ficam como estão. Chaves com
-    valor vazio ficam no resultado com lista vazia: significam "remover
-    esta chave" (diferente de chave ausente, que é preservada).
+    valor vazio ficam com lista vazia aqui; quem grava
+    (``gravar_tags``/sessão) descarta vazios -- vazio nunca apaga,
+    remover é só ``remover_chaves``.
     """
     opcoes = opcoes or OpcoesTags()
     resultado: dict[str, list[str]] = {}

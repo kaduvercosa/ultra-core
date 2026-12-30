@@ -28,8 +28,9 @@ do tidal-dl-ultra): apaga todas as tags e, sem capa nova, também a capa.
 
 Detalhes de ida-e-volta:
 
-- Chave com valor vazio (``""``/``[]``) remove aquela chave; chave ausente
-  é preservada. São coisas diferentes de propósito.
+- Valor vazio (``""``/``[]``) nunca apaga: a chave existente fica.
+  Remover é só ``remover_chaves`` (flag própria) ou a limpeza total
+  explícita -- ``--force`` pela configuração atual não apaga com vazio.
 - ``TRACKNUMBER``/``TRACKTOTAL`` (e ``DISCNUMBER``/``DISCTOTAL``) são um
   par: gravar um lado só preserva o outro lado já existente no arquivo.
 - ``YEAR`` sem ``DATE`` vira TDRC/©day com o ano (e volta como ``DATE``);
@@ -55,8 +56,8 @@ Detalhes de ida-e-volta:
   alimentando a tag de link derivada dele, nota do usuário em 08,
   texto legado preservado). Quem chama monta/mescla com
   ``montar_comentario``/``mesclar_comentario``; aqui só se ordena o que
-  foi entregue -- COMMENT ausente do dicionário continua preservado, e
-  COMMENT vazio continua significando remover a chave.
+  foi entregue -- COMMENT ausente ou vazio continua preservado;
+  remover é ``remover_chaves``.
 """
 
 from __future__ import annotations
@@ -757,6 +758,23 @@ def _aplicar_links_m4a(
 # ---------------------------------------------------------------------------
 
 
+def _sem_valores_vazios(novas: dict[str, list[str]], opcoes: OpcoesTags) -> dict[str, list[str]]:
+    """Valor vazio nunca apaga: chave só de vazios sai do dicionário.
+
+    Remoção de verdade é ``opcoes.remover_chaves`` (flag própria);
+    chave nomeada nela mantém a lista vazia que apaga. Valores em
+    branco ao lado de valores reais são descartados.
+    """
+    resultado: dict[str, list[str]] = {}
+    for chave, valores in novas.items():
+        reais = [valor for valor in valores if str(valor).strip()]
+        if reais:
+            resultado[chave] = reais
+        elif chave in opcoes.remover_chaves:
+            resultado[chave] = []
+    return resultado
+
+
 def gravar_tags(
     caminho: str | os.PathLike[str],
     tags: Mapping[str, str | Sequence[str]],
@@ -767,20 +785,26 @@ def gravar_tags(
     """Grava ``tags`` (estilo Vorbis) no arquivo FLAC/MP3/M4A de ``caminho``.
 
     Preserva tags existentes fora do dicionário, salvo
-    ``opcoes.preservar_desconhecidas=False`` (limpeza total). ``capa`` são
+    ``opcoes.preservar_desconhecidas=False`` (limpeza total, opção
+    destrutiva explícita). Valor vazio nunca apaga tag existente:
+    remover é só via ``opcoes.remover_chaves`` (flag própria), para
+    ``--force`` pela configuração atual não apagar com vazio. ``capa`` são
     os bytes da imagem (JPEG/PNG); ``None`` mantém a capa existente (ou a
     apaga, na limpeza total). Levanta ``ValueError`` para extensão sem
     suporte e propaga erros do mutagen -- quem chama decide.
     """
     opcoes = opcoes or OpcoesTags()
-    novas = normalizar_tags(tags, opcoes)
+    brutas = normalizar_tags(tags, opcoes)
+    # Chave entregue vazia continua explícita: não apaga o gravado e
+    # também não libera a derivação de link do COMMENT por cima dele.
+    explicitas = set(brutas)
+    novas = _sem_valores_vazios(brutas, opcoes)
     if novas.get("COMMENT"):
         valores_comentario = novas["COMMENT"]
         ordenado = ordenar_comentario(
             valores_comentario[0] if len(valores_comentario) == 1 else valores_comentario
         )
         novas["COMMENT"] = [ordenado] if ordenado else []
-    explicitas = set(novas)
     # remover_chaves não ressuscita par número/total nem vence o dicionário.
     for chave in opcoes.remover_chaves:
         if chave not in explicitas:
@@ -1068,8 +1092,8 @@ class SessaoArquivo:
         """Grava tags + letra + capa num save só (o que vier ``None`` fica).
 
         Semântica de ``tags``/``capa`` idêntica à de
-        :func:`gravar_tags` (inclusive valor vazio removendo a chave
-        entregue e preservação do resto); ``letra`` vazia não apaga a
+        :func:`gravar_tags` (valor vazio nunca apaga; remoção só via
+        ``remover_chaves``); ``letra`` vazia não apaga a
         existente. Nada para gravar = nenhum save (arquivo intacto).
         """
         opcoes = opcoes or OpcoesTags()
@@ -1080,12 +1104,13 @@ class SessaoArquivo:
         novas: dict[str, list[str]] = {}
         explicitas: set[str] = set()
         if tags is not None:
-            novas = normalizar_tags(tags, opcoes)
+            brutas = normalizar_tags(tags, opcoes)
+            explicitas = set(brutas)  # vazio entregue continua explícito
+            novas = _sem_valores_vazios(brutas, opcoes)
             if novas.get("COMMENT"):
                 valores = novas["COMMENT"]
                 ordenado = ordenar_comentario(valores[0] if len(valores) == 1 else valores)
                 novas["COMMENT"] = [ordenado] if ordenado else []
-            explicitas = set(novas)
             for chave in opcoes.remover_chaves:
                 if chave not in explicitas:
                     novas.setdefault(chave, [])

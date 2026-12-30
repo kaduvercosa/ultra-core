@@ -296,7 +296,9 @@ class TestTags:
 
     def test_remocao_do_campo_e_da_principal(self, arquivo):
         gravar_tags(arquivo, {"LYRICS": PRINCIPAL, "LYRICS-PT": TRADUCAO, "TITLE": "X"})
-        gravar_tags(arquivo, {"LYRICS-PT": ""})
+        gravar_tags(arquivo, {"LYRICS-PT": ""})  # vazio nunca apaga
+        assert ler_tags(arquivo)["LYRICS-PT"] == [TRADUCAO]
+        gravar_tags(arquivo, {}, opcoes=OpcoesTags(remover_chaves={"LYRICS-PT"}))
         lidas = ler_tags(arquivo)
         assert lidas["LYRICS"] == [PRINCIPAL] and "LYRICS-PT" not in lidas
         gravar_tags(arquivo, {"LYRICS-PT": TRADUCAO})
@@ -322,8 +324,8 @@ class TestTags:
         gravar_tags(arquivo, {"LYRICS": ORIGINAL})
         assert ler_tags(arquivo)["LYRICS"] == [ORIGINAL]
         assert ler_tags(arquivo)["LYRICS-PT"] == [TRADUCAO]
-        # Remover o campo tira só o USLT de tradução.
-        gravar_tags(arquivo, {"LYRICS-PT": ""})
+        # Remover o campo (flag própria) tira só o USLT de tradução.
+        gravar_tags(arquivo, {}, opcoes=OpcoesTags(remover_chaves={"LYRICS-PT"}))
         lidas = ler_tags(arquivo)
         assert lidas["LYRICS"] == [ORIGINAL] and "LYRICS-PT" not in lidas
         assert lidas["UNSYNCEDLYRICS"] == ["plana"]
@@ -1174,7 +1176,7 @@ class TestDevinFormato2:
         assert (tmp_path / "faixa.ttml").exists()
         assert ler_tags(arquivo)["LYRICS_TTML"] == ["<tt><body><div><p>truncado"]
 
-    def test_export_lrc_preserva_word_tags(self, tmp_path):
+    def test_export_lrc_word_tags_so_com_escolha_explicita(self, tmp_path):
         from ultra_core.tags.escrita import gravar_tags
 
         arquivo = flac_minimo(tmp_path / "faixa.flac")
@@ -1186,7 +1188,16 @@ class TestDevinFormato2:
                 "LYRICS_LANG": "en",
             },
         )
+        # Padrão Neutron (linha por linha): word tags saem na exportação.
         resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="arquivo")
+        assert resultado.lrc_acrescentado is True
+        conteudo = (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
+        assert "<00:01.300>" not in conteudo
+        assert "[00:01.000]Hello world" in conteudo
+        assert "[00:01.000]Olá mundo" in conteudo
+        # Escolha explícita preserva as word tags.
+        (tmp_path / "faixa.lrc").unlink()
+        resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="arquivo", lyrics_word_sync=True)
         assert resultado.lrc_acrescentado is True
         conteudo = (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
         assert "<00:01.300>world" in conteudo

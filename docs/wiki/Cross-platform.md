@@ -11,7 +11,8 @@
 > tag/release; quem instala do PyPI recebe a **0.10.8 publicada**
 > (2026-12-29, release `v0.10.8`). A 0.10.9 tira o cache
 > persistente do MusicBrainz e a checagem da raiz do scan do
-> laço de eventos e traz a auditoria semanal compartilhada; a
+> laço de eventos, traz a auditoria semanal compartilhada e as
+> letras LRC/Neutron do núcleo; a
 > 0.10.8 publicada inclui o fix de letras para áudio ausente; a
 > 0.10.6 trouxe formato/local e a 0.10.5, o buffer ordenado do
 > Atalho. Com a API compartilhada de
