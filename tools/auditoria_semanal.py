@@ -14,6 +14,7 @@ repositório chamador sem instalar o ultra-core.
 from __future__ import annotations
 
 import argparse
+import ast
 import io
 import json
 import re
@@ -119,11 +120,330 @@ def _marcadores_em_comentarios(caminho: Path) -> list[int]:
 
 
 def _versoes_pypi_declaradas(texto: str) -> set[str]:
-    # Registro histórico (SKILL.md §5) declara o estado da época de cada
+    # Registro histórico (seção Registro do SKILL.md) declara o estado da época de cada
     # fatia; só o estado atual, antes do registro, pode contradizer.
-    atual = re.split(r"(?m)^##\s+5\.\s+Registro", texto, maxsplit=1)[0]
+    atual = re.split(r"(?m)^##\s+.*Registro.*$", texto, maxsplit=1)[0]
     normalizado = re.sub(r"\s+", " ", atual)
     return {versao for padrao in PADROES_PYPI_ATUAL for versao in padrao.findall(normalizado)}
+
+
+# --- Assincronicidade: foco principal da auditoria ---------------------
+# Análise AST determinística do código de produção (fora testes, tools,
+# benchmarks e docs): bloqueio direto/indireto no laço de eventos, I/O
+# síncrono em função async, pools/filas sem teto, task sem referência e
+# offload errado (to_thread de função async). Achado é evidência para
+# revisão humana com motivo/melhoria -- nunca correção automática além
+# do Ruff seguro do workflow.
+_FORA_PRODUCAO = {"tests", "tools", "benchmarks", "docs", "skills"}
+_BLOQUEIO_DIRETO = {
+    "time.sleep",
+    "subprocess.run",
+    "subprocess.call",
+    "subprocess.check_call",
+    "subprocess.check_output",
+    "os.system",
+    "input",
+    "requests.get",
+    "requests.post",
+    "requests.put",
+    "requests.delete",
+    "requests.head",
+    "urllib.request.urlopen",
+    "shutil.rmtree",
+    "shutil.copytree",
+    "shutil.move",
+    "os.walk",
+    "os.scandir",
+    "httpx.Client",
+    "socket.create_connection",
+}
+_IO_SINCRONO = {
+    "open",
+    "os.listdir",
+    "os.makedirs",
+    "os.rename",
+    "os.replace",
+    "os.remove",
+    "os.unlink",
+    "os.rmdir",
+}
+_IO_SINCRONO_ATRIBUTO = {
+    "read_text",
+    "write_text",
+    "read_bytes",
+    "write_bytes",
+    "rglob",
+    "glob",
+    "mkdir",
+    "unlink",
+    "rename",
+    "replace",
+    "rmdir",
+    "touch",
+}
+_LOOP_ANINHADO = {"asyncio.run", "asyncio.new_event_loop", "asyncio.get_event_loop"}
+# Métodos com o mesmo nome em str/dict (replace/join) só são I/O quando o
+# receptor parece caminho; sem isso, helper puro viraria falso positivo.
+_RECEPTOR_CAMINHO = (
+    "caminho",
+    "path",
+    "arquivo",
+    "destino",
+    "origem",
+    "pasta",
+    "dir",
+    "artwork",
+    "capa",
+    "tmp",
+    "temporario",
+    "temporário",
+)
+
+
+def _nome_chamada(func: ast.expr) -> str:
+    partes: list[str] = []
+    atual: ast.expr = func
+    while isinstance(atual, ast.Attribute):
+        partes.append(atual.attr)
+        atual = atual.value
+    if isinstance(atual, ast.Name):
+        partes.append(atual.id)
+    return ".".join(reversed(partes))
+
+
+def _escopo_proprio(no: ast.AST) -> list[ast.AST]:
+    """Nós do escopo da função, sem descer em função/classe aninhada."""
+    resultado: list[ast.AST] = []
+    for filho in ast.iter_child_nodes(no):
+        if isinstance(filho, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            continue
+        resultado.append(filho)
+        resultado.extend(_escopo_proprio(filho))
+    return resultado
+
+
+def _categoria_bloqueio(nome: str, chamada: ast.Call | None = None) -> str | None:
+    if nome in _BLOQUEIO_DIRETO:
+        return "async-bloqueio"
+    if nome in _IO_SINCRONO:
+        return "async-io-sincrono"
+    atributo = nome.rsplit(".", 1)[-1]
+    if atributo in {"read_text", "write_text", "read_bytes", "write_bytes"}:
+        return "async-io-sincrono"
+    if atributo in _IO_SINCRONO_ATRIBUTO:
+        receptor = nome.rsplit(".", 1)[0].lower() if "." in nome else ""
+        if any(token in receptor for token in _RECEPTOR_CAMINHO):
+            return "async-io-sincrono"
+        if (
+            chamada is not None
+            and isinstance(chamada.func, ast.Attribute)
+            and isinstance(chamada.func.value, ast.Call)
+            and _nome_chamada(chamada.func.value.func) in {"Path", "pathlib.Path"}
+        ):
+            return "async-io-sincrono"
+    return None
+
+
+def auditar_assincronicidade(raiz: Path) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Achados async + inventário (async def, offloads, pools, filas)."""
+    raiz = raiz.resolve()
+    evidencias: dict[str, list[str]] = {}
+    metricas = {
+        "funcoes_async": 0,
+        "offloads_to_thread_rodar": 0,
+        "semaforos": 0,
+        "filas_com_teto": 0,
+        "taskgroups_gathers": 0,
+    }
+
+    def registrar(tipo: str, evidencia: str) -> None:
+        evidencias.setdefault(tipo, []).append(evidencia)
+
+    for caminho in _arquivos(raiz, (".py",)):
+        relativo = caminho.relative_to(raiz).as_posix()
+        if any(parte in _FORA_PRODUCAO for parte in caminho.relative_to(raiz).parts):
+            continue
+        try:
+            arvore = ast.parse(_texto(caminho))
+        except SyntaxError:
+            continue
+        nomes_async = {no.name for no in ast.walk(arvore) if isinstance(no, ast.AsyncFunctionDef)}
+        # Funções síncronas locais que bloqueiam: chamá-las direto de uma
+        # async bloqueia o laço do mesmo jeito (indireto).
+        sincronas_bloqueantes: dict[str, str] = {}
+        for no in ast.walk(arvore):
+            if isinstance(no, ast.FunctionDef):
+                for filho in _escopo_proprio(no):
+                    if isinstance(filho, ast.Call):
+                        categoria = _categoria_bloqueio(_nome_chamada(filho.func), filho)
+                        if categoria:
+                            sincronas_bloqueantes[no.name] = categoria
+                            break
+        for no in ast.walk(arvore):
+            if isinstance(no, ast.Call):
+                nome = _nome_chamada(no.func)
+                atributo = nome.rsplit(".", 1)[-1]
+                if atributo in {"to_thread", "rodar", "run_in_executor"}:
+                    metricas["offloads_to_thread_rodar"] += 1
+                if atributo in {"Semaphore", "BoundedSemaphore"}:
+                    metricas["semaforos"] += 1
+                    if (
+                        no.args
+                        and isinstance(no.args[0], ast.Constant)
+                        and isinstance(no.args[0].value, int)
+                        and (no.args[0].value == 0 or no.args[0].value > 64)
+                    ):
+                        registrar(
+                            "async-pool-sem-teto",
+                            f"{relativo}:{no.lineno} {nome}({no.args[0].value})",
+                        )
+                if nome in {"asyncio.Queue", "queue.Queue"}:
+                    if no.args or any(chave.arg == "maxsize" for chave in no.keywords):
+                        metricas["filas_com_teto"] += 1
+                    else:
+                        registrar("async-fila-sem-teto", f"{relativo}:{no.lineno} {nome}() sem maxsize")
+                if atributo in {"ThreadPoolExecutor", "ProcessPoolExecutor"}:
+                    maximo = next((c.value for c in no.keywords if c.arg == "max_workers"), None)
+                    if maximo is None and not no.args:
+                        registrar("async-pool-sem-teto", f"{relativo}:{no.lineno} {nome}() sem max_workers")
+                    elif isinstance(maximo, ast.Constant) and (
+                        maximo.value is None or (isinstance(maximo.value, int) and maximo.value > 32)
+                    ):
+                        registrar(
+                            "async-pool-sem-teto",
+                            f"{relativo}:{no.lineno} {nome}(max_workers={maximo.value})",
+                        )
+                if atributo == "run_in_executor" and no.args:
+                    primeiro = no.args[0]
+                    if isinstance(primeiro, ast.Constant) and primeiro.value is None:
+                        registrar(
+                            "async-pool-padrao",
+                            f"{relativo}:{no.lineno} run_in_executor(None, ...) pool padrão compartilhado",
+                        )
+                    if len(no.args) > 1 and isinstance(no.args[1], ast.Name) and no.args[1].id in nomes_async:
+                        registrar(
+                            "async-offload-errado",
+                            f"{relativo}:{no.lineno} run_in_executor de função async {no.args[1].id}",
+                        )
+                if (
+                    atributo == "to_thread"
+                    and no.args
+                    and isinstance(no.args[0], ast.Name)
+                    and no.args[0].id in nomes_async
+                ):
+                    registrar(
+                        "async-offload-errado",
+                        f"{relativo}:{no.lineno} to_thread de função async {no.args[0].id}",
+                    )
+            if not isinstance(no, ast.AsyncFunctionDef):
+                continue
+            metricas["funcoes_async"] += 1
+            escopo = _escopo_proprio(no)
+            nomes_escopo = {filho.id for filho in escopo if isinstance(filho, ast.Name)} | {
+                filho.attr for filho in escopo if isinstance(filho, ast.Attribute)
+            }
+            tem_teto = bool(
+                nomes_escopo & {"Semaphore", "BoundedSemaphore", "TaskGroup", "semaforo", "semaphore"}
+            )
+            for filho in escopo:
+                if (
+                    isinstance(filho, ast.Expr)
+                    and isinstance(filho.value, ast.Call)
+                    and _nome_chamada(filho.value.func).rsplit(".", 1)[-1] == "create_task"
+                ):
+                    registrar(
+                        "async-task-sem-referencia",
+                        f"{relativo}:{filho.lineno} create_task sem guardar referência em {no.name}",
+                    )
+                if not isinstance(filho, ast.Call):
+                    continue
+                nome = _nome_chamada(filho.func)
+                atributo = nome.rsplit(".", 1)[-1]
+                if atributo in {"gather", "TaskGroup"}:
+                    metricas["taskgroups_gathers"] += 1
+                if nome in _LOOP_ANINHADO or atributo == "run_until_complete":
+                    registrar(
+                        "async-loop-aninhado",
+                        f"{relativo}:{filho.lineno} {nome} dentro de async {no.name}",
+                    )
+                    continue
+                categoria = _categoria_bloqueio(nome, filho)
+                if categoria:
+                    registrar(categoria, f"{relativo}:{filho.lineno} {nome} em async {no.name}")
+                elif nome in sincronas_bloqueantes:
+                    registrar(
+                        "async-bloqueio-indireto",
+                        f"{relativo}:{filho.lineno} {nome}() síncrona bloqueante chamada de async {no.name}",
+                    )
+                if (
+                    atributo == "gather"
+                    and filho.args
+                    and isinstance(filho.args[0], ast.Starred)
+                    and isinstance(filho.args[0].value, (ast.ListComp, ast.GeneratorExp))
+                    and not tem_teto
+                ):
+                    registrar(
+                        "async-concorrencia-sem-teto",
+                        f"{relativo}:{filho.lineno} gather(*compreensão) sem semáforo/pool em {no.name}",
+                    )
+
+    descricoes = {
+        "async-bloqueio": (
+            "chamada bloqueante direta dentro de função async trava o laço de eventos inteiro",
+            "usar a variante async (asyncio.sleep/create_subprocess_exec/httpx.AsyncClient) "
+            "ou offload com pool limitado (asyncio.to_thread/rodar), nunca direto no laço",
+        ),
+        "async-io-sincrono": (
+            "I/O síncrono de disco dentro de função async segura o laço enquanto lê/escreve/varre",
+            "mover para pool de disco limitado (to_thread/rodar) ou ler uma vez fora do caminho quente",
+        ),
+        "async-bloqueio-indireto": (
+            "função síncrona local que bloqueia é chamada direto de função async",
+            "chamar via asyncio.to_thread/rodar com pool limitado, ou tornar a função async de verdade",
+        ),
+        "async-loop-aninhado": (
+            "laço de eventos aninhado/depreciado dentro de função async",
+            "usar get_running_loop e await; asyncio.run só na borda síncrona da CLI",
+        ),
+        "async-pool-padrao": (
+            "run_in_executor(None) usa o pool padrão compartilhado, sem teto próprio nem categoria",
+            "usar pool dedicado limitado por categoria (disco/rede/cpu) via rodar/to_thread",
+        ),
+        "async-pool-sem-teto": (
+            "pool/semáforo sem teto declarado ou teto exagerado pode explodir threads/concorrência",
+            "declarar max_workers/semáforo com teto pequeno e justificado pela categoria do trabalho",
+        ),
+        "async-fila-sem-teto": (
+            "fila sem maxsize não tem backpressure: produtor rápido acumula sem limite",
+            "declarar maxsize proporcional aos workers (ex.: workers * 2)",
+        ),
+        "async-task-sem-referencia": (
+            "create_task sem guardar referência pode ser coletado/cancelado e some o erro",
+            "guardar a task (atributo/conjunto) e aguardar/cancelar no encerramento",
+        ),
+        "async-offload-errado": (
+            "to_thread/run_in_executor de função async não executa a corrotina como esperado",
+            "await direto na função async; to_thread só para função síncrona bloqueante",
+        ),
+        "async-concorrencia-sem-teto": (
+            "gather sobre compreensão sem semáforo/pool dispara concorrência proporcional à entrada",
+            "limitar com semáforo/pool de workers e backpressure, como o pipeline de downloads",
+        ),
+    }
+    achados = []
+    for tipo in sorted(evidencias):
+        motivo, melhoria = descricoes[tipo]
+        itens = sorted(set(evidencias[tipo]))
+        achados.append(
+            _achado(
+                tipo,
+                itens[0].rsplit(":", 1)[0].split(" ")[0],
+                f"{len(itens)} ocorrência(s): {motivo}",
+                melhoria,
+                itens[:20],
+            )
+        )
+    return achados, metricas
 
 
 def auditar(raiz: Path) -> list[dict[str, Any]]:
@@ -161,7 +481,7 @@ def auditar(raiz: Path) -> list[dict[str, Any]]:
             codigo_publicado = bool(
                 re.search(
                     rf"{re.escape(versao)}[^.]{{0,80}}publicada|publicada[^.]{{0,80}}{re.escape(versao)}",
-                    re.split(r"(?m)^##\s+5\.\s+Registro", texto, maxsplit=1)[0],
+                    re.split(r"(?m)^##\s+.*Registro.*$", texto, maxsplit=1)[0],
                 )
             )
             if len(declaradas) > 1 or (codigo_publicado and declaradas - {versao}):
@@ -232,21 +552,36 @@ def auditar(raiz: Path) -> list[dict[str, Any]]:
                 "declarar piso e teto compatíveis provados nos testes",
             )
         )
+    # 5) Assincronicidade (foco principal): bloqueios, pools e to_thread.
+    achados_async, _metricas = auditar_assincronicidade(raiz)
+    achados.extend(achados_async)
     return achados
 
 
-def relatorio_markdown(achados: list[dict[str, Any]]) -> str:
+def relatorio_markdown(achados: list[dict[str, Any]], metricas: dict[str, int] | None = None) -> str:
     linhas = [
         "# Auditoria semanal ultra",
         "",
-        "Verificação determinística compartilhada (ultra-core): documentação,",
-        "marcadores pendentes, workflows e pin do núcleo. A única alteração",
-        "automática deste PR é correção segura do Ruff; achado sem correção",
-        "automática entra aqui com motivo e melhoria para decisão humana.",
-        "Nunca há merge automático: CI, Devin zero e aprovação do Eduardo",
-        "continuam obrigatórios.",
+        "Verificação determinística compartilhada (ultra-core), com foco",
+        "principal em assincronicidade: bloqueios no laço de eventos,",
+        "pools/filas sem teto, tasks e offload com to_thread/rodar; além",
+        "de documentação, marcadores pendentes, workflows e pin do núcleo.",
+        "A única alteração automática deste PR é correção segura do Ruff;",
+        "achado sem correção automática entra aqui com motivo e melhoria",
+        "para decisão humana. Nunca há merge automático: CI, Devin zero e",
+        "aprovação do Eduardo continuam obrigatórios.",
         "",
     ]
+    if metricas:
+        linhas += [
+            "## Inventário async",
+            "",
+            f"- Funções async: {metricas['funcoes_async']}",
+            f"- Offloads (to_thread/rodar/run_in_executor): {metricas['offloads_to_thread_rodar']}",
+            f"- Semáforos: {metricas['semaforos']}; filas com teto: {metricas['filas_com_teto']}",
+            f"- TaskGroup/gather: {metricas['taskgroups_gathers']}",
+            "",
+        ]
     if not achados:
         linhas.append("Nenhum achado determinístico nesta semana.")
     for achado in achados:
@@ -268,9 +603,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--saida", default="relatorio-auditoria.md", help="caminho do relatório Markdown")
     args = parser.parse_args(argv)
     achados = auditar(Path(args.raiz))
+    _achados_async, metricas = auditar_assincronicidade(Path(args.raiz))
     saida = Path(args.saida)
     saida.parent.mkdir(parents=True, exist_ok=True)
-    saida.write_text(relatorio_markdown(achados), encoding="utf-8")
+    saida.write_text(relatorio_markdown(achados, metricas), encoding="utf-8")
     saida.with_name("achados.json").write_text(
         json.dumps(achados, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )

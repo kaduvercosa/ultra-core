@@ -838,8 +838,11 @@ A **auditoria semanal compartilhada** mora aqui
 `tools/auditoria_semanal.py`, só biblioteca padrão): cada
 repositório ultra tem só o chamador `auditoria-semanal.yml`
 (segunda 09:00 America/Recife + manual, fora de PR/push; os
-programas fixam o reutilizável por SHA). Ela verifica
-documentação x versão do código, marcadores pendentes, workflows
+programas fixam o reutilizável por SHA). Com foco principal em assincronicidade (bloqueios no laço de
+eventos, pools/filas sem teto, tasks e offload com
+`to_thread`/`rodar`, com inventário async no relatório), ela
+verifica também documentação x versão do código, marcadores
+pendentes, workflows
 sem `permissions:`/action em branch móvel e pin do ultra-core sem
 faixa, aplica só correções seguras do Ruff e, havendo diff, abre
 ou atualiza um PR `auditoria/semanal` com motivo, melhoria e

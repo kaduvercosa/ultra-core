@@ -39,7 +39,9 @@ repositórios; o comando exato de cada suíte está na skill do programa.
   ultra-core; cada repositório ultra tem só o chamador
   `auditoria-semanal.yml` (segunda 09:00 America/Recife + manual, fora
   de PR/push), fixando o reutilizável por SHA (no ultra-core, chamada
-  local). Auditoria determinística (docs x versão, marcadores,
+  local). Auditoria determinística com foco principal em assincronicidade
+  (bloqueios no laço, pools/filas sem teto, tasks, offload
+  `to_thread`/`rodar` + inventário async; docs x versão, marcadores,
   workflows sem `permissions:`/branch móvel, pin sem faixa) + só
   correções seguras do Ruff; havendo diff, um PR `auditoria/semanal`
   com motivo/melhoria/evidência e validação redisparada na branch;

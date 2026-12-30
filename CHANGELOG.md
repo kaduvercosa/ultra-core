@@ -8,8 +8,14 @@
   `auditoria-semanal.yml` (segunda 09:00 America/Recife + manual,
   fora de PR/push; programas fixam o reutilizável por SHA e as
   ferramentas baixam no mesmo commit, `job.workflow_sha`). A
-  auditoria determinística verifica documentação x versão do
-  código, marcadores pendentes com arquivo:linha, workflows sem
+  auditoria determinística tem foco principal em
+  assincronicidade (análise AST de bloqueios diretos/indiretos no
+  laço de eventos, I/O síncrono em função async, pools/filas sem
+  teto, `run_in_executor(None)`, task sem referência, offload
+  errado de função async e `gather` sem teto, com inventário de
+  funções async/offloads/semáforos no relatório) e verifica
+  também documentação x versão do código, marcadores pendentes
+  com arquivo:linha, workflows sem
   `permissions:`/action em branch móvel e pin do ultra-core sem
   faixa `>=,<`; a única alteração automática é correção segura do
   Ruff e, havendo diff, abre/atualiza um PR `auditoria/semanal`

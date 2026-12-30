@@ -220,8 +220,10 @@ manual, fora de PR/push; no ultra-core a chamada é local, nos
 programas o chamador fixa o reutilizável por SHA do ultra-core,
 nunca branch móvel). O reutilizável baixa `tools/` no mesmo
 commit referenciado (`job.workflow_sha`), roda a auditoria
-determinística de `tools/auditoria_semanal.py` (documentação x
-versão do código, marcadores pendentes, workflows sem
+determinística de `tools/auditoria_semanal.py` (foco principal
+em assincronicidade: bloqueios no laço, pools/filas sem teto,
+tasks e offload `to_thread`/`rodar`, com inventário async;
+documentação x versão do código, marcadores pendentes, workflows sem
 `permissions:`/action em branch móvel, pin do ultra-core sem
 faixa -- cada achado com motivo, melhoria e evidência), aplica só
 correções seguras do Ruff e, havendo diff, abre/atualiza um PR

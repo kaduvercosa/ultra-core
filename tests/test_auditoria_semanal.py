@@ -163,3 +163,100 @@ def test_workflows_da_auditoria_com_modelo_colavel() -> None:
     chamador = (RAIZ / ".github" / "workflows" / "auditoria-semanal.yml").read_text(encoding="utf-8")
     assert 'cron: "0 12 * * 1"' in chamador
     assert "workflow_dispatch:" in chamador
+
+
+def test_assincronicidade_bloqueios_pools_e_to_thread(tmp_path: Path) -> None:
+    raiz = _repo(tmp_path)
+    pacote = raiz / "programa"
+    pacote.mkdir()
+    (pacote / "modulo.py").write_text(
+        "import asyncio\n"
+        "import shutil\n"
+        "import subprocess\n"
+        "import time\n"
+        "from concurrent.futures import ThreadPoolExecutor\n"
+        "from pathlib import Path\n"
+        "\n"
+        "def _limpar(pasta):\n"
+        "    shutil.rmtree(pasta)\n"
+        "\n"
+        "def _texto(valor):\n"
+        "    return ' '.join(valor.replace('a', 'b').split())\n"
+        "\n"
+        "async def _outra():\n"
+        "    return 1\n"
+        "\n"
+        "async def baixar(caminho, itens):\n"
+        "    time.sleep(1)\n"
+        "    subprocess.run(['ffmpeg'])\n"
+        "    dados = Path(caminho).read_bytes()\n"
+        "    _limpar(caminho)\n"
+        "    _texto('a b')\n"
+        "    loop = asyncio.get_running_loop()\n"
+        "    await loop.run_in_executor(None, _limpar, caminho)\n"
+        "    await asyncio.to_thread(_outra)\n"
+        "    fila = asyncio.Queue()\n"
+        "    pool = ThreadPoolExecutor()\n"
+        "    asyncio.create_task(_outra())\n"
+        "    await asyncio.gather(*[_outra() for _ in itens])\n"
+        "    return dados, fila, pool\n",
+        encoding="utf-8",
+    )
+    achados, metricas = auditoria.auditar_assincronicidade(raiz)
+    tipos = {a["tipo"] for a in achados}
+    assert {
+        "async-bloqueio",
+        "async-io-sincrono",
+        "async-bloqueio-indireto",
+        "async-pool-padrao",
+        "async-pool-sem-teto",
+        "async-fila-sem-teto",
+        "async-task-sem-referencia",
+        "async-offload-errado",
+        "async-concorrencia-sem-teto",
+    } <= tipos
+    # Helper puro com str.replace/join não é bloqueio (falso positivo).
+    evidencias = " ".join(e for a in achados for e in a.get("evidencia", []))
+    assert "_texto" not in evidencias
+    assert metricas["funcoes_async"] == 2
+    assert metricas["offloads_to_thread_rodar"] == 2
+    relatorio = auditoria.relatorio_markdown(achados, metricas)
+    assert "foco" in relatorio and "Inventário async" in relatorio
+    assert "Funções async: 2" in relatorio
+
+
+def test_async_correto_nao_gera_achado(tmp_path: Path) -> None:
+    raiz = _repo(tmp_path)
+    pacote = raiz / "programa"
+    pacote.mkdir()
+    (pacote / "modulo.py").write_text(
+        "import asyncio\n"
+        "import shutil\n"
+        "\n"
+        "def _limpar(pasta):\n"
+        "    shutil.rmtree(pasta)\n"
+        "\n"
+        "async def baixar(pasta, itens):\n"
+        "    semaforo = asyncio.Semaphore(3)\n"
+        "    fila = asyncio.Queue(maxsize=6)\n"
+        "    await asyncio.to_thread(_limpar, pasta)\n"
+        "    async with semaforo:\n"
+        "        await asyncio.gather(*[fila.put(item) for item in itens])\n"
+        "    tarefa = asyncio.create_task(fila.get())\n"
+        "    return await tarefa\n",
+        encoding="utf-8",
+    )
+    achados, metricas = auditoria.auditar_assincronicidade(raiz)
+    assert achados == []
+    assert metricas["semaforos"] == 1 and metricas["filas_com_teto"] == 1
+
+
+def test_registro_historico_qualquer_numeracao(tmp_path: Path) -> None:
+    raiz = _repo(tmp_path)
+    (raiz / "SKILL.md").write_text(
+        "# Memória\n\nVersão 1.2.3 publicada no PyPI.\n\n"
+        "## 13. Registro de alterações\n\n"
+        "| 2026-01-01 | fatia antiga; PyPI segue 1.2.0 |\n",
+        encoding="utf-8",
+    )
+    assert auditoria.auditar(raiz) == []

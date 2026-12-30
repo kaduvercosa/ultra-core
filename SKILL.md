@@ -821,7 +821,10 @@ idêntico ao modelo em `docs/ci-colavel/`. Desde 2026-12-24
 aqui, chamador semanal/manual em cada repositório ultra fixando o
 reutilizável por SHA, ferramentas no mesmo commit via
 `job.workflow_sha`, auditoria determinística de
-`tools/auditoria_semanal.py` + correções seguras do Ruff abrindo
+`tools/auditoria_semanal.py` com foco principal em
+assincronicidade (bloqueios no laço, pools/filas sem teto, tasks,
+offload `to_thread`/`rodar` + inventário async) + correções
+seguras do Ruff abrindo
 um PR `auditoria/semanal` com motivo/melhoria/evidência, nunca
 merge automático)
 byte a byte idêntico ao ativo (entraram `tests.yml`,
