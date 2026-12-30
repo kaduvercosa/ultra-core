@@ -72,6 +72,22 @@ def test_adicionar_sem_slug_pergunta_ao_dono_e_grava_nomes(tmp_path, monkeypatch
     assert len(chamadas) == 1
 
 
+def test_busca_nome_nao_excede_prazo_por_arredondamento(monkeypatch):
+    """O deadline não pode crescer alguns ULPs ao subtrair monotonic."""
+    instante = 252.3266819495178
+    monkeypatch.setattr(fila_core.time, "monotonic", lambda: instante)
+    prazos = []
+
+    resultado = fila_core._buscar_nome_do_dono(
+        Q_SEM_SLUG,
+        4.0,
+        lambda _link, prazo: prazos.append(prazo) or "Artista — Título",
+    )
+
+    assert resultado == "Artista — Título"
+    assert prazos == [4.0]
+
+
 def test_nome_tidal_sem_slug_pergunta_ao_dono(tmp_path, monkeypatch, capsys):
     _dono_falso(monkeypatch, "tidal", lambda link, prazo: "Outro — Álbum")
     fila = FilaCompartilhada(str(tmp_path / "fila"))

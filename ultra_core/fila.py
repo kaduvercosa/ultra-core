@@ -799,7 +799,10 @@ def _buscar_nome_do_dono(
     programa = chave[0] if chave else ""
 
     def restante() -> float:
-        return max(0.0, fim - time.monotonic())
+        # A soma/subtração de floats pode ultrapassar ``prazo`` por
+        # alguns ULPs (notavelmente no Windows); nunca repassar mais
+        # tempo ao dono do que o orçamento concedido.
+        return min(prazo, max(0.0, fim - time.monotonic()))
 
     def consultar() -> tuple[str | None, str]:
         try:
