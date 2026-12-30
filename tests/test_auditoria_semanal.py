@@ -1,0 +1,119 @@
+"""Contrato da auditoria semanal compartilhada (tools/auditoria_semanal.py).
+
+O script roda no repositório chamador sem instalar o ultra-core, então
+o teste carrega o arquivo por caminho, como o workflow reutilizável faz.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+from types import ModuleType
+
+RAIZ = Path(__file__).resolve().parent.parent
+
+
+def _carregar() -> ModuleType:
+    caminho = RAIZ / "tools" / "auditoria_semanal.py"
+    spec = importlib.util.spec_from_file_location("auditoria_semanal", caminho)
+    assert spec is not None and spec.loader is not None
+    modulo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(modulo)
+    return modulo
+
+
+auditoria = _carregar()
+
+
+def _repo(tmp_path: Path, *, versao: str = "1.2.3", nome: str = "programa-ultra") -> Path:
+    (tmp_path / "pyproject.toml").write_text(
+        f'[project]\nname = "{nome}"\nversion = "{versao}"\ndependencies = ["ultra-core>=0.10.6,<0.11"]\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "README.md").write_text(f"# Programa\n\nVersão {versao} publicada.\n", encoding="utf-8")
+    (tmp_path / "SKILL.md").write_text(f"# Memória\n\nVersão {versao}.\n", encoding="utf-8")
+    return tmp_path
+
+
+def test_repo_limpo_sem_achados(tmp_path: Path) -> None:
+    assert auditoria.auditar(_repo(tmp_path)) == []
+
+
+def test_docs_sem_a_versao_atual_e_docs_ausente(tmp_path: Path) -> None:
+    raiz = _repo(tmp_path)
+    (raiz / "README.md").write_text("# Programa\n\nVersão 1.0.0 publicada.\n", encoding="utf-8")
+    (raiz / "SKILL.md").unlink()
+    achados = auditoria.auditar(raiz)
+    tipos = {(a["tipo"], a["arquivo"]) for a in achados}
+    assert ("versao-docs", "README.md") in tipos
+    assert ("docs", "SKILL.md") in tipos
+    assert all(a["motivo"] and a["melhoria"] for a in achados)
+
+
+def test_versao_dinamica_no_init(tmp_path: Path) -> None:
+    raiz = _repo(tmp_path, nome="ultra-core")
+    (raiz / "pyproject.toml").write_text(
+        '[project]\nname = "ultra-core"\ndynamic = ["version"]\n', encoding="utf-8"
+    )
+    pacote = raiz / "ultra_core"
+    pacote.mkdir()
+    (pacote / "__init__.py").write_text('__version__ = "1.2.3"\n', encoding="utf-8")
+    assert auditoria.versao_projeto(raiz) == "1.2.3"
+    assert auditoria.auditar(raiz) == []
+
+
+def test_marcadores_com_evidencia_arquivo_linha(tmp_path: Path) -> None:
+    raiz = _repo(tmp_path)
+    (raiz / "modulo.py").write_text("# TODO: resolver depois\nvalor = 1  # FIXME\n", encoding="utf-8")
+    achados = [a for a in auditoria.auditar(raiz) if a["tipo"] == "marcadores"]
+    assert len(achados) == 1
+    assert achados[0]["evidencia"] == ["modulo.py:1", "modulo.py:2"]
+
+
+def test_workflow_sem_permissions_e_branch_movel(tmp_path: Path) -> None:
+    raiz = _repo(tmp_path)
+    pasta = raiz / ".github" / "workflows"
+    pasta.mkdir(parents=True)
+    (pasta / "ci.yml").write_text(
+        "name: CI\non: push\njobs:\n  teste:\n    uses: dono/repo/.github/workflows/x.yml@master\n",
+        encoding="utf-8",
+    )
+    motivos = [a["motivo"] for a in auditoria.auditar(raiz) if a["tipo"] == "workflow"]
+    assert any("permissions" in motivo for motivo in motivos)
+    assert any("branch móvel" in motivo for motivo in motivos)
+
+
+def test_pin_ultra_core_sem_faixa(tmp_path: Path) -> None:
+    raiz = _repo(tmp_path)
+    (raiz / "pyproject.toml").write_text(
+        '[project]\nname = "programa-ultra"\nversion = "1.2.3"\ndependencies = ["ultra-core"]\n',
+        encoding="utf-8",
+    )
+    assert [a["tipo"] for a in auditoria.auditar(raiz)] == ["pin"]
+
+
+def test_relatorio_e_json(tmp_path: Path) -> None:
+    raiz = _repo(tmp_path)
+    (raiz / "modulo.py").write_text("# TODO: resolver\n", encoding="utf-8")
+    saida = tmp_path / "saida" / "relatorio-auditoria.md"
+    assert auditoria.main(["--raiz", str(raiz), "--saida", str(saida)]) == 0
+    relatorio = saida.read_text(encoding="utf-8")
+    assert "**Motivo:**" in relatorio and "**Melhoria:**" in relatorio
+    assert "`modulo.py:1`" in relatorio
+    achados = json.loads((saida.parent / "achados.json").read_text(encoding="utf-8"))
+    assert achados[0]["tipo"] == "marcadores"
+
+
+def test_workflows_da_auditoria_com_modelo_colavel() -> None:
+    for nome in ("auditoria-reutilizavel.yml", "auditoria-semanal.yml"):
+        ativo = (RAIZ / ".github" / "workflows" / nome).read_bytes()
+        modelo = (RAIZ / "docs" / "ci-colavel" / nome).read_bytes()
+        assert ativo == modelo
+    reutilizavel = (RAIZ / ".github" / "workflows" / "auditoria-reutilizavel.yml").read_text(encoding="utf-8")
+    assert "workflow_call:" in reutilizavel
+    assert "job.workflow_sha" in reutilizavel
+    assert "uses: kaduvercosa/ultra-core" not in reutilizavel
+    chamador = (RAIZ / ".github" / "workflows" / "auditoria-semanal.yml").read_text(encoding="utf-8")
+    assert 'cron: "0 12 * * 1"' in chamador
+    assert "workflow_dispatch:" in chamador

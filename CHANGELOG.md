@@ -2,6 +2,22 @@
 
 ## Em desenvolvimento
 
+- **Auditoria semanal compartilhada:** novo workflow reutilizável
+  `auditoria-reutilizavel.yml` + `tools/auditoria_semanal.py` (só
+  biblioteca padrão): cada repositório ultra ganha só o chamador
+  `auditoria-semanal.yml` (segunda 09:00 America/Recife + manual,
+  fora de PR/push; programas fixam o reutilizável por SHA e as
+  ferramentas baixam no mesmo commit, `job.workflow_sha`). A
+  auditoria determinística verifica documentação x versão do
+  código, marcadores pendentes com arquivo:linha, workflows sem
+  `permissions:`/action em branch móvel e pin do ultra-core sem
+  faixa `>=,<`; a única alteração automática é correção segura do
+  Ruff e, havendo diff, abre/atualiza um PR `auditoria/semanal`
+  com motivo, melhoria e evidência de cada achado, redisparando a
+  validação na branch -- nunca merge automático, sem diff nenhum
+  PR. Estado pós-release sincronizado: 0.10.8 publicada no PyPI.
+  Sem tag, release ou publicação nesta fatia.
+
 ## 0.10.8 - 2026-12-29
 
 - **Tags embutidas com áudio ainda inexistente:** o motor de letras
