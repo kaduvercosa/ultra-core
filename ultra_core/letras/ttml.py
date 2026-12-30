@@ -1363,20 +1363,29 @@ def aplicar_derivados_letra(
         ttml_embutido_acrescentado = True
     if quer_campo and campo is None:
         texto_traducao = estruturada.texto_traducao()
-        if texto_traducao and novas_tags.get("LYRICS"):
+        if texto_traducao and novas_tags.get("LYRICS") and principal:
             # Campo nos mesmos timestamps da principal gravada, mesmo
             # quando a fonte bilíngue usava tempos diferentes dos dela.
-            derivada_principal = derivar_de_principal(
-                novas_tags["LYRICS"],
-                idioma=(
-                    f"{estruturada.idioma_original}+{estruturada.idioma_traducao}"
-                    if estruturada.idioma_original and estruturada.idioma_traducao
-                    else idioma
-                ),
-                tipo_traducao=estruturada.tipo_traducao,
-            )
-            if derivada_principal is not None and derivada_principal.texto_traducao():
-                texto_traducao = derivada_principal.texto_traducao()
+            # Os pares vêm da estruturada (nunca deduzidos de versos
+            # simultâneos na principal relida): só o tempo é ajustado,
+            # pela posição do verso original correspondente.
+            linhas_principal, _offset_principal = _analisar_lrc(principal)
+            tempos_principal = [
+                linha.inicio_ms
+                for linha in linhas_principal
+                if linha.inicio_ms is not None and linha.texto and linha.texto != _PAUSA
+            ]
+            originais_estruturada = [
+                linha for linha in estruturada.linhas if linha.texto and linha.texto != _PAUSA
+            ]
+            if len(tempos_principal) == len(originais_estruturada):
+                linhas_campo = [
+                    f"{_marca_lrc(tempo)}{linha.traducao}"
+                    for tempo, linha in zip(tempos_principal, originais_estruturada, strict=True)
+                    if linha.traducao
+                ]
+                if linhas_campo:
+                    texto_traducao = "\n".join(linhas_campo)
         campo_novo = estruturada.campo_traducao
         if campo_novo and texto_traducao:
             novas_tags[campo_novo] = texto_traducao

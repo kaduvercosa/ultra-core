@@ -533,3 +533,24 @@ def test_campo_nos_tempos_da_principal(tmp_path):
     lidas = ler_tags(arquivo)
     assert "[00:01.000]Olá mundo" in lidas["LYRICS"][0]
     assert lidas["LYRICS-PT"] == [TRADUCAO]
+
+
+def test_campo_nao_confunde_versos_simultaneos_sem_traducao(tmp_path):
+    from ultra_core.letras import LetraEstruturada, LinhaLetra, renderizar_ttml
+
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    estruturada = LetraEstruturada(
+        linhas=(
+            LinhaLetra(texto="Sing with me", inicio_ms=1000),
+            LinhaLetra(texto="Hear my voice", inicio_ms=1000),
+            LinhaLetra(texto="Again", inicio_ms=3000, traducao="De novo"),
+        ),
+        idioma_original="en",
+        idioma_traducao="pt",
+    )
+    gravar_tags(arquivo, {"LYRICS_TTML": renderizar_ttml(estruturada, fonte="Qobuz")})
+    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida")
+    assert resultado.principal_acrescentada is True
+    lidas = ler_tags(arquivo)
+    assert "Hear my voice" in lidas["LYRICS"][0]
+    assert lidas["LYRICS-PT"] == ["[00:03.000]De novo"]
