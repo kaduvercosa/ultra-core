@@ -6,10 +6,12 @@ Ele não baixa nada por conta própria: quem baixa continua sendo o
 qobuz-dl-ultra, o tidal-dl-ultra ou o deezer-dl-ultra, com login,
 config e biblioteca próprios.
 
-> Estado: a 0.10.8 está preparada na `master`, ainda sem tag/release.
-> O PyPI 0.10.7 já reconhece e roteia Deezer, incluindo fila, Atalho,
-> nome e retry. A 0.10.8 traz a correção do #102 para arquivos de
-> áudio ainda inexistentes; não muda o contrato de integração do `udl`.
+> Estado: a 0.10.9 está preparada na `master`, ainda sem tag/release.
+> O PyPI serve a 0.10.8, que já reconhece e roteia Deezer,
+> incluindo fila, Atalho, nome e retry. A 0.10.9 limita o prazo
+> da busca de nome da fila ao orçamento concedido (#109) e traz
+> a auditoria semanal compartilhada; não muda o contrato de
+> integração do `udl`.
 
 O comando mora no ultra-core como entry point opcional
 (`udl`/`ultra-dl`): os três programas já dependem do núcleo, então o
@@ -24,7 +26,7 @@ comandos, flags e códigos de saída do `udl`.
 Sem argumentos ou com `--help`/`-h` (no `udl`, no `ultra-dl` e no
 `python3 -m ultra_core`), o orquestrador abre a ajuda completa no
 desenho da família (a home completa está no PyPI desde a 0.10.7;
-a 0.10.8 não altera a CLI): logo em bloco `ULTRA`/`CORE` em `accent_color`, a
+a 0.10.9 não altera a CLI): logo em bloco `ULTRA`/`CORE` em `accent_color`, a
 versão (`ultra-core vX.Y.Z`) em cinza logo abaixo,
 `Uso: udl [FLAGS] COMANDO [ARGUMENTOS]...`, **Início rápido**,
 **Comandos**, **Modos compartilhados** (todos, não só

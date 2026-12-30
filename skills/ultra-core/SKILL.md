@@ -26,9 +26,10 @@ contrato do Atalho e o orquestrador `udl`/`ultra-dl` (também
 
 Estado a conferir sempre ao vivo antes de afirmar: versão do código
 (`ultra_core/__init__.py`), versão no PyPI e o que a `master` tem além da
-tag. Exemplo do cuidado: a 0.10.8 está publicada no PyPI
-(2026-12-29); trabalho posterior na `master` (ex.: auditoria semanal
-compartilhada) quem instala do PyPI ainda não recebe. Nunca anuncie
+tag. Exemplo do cuidado: a 0.10.9 está preparada na `master`,
+ainda sem tag/release, e o PyPI serve a 0.10.8 (2026-12-29);
+quem instala do PyPI ainda não recebe a auditoria semanal
+compartilhada nem as correções async da 0.10.9. Nunca anuncie
 como lançado o que só está na `master`.
 
 ## Regras específicas do núcleo
@@ -52,7 +53,7 @@ como lançado o que só está na `master`.
   `asyncio.TaskGroup` no 3.11+ e caminho manual só como reserva no 3.10,
   contrato de erro fatal/cancelamento fechado (`is_fatal`). Não recriar
   tarefa/coroutine por faixa nos programas.
-- **Pipeline** (`ultra_core/pipeline.py`, master não lançado): contrato
+- **Pipeline** (`ultra_core/pipeline.py`, desde a 0.10.7 publicada): contrato
   único plano -> pré-busca capa+letra paralela ao áudio -> download ->
   entrega -> tags/COMMENT -> organizar -> resumo, ganchos da plataforma
   sobre o pool; completo pula, incompleto completa, `--force` rebaixa,
@@ -60,12 +61,13 @@ como lançado o que só está na `master`.
   `parcial`/retry. Capa é uma busca por `ItemPlano.grupo_capa`
   (álbum reaproveita, playlist agrupa por álbum, avulsa própria,
   aviso único). Programa não recria pipeline local divergente.
-- **Lixeira do iOS** (`ultra_core/lixeira.py`, master não lançado):
+- **Lixeira do iOS** (`ultra_core/lixeira.py`, desde a 0.10.7 publicada):
   limpeza automática segura de `~/Documents/.Trash` só no iOS/a-Shell,
   chaves comuns `trash_*`, throttle 24h por marcador compartilhado,
   symlink nunca seguido; `udl` varre antes de delegar e no doctor
-  (`--fix`/`--dry-run`, objeto `trash` no JSON). PyPI 0.10.6 não tem
-  a API: irmão com núcleo antigo usa fallback local idêntico. Regra
+  (`--fix`/`--dry-run`, objeto `trash` no JSON). Núcleo anterior
+  à 0.10.7 não tem a API: irmão com ele usa fallback local
+  idêntico. Regra
   completa em ultra-compartilhado (design e superfícies).
 - **Fila e Atalho são contrato**: fila única entre portas, nome humano ao
   adicionar, progresso escalonado ordenado por item, anel cumulativo,
@@ -74,7 +76,7 @@ como lançado o que só está na `master`.
   Mudança aqui se testa nos três programas e só fecha com validação no
   aparelho do dono.
 - **Capa Apple 30 s + diário que aprende** (`pipeline.PRAZO_BUSCA_CAPA_APPLE_S`,
-  `diario_erros.py`, master não lançado; PyPI 0.10.6 sem a API): teto
+  `diario_erros.py`, desde a 0.10.7 publicada): teto
   único de busca de capa igual nos três (15 s era pouco), aplicado na
   busca com motivo nomeado; diário compartilhado aprende
   falha/demora (hash, motivo sanitizado sem segredo, backoff/validade,
@@ -87,6 +89,15 @@ como lançado o que só está na `master`.
   fila, Atalho, nome, doctor, direto e retry; ausente avisa com instrução
   por dispositivo, quebrado avisa sem traceback, e um ausente não bloqueia
   o outro.
+- **Auditoria semanal compartilhada** (0.10.9 preparada na
+  `master`; PyPI 0.10.8 ainda sem ela): o reutilizável
+  `auditoria-reutilizavel.yml` + `tools/auditoria_semanal.py`
+  moram aqui e cada programa tem só o chamador fixado por SHA.
+  Foco principal em assincronicidade; ocorrência justificada se
+  anota com `# async-audit: accept[<categoria>] — motivo`
+  (validado: categoria conhecida + motivo útil, exceção listada
+  no inventário). Só Ruff seguro é automático; nunca merge
+  automático. Detalhe em ultra-compartilhado (entrega e release).
 
 ## Validar uma mudança no núcleo
 

@@ -2,6 +2,25 @@
 
 ## Em desenvolvimento
 
+## 0.10.9 - 2026-12-30
+
+Preparada na `master`, ainda sem tag/release; o PyPI serve a
+0.10.8 (2026-12-29, release `v0.10.8`) até o lançamento.
+
+- **Correções de assincronicidade (#107):** a leitura e a gravação
+  do cache persistente do MusicBrainz e a checagem `Path.is_dir`
+  da raiz do scan da biblioteca saem do laço de eventos para o
+  pool de disco (`rodar("disco", ...)`), sem bloquear as demais
+  tarefas durante o I/O.
+- **Prazo da busca de nome da fila (#109):** o tempo restante
+  repassado ao programa dono nunca passa do orçamento concedido;
+  o arredondamento de ponto flutuante podia somar alguns ULPs ao
+  prazo (visto no Windows).
+- **Exceções async documentadas na auditoria (#108):** ocorrência
+  async justificada pode ser anotada no código com
+  `# async-audit: accept[<categoria>] — motivo`; categoria
+  desconhecida ou motivo curto não suprime nada, e a exceção
+  aceita entra no inventário do relatório em vez de sumir.
 - **Auditoria semanal mais robusta:** o reutilizável reutiliza PR de auditoria aberto em branch datada (sem duplicar), trata emenda do commit do bot como commit humano (autor e committer), aplica o diff do Ruff arquivo a arquivo pulando parte já presente sem bloquear a nova e redispara também `build.yml`/`docker.yml` quando existem e só reutiliza PR criado pela própria automação neste repositório (nome fixo/datado), nunca PR manual com prefixo parecido.
 
 - **Auditoria semanal compartilhada:** novo workflow reutilizável
@@ -23,8 +42,7 @@
   Ruff e, havendo diff, abre/atualiza um PR `auditoria/semanal`
   com motivo, melhoria e evidência de cada achado, redisparando a
   validação na branch -- nunca merge automático, sem diff nenhum
-  PR. Estado pós-release sincronizado: 0.10.8 publicada no PyPI.
-  Sem tag, release ou publicação nesta fatia.
+  PR.
 
 ## 0.10.8 - 2026-12-29
 

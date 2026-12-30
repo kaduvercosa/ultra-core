@@ -33,9 +33,11 @@
 > `v0.10.7`) trouxe a integração Deezer na mesma fila/Atalho/
 > nome/retry, no contrato de sessão JSON dos irmãos, com links
 > curtos (`link.deezer.com`/`deezer.page.link`/`dzr.page.link`)
-> e migração do `fila.json` antigo. A **0.10.8 está
-> preparada** na `master`, sem tag/release, com o fix #102 para
-> não ler tags embutidas antes de o áudio existir.
+> e migração do `fila.json` antigo. A **0.10.8 publicada**
+> (2026-12-29, release `v0.10.8`) traz o fix #102 para não ler
+> tags embutidas antes de o áudio existir. A **0.10.9 está
+> preparada** na `master`, sem tag/release: o prazo da busca de
+> nome ao adicionar nunca passa do orçamento concedido (#109).
 
 Uma fila só para os quatro programas. Não existe fila "do Qobuz",
 "do Tidal" nem "do Deezer": existe a fila, e cada item sabe qual

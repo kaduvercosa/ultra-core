@@ -46,7 +46,11 @@ repositórios; o comando exato de cada suíte está na skill do programa.
   correções seguras do Ruff; havendo diff, um PR `auditoria/semanal`
   com motivo/melhoria/evidência e validação redisparada na branch;
   sem diff, nenhum PR; nunca merge automático. Bump do pin é
-  deliberado, como o do changelog.
+  deliberado, como o do changelog. Ocorrência async justificada
+  se anota no código com
+  `# async-audit: accept[<categoria>] — motivo` (categoria
+  conhecida e motivo útil obrigatórios; anotação inválida não
+  suprime nada e a exceção aceita aparece no inventário).
 - Dependabot: minor/patch pode auto-mergear só após todos os checks
   verdes; major é manual, conferindo breaking changes, o mesmo pacote nos
   irmãos e todos os manifestos/templates (piso em `pyproject.toml`,
