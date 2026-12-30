@@ -342,6 +342,9 @@ def _baixar(config: Config, args: list[str]) -> int:
         expandido = [a for a in expandido if a not in ("--atalho", "--atalho-json", TOKEN_FILA)]
     refs_brutas, flags = _separar_refs_flags(expandido)
     if not refs_brutas and not tem_fila:
+        if any(arg in ("--help", "-h") for arg in expandido):
+            # `udl dl --help` sem link é pedido de ajuda, não erro.
+            return _mostrar_home(config)
         raise ErroUso("informe ao menos uma URL do Qobuz, Tidal ou Deezer (ex.: udl dl <url>)")
     if tem_fila or atalho or atalho_json:
         # Consumidor: com @fila, links diretos primeiro e depois a

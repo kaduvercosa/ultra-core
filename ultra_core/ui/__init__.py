@@ -76,6 +76,7 @@ from ultra_core.ui.cor import (
     rgb_para_hex,
     tom,
 )
+from ultra_core.ui.emissor import EmissorOrdenado, GrupoEmissao
 from ultra_core.ui.paineis import (
     ComandoInfo,
     render_ajuda_comando,
@@ -150,6 +151,8 @@ __all__ = [  # noqa: RUF022 -- agrupado por seção, na ordem das fases
     "link_arquivo",
     "remover_osc8",
     "juntar_blocos",
+    "EmissorOrdenado",
+    "GrupoEmissao",
     "parece_rotulo",
     "partes_comentario",
     # cor/accent

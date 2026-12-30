@@ -53,6 +53,21 @@ Preparada na `master`, ainda sem tag/release; o PyPI serve a
   inventário) e o `config completar` grava cada chave acrescentada
   com `# chave: descrição` no próprio `config.ini`.
 
+- **Ajuda `-h`/`--help` reauditada:** inventário parser x home
+  (comandos, modos, subcomandos, aliases e flags, cada um uma vez
+  com descrição concisa) já estava completo; a divergência era
+  `udl dl --help` sem link cair em erro de uso -- agora abre a home,
+  como os demais comandos próprios. Com link, `--help` continua
+  repassado fiel ao programa dono.
+
+- **Emissor ordenado p/ `tags` streaming:** novo
+  `ultra_core.ui.EmissorOrdenado` -- processamento paralelo, bloco
+  de cada arquivo em flush na ordem certa, agrupado por álbum
+  (álbuns na ordem da varredura, faixas na ordem dentro do álbum,
+  painel do álbum uma vez no início do grupo); quem conclui fora de
+  ordem bufferiza até o anterior sair, linha viva só após 5 s sem
+  bloco e Ctrl+C descarta o buffer sem fantasma.
+
 - **Correções de assincronicidade (#107):** a leitura e a gravação
   do cache persistente do MusicBrainz e a checagem `Path.is_dir`
   da raiz do scan da biblioteca saem do laço de eventos para o
