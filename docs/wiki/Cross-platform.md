@@ -7,12 +7,14 @@
 > partir da branch temporária e a apaga após o sucesso (foi o
 > caminho da republicação completa na 0.10.4, em 2026-12-25).
 
-> Estado: a **0.10.8 está preparada** na `master`, ainda sem
-> tag/release; quem instala do PyPI recebe a **0.10.7 publicada**
-> (2026-12-29, release `v0.10.7`). A 0.10.8 inclui o fix de
-> letras para áudio ausente; a 0.10.6 trouxe formato/local e a
-> 0.10.5 trouxe o buffer ordenado do Atalho no papel do
-> Atalho cumulativo). Com a API compartilhada de
+> Estado: a **0.10.9 está preparada** na `master`, ainda sem
+> tag/release; quem instala do PyPI recebe a **0.10.8 publicada**
+> (2026-12-29, release `v0.10.8`). A 0.10.9 tira o cache
+> persistente do MusicBrainz e a checagem da raiz do scan do
+> laço de eventos e traz a auditoria semanal compartilhada; a
+> 0.10.8 publicada inclui o fix de letras para áudio ausente; a
+> 0.10.6 trouxe formato/local e a 0.10.5, o buffer ordenado do
+> Atalho. Com a API compartilhada de
 > FFmpeg da
 > 0.10.1 descrita abaixo e a restauração de handler de sinal
 > sem atropelar troca feita dentro do bloco (callable,

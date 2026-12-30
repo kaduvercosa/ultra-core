@@ -24,9 +24,11 @@ permite testar Windows/Termux rodando no Linux.
   real do processo nem para a pasta atual.
 ## FFmpeg/ffprobe (`ultra_core.ffmpeg`, desde a 0.10.1 publicada)
 
-> Estado: a 0.10.8 está preparada na `master`, sem tag/release;
-> PyPI serve a 0.10.7 (2026-12-29, release `v0.10.7`). A 0.10.8
-> corrige a leitura de tags quando o áudio ainda não existe; a
+> Estado: a 0.10.9 está preparada na `master`, sem tag/release;
+> PyPI serve a 0.10.8 (2026-12-29, release `v0.10.8`). A 0.10.9
+> tira o cache persistente do MusicBrainz e a checagem da raiz
+> do scan do laço de eventos; a 0.10.8 publicada corrige a
+> leitura de tags quando o áudio ainda não existe; a
 > 0.10.6 trouxe formato/local das letras, e a API abaixo veio
 > na 0.10.1 e a
 > restauração de handler de sinal descrita abaixo, na

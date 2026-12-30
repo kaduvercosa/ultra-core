@@ -17,11 +17,18 @@ a-Shell sem compilar). Quem usa o qobuz-dl-ultra, o
 tidal-dl-ultra ou o deezer-dl-ultra já recebe o núcleo como
 dependência deles, junto com o comando `udl`/`ultra-dl`.
 
-## O que tem aqui (0.10.8)
+## O que tem aqui (0.10.9)
 
-> **Estado:** a 0.10.8 está publicada no PyPI (2026-12-29,
-> release `v0.10.8`). Ela corrige a leitura de tags quando o
-> áudio não existe; sidecars
+> **Estado:** a 0.10.9 está preparada na `master`, ainda sem
+> tag/release; o PyPI serve a 0.10.8 (2026-12-29, release
+> `v0.10.8`). A 0.10.9 traz a auditoria semanal compartilhada
+> dos repositórios ultra (reutilizável + chamador, foco em
+> assincronicidade, exceções async documentadas e validadas),
+> o cache persistente do MusicBrainz e a checagem da raiz do
+> scan fora do laço de eventos e o prazo da busca de nome da
+> fila sem passar do orçamento concedido. A **0.10.8
+> publicada** corrige a leitura de tags quando o áudio não
+> existe; sidecars
 > `.lrc` e `.ttml` continuam disponíveis. `only_synced_lyrics=true`
 > é o padrão compartilhado das
 > letras: chave comum + `OpcoesLetra.only_synced_lyrics=True`,
@@ -461,7 +468,7 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
   libera a letra plana nativa do programa que a tem, enquanto a
   cascata do núcleo continua só sincronizada. Não achar
   sincronizada nunca apaga letra já gravada; no `--force`
-  (`fetch_and_inject(forcar=True)`, master não lançada) a plana é
+  (`fetch_and_inject(forcar=True)`, incluído na 0.10.7 publicada) a plana é
   sobrescrita por sincronizada válida, sem sincronizada que sirva
   a existente fica (`kept_existing=True`) e sincronizada boa nunca
   é rebaixada (empate renova só no force), com teto por destino:
@@ -847,6 +854,10 @@ sem `permissions:`/action em branch móvel e pin do ultra-core sem
 faixa, aplica só correções seguras do Ruff e, havendo diff, abre
 ou atualiza um PR `auditoria/semanal` com motivo, melhoria e
 evidência de cada achado -- nunca merge automático; sem diff,
-nenhum PR, só o relatório no resumo do job.
+nenhum PR, só o relatório no resumo do job. Ocorrência async
+justificada pode ser anotada no código com
+`# async-audit: accept[<categoria>] — motivo` (categoria
+conhecida e motivo útil obrigatórios; a exceção aceita aparece
+no inventário do relatório).
 
 Licença: GPL-3.0-or-later (ver `LICENSE`).
