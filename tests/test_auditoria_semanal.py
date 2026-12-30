@@ -366,3 +366,146 @@ def test_publicada_github_pypi_segue_anterior(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert auditoria.auditar(raiz) == []
+
+
+def test_excecao_async_justificada_sai_dos_achados_e_aparece_no_relatorio(tmp_path: Path) -> None:
+    raiz = _repo(tmp_path)
+    pacote = raiz / "programa"
+    pacote.mkdir()
+    arquivo = pacote / "modulo.py"
+    arquivo.write_text(
+        "import time\n"
+        "\n"
+        "async def aguardar():\n"
+        "    # async-audit: accept[async-bloqueio] — o runtime legado exige execução na thread principal\n"
+        "    time.sleep(0.01)\n",
+        encoding="utf-8",
+    )
+
+    achados, metricas = auditoria.auditar_assincronicidade(raiz)
+
+    assert achados == []
+    assert metricas["excecoes_async"] == [
+        "programa/modulo.py:5 async-bloqueio — o runtime legado exige execução na thread principal"
+    ]
+    relatorio = auditoria.relatorio_markdown(achados, metricas)
+    assert "Exceções async justificadas" in relatorio
+    assert "runtime legado exige execução na thread principal" in relatorio
+
+
+def test_excecao_async_sem_motivo_nao_suprime_achado(tmp_path: Path) -> None:
+    raiz = _repo(tmp_path)
+    pacote = raiz / "programa"
+    pacote.mkdir()
+    (pacote / "modulo.py").write_text(
+        "import time\n"
+        "\n"
+        "async def aguardar():\n"
+        "    # async-audit: accept[async-bloqueio]\n"
+        "    time.sleep(0.01)\n",
+        encoding="utf-8",
+    )
+
+    achados, metricas = auditoria.auditar_assincronicidade(raiz)
+
+    assert any(a["tipo"] == "async-bloqueio" for a in achados)
+    assert metricas["excecoes_async"] == []
+
+
+def test_excecao_async_de_outra_categoria_nao_suprime_achado(tmp_path: Path) -> None:
+    raiz = _repo(tmp_path)
+    pacote = raiz / "programa"
+    pacote.mkdir()
+    (pacote / "modulo.py").write_text(
+        "import time\n"
+        "\n"
+        "async def aguardar():\n"
+        "    # async-audit: accept[async-io-sincrono] — o runtime legado exige execução na thread principal\n"
+        "    time.sleep(0.01)\n",
+        encoding="utf-8",
+    )
+
+    achados, metricas = auditoria.auditar_assincronicidade(raiz)
+
+    assert any(a["tipo"] == "async-bloqueio" for a in achados)
+    assert metricas["excecoes_async"] == []
+
+
+def test_excecoes_async_cobrem_todos_os_detectores(tmp_path: Path) -> None:
+    raiz = _repo(tmp_path)
+    pacote = raiz / "programa"
+    pacote.mkdir()
+    (pacote / "modulo.py").write_text(
+        "import asyncio\n"
+        "from concurrent.futures import ThreadPoolExecutor\n"
+        "\n"
+        "async def _trabalho():\n"
+        "    return 1\n"
+        "\n"
+        "async def executar():\n"
+        "    # async-audit: accept[async-fila-sem-teto] — fila temporária de um produtor serializado\n"
+        "    fila = asyncio.Queue()\n"
+        "    # async-audit: accept[async-pool-sem-teto] — limite externo já restringe workers\n"
+        "    pool = ThreadPoolExecutor()\n"
+        "    loop = asyncio.get_running_loop()\n"
+        "    # async-audit: accept[async-pool-padrao] — chamada curta sem acesso ao pool de disco do app\n"
+        "    await loop.run_in_executor(None, lambda: None)\n"
+        "    # async-audit: accept[async-offload-errado] — teste documenta wrapper antigo ainda suportado\n"
+        "    await asyncio.to_thread(_trabalho)\n"
+        "    return fila, pool\n",
+        encoding="utf-8",
+    )
+
+    achados, metricas = auditoria.auditar_assincronicidade(raiz)
+
+    assert achados == []
+    assert {item.split()[1] for item in metricas["excecoes_async"]} == {
+        "async-fila-sem-teto",
+        "async-pool-sem-teto",
+        "async-pool-padrao",
+        "async-offload-errado",
+    }
+
+
+def test_exemplo_de_excecao_em_docstring_nao_e_comentario(tmp_path: Path) -> None:
+    raiz = _repo(tmp_path)
+    pacote = raiz / "programa"
+    pacote.mkdir()
+    (pacote / "modulo.py").write_text(
+        "import time\n"
+        "\n"
+        "async def aguardar():\n"
+        '    """Exemplo:\n'
+        '    # async-audit: accept[async-bloqueio] — texto de documentação, não supressão real."""\n'
+        "    time.sleep(0.01)\n",
+        encoding="utf-8",
+    )
+
+    achados, metricas = auditoria.auditar_assincronicidade(raiz)
+
+    assert any(a["tipo"] == "async-bloqueio" for a in achados)
+    assert metricas["excecoes_async"] == []
+
+
+def test_excecao_async_usa_linha_fisica_com_separador_unicode(tmp_path: Path) -> None:
+    raiz = _repo(tmp_path)
+    pacote = raiz / "programa"
+    pacote.mkdir()
+    (pacote / "modulo.py").write_text(
+        '"""Documentação inicial\n'
+        "texto\u2028continua\n"
+        'fim\n"""\n'
+        "import asyncio\n"
+        "\n"
+        "async def processar():\n"
+        "    fila_local = asyncio.Queue()  # async-audit: accept[async-fila-sem-teto] — acesso serializado\n"
+        "    fila_de_entrada = asyncio.Queue()\n",
+        encoding="utf-8",
+    )
+
+    achados, metricas = auditoria.auditar_assincronicidade(raiz)
+
+    filas = [a for a in achados if a["tipo"] == "async-fila-sem-teto"]
+    assert len(filas) == 1
+    assert filas[0]["evidencia"] == ["programa/modulo.py:9 asyncio.Queue() sem maxsize"]
+    assert metricas["excecoes_async"] == ["programa/modulo.py:8 async-fila-sem-teto — acesso serializado"]
