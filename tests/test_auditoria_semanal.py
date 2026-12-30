@@ -485,3 +485,27 @@ def test_exemplo_de_excecao_em_docstring_nao_e_comentario(tmp_path: Path) -> Non
 
     assert any(a["tipo"] == "async-bloqueio" for a in achados)
     assert metricas["excecoes_async"] == []
+
+
+def test_excecao_async_usa_linha_fisica_com_separador_unicode(tmp_path: Path) -> None:
+    raiz = _repo(tmp_path)
+    pacote = raiz / "programa"
+    pacote.mkdir()
+    (pacote / "modulo.py").write_text(
+        '"""Documentação inicial\n'
+        "texto\u2028continua\n"
+        'fim\n"""\n'
+        "import asyncio\n"
+        "\n"
+        "async def processar():\n"
+        "    fila_local = asyncio.Queue()  # async-audit: accept[async-fila-sem-teto] — acesso serializado\n"
+        "    fila_de_entrada = asyncio.Queue()\n",
+        encoding="utf-8",
+    )
+
+    achados, metricas = auditoria.auditar_assincronicidade(raiz)
+
+    filas = [a for a in achados if a["tipo"] == "async-fila-sem-teto"]
+    assert len(filas) == 1
+    assert filas[0]["evidencia"] == ["programa/modulo.py:9 asyncio.Queue() sem maxsize"]
+    assert metricas["excecoes_async"] == ["programa/modulo.py:8 async-fila-sem-teto — acesso serializado"]

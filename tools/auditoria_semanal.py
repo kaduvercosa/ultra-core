@@ -293,14 +293,13 @@ def _anotacoes_async(caminho: Path) -> dict[tuple[int, str], str]:
     Anotação sem categoria conhecida ou sem motivo útil não suprime nada.
     """
     texto = _texto(caminho)
-    linhas = texto.splitlines()
     anotacoes: dict[tuple[int, str], str] = {}
     try:
         tokens = tokenize.generate_tokens(io.StringIO(texto).readline)
         comentarios = (token for token in tokens if token.type == tokenize.COMMENT)
         for token in comentarios:
             numero = token.start[0]
-            prefixo = linhas[numero - 1][: token.start[1]]
+            prefixo = token.line[: token.start[1]]
             achado = _PADRAO_EXCECAO_ASYNC.search(token.string)
             if not achado:
                 continue
