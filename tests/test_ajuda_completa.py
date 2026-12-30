@@ -271,3 +271,7 @@ def test_dl_sem_link_com_help_abre_home(monkeypatch, capsys):
     assert cli.main(["dl", "--help"]) == 0
     assert cli.main(["download", "-h"]) == 0
     assert cli.main(["baixar", "--help"]) == 0
+
+
+def test_dl_help_apos_dois_tracos_nao_e_ajuda(capsys):
+    assert cli.main(["dl", "--", "--help"]) == 2

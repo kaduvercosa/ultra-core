@@ -1005,6 +1005,7 @@ def completar(
     leitura já usaria, e chave antiga presente conta como presente (não
     cria a nova por cima dela). Devolve as chaves acrescentadas.
     """
+    extras = list(extras)  # iterador não pode esgotar entre leituras
     cfg = ler_config(caminho)
     secao_real = secao_padrao(cfg, secao)
     ausentes = faltando(cfg, secao_real, extras=extras)
@@ -1029,7 +1030,10 @@ def completar(
                     dentro = secao_linha.group("nome").strip().lower() == secao_real.lower()
                     continue
                 if dentro and linha.strip().lower().startswith(f"{nome} ="):
-                    linhas.insert(indice, f"# {nome}: {descricao}")
+                    comentario = [f"# {nome}: {descricao.splitlines()[0]}"] + [
+                        f"# {linha}" for linha in descricao.splitlines()[1:]
+                    ]
+                    linhas[indice:indice] = comentario
                     break
             texto = "\n".join(linhas) + ("\n" if texto.endswith("\n") else "")
         else:

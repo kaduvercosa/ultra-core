@@ -235,3 +235,16 @@ def test_toda_chave_comum_tem_descricao_e_completar_explica(tmp_path):
     for nome in acrescentadas:
         assert f"# {nome}: {tabela[nome].descricao}" in texto
     assert completar(str(caminho), "qobuz") == []  # idempotente
+
+
+def test_completar_extras_iterador_e_descricao_multilinha(tmp_path):
+    from ultra_core.configuracao import ChaveConfig
+
+    caminho = tmp_path / "config.ini"
+    caminho.write_text("[qobuz]\n", encoding="utf-8")
+    extras = iter([ChaveConfig("extra_x", "bool", "true", descricao="primeira linha\nsegunda linha")])
+    acrescentadas = completar(str(caminho), "qobuz", extras=extras)
+    assert "extra_x" in acrescentadas
+    texto = caminho.read_text(encoding="utf-8")
+    assert "# extra_x: primeira linha\n# segunda linha" in texto
+    ler_config(str(caminho))  # continua INI válido
