@@ -2,6 +2,8 @@
 
 ## Em desenvolvimento
 
+- **Auditoria semanal mais robusta:** o reutilizável reutiliza PR de auditoria aberto em branch datada (sem duplicar), trata emenda do commit do bot como commit humano (autor e committer), aplica o diff do Ruff arquivo a arquivo pulando parte já presente sem bloquear a nova e redispara também `build.yml`/`docker.yml` quando existem.
+
 - **Auditoria semanal compartilhada:** novo workflow reutilizável
   `auditoria-reutilizavel.yml` + `tools/auditoria_semanal.py` (só
   biblioteca padrão): cada repositório ultra ganha só o chamador

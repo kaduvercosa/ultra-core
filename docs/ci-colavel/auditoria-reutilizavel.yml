@@ -124,41 +124,70 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           # Commit humano enviado durante a revisão do PR anterior nunca
-          # é descartado: com commit que a automação não gerou na branch
-          # remota e PR aberto, o diff do Ruff entra como commit novo
-          # sobre ela, aplicado num worktree limpo da ponta remota (a
-          # árvore atual está suja com as correções e o checkout as
-          # carregaria, confundindo a verificação). Sem PR aberto, a
-          # branch antiga é preservada intocada e a rodada usa branch
-          # datada nova -- mudança de PR fechado não ressuscita.
+          # é descartado -- inclusive emenda do commit do bot (autor fica
+          # o bot, committer vira o revisor: os dois contam). Primeiro
+          # procura um PR de auditoria já aberto (branch fixa ou datada)
+          # e reutiliza a branch dele, sem duplicar PR a cada rodada.
+          # Com commit humano e PR aberto, o diff do Ruff entra como
+          # commit novo sobre ela, aplicado arquivo a arquivo num
+          # worktree limpo da ponta remota: parte já presente é pulada,
+          # parte nova entra, conflito real preserva e avisa. Sem PR
+          # aberto, branch antiga com commit humano é preservada
+          # intocada e a rodada usa branch datada nova -- mudança de
+          # PR fechado não ressuscita.
+          bot="41898282+github-actions[bot]@users.noreply.github.com"
+          pr_existente="$(gh pr list --state open --base "$BASE" \
+            --json headRefName,url \
+            --jq '[.[] | select(.headRefName | startswith("auditoria/semanal"))][0] | if . then .headRefName + "\t" + .url else empty end')"
           branch="auditoria/semanal"
-          git fetch origin auditoria/semanal || true
-          humano=""
-          if git rev-parse --verify -q origin/auditoria/semanal > /dev/null; then
-            humano="$(git log --format='%ae' "HEAD..origin/auditoria/semanal" \
-              | grep -v '^41898282+github-actions\[bot\]@' | head -n 1 || true)"
+          pr_aberto=""
+          if [ -n "$pr_existente" ]; then
+            branch="$(printf '%s' "$pr_existente" | cut -f1)"
+            pr_aberto="$(printf '%s' "$pr_existente" | cut -f2)"
           fi
-          pr_aberto="$(gh pr list --head auditoria/semanal --state open --json url --jq '.[0].url // empty')"
+          git fetch origin "$branch" || true
+          humano=""
+          if git rev-parse --verify -q "origin/$branch" > /dev/null; then
+            humano="$(git log --format='%ae %ce' "HEAD..origin/$branch" \
+              | grep -Fvx -- "$bot $bot" | head -n 1 || true)"
+          fi
           if [ -n "$humano" ] && [ -z "$pr_aberto" ]; then
+            echo "::warning::branch $branch tem commit humano sem PR aberto; preservada intocada, rodada usa branch datada nova"
             branch="auditoria/semanal-$(date +%Y%m%d%H%M%S)"
-            echo "::warning::branch auditoria/semanal tem commit humano sem PR aberto; preservada intocada, rodada usa $branch"
             humano=""
           fi
           if [ -n "$humano" ]; then
-            git diff > "$RUNNER_TEMP/ruff.patch"
-            git worktree add --detach "$RUNNER_TEMP/auditoria-wt" origin/auditoria/semanal
+            git diff --name-only > "$RUNNER_TEMP/ruff-arquivos.txt"
+            mkdir -p "$RUNNER_TEMP/ruff-patches"
+            numero=0
+            while IFS= read -r arquivo; do
+              numero=$((numero + 1))
+              git diff -- "$arquivo" > "$RUNNER_TEMP/ruff-patches/$numero.patch"
+            done < "$RUNNER_TEMP/ruff-arquivos.txt"
+            git worktree add --detach "$RUNNER_TEMP/auditoria-wt" "origin/$branch"
             cd "$RUNNER_TEMP/auditoria-wt"
             git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            if git apply --reverse --check "$RUNNER_TEMP/ruff.patch" 2> /dev/null; then
-              echo "Correções do Ruff já estão na branch com commit humano; nada novo a commitar."
-            elif git apply --check "$RUNNER_TEMP/ruff.patch"; then
-              git apply "$RUNNER_TEMP/ruff.patch"
+            git config user.email "$bot"
+            aplicados=0
+            conflitos=0
+            for patch in "$RUNNER_TEMP"/ruff-patches/*.patch; do
+              if git apply --reverse --check "$patch" 2> /dev/null; then
+                echo "Parte do Ruff já presente na branch, pulada: $patch"
+              elif git apply --check "$patch"; then
+                git apply "$patch"
+                aplicados=$((aplicados + 1))
+              else
+                conflitos=$((conflitos + 1))
+                echo "::warning::parte do diff do Ruff não aplica sobre os commits humanos de $branch: $patch"
+              fi
+            done
+            if [ "$aplicados" -gt 0 ]; then
               git add -A
               git commit -m "chore(auditoria): melhorias semanais automáticas"
               git push origin "HEAD:$branch"
+            elif [ "$conflitos" -eq 0 ]; then
+              echo "Correções do Ruff já estão na branch com commit humano; nada novo a commitar."
             else
-              echo "::warning::diff do Ruff não aplica sobre os commits humanos de $branch; PR preservado sem atualização automática"
               echo "Diff do Ruff não aplicou sobre os commits humanos; PR anterior preservado." >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
@@ -184,7 +213,7 @@ jobs:
           # pull_request; sem redisparo, a correção ficaria sem
           # Ruff/testes/mypy/Vulture/Windows. Só os workflows de
           # validação que o repositório chamador realmente tem.
-          for wf in ruff.yml tests.yml qualidade.yml tests-crossplatform.yml; do
+          for wf in ruff.yml tests.yml qualidade.yml tests-crossplatform.yml build.yml docker.yml; do
             if [ -f ".github/workflows/$wf" ]; then
               gh workflow run "$wf" --ref "$branch" || \
                 echo "::warning::não consegui redisparar $wf na branch $branch"

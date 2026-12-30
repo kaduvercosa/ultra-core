@@ -158,13 +158,21 @@ def test_workflows_da_auditoria_com_modelo_colavel() -> None:
     # Base auditada é sempre a branch padrão e commit humano no PR de
     # auditoria nunca é descartado por force-push da rodada seguinte.
     assert "ref: ${{ github.event.repository.default_branch }}" in reutilizavel
-    assert "origin/auditoria/semanal" in reutilizavel
+    assert "origin/$branch" in reutilizavel
     assert "git apply" in reutilizavel
     # Worktree limpo: checkout com árvore suja carregaria as correções.
     assert "git worktree add" in reutilizavel
     # Branch com commit humano e sem PR aberto é preservada; rodada
     # usa branch datada, sem ressuscitar mudança de PR fechado.
     assert "auditoria/semanal-$(date +%Y%m%d%H%M%S)" in reutilizavel
+    # PR datado aberto é reutilizado (sem duplicar), emenda do commit
+    # do bot conta como humano (autor e committer) e patch parcial já
+    # presente não bloqueia a parte nova; build/docker redisparados.
+    assert 'startswith("auditoria/semanal")' in reutilizavel
+    assert "'%ae %ce'" in reutilizavel
+    assert 'grep -Fvx -- "$bot $bot"' in reutilizavel
+    assert "ruff-patches" in reutilizavel
+    assert "build.yml docker.yml" in reutilizavel
     chamador = (RAIZ / ".github" / "workflows" / "auditoria-semanal.yml").read_text(encoding="utf-8")
     assert 'cron: "0 12 * * 1"' in chamador
     assert "workflow_dispatch:" in chamador
