@@ -83,7 +83,7 @@ from typing import Any
 
 from ultra_core.demora import vigia_padrao
 from ultra_core.executores import isolada, thread_isolada
-from ultra_core.orquestrador.clone import ambiente_clone, clone_deezer, comando_clone
+from ultra_core.orquestrador.clone import ambiente_clone, clone_programa, comando_clone, modulo_fila_clone
 from ultra_core.orquestrador.referencia import DEEZER, PROGRAMAS, QOBUZ, TIDAL, rotear
 from ultra_core.plataforma import (
     detectar_dispositivo,
@@ -679,8 +679,8 @@ def _nome_pelo_executavel(
 
     Só quando o módulo não importa neste interpretador. Explícito
     (config efetiva/perfil ou ambiente, mesma precedência do
-    resolvedor de download) e PATH vencem; sem eles, o Deezer cai no clone
-    validado irmão/casa (``python -m deezer_dl.fila nome LINK`` com
+    resolvedor de download) e PATH vencem; sem eles, qualquer dono
+    cai no clone validado irmão/casa (módulo leve de fila dele com
     ``PYTHONPATH`` clone+ultra, módulo leve sem importar a CLI
     inteira), igual ao download pela rota clone. A saída é o
     texto puro do contrato (``[ QOBUZ · ÁLBUM ] Artista — Título`` ou
@@ -706,10 +706,10 @@ def _nome_pelo_executavel(
                 base = [achado]
                 break
     clone = ""
-    if not base and not configurado and programa == DEEZER:
-        clone = clone_deezer()
+    if not base and not configurado:
+        clone = clone_programa(programa)
         if clone:
-            base = comando_clone("deezer_dl.fila")
+            base = comando_clone(modulo_fila_clone(programa))
     if not base:
         return None, f"módulo do {_NOME_PROGRAMA[programa]} indisponível"
     # Lançador configurado pelo nome (qdl.cmd no PATH) resolve antes

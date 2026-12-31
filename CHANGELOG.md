@@ -2,6 +2,16 @@
 
 ## Em desenvolvimento
 
+- **Clone irmão igual para qobuz/tidal/deezer:** a descoberta validada
+  de clone editável irmão do ultra-core ou em `~/<programa>-dl-ultra`,
+  que só existia para o deezer, agora vale também para qobuz e tidal.
+  No a-Shell, com os clones lado a lado e sem PATH/módulo registrado,
+  a fila compartilhada enxerga e chama o programa dono em
+  direto/fila/retry/Atalho/nome/doctor/home/rotear, com `PYTHONPATH`
+  clone+ultra e origem `clone` no doctor. Explícito/PATH/módulo
+  instalado continuam vencendo; explícito quebrado não cai para o
+  clone e clone no cwd nunca vale.
+
 ## 0.10.9 - 2026-12-30
 
 Preparada na `master`, ainda sem tag/release; o PyPI serve a
