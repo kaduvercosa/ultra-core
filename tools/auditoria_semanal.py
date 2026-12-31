@@ -1017,7 +1017,7 @@ def _novidades_dependencias(
         if not dentro:
             itens.append(
                 _item_novidade(
-                    f"dep-fora-da-faixa:{dep['nome']}:{nova}",
+                    f"dep-fora-da-faixa:{dep['nome']}:{_versao_tupla(nova)[0][0]}",
                     "dependência",
                     f"`{dep['nome']}` {nova} fora da faixa declarada",
                     f"faixa atual {' ou '.join(especificacoes)} ({', '.join(dep['origens'])}); "
@@ -1038,9 +1038,10 @@ def _novidades_dependencias(
                 numeros_piso[0] == 0 and len(numeros_nova) > 1 and numeros_nova[1] > numeros_piso[1]
             )
             if major_nova:
+                serie = numeros_nova[1] if numeros_nova[0] == 0 and len(numeros_nova) > 1 else 0
                 itens.append(
                     _item_novidade(
-                        f"dep-major-na-faixa:{dep['nome']}:{nova}",
+                        f"dep-major-na-faixa:{dep['nome']}:{numeros_nova[0]}.{serie}",
                         "dependência",
                         f"`{dep['nome']}` {nova}: major/0.x nova dentro da faixa",
                         f"piso {piso}, faixa {' ou '.join(especificacoes)} já permite {nova}",
@@ -1058,7 +1059,7 @@ def _novidades_dependencias(
             if excluidos and dentro:
                 itens.append(
                     _item_novidade(
-                        f"dep-python:{dep['nome']}:{nova}",
+                        f"dep-python:{dep['nome']}:{','.join(excluidos)}",
                         "dependência",
                         f"`{dep['nome']}` {nova} exclui Python {', '.join(excluidos)}",
                         f"requires-python da versão nova: `{requer_python}`; suporte ultra: "
@@ -1076,7 +1077,7 @@ def _novidades_dependencias(
         if "runtime" in dep["origens"] and not pura and not exclui_ios and tem_arquivo:
             itens.append(
                 _item_novidade(
-                    f"dep-ashell:{dep['nome']}:{nova}",
+                    f"dep-ashell:{dep['nome']}",
                     "a-Shell",
                     f"`{dep['nome']}` {nova} sem wheel pura",
                     f"arquivos da versão nova não trazem wheel `-none-any` ({ashell})",
@@ -1112,6 +1113,15 @@ def _vuln_alcanca_faixa(vuln: dict[str, Any], especificacoes: list[str], ultima:
         pacote = (afetado.get("package") or {}).get("ecosystem")
         if pacote and pacote != "PyPI":
             continue
+        if ultima and ultima in (afetado.get("versions") or []):
+            corrigidas = [
+                str(evento["fixed"])
+                for faixa in afetado.get("ranges") or []
+                if faixa.get("type") in (None, "ECOSYSTEM", "SEMVER")
+                for evento in faixa.get("events") or []
+                if "fixed" in evento and _comparar_versoes(str(evento["fixed"]), ultima) > 0
+            ]
+            return min(corrigidas, key=lambda v: _versao_tupla(v)[0], default="sem correção publicada")
         for faixa in afetado.get("ranges") or []:
             # Range GIT traz hash de commit, não versão do PyPI.
             if faixa.get("type") not in (None, "ECOSYSTEM", "SEMVER"):
@@ -1398,7 +1408,7 @@ def _novidades_actions(raiz: Path, buscar: Buscador, limitacoes: list[str]) -> l
             if major_atual and int(major_nova.group(1)) > int(major_atual.group(1)):
                 itens.append(
                     _item_novidade(
-                        f"action-major:{repo}:{tag}",
+                        f"action-major:{repo}:v{major_nova.group(1)}",
                         "GitHub Actions",
                         f"`{repo}` {tag}: major nova (uso atual @{ref})",
                         f"release {tag} publicada em {str(release.get('published_at') or '')[:10]}",
@@ -1504,11 +1514,7 @@ def auditar_novidades(
     # Deduplica por chave (mesma novidade vinda de duas origens = um item).
     unicos = {item["chave"]: item for item in itens}
     itens = [unicos[chave] for chave in sorted(unicos)]
-    base = json.dumps(
-        [[i["chave"], i["mudanca"], i["fonte"]] for i in itens],
-        ensure_ascii=False,
-        sort_keys=True,
-    )
+    base = json.dumps([i["chave"] for i in itens], ensure_ascii=False, sort_keys=True)
     return {
         "itens": itens,
         "inventario_dependencias": inventario_dep,

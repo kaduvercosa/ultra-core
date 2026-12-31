@@ -582,10 +582,10 @@ def test_novidades_dependencias_python_e_fingerprint(tmp_path: Path) -> None:
     # 0.x nova dentro da faixa, fora da faixa, sem wheel pura, Python
     # excluído, série nova e EOL vencido; rapidfuzz fora do iOS não gera
     # item de a-Shell e patch dentro da faixa (pytest) não gera ruído.
-    assert "dep-major-na-faixa:httpx:0.28.1" in chaves
-    assert "dep-fora-da-faixa:mutagen:2.0.0" in chaves
-    assert "dep-ashell:compilado:1.1.0" in chaves
-    assert "dep-python:compilado:1.1.0" in chaves
+    assert "dep-major-na-faixa:httpx:0.28" in chaves
+    assert "dep-fora-da-faixa:mutagen:2" in chaves
+    assert "dep-ashell:compilado" in chaves
+    assert "dep-python:compilado:3.10" in chaves
     assert "python-serie-nova:3.16" in chaves
     assert "python-eol:3.10:2026-10-01" in chaves
     assert not any("rapidfuzz" in chave or "pytest" in chave for chave in chaves)
@@ -699,7 +699,7 @@ def test_novidades_actions_e_ashell(tmp_path: Path) -> None:
     ]
     novidades = auditoria.auditar_novidades(raiz, buscar=_buscador_falso(respostas), hoje=date(2026, 12, 31))
     chaves = {item["chave"] for item in novidades["itens"]}
-    assert "action-major:actions/checkout:v8.0.0" in chaves
+    assert "action-major:actions/checkout:v8" in chaves
     assert "action-branch-movel:pypa/gh-action-pypi-publish@release/v1" in chaves
     assert any(chave.startswith("action-pin-atrasado:kaduvercosa/ultra-core") for chave in chaves)
     assert "ashell-release:1.17.0" in chaves
@@ -732,3 +732,17 @@ def test_versoes_e_faixas() -> None:
     assert auditoria._satisfaz("1.4.5", "~=1.4.2")
     assert not auditoria._satisfaz("1.5.0", "~=1.4.2")
     assert auditoria._comparar_versoes("1.0.0rc1", "1.0.0") < 0
+
+
+def test_vuln_osv_por_lista_de_versoes() -> None:
+    vuln = {
+        "affected": [
+            {
+                "package": {"ecosystem": "PyPI"},
+                "versions": ["1.0", "1.1"],
+                "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "1.2"}]}],
+            }
+        ]
+    }
+    assert auditoria._vuln_alcanca_faixa(vuln, [">=1.0"], "1.1") == "1.2"
+    assert auditoria._vuln_alcanca_faixa(vuln, [">=1.0"], "1.2") is None

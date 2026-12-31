@@ -126,12 +126,17 @@ jobs:
           existente="$(gh issue list --state open --search "in:title \"$titulo\"" \
             --json title,url,body,author \
             --jq '[.[] | select(.title == "Auditoria semanal: novidades e riscos" and ((.author.login == "app/github-actions") or (.author.login == "github-actions[bot]")))][0] | if . then .url + "\t" + (.body // "") else empty end')"
-          url="$(printf '%s' "$existente" | cut -f1)"
+          url="${existente%%$'\t'*}"
           if [ -n "$url" ] && printf '%s' "$existente" | grep -q "auditoria-novidades:fingerprint=$fingerprint"; then
             echo "Novidades sem mudança (fingerprint igual): issue $url intacta."
           elif [ -n "$url" ]; then
             gh issue edit "$url" --body-file "$RUNNER_TEMP/novidades-issue.md"
             echo "Issue de novidades atualizada: $url" >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$total" -gt 0 ] && gh issue list --state closed --search "in:title \"$titulo\"" \
+              --json title,body,author \
+              --jq '[.[] | select(.title == "Auditoria semanal: novidades e riscos" and ((.author.login == "app/github-actions") or (.author.login == "github-actions[bot]")))] | .[].body // ""' \
+              | grep -q "auditoria-novidades:fingerprint=$fingerprint"; then
+            echo "Issue fechada com o mesmo fingerprint: novidades já revisadas, nada recriado."
           elif [ "$total" -gt 0 ]; then
             url="$(gh issue create --title "$titulo" --body-file "$RUNNER_TEMP/novidades-issue.md")"
             echo "Issue de novidades criada: $url" >> "$GITHUB_STEP_SUMMARY"
