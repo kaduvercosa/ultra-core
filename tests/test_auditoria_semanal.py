@@ -762,3 +762,27 @@ def test_vuln_osv_versoes_sem_intervalo_que_abrange() -> None:
     assert auditoria._vuln_alcanca_faixa(vuln, [">=2.0"], "2.0") == "sem correção publicada"
     sem_intervalo = {"affected": [{"package": {"ecosystem": "PyPI"}, "versions": ["2.0"]}]}
     assert auditoria._vuln_alcanca_faixa(sem_intervalo, [">=2.0"], "2.0") == "sem correção publicada"
+
+
+def test_dependencias_aspas_simples_e_piso_teto_juntos(tmp_path: Path) -> None:
+    raiz = _repo(tmp_path)
+    (raiz / "pyproject.toml").write_text(
+        '[project]\nname = "programa-ultra"\nversion = "1.2.3"\n'
+        "dependencies = [\n"
+        "    'tomli>=2.5.0; python_version < \"3.11\"',\n"
+        '    "httpx[http2,socks]>=0.26",\n'
+        "]\n"
+        "[project.optional-dependencies]\n"
+        'dev = ["ruff>=0.17.8", "ruff<0.18"]\n'
+        "genius = [\"lyricsgenius>=3.0; python_version >= '3.11'\", "
+        "\"lyricsgenius>=3.0,<3.7.4; python_version < '3.11'\"]\n",
+        encoding="utf-8",
+    )
+    deps = {d["nome"]: d for d in auditoria.dependencias_declaradas(raiz)}
+    assert deps["tomli"]["especificacoes"] == [">=2.5.0"]
+    assert deps["httpx"]["especificacoes"] == [">=0.26"]
+    # Piso e teto em entradas separadas valem juntos, não alternativas.
+    assert deps["ruff"]["especificacoes"] == [">=0.17.8,<0.18"]
+    assert not auditoria._satisfaz("0.18.0", deps["ruff"]["especificacoes"][0])
+    # Marcadores diferentes continuam alternativas.
+    assert len(deps["lyricsgenius"]["especificacoes"]) == 2
