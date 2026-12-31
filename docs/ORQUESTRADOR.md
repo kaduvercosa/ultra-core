@@ -159,7 +159,10 @@ consome -- primeira thread do processo, a única que o ios_system
 do a-Shell registra -- reemite no banner na ordem, com piso de
 anel e heartbeat de 2 s sem tela nova; da thread do filho o
 comando nativo se perdia e o banner ficava em 0% até o timeout),
-`<PROGRAMA>_DL_ATALHO=1` e, com mais de 1 link na rodada,
+`<PROGRAMA>_DL_ATALHO=1` (protocolo novo, coordenado com os PRs
+dos programas donos e ainda não publicado no PyPI: dono antigo,
+sem o arquivo, degrada p/ o heartbeat do pai) e, com mais de 1
+link na rodada,
 `ULTRA_DL_FILA_ANEL=feito/total` -- a base cumulativa do anel do
 Atalho (desde a 0.10.3 publicada no PyPI):
 o anel nunca zera entre links da fila/direto/retry, porque o

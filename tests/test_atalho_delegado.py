@@ -61,10 +61,12 @@ def test_partida_do_pai_avisa_ja_no_primeiro_progress():
 
 
 def test_import_pela_porta_do_udl_liga_e_como_biblioteca_nao(tmp_path):
-    # iOS simulado, processo novo: `python3 -m ultra_core dl --atalho`
-    # manda o primeiro progress na importação; importar o núcleo como
-    # biblioteca de um irmão (argv0 do irmão) não emite por cima dele.
-    for argv0, esperado in (("/x/ultra_core/__main__.py", True), ("/x/dzdl", False)):
+    # iOS simulado, processo novo: a porta `udl`/`ultra-dl` manda o
+    # primeiro progress já na importação do pacote; importar o núcleo
+    # como biblioteca de um irmão (argv0 do irmão) não emite por cima
+    # dele. (`python3 -m ultra_core` é o teste seguinte: na importação
+    # do pacote o argv[0] ainda é `-m`.)
+    for argv0, esperado in (("/x/udl", True), ("/x/ultra-dl", True), ("/x/dzdl", False)):
         registro = tmp_path / ("udl.txt" if esperado else "irmao.txt")
         codigo = (
             "import os, sys\n"
@@ -84,6 +86,108 @@ def test_import_pela_porta_do_udl_liga_e_como_biblioteca_nao(tmp_path):
         assert bool(linhas) is esperado, (argv0, linhas)
         if esperado:
             assert "Ultra · carregando" in linhas[0]
+
+
+def test_entrada_m_real_liga_partida_antes_da_cli(tmp_path):
+    # Entrada real `python3 -m ultra_core ... --atalho` (argv[0] é
+    # `-m` na importação do pacote -- devin PR #114): quem liga é o
+    # __main__, antes de importar a CLI. iOS simulado por
+    # sitecustomize (plataforma + registro do `progress` nativo);
+    # `--help` encerra sem baixar nada, mas a partida já avisou.
+    registro = tmp_path / "progress.txt"
+    sitio = tmp_path / "sitio"
+    sitio.mkdir()
+    (sitio / "sitecustomize.py").write_text(
+        "import os, sys\n"
+        "sys.platform = 'ios'\n"
+        "def _sistema(c):\n"
+        f"    open({str(registro)!r}, 'a', encoding='utf-8').write(c + chr(10))\n"
+        "    return 0\n"
+        "os.system = _sistema\n",
+        encoding="utf-8",
+    )
+    ambiente = {
+        **os.environ,
+        "PYTHONPATH": str(sitio),
+        "HOME": str(tmp_path),
+    }
+    ambiente.pop(ENV_PROGRESSO, None)
+    ambiente.pop("ULTRA_DL_ATALHO", None)
+    resultado = subprocess.run(
+        [sys.executable, "-m", "ultra_core", "dl", "--atalho", "--help"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+        env=ambiente,
+    )
+    assert resultado.returncode == 0, resultado.stderr
+    linhas = registro.read_text(encoding="utf-8").splitlines()
+    assert "Ultra · carregando" in linhas[0]
+    assert linhas[1].startswith("progress 1/5")
+    # Sem --atalho, a mesma entrada não emite banner nenhum.
+    registro.unlink()
+    resultado = subprocess.run(
+        [sys.executable, "-m", "ultra_core", "dl", "--help"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+        env=ambiente,
+    )
+    assert resultado.returncode == 0, resultado.stderr
+    assert not registro.exists()
+
+
+def test_partida_darwin_do_ashell_liga_e_macos_comum_nao(monkeypatch):
+    # a-Shell com sys.platform=darwin e HOME no container do app é
+    # iOS p/ o detector -- a partida usa o mesmo critério leve
+    # (devin PR #114), sem importar plataforma. macOS comum não liga.
+    from ultra_core.plataforma import detectar_dispositivo
+
+    comandos: list[str] = []
+    monkeypatch.setattr(_partida, "_executar_padrao", lambda c: comandos.append(c) or 0)
+    casa_ios = "/var/mobile/Containers/Data/Application/ABC-123"
+    assert detectar_dispositivo({}, "darwin", casa_ios) == "ios"
+    assert _partida.ligar(plataforma="darwin", casa=casa_ios)
+    assert comandos and "Ultra · carregando" in comandos[0]
+    _partida.reiniciar()
+    comandos.clear()
+    assert detectar_dispositivo({}, "darwin", "/Users/eduardo") == "macos"
+    assert not _partida.ligar(plataforma="darwin", casa="/Users/eduardo")
+    assert comandos == []
+
+
+def test_fase_entre_links_preserva_fracao_do_dono(monkeypatch):
+    # Transição entre links (devin PR #114): dono já em 900/1000, a
+    # fase `delegando` do pai reaplicava a fração da partida (4/5)
+    # sobre o piso e o anel saltava p/ 901/902, avançando a cada
+    # heartbeat. Agora a fase troca só o título e preserva 900/1000
+    # até a tela do próximo dono chegar.
+    comandos: list[str] = []
+    agora = [1000.0]
+    monkeypatch.setattr(_partida, "_relogio", lambda: agora[0])
+    monkeypatch.setattr(_partida, "T0", 1000.0)
+    _ligar(comandos)
+    _partida.fase("delegando")  # antes do dono: fração da partida
+    assert comandos[-1] == "progress 4/5"
+    assert _partida.encaminhar("progress --title '[01/01] Nome - Pronta ✓'")
+    assert _partida.encaminhar("progress 900/1000")
+    assert comandos[-1] == "progress 900/1000"
+    _partida.fase("delegando")  # entre links: sem salto do anel
+    assert "delegando" in comandos[-1]  # só o título; fração preservada
+    assert _partida.ultimo_anel() == (900, 1000)
+    for _ in range(3):  # heartbeat não avança o anel
+        agora[0] += 2.5
+        _partida.renovar()
+        assert comandos[-1] == "progress 900/1000"
+    assert not any("901/" in c or "902/" in c for c in comandos)
+    # Tela do próximo dono volta a mandar no título e no anel.
+    assert _partida.encaminhar("progress --title '[01/01] Outra - Download'")
+    agora[0] += 2.5
+    _partida.renovar()
+    assert comandos[-2] == "progress --title '[01/01] Outra - Download'"
+    assert comandos[-1] == "progress 900/1000"
 
 
 def test_encaminhar_telas_do_dono_com_piso_e_sem_done():

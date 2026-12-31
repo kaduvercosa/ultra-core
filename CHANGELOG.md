@@ -14,6 +14,15 @@
   (ios_system só registra a primeira thread) e a sonda `--version`
   importava o dono em silêncio antes disso. Sonda sem herdar o
   ambiente do banner; dono antigo degrada p/ o heartbeat do pai.
+  Revisão (devin): em `-m` quem liga é o `__main__` antes da CLI
+  (na importação do pacote o `argv[0]` ainda é `-m`; biblioteca de
+  irmão segue sem banner), a partida aceita o a-Shell `darwin` com
+  HOME no container (mesmo critério leve do detector de
+  dispositivo; macOS comum não liga) e, entre links, a fase
+  `delegando` preserva a fração cumulativa do dono em vez de
+  reaplicar a da partida sobre o piso (anel saltava p/ 901/902 e o
+  heartbeat avançava). Protocolo coordenado com os PRs dos donos
+  (qobuz/tidal/deezer): esta é a ponta consumidora; sem publicar.
 
 - **Clone irmão igual para qobuz/tidal/deezer:** a descoberta validada
   de clone editável irmão do ultra-core ou em `~/<programa>-dl-ultra`,

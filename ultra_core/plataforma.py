@@ -61,6 +61,8 @@ import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import Any
 
+from ultra_core._partida import eh_ios as _eh_ios
+
 logger = logging.getLogger(__name__)
 
 __all__ = [
@@ -131,7 +133,7 @@ def detectar_dispositivo(
     ambiente = os.environ if env is None else env
     plataforma = sys.platform if sistema is None else sistema
     lar = os.path.expanduser("~") if casa is None else casa
-    if plataforma == "ios" or (plataforma == "darwin" and "/Containers/Data/Application/" in lar):
+    if _eh_ios(plataforma, lar):
         return "ios"
     prefixo = ambiente.get("PREFIX", "")
     if (

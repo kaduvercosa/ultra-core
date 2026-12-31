@@ -17,8 +17,10 @@
 # Como
 #   * `ligar()` manda o primeiro `progress` assim que o pacote é importado
 #     pela porta do udl (`ultra_core/__init__.py`, só com `--atalho`/
-#     `--atalho-json` na linha de comando ou `ULTRA_DL_ATALHO=1`); importar
-#     o núcleo como biblioteca de um irmão nunca liga nada.
+#     `--atalho-json` na linha de comando ou `ULTRA_DL_ATALHO=1`); em
+#     `python3 -m ultra_core` quem liga é o `__main__.py` antes da CLI
+#     (na importação do pacote o `argv[0]` ainda é `-m`). Importar o
+#     núcleo como biblioteca de um irmão nunca liga nada.
 #   * Quem consome cria um arquivo de progresso e passa o caminho ao dono
 #     em `ULTRA_DL_FILA_PROGRESSO`: partida e emissor do dono anexam cada
 #     comando `progress ...` nesse arquivo (flush por linha) em vez de
@@ -75,6 +77,8 @@ _estado: dict[str, Any] = {
     "ultimo_titulo": "",
     "ultima_fracao": None,
     "tela_externa": "",  # última tela do dono já encaminhada
+    "dono_assumiu": False,  # dono já mandou tela: fração da partida não volta
+    "fase_exibida": False,  # título é a fase do pai (entre links), não a tela do dono
     "funcionou": False,  # algum `progress` já deu certo (falha é passageira)
     "piso_anel": 0,
     "passo": 1,  # último passo conhecido (fase nova não encolhe o anel)
@@ -139,7 +143,30 @@ def ultimo_anel() -> tuple[int, int]:
     return (0, 0)
 
 
-def ligar(executar: Callable[[str], int] | None = None, plataforma: str | None = None) -> bool:
+def eh_ios(plataforma: str | None = None, casa: str | None = None) -> bool:
+    """iOS/a-Shell pelo critério leve, compartilhado com o detector.
+
+    ``sys.platform`` é ``ios`` nos builds novos, mas no a-Shell também
+    aparece ``darwin`` com o ``HOME`` dentro do container do app
+    (``/var/mobile/Containers/Data/Application/<uuid>``) -- é o mesmo
+    sinal de ``plataforma.detectar_dispositivo`` (que usa esta função,
+    sem a partida importar o módulo pesado). macOS comum (``darwin``
+    com casa fora do container) não é iOS.
+    """
+    sistema = sys.platform if plataforma is None else plataforma
+    if sistema == "ios":
+        return True
+    if sistema != "darwin":
+        return False
+    lar = (os.path.expanduser("~") if casa is None else casa).replace("\\", "/")
+    return "/Containers/Data/Application/" in lar
+
+
+def ligar(
+    executar: Callable[[str], int] | None = None,
+    plataforma: str | None = None,
+    casa: str | None = None,
+) -> bool:
     """Começa a avisar o iOS. Só age no iOS, com arquivo herdado ou injetado."""
     if _estado["ligado"]:
         return True
@@ -151,7 +178,7 @@ def ligar(executar: Callable[[str], int] | None = None, plataforma: str | None =
         _estado["arquivo"] = arquivo
         executar = _escrever_arquivo
     elif executar is None:
-        if (plataforma or sys.platform) != "ios":
+        if not eh_ios(plataforma, casa):
             return False
         executar = _executar_padrao
     _estado["executar"] = executar
@@ -159,6 +186,8 @@ def ligar(executar: Callable[[str], int] | None = None, plataforma: str | None =
     _estado["ultimo_titulo"] = ""
     _estado["ultima_fracao"] = None
     _estado["tela_externa"] = ""
+    _estado["dono_assumiu"] = False
+    _estado["fase_exibida"] = False
     _estado["passo"] = 1
     _estado["piso_anel"] = 0
     _enviar(titulo(), fracao())
@@ -208,8 +237,20 @@ def _enviar(texto: str, anel: tuple[int, int] | None, *, forcar: bool = False) -
 
 
 def fase(nome: str) -> None:
-    """Troca a etapa mostrada no título (ex.: `delegando`)."""
+    """Troca a etapa mostrada no título (ex.: `delegando`).
+
+    A fração da partida (``4/5``) só vale ANTES da primeira tela do
+    dono: entre links, reaplicá-la sobre o anel cumulativo do dono
+    (ex.: ``900/1000``) deslocava o piso p/ ``901/902`` -- anel quase
+    fechado de repente -- e cada heartbeat avançava mais um. Depois
+    que o dono assumiu, a fase troca só o título e preserva a fração
+    dele até a próxima tela chegar.
+    """
     _estado["fase"] = nome
+    if _estado["dono_assumiu"]:
+        _estado["fase_exibida"] = True
+        _enviar(titulo(), ultimo_anel() or None)
+        return
     _estado["tela_externa"] = ""
     _enviar(titulo(), fracao())
 
@@ -224,6 +265,11 @@ def renovar(*, forcar: bool = False) -> None:
     if not _estado["ligado"]:
         return
     if not forcar and _relogio() - float(_estado.get("ultimo_envio") or 0.0) < INTERVALO_S:
+        return
+    if _estado["fase_exibida"]:
+        # Entre links: renova a fase do pai com a fração do dono
+        # preservada (nunca a da partida, que avançaria o piso).
+        _enviar(titulo(), ultimo_anel() or None, forcar=True)
         return
     tela = str(_estado.get("tela_externa") or "")
     if tela:
@@ -254,6 +300,8 @@ def encaminhar(comando: str) -> bool:
         if not tela:
             return False
         _estado["tela_externa"] = tela
+        _estado["dono_assumiu"] = True
+        _estado["fase_exibida"] = False
         return _enviar(tela, None)
     if argumento == "--indeterminate":
         executar = _estado["executar"]
@@ -265,10 +313,14 @@ def encaminhar(comando: str) -> bool:
         except Exception:
             return False
         _estado["funcionou"] = True
+        _estado["dono_assumiu"] = True
+        _estado["fase_exibida"] = False
         _estado["ultimo_envio"] = _relogio()
         return True
     feito, barra, total = argumento.partition("/")
     if barra and feito.isdigit() and total.isdigit() and int(total) > 0:
+        _estado["dono_assumiu"] = True
+        _estado["fase_exibida"] = False
         return _enviar("", (int(feito), int(total)))
     return False
 
@@ -297,6 +349,8 @@ def reiniciar() -> None:
         ultimo_titulo="",
         ultima_fracao=None,
         tela_externa="",
+        dono_assumiu=False,
+        fase_exibida=False,
         funcionou=False,
         piso_anel=0,
         passo=1,
