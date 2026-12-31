@@ -47,7 +47,7 @@ jobs:
       # resolver (aiolimiter/filelock/wcwidth/Pillow/rapidfuzz já têm
       # ignore_missing_imports no pyproject e não são instalados).
       - name: Instala as ferramentas
-        run: pip install mypy "vulture>=2.11" httpx mutagen tqdm
+        run: pip install mypy "vulture>=2.11,<3" httpx mutagen tqdm
 
       # Ruff (lint + formatação) mora no ruff.yml unificado desde
       # 2026-12-24; aqui ficam só mypy e Vulture.

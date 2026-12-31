@@ -226,16 +226,17 @@ def test_dependencias_declaradas_no_pyproject():
     with open(os.path.join(raiz, "pyproject.toml"), encoding="utf-8") as arquivo:
         texto = "".join(arquivo.read().split())
     for trecho in (
-        '"setuptools>=77"',
-        '"httpx[http2,socks]>=0.26"',
+        '"setuptools>=77,<85"',
+        '"httpx[http2,socks]>=0.29,<1"',
         '"aiolimiter>=1.1"',
-        '"filelock>=3.13"',
-        '"wcwidth>=0.2.5"',
+        "\"filelock>=3.13,<4;python_version<'3.11'\"",
+        "\"filelock>=4.7,<5;python_version>='3.11'\"",
+        '"wcwidth>=0.2.5,<0.9"',
         '"mutagen>=1.45"',
         '"tqdm>=4.62"',
-        '"cryptography>=42"',
-        '"pytest>=8"',
-        '"vulture>=2.11"',
+        '"cryptography>=3.4.8,<52"',
+        '"pytest>=9,<10"',
+        '"vulture>=2.11,<3"',
     ):
         assert trecho in texto, trecho
     # Sem a estratégia, o Dependabot volta a subir os pisos para a

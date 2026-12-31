@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=77", "wheel"]
+requires = ["setuptools>=77,<85", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -55,10 +55,11 @@ classifiers = [
 # 0.26 em diante e as fábricas de http_cliente o repassam
 # (0.24/0.25 só aceitam proxies= e quebram na criação).
 dependencies = [
-    "httpx[http2,socks]>=0.26",
+    "httpx[http2,socks]>=0.29,<1",
     "aiolimiter>=1.1",
-    "filelock>=3.13",
-    "wcwidth>=0.2.5",
+    "filelock>=3.13,<4; python_version < '3.11'",
+    "filelock>=4.7,<5; python_version >= '3.11'",
+    "wcwidth>=0.2.5,<0.9",
     "mutagen>=1.45",
     "tqdm>=4.62",
 ]
@@ -75,14 +76,14 @@ dependencies = [
 # - speed: rapidfuzz acelera o fuzzy do scan da biblioteca
 #   (ultra_core.biblioteca.scan); sem ele, difflib da stdlib.
 covers = [
-    "Pillow",
+    "Pillow<14",
 ]
 speed = [
-    "rapidfuzz",
+    "rapidfuzz; sys_platform != 'ios'",
 ]
 # Criptografia autenticada opcional para arquivos/dados do próprio usuário.
 security = [
-    "cryptography>=42",
+    "cryptography>=3.4.8,<52",
 ]
 all = [
     "ultra-core[covers,speed]",
@@ -90,7 +91,7 @@ all = [
 # Piso do Ruff = rev do .pre-commit-config.yaml (v0.17.8): subir os
 # dois juntos, o teste de contrato cobra a sincronia. pre-commit no
 # extra para o hook local funcionar com o mesmo `pip install -e ".[dev]"`.
-dev = ["pytest>=8", "pytest-cov", "ruff>=0.17.8", "pre-commit", "mypy", "vulture>=2.11"]
+dev = ["pytest>=9,<10", "pytest-cov", "ruff>=0.17.8", "pre-commit", "mypy", "vulture>=2.11,<3"]
 
 # Entry point OPCIONAL do orquestrador: a biblioteca continua
 # biblioteca (import ultra_core não carrega a CLI); o comando único

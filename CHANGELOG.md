@@ -2,6 +2,8 @@
 
 ## Em desenvolvimento
 
+- **Dependências seguras da auditoria #117 (sem publicar):** `httpx>=0.29,<1`, `pytest>=9,<10`, `setuptools>=77,<85`, `vulture<3`, tetos sem piso compilado (`cryptography<52`, `Pillow<14`), compilados fora do iOS e action de publicação fixada por SHA; sem afetar o a-Shell.
+
 - **Auditoria semanal: novidades deduplicadas (sem publicar):** o
   reutilizável ganha relatório de novidades em issue única por
   programa (PyPI/OSV, Python/EOL, Actions, a-Shell; streaming sem
