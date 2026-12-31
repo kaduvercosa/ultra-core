@@ -107,9 +107,11 @@ __all__ = [
     "BATIMENTO_S",
     "BUSCA_TIMEOUT_S",
     "ENV_ANEL",
+    "ENV_EXECUTADOS",
     "ENV_FILA_DIR",
     "ENV_MODO",
     "ENV_POSICAO",
+    "ENV_PROGRESSO",
     "ENV_SESSAO",
     "LIMPAR_OPCOES",
     "LISTAR_ORCAMENTO_S",
@@ -183,6 +185,13 @@ ENV_SEM_MIGRACAO = "ULTRA_DL_FILA_SEM_MIGRACAO"
 # resumo continua único porque quem chamou captura a saída.
 ENV_SESSAO = "ULTRA_DL_FILA_SESSAO"
 ENV_POSICAO = "ULTRA_DL_FILA_POSICAO"
+# Posição na rodada EXECUTADA (`i/N`): a POSICAO é informativa
+# (retry 1 de 2 falhos manda `1/2` executando um só) e ambígua p/
+# decidir o `--done`; EXECUTADOS diz quantos itens esta rodada
+# realmente roda. Dono novo sem canal/SEM_DONE só suprime o
+# `--done` com EXECUTADOS `i < N`; sem o sinal (consumidor antigo)
+# ele fecha, p/ o retry único não deixar o banner pendurado.
+ENV_EXECUTADOS = "ULTRA_DL_FILA_EXECUTADOS"
 ENV_MODO = "ULTRA_DL_FILA_MODO"
 # Base cumulativa do anel do Atalho na rodada (``feito/total`` em
 # unidades finas): o a-Shell guarda o maior ``done`` já enviado ao
@@ -194,6 +203,15 @@ ENV_MODO = "ULTRA_DL_FILA_MODO"
 # próximo link. Dono antigo ignora a variável e degrada p/ o anel
 # por link de antes.
 ENV_ANEL = "ULTRA_DL_FILA_ANEL"
+# Arquivo de progresso do banner: quem consome cria e passa o caminho;
+# partida/emissor do dono anexam cada comando `progress ...` nele (flush
+# por linha) em vez de chamar o comando nativo da thread do filho, que o
+# ios_system do a-Shell não registra (só a primeira thread do processo, a
+# do consumidor) -- era o banner em 0% com timeout no delegado. Quem
+# consome lê o arquivo enquanto espera e reemite cada tela na thread
+# principal, na ordem, com piso de anel; o `--done` é do consumidor.
+# Dono antigo ignora a variável e degrada p/ o heartbeat do consumidor.
+ENV_PROGRESSO = "ULTRA_DL_FILA_PROGRESSO"
 MODO_RETRY = "retry"
 MODO_DIRETO = "direto"
 

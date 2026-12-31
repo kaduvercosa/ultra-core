@@ -153,7 +153,33 @@ links -- ver abaixo; `Fila i/N` no título do banner só
 quando a rodada tem mais de 1 link -- desenho de 32 caracteres),
 baixando os próprios e delegando os do outro programa ao dono em
 sessão externa do Atalho: ambiente `ULTRA_DL_FILA_SESSAO=1`,
-`ULTRA_DL_FILA_POSICAO=i/N` e, com mais de 1 link na rodada,
+`ULTRA_DL_FILA_POSICAO=i/N`, `ULTRA_DL_FILA_EXECUTADOS=i/N`
+(posição na rodada executada: `retry 1` com 2 falhas manda
+posição `1/2` p/ o título e executados `1/1` p/ o `--done`;
+dono novo sem canal/SEM_DONE só suprime o fechamento com
+executados `i < N` e, sem o sinal de consumidor antigo, fecha
+em vez de pendurar o banner -- no multi-item antigo fecha entre
+itens e o próximo reabre com as telas dele),
+`ULTRA_DL_FILA_SEM_DONE=1` (quem consome é dono do banner e fecha
+só no fim da rodada; o delegado não manda `--done` no meio --
+consumidores irmãos sem canal de arquivo usam o mesmo sinal).
+Banner aberto sempre fecha exatamente uma vez em qualquer saída
+(erro de sintaxe/validação, dry-run/simulação tardia, exceção,
+ajuda tardia), sem fechar o banner do pai delegado; dry-run
+detectável antes não abre, tardio fecha sem telas, resumo mantido.
+Ajuda/versão global antes do subcomando no repasse (`udl deezer
+--help dl --atalho LINK`, `--version`, abreviações `--he`/`--vers`
+do qobuz/tidal) é pedido terminal do dono e não abre banner;
+`--help` depois do `dl` segue vetado e termo depois do `--` é dado
+(o dono escreve cada tela `progress ...` nesse arquivo e quem
+consome -- primeira thread do processo, a única que o ios_system
+do a-Shell registra -- reemite no banner na ordem, com piso de
+anel e heartbeat de 2 s sem tela nova; da thread do filho o
+comando nativo se perdia e o banner ficava em 0% até o timeout),
+`<PROGRAMA>_DL_ATALHO=1` (protocolo novo, coordenado com os PRs
+dos programas donos e ainda não publicado no PyPI: dono antigo,
+sem o arquivo, degrada p/ o heartbeat do pai) e, com mais de 1
+link na rodada,
 `ULTRA_DL_FILA_ANEL=feito/total` -- a base cumulativa do anel do
 Atalho (desde a 0.10.3 publicada no PyPI):
 o anel nunca zera entre links da fila/direto/retry, porque o
@@ -190,10 +216,12 @@ com buffer ordenado por item na ordem total no paralelo --
 etapas completas de um item antes das do próximo, numeração
 geral no misto, 1 s por tela, sem intercalar e sem descartar/
 coalescer etapa, Pronta/Falha na ordem do item; `%` só no
-anel) e quem emite é o programa dono, inclusive delegado --
-o núcleo não emite banner por cima, não sobrescreve o
-andamento durante a delegação, não intercala telas por cima
-do buffer do dono e não zera o anel cumulativo (progresso
+anel). Quem exibe no banner é quem consome (partida já na
+importação pela porta do udl, fases carregando/configuração/
+preparando/delegando, telas do dono reemitidas do arquivo de
+progresso sem atraso, heartbeat sem tela nova e `--done` só no
+fim da rodada): o núcleo não intercala tela própria por cima
+do buffer do dono nem zera o anel cumulativo (progresso
 escalonado desde a 0.10.4 publicada no PyPI em 2026-12-25;
 buffer ordenado na 0.10.5 publicada no PyPI em 2026-12-25;
 a 0.10.6 publicada traz formato/local das letras). Sem evento de etapa, vale a rotação de 2,5 s com
@@ -209,7 +237,10 @@ link atual à fila. Programa dono não instalado: o item falha com a
 instrução de instalação e os demais seguem.
 
 **Download direto no Atalho** (`udl dl --atalho LINK`, desde a
-0.10.0 publicada no PyPI): sem `@fila`, o `--atalho` pode vir
+0.10.0 publicada no PyPI; forma sem `dl` -- `udl --atalho LINK`
+ou `udl LINK --atalho` -- reconhece na partida toda referência
+válida do roteador: host sem esquema, app link, prefixo
+`programa:<id>`, `@fila` e ISRC/ID com `--em`/padrão do config): sem `@fila`, o `--atalho` pode vir
 antes, entre ou depois dos links, misto Qobuz+Tidal+Deezer inclusive, e o
 resultado é **um resumo total único** em texto puro com
 `Artista — Título` em sucesso, parcial, falha e já existia

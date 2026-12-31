@@ -812,16 +812,19 @@ def test_falha_importacao_so_mostra_linha_do_erro(monkeypatch):
     programas._IMPORT_OK.clear()
     monkeypatch.setattr(programas.importlib.util, "find_spec", lambda nome: object())
 
-    class Resultado:
+    class Processo:
+        # A sonda espera em laço (heartbeat do Atalho): Popen+communicate.
         returncode = 1
-        stdout = ""
-        stderr = (
-            "Traceback (most recent call last):\n"
-            '  File "x", line 1, in <module>\n'
-            "ImportError: cannot import name 'Optional' from 'ultra_core.apple.links'\n"
-        )
 
-    monkeypatch.setattr(programas.subprocess, "run", lambda *a, **k: Resultado())
+        def communicate(self, timeout=None):
+            return (
+                "",
+                "Traceback (most recent call last):\n"
+                '  File "x", line 1, in <module>\n'
+                "ImportError: cannot import name 'Optional' from 'ultra_core.apple.links'\n",
+            )
+
+    monkeypatch.setattr(programas.subprocess, "Popen", lambda *a, **k: Processo())
     detalhe = programas.falha_importacao("tidal")
     assert detalhe.startswith("ImportError: cannot import name 'Optional'")
     assert "Traceback" not in detalhe
