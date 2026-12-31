@@ -93,7 +93,12 @@ como lançado o que só está na `master`.
   `master`; PyPI 0.10.8 ainda sem ela): o reutilizável
   `auditoria-reutilizavel.yml` + `tools/auditoria_semanal.py`
   moram aqui e cada programa tem só o chamador fixado por SHA.
-  Foco principal em assincronicidade; ocorrência justificada se
+  Foco principal em assincronicidade + novidades deduplicadas
+  (PyPI/OSV, Python/EOL, Actions, a-Shell; streaming sem fonte
+  oficial automatizável = limitação registrada) em issue única
+  por programa, só atualizada quando o fingerprint muda, sem
+  auto-update; manual `somente-relatorio` é dry-run. Ocorrência
+  justificada se
   anota com `# async-audit: accept[<categoria>] — motivo`
   (validado: categoria conhecida + motivo útil, exceção listada
   no inventário). Só Ruff seguro é automático; nunca merge

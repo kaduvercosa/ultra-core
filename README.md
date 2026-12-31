@@ -866,7 +866,15 @@ eventos, pools/filas sem teto, tasks e offload com
 verifica também documentação x versão do código, marcadores
 pendentes, workflows
 sem `permissions:`/action em branch móvel e pin do ultra-core sem
-faixa, aplica só correções seguras do Ruff e, havendo diff, abre
+faixa, relata novidades externas deduplicadas (PyPI/OSV faixa x versão nova,
+vulnerabilidade, requires-python e wheel pura p/ o a-Shell; Python
+série nova/EOL e API depreciada; Actions major nova/branch
+móvel/write-all/pin atrasado; a-Shell release/commit recente em
+Python/subprocesso/Atalho/pip; streaming sem fonte oficial
+automatizável vira limitação registrada) numa issue única por
+programa, atualizada só quando o fingerprint muda, sem
+auto-update e com mudança/impacto/risco/teste/recomendação por
+item; aplica só correções seguras do Ruff e, havendo diff, abre
 ou atualiza um PR `auditoria/semanal` com motivo, melhoria e
 evidência de cada achado -- nunca merge automático; sem diff,
 nenhum PR, só o relatório no resumo do job. Ocorrência async

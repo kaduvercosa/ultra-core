@@ -2,6 +2,14 @@
 
 ## Em desenvolvimento
 
+- **Auditoria semanal: novidades deduplicadas (sem publicar):** o
+  reutilizável ganha relatório de novidades em issue única por
+  programa (PyPI/OSV, Python/EOL, Actions, a-Shell; streaming sem
+  fonte oficial automatizável registrado como limitação), atualizado
+  só quando o fingerprint muda, sem auto-update; disparo manual com
+  `somente-relatorio` é dry-run. Correções seguras do Ruff e PR
+  `auditoria/semanal` preservados, nunca merge automático.
+
 - **Atalho: ajuda/versão global no repasse sem banner (sem
   publicar):** `udl deezer --help dl --atalho LINK` (idem
   `--version` e abreviações `--he`/`--vers` do qobuz/tidal) é
