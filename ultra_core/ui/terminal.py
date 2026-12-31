@@ -253,6 +253,7 @@ class TerminalUI:
         self.print_lock = threading.RLock()
         self._pending_status = False
         self._ultima_linha_vazia = False
+        self._teve_saida = False
         self._blocos_faixa_emitidos = False
         self._indice = contextvars.ContextVar("ui_indice_faixa", default="")
         self._vista: contextvars.ContextVar[_VistaFaixa | None] = contextvars.ContextVar(
@@ -280,6 +281,9 @@ class TerminalUI:
 
         ``color`` é o nome que o qobuz já usa; ``cor`` é o mesmo parâmetro.
         """
+        self._pending_status = False
+        self._ultima_linha_vazia = False
+        self._teve_saida = False
         self._blocos_faixa_emitidos = False
         if accent is not None:
             self._accent_base = accent if isinstance(accent, Accent) else Accent.de_texto(accent)
@@ -413,14 +417,15 @@ class TerminalUI:
         except Exception:
             self.espelho = None  # espelho com defeito se desliga sozinho
 
-    def _limpar_pendente(self) -> None:
+    def _limpar_pendente(self, *, avancar: bool = True) -> None:
         if self._pending_status:
             self._pending_status = False
             try:
-                sys.stdout.write("\r\033[2K")
+                sys.stdout.write("\r\033[2K" + ("\n" if avancar else ""))
                 sys.stdout.flush()
             except Exception:
                 pass
+            self._ultima_linha_vazia = avancar
         # A linha viva da demora (stderr, sem "\n") também sai antes
         # de qualquer linha permanente: sem isto o print cola no fim
         # dela e as duas viram uma linha física só. Ela redesenha no
@@ -434,6 +439,7 @@ class TerminalUI:
 
     def _registrar(self, texto: Any, fim: str) -> None:
         self._ultima_linha_vazia = fim == "\n" and (str(texto) == "" or str(texto).endswith("\n"))
+        self._teve_saida = self._teve_saida or bool(str(texto)) or bool(fim)
 
     def _prefixo_inicial_faixa(self, texto: Any) -> str:
         """Separa a primeira saída da faixa do bloco concluído anterior."""
@@ -490,8 +496,15 @@ class TerminalUI:
             self.step(mensagem)
             return
         with self.print_lock:
-            self._limpar_pendente()
-            self._saida(self._tagged(self.accent.escape, "*", mensagem)[0], "")
+            primeira = not self._pending_status
+            self._limpar_pendente(avancar=False)
+            texto = self._tagged(self.accent.escape, "*", mensagem)[0]
+            prefixo_faixa = self._prefixo_inicial_faixa(texto)
+            separar = primeira and self._teve_saida and not self._ultima_linha_vazia and not prefixo_faixa
+            prefixo_viva = "\n" if separar else ""
+            texto = prefixo_faixa + prefixo_viva + texto
+            self._saida(texto, "")
+            self._registrar(texto, "")
             self._pending_status = True
 
     # -- índice e vista da faixa ---------------------------------------------

@@ -71,6 +71,40 @@ def test_caixa_um_espaco_antes_e_depois():
     assert "".join(saida).startswith("╭")
 
 
+def test_step_inline_isola_primeira_linha_viva_e_nao_abre_novas_atualizacoes(monkeypatch):
+    from ultra_core.ui import terminal as terminal_mod
+
+    class TTY:
+        encoding = "utf-8"
+
+        def __init__(self):
+            self.texto = ""
+
+        def isatty(self):
+            return True
+
+        def write(self, texto):
+            self.texto += texto
+            return len(texto)
+
+        def flush(self):
+            pass
+
+    tty = TTY()
+    monkeypatch.setattr(terminal_mod.sys, "stdout", tty)
+    ui = TerminalUI(cor=False, unicode=False, largura=80)
+    ui.emit("antes")
+    ui.step_inline("aguardando")
+    assert "antes\n\n[*] aguardando" in tty.texto
+
+    ui.step_inline("ainda aguardando")
+    assert tty.texto.count("ainda aguardando") == 1
+    assert tty.texto.count("\n") == 2  # updates occupy the same physical line
+
+    ui.emit("resultado")
+    assert "\r\033[2K\nresultado\n" in tty.texto
+
+
 @pytest.mark.parametrize(
     "estilo,topo",
     [
