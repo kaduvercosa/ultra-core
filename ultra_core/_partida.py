@@ -44,6 +44,7 @@
 
 from __future__ import annotations
 
+import atexit
 import configparser
 import contextlib
 import os
@@ -74,6 +75,7 @@ ETAPAS = (
 _estado: dict[str, Any] = {
     "executar": None,
     "ligado": False,
+    "aberto": False,  # banner aberto e ainda sem --done (dono ou pai)
     "delegado": False,  # arquivo herdado: escreve p/ o pai, não chama o nativo
     "arquivo": "",
     "fase": FASE_INICIAL,
@@ -134,9 +136,16 @@ def ligado() -> bool:
     return bool(_estado["ligado"])
 
 
+def aberto() -> bool:
+    """Banner aberto e ainda sem ``--done`` (quem fecha pode ser o pai)."""
+    return bool(_estado.get("aberto"))
+
+
 def dono_banner() -> bool:
     """``True`` se este processo é quem reemite no banner (não delegado)."""
-    return bool(_estado["ligado"]) and not _estado["delegado"]
+    # Aberto conta: parar() transfere a barra, mas o dono continua
+    # obrigado a fechar o banner em qualquer saída.
+    return bool(_estado["ligado"] or _estado.get("aberto")) and not _estado["delegado"]
 
 
 def ultimo_anel() -> tuple[int, int]:
@@ -207,6 +216,22 @@ _SUBCOMANDOS_BAIXA = frozenset(
 )
 # Ajuda/versão/simulação: veto conforme o parser de cada porta.
 _VETO = frozenset({"-h", "--help", "--version", "-V", "--simular", "--dry-run"})
+# Abreviação longa única do argparse dos donos qobuz/tidal
+# (allow_abbrev): --dr*/--sim*/--he*/--vers* só resolvem p/
+# dry-run/simular/help/version nos parsers que baixam.
+_VETO_PREFIXOS = ("--dr", "--sim", "--he", "--vers")
+
+
+def _eh_veto(token: str) -> bool:
+    nome = token.split("=", 1)[0]
+    if nome in _VETO:
+        return True
+    return any(
+        alvo.startswith(nome) and nome.startswith(prefixo)
+        for alvo, prefixo in zip(
+            ("--dry-run", "--simular", "--help", "--version"), _VETO_PREFIXOS, strict=True
+        )
+    )
 
 
 def _vetado(tokens: list[str], *, qualquer_posicao: bool = False) -> bool:
@@ -222,7 +247,7 @@ def _vetado(tokens: list[str], *, qualquer_posicao: bool = False) -> bool:
     """
     if not qualquer_posicao and "--" in tokens:
         tokens = tokens[: tokens.index("--")]
-    return any(token in _VETO for token in tokens)
+    return any(_eh_veto(token) for token in tokens)
 
 
 # Referências válidas do roteador (`orquestrador/referencia.py`),
@@ -426,13 +451,16 @@ def _fila_baixa(resto: list[str]) -> bool:
         depois_separador = False
         for token in resto[1:]:
             if pula:
-                if pula == "--tentativas" and not token.isdigit():
-                    return False
-                if pula == "--espera":
-                    try:
+                # Igual à CLI manual: int()/float() aceitam sinal
+                # (+2/-2 viram max(1, n)), 1_0, 1e3, inf/nan na
+                # espera; --tentativas=2 não vale (token inteiro).
+                try:
+                    if pula == "--tentativas":
+                        int(token)
+                    elif pula == "--espera":
                         float(token)
-                    except ValueError:
-                        return False
+                except ValueError:
+                    return False
                 pula = ""
                 continue
             if token == "--" and not depois_separador:
@@ -458,7 +486,21 @@ def _fila_baixa(resto: list[str]) -> bool:
     return False
 
 
-def _repasse_baixa(resto: list[str]) -> bool:
+def _resolver_longa(nome: str, opcoes: set[str], *, abrevia: bool) -> str:
+    """Nome canônico da opção longa; abreviação única (qobuz/tidal).
+
+    Deezer é `allow_abbrev=False`: só o nome exato vale. Prefixo
+    ambíguo/desconhecido é erro de uso do dono: devolve "".
+    """
+    if nome in opcoes:
+        return nome
+    if not abrevia or not nome.startswith("--"):
+        return ""
+    candidatas = [opcao for opcao in opcoes if opcao.startswith(nome)]
+    return candidatas[0] if len(candidatas) == 1 else ""
+
+
+def _repasse_baixa(resto: list[str], programa: str = "") -> bool:
     """Repasse direto (`udl deezer ...`): subcomando que baixa?
 
     Opção global do dono com valor (`udl qobuz --ui compact dl`)
@@ -481,6 +523,7 @@ def _repasse_baixa(resto: list[str]) -> bool:
         "--interactive-layout",
         "--log-level",
     }
+    sem_valor = {"--verbose", "--quiet", "--no-color", "--help", "--version"}
     acao_global = {
         "-r",
         "--reset",
@@ -492,6 +535,8 @@ def _repasse_baixa(resto: list[str]) -> bool:
         "--find-duplicates",
         "--watch",
     }
+    abrevia = programa in ("qobuz", "tidal")
+    globais = com_valor | sem_valor | {o for o in acao_global if o.startswith("--")}
     sub: list[str] = []
     pula = False
     for token in resto:
@@ -503,26 +548,16 @@ def _repasse_baixa(resto: list[str]) -> bool:
             continue
         if token == "--":
             return False
-        if token in com_valor:
-            pula = True
-            continue
         if token.startswith("-") and token != "-":
-            nome = token.split("=", 1)[0]
-            if nome in acao_global or re.fullmatch(r"-v*[rp]", nome):
+            nome = _resolver_longa(token.split("=", 1)[0], globais, abrevia=abrevia)
+            if nome in acao_global or re.fullmatch(r"-v*[rp]", token.split("=", 1)[0]):
                 return False
-            if (
-                nome not in com_valor
-                and nome
-                not in (
-                    "-v",
-                    "--verbose",
-                    "--quiet",
-                    "--no-color",
-                )
-                and not re.fullmatch(r"-v+", nome)
-            ):
-                return False  # opção global desconhecida: erro de uso
-            continue
+            if nome in com_valor:
+                pula = "=" not in token
+                continue
+            if nome in sem_valor or token in ("-v",) or re.fullmatch(r"-v+", token):
+                continue
+            return False  # opção global desconhecida/ambígua: erro de uso
         sub.append(token)
     if pula or not sub:
         return False
@@ -532,31 +567,47 @@ def _repasse_baixa(resto: list[str]) -> bool:
     if comando == "fila":
         if _vetado(sub[1:]):
             return False
-        # Ação = primeiro posicional depois de `fila` (opção com
-        # valor antes dela pula o valor; `--` antes da ação só
-        # vale nos donos de parser plano e a ação continua sendo
-        # o posicional seguinte).
-        com_valor_fila = com_valor | {
-            "--max-workers",
-            "--concurrency",
-            "--segment-workers",
-            "--download-parts",
-            "--limit-rate",
-        }
+        # Ação = primeiro posicional depois de `fila`, pulando só
+        # opção válida antes da ação: qobuz/tidal (parser plano)
+        # aceitam as opções da fila; deezer (subparser por ação)
+        # só as globais -- `--atalho`/`--directory` antes da ação
+        # dele é erro de uso e não abre banner.
+        com_valor_fila = set(com_valor)
+        sem_valor_fila = set(sem_valor)
+        if programa in ("qobuz", "tidal"):
+            com_valor_fila |= {
+                "--max-workers",
+                "--concurrency",
+                "--segment-workers",
+                "--download-parts",
+            }
+            sem_valor_fila |= {"--atalho", "--atalho-json", "--simular"}
+        if programa == "tidal":
+            com_valor_fila.add("--limit-rate")
+            sem_valor_fila |= {"--force", "--abrir-pasta"}
+        opcoes_fila = com_valor_fila | sem_valor_fila
         pula = False
         for token in sub[1:]:
             if pula:
                 pula = False
                 continue
             if token == "--":
+                if programa == "deezer":
+                    return False
                 continue
             if token.startswith("-") and token != "-":
-                pula = token.split("=", 1)[0] in com_valor_fila and "=" not in token
-                continue
+                if re.fullmatch(r"-v+", token):
+                    continue
+                nome = _resolver_longa(token.split("=", 1)[0], opcoes_fila, abrevia=abrevia)
+                if nome in com_valor_fila:
+                    pula = "=" not in token
+                    continue
+                if nome in sem_valor_fila and "=" not in token:
+                    continue
+                return False
             return token.lower() in ("baixar", "retry")
         return False
     return False
-
 
 def comando_baixa(argv: list[str]) -> bool:
     """O argv do udl é de um comando que baixa? (filtro leve, pré-CLI).
@@ -616,7 +667,8 @@ def comando_baixa(argv: list[str]) -> bool:
     if primeiro in ("fila", "queue"):
         return _fila_baixa(tokens[1:])
     if primeiro in _PROGRAMAS:
-        return _repasse_baixa(tokens[1:])
+        programa = {"qdl": "qobuz", "tdl": "tidal", "dzdl": "deezer"}.get(primeiro, primeiro)
+        return _repasse_baixa(tokens[1:], programa)
     # Forma sem `dl`: a CLI só entra se a primeira referência roteia
     # sozinha (sem `--em`/config); as seguintes valem com o `--em`
     # da linha e os padrões do config, igual `_baixar`.
@@ -651,6 +703,11 @@ def ligar(
         executar = _executar_padrao
     _estado["executar"] = executar
     _estado["ligado"] = True
+    _estado["aberto"] = True
+    # Rede sistêmica: qualquer saída do processo (erro de sintaxe/
+    # validação, ajuda tardia, exceção, SystemExit) fecha o banner
+    # exatamente uma vez; delegado/SEM_DONE quem fecha é o pai.
+    atexit.register(fechar)
     _estado["ultimo_titulo"] = ""
     _estado["ultima_fracao"] = None
     _estado["tela_externa"] = ""
@@ -689,11 +746,13 @@ def _enviar(texto: str, anel: tuple[int, int] | None, *, forcar: bool = False) -
                 # próximo aviso tenta de novo.
                 if not _estado["funcionou"]:
                     _estado["ligado"] = False
+                    _estado["aberto"] = False
                 return False
             _estado["funcionou"] = True
     except Exception:
         if not _estado["funcionou"]:
             _estado["ligado"] = False
+            _estado["aberto"] = False
         return False
     if texto:
         _estado["ultimo_titulo"] = texto[:TITULO_MAX]
@@ -794,15 +853,30 @@ def encaminhar(comando: str) -> bool:
 
 
 def fechar() -> None:
-    """Fecha o banner no fim da rodada (só o dono do banner fecha)."""
-    if dono_banner() and _estado["executar"] is not None:
+    """Fecha o banner aberto, exatamente uma vez (só o dono manda --done).
+
+    Vale p/ qualquer saída depois da partida -- erro de sintaxe/
+    validação, dry-run/simulação detectada tarde, exceção, ajuda
+    tardia: `parar()` (transferência p/ o emissor) não apaga o
+    banner aberto, e o `atexit` registrado em `ligar()` cobre a
+    saída sem `finally`. Delegado (arquivo herdado) não manda
+    --done: quem fecha é o pai, no fim da rodada.
+    """
+    if aberto() and dono_banner() and _estado["executar"] is not None:
         with contextlib.suppress(Exception):
             _estado["executar"]("progress --done")
+    _estado["aberto"] = False
+    parar()
+
+
+def confirmar_fechado() -> None:
+    """O emissor completo já mandou o --done (ou o pai vai mandar)."""
+    _estado["aberto"] = False
     parar()
 
 
 def parar() -> None:
-    """Encerra os avisos da partida."""
+    """Encerra os avisos da partida (banner aberto continua pendente)."""
     _estado["ligado"] = False
 
 
@@ -811,6 +885,7 @@ def reiniciar() -> None:
     _estado.update(
         executar=None,
         ligado=False,
+        aberto=False,
         delegado=False,
         arquivo="",
         fase=FASE_INICIAL,

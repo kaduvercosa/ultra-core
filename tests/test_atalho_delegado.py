@@ -493,3 +493,55 @@ def test_arquivo_progresso_traz_sem_done_do_pai():
         assert ambiente[ENV_PROGRESSO]
         assert ambiente["ULTRA_DL_FILA_SEM_DONE"] == "1"
         assert ambiente["DEEZER_DL_ATALHO"] == "1"
+
+
+def test_fila_baixar_valores_sinalizados_iguais_a_cli():
+    # CLI manual: --tentativas usa int() e --espera float(), com
+    # sinal (+2/-2, +.5/-1, 1_0, 1e3); forma com = e sem valor é
+    # erro de uso e não abre banner.
+    for argv in (
+        ["fila", "baixar", "--tentativas", "+2", "--atalho"],
+        ["fila", "baixar", "--tentativas", "-2", "--atalho"],
+        ["fila", "baixar", "--tentativas", "1_0", "--atalho"],
+        ["fila", "baixar", "--espera", "+.5", "--atalho"],
+        ["fila", "baixar", "--espera", "-1", "--atalho"],
+        ["fila", "baixar", "--espera", "1e3", "--atalho"],
+    ):
+        assert _partida.comando_baixa(argv), argv
+    for argv in (
+        ["fila", "baixar", "--tentativas=2", "--atalho"],
+        ["fila", "baixar", "--espera=1", "--atalho"],
+        ["fila", "baixar", "--tentativas"],
+        ["fila", "baixar", "--tentativas", "--atalho"],
+        ["fila", "retry", "+1", "--atalho"],  # retry é isdigit na CLI
+    ):
+        assert not _partida.comando_baixa(argv), argv
+    # Repasse: abreviação longa única só nos donos com allow_abbrev.
+    assert _partida.comando_baixa(["qobuz", "--per", "casa", "dl", "LINK", "--atalho"])
+    assert not _partida.comando_baixa(["deezer", "--per", "casa", "dl", "LINK", "--atalho"])
+    assert _partida.comando_baixa(["qobuz", "fila", "--max", "2", "baixar", "--atalho"])
+    assert _partida.comando_baixa(["tidal", "fila", "--limit-r", "1M", "baixar", "--atalho"])
+    assert not _partida.comando_baixa(["qobuz", "fila", "--limit-r", "1M", "baixar", "--atalho"])
+    assert not _partida.comando_baixa(["deezer", "fila", "--atalho", "baixar"])
+    assert _partida.comando_baixa(
+        ["deezer", "fila", "baixar", "--directory", "Musica", "--atalho"]
+    )
+    assert not _partida.comando_baixa(["qobuz", "dl", "--atalho", "--dry", "LINK"])
+
+
+def test_partida_aberta_fecha_exatamente_uma_vez(monkeypatch):
+    # parar() transfere a barra, não apaga o banner aberto: erro/
+    # dry-run tardio/exceção fecha no fechar() final, uma vez só.
+    comandos: list[str] = []
+    _ligar(comandos)
+    _partida.parar()
+    assert _partida.aberto()
+    _partida.fechar()
+    _partida.fechar()
+    assert comandos.count("progress --done") == 1
+    # Emissor confirmou (mandou o --done ou o pai fecha): sem repetir.
+    comandos.clear()
+    _ligar(comandos)
+    _partida.confirmar_fechado()
+    _partida.fechar()
+    assert "progress --done" not in comandos

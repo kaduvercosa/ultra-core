@@ -162,7 +162,11 @@ em vez de pendurar o banner -- no multi-item antigo fecha entre
 itens e o próximo reabre com as telas dele),
 `ULTRA_DL_FILA_SEM_DONE=1` (quem consome é dono do banner e fecha
 só no fim da rodada; o delegado não manda `--done` no meio --
-consumidores irmãos sem canal de arquivo usam o mesmo sinal)
+consumidores irmãos sem canal de arquivo usam o mesmo sinal).
+Banner aberto sempre fecha exatamente uma vez em qualquer saída
+(erro de sintaxe/validação, dry-run/simulação tardia, exceção,
+ajuda tardia), sem fechar o banner do pai delegado; dry-run
+detectável antes não abre, tardio fecha sem telas, resumo mantido
 (o dono escreve cada tela `progress ...` nesse arquivo e quem
 consome -- primeira thread do processo, a única que o ios_system
 do a-Shell registra -- reemite no banner na ordem, com piso de

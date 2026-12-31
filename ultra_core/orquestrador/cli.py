@@ -210,7 +210,8 @@ def _rodar(config: Config, programa: str, args: list[str], *, simular: bool = Fa
         # do dono (depois do `--` é termo/posicional dele).
         _partida.fase("delegando")
         antes = completo[: completo.index("--")] if "--" in completo else completo
-        with programas.arquivo_progresso(programa, ativo="--dry-run" not in antes) as progresso:
+        ativo = not any(_eh_dry_run(token) for token in antes)
+        with programas.arquivo_progresso(programa, ativo=ativo) as progresso:
             codigo = programas.executar(completo, programa, base=comando, ambiente={**ambiente, **progresso})
         _partida.fechar()
         return codigo
@@ -307,6 +308,12 @@ def _varrer_lixeira(
     return resultado
 
 
+def _eh_dry_run(token: str) -> bool:
+    """--dry-run exato ou abreviação única dele (qobuz/tidal)."""
+    nome = token.split("=", 1)[0]
+    return nome == "--dry-run" or ("--dry-run".startswith(nome) and nome.startswith("--dr"))
+
+
 def _humano(flags: list[str]) -> bool:
     """Superfície de terminal humano (sem Atalho/JSON/quiet)."""
     return not any(flag in ("--atalho", "--atalho-json", "--json", "--quiet", "-q") for flag in flags)
@@ -327,10 +334,12 @@ def _dry_run_efetivo(config: Config, flags: list[str], programas_alvo: tuple[str
     Sem alvo conhecido (fila/retry), qualquer perfil com
     ``--dry-run`` segura a exclusão (conservador).
     """
-    if "--dry-run" in flags:
+    if any(_eh_dry_run(flag) for flag in flags):
         return True
     alvos = PROGRAMAS if programas_alvo is None else programas_alvo
-    return any("--dry-run" in config.flags(programa) for programa in alvos)
+    return any(
+        any(_eh_dry_run(flag) for flag in config.flags(programa)) for programa in alvos
+    )
 
 
 def _baixar(config: Config, args: list[str]) -> int:
@@ -1404,13 +1413,15 @@ def main(argv: list[str] | None = None) -> int:
     preparar_terminal()
     args = list(sys.argv[1:] if argv is None else argv)
     perfil = ""
-    while args[:1] == ["--perfil"]:
-        if len(args) < 2:
-            print("[!] --perfil pede um nome", file=sys.stderr)
-            return 2
-        perfil, args = args[1], args[2:]
-    _partida.fase("lendo a configuração")
     try:
+        # Dentro do try: erro inicial (ex.: --perfil sem nome) depois
+        # da partida também fecha o banner no finally abaixo.
+        while args[:1] == ["--perfil"]:
+            if len(args) < 2:
+                print("[!] --perfil pede um nome", file=sys.stderr)
+                return 2
+            perfil, args = args[1], args[2:]
+        _partida.fase("lendo a configuração")
         config = ler_config(perfil)
         # Superfície do aviso de demora: Atalho/JSON sem linha de texto
         # (heartbeat é o banner de 32), quiet só aos 60 s, accent do config.

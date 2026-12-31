@@ -2,6 +2,19 @@
 
 ## Em desenvolvimento
 
+- **Atalho: banner aberto sempre fecha, exatamente uma vez (sem
+  publicar):** posse do banner sobrevive à transferência p/ o
+  emissor (`parar()` não apaga o aberto); qualquer saída -- erro
+  de sintaxe/validação, dry-run/simulação tardia, exceção, ajuda
+  tardia, `SystemExit` -- fecha com `progress --done` uma vez
+  (`finally` do `main` + `atexit`), sem fechar o banner do pai
+  delegado/canal/`SEM_DONE`. `fila baixar --tentativas +2/-2` e
+  `--espera +.5/-1` valem igual à CLI (`int()`/`float()`);
+  repasse reconhece abreviação longa única dos donos com
+  `allow_abbrev` (qobuz/tidal) e as opções válidas da `fila` de
+  cada dono antes da ação. Dry-run detectável antes não abre;
+  detectado tarde, fecha sem telas de download, resumo mantido.
+
 - **Atalho: forma sem `dl`, fila e `--done` do retry único (sem
   publicar):** a partida reconhece toda referência válida do
   roteador na forma sem `dl` (`tidal.com/browse/track/9`,
