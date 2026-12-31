@@ -2,8 +2,10 @@
 #
 # Chamador da auditoria semanal compartilhada: o desenho mora no
 # workflow reutilizável auditoria-reutilizavel.yml do ultra-core
-# (auditoria determinística + correções seguras do Ruff + um PR de
-# melhoria com motivo/melhoria/evidência, nunca merge automático).
+# (auditoria determinística + novidades deduplicadas em issue única
+# + correções seguras do Ruff + um PR de melhoria com
+# motivo/melhoria/evidência, nunca merge automático; manual com
+# somente-relatorio é dry-run, só o resumo do job).
 # No ultra-core a chamada é local; qobuz/tidal/deezer chamam o mesmo
 # reutilizável fixado por SHA. Semanal e manual, fora de PR/push para
 # não pesar no CI do dia a dia.
@@ -15,10 +17,16 @@ on:
     # Toda segunda-feira, 09:00 em America/Recife (12:00 UTC).
     - cron: "0 12 * * 1"
   workflow_dispatch:
+    inputs:
+      somente-relatorio:
+        description: "Dry-run: só o relatório no resumo, sem issue nem PR"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
   pull-requests: write
+  issues: write
   actions: write
 
 jobs:
@@ -26,4 +34,5 @@ jobs:
     uses: ./.github/workflows/auditoria-reutilizavel.yml
     with:
       python-version: "3.12"
-      abrir-pr: true
+      abrir-pr: ${{ !inputs.somente-relatorio }}
+      relatar-novidades: ${{ !inputs.somente-relatorio }}

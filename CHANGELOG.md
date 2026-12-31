@@ -7,6 +7,16 @@
   vazia antes da primeira faixa nem quebrar a escrita atômica dos workers.
   Linhas vivas começam separadas, atualizam no mesmo lugar e deixam
   espaço antes da próxima saída permanente.
+
+- **Dependências seguras da auditoria #117 (sem publicar):** `httpx>=0.29,<1`, `pytest>=9,<10`, `setuptools>=77,<85`, `vulture<3`, tetos sem piso compilado (`cryptography<52`, `Pillow<14`), compilados fora do iOS e action de publicação fixada por SHA; sem afetar o a-Shell.
+
+- **Auditoria semanal: novidades deduplicadas (sem publicar):** o
+  reutilizável ganha relatório de novidades em issue única por
+  programa (PyPI/OSV, Python/EOL, Actions, a-Shell; streaming sem
+  fonte oficial automatizável registrado como limitação), atualizado
+  só quando o fingerprint muda, sem auto-update; disparo manual com
+  `somente-relatorio` é dry-run. Correções seguras do Ruff e PR
+  `auditoria/semanal` preservados, nunca merge automático.
 - **Atalho: ajuda/versão global no repasse sem banner (sem
   publicar):** `udl deezer --help dl --atalho LINK` (idem
   `--version` e abreviações `--he`/`--vers` do qobuz/tidal) é

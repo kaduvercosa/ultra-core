@@ -12,10 +12,21 @@
 #    marcadores pendentes, workflows sem permissions/action em branch
 #    móvel e pin do ultra-core sem faixa declarada -- cada achado com
 #    motivo, melhoria e evidência no relatório;
-# 2. única alteração automática: correções seguras do Ruff
+# 2. novidades externas deduplicadas (PyPI/OSV: faixa x versão nova,
+#    vulnerabilidade, requires-python e wheel pura p/ o a-Shell;
+#    Python: série nova/EOL e API depreciada no código; GitHub
+#    Actions: major nova, branch móvel, write-all e pin próprio
+#    atrasado; a-Shell holzschu/a-shell: release/commit recente em
+#    Python/subprocesso/Atalho/pip; streaming sem fonte oficial
+#    automatizável vira limitação registrada, sem endpoint
+#    inventado): UMA issue fixa por programa, criada/editada só
+#    quando o fingerprint das novidades muda -- patch dentro da
+#    faixa não gera ruído, nada é atualizado automaticamente e
+#    cada item traz mudança/impacto/risco/teste/recomendação;
+# 3. única alteração automática de código: correções seguras do Ruff
 #    (ruff check --fix + ruff format), igual ao modo corrigir do
 #    ruff.yml;
-# 3. havendo diff, abre ou atualiza UM PR na branch fixa
+# 4. havendo diff, abre ou atualiza UM PR na branch fixa
 #    auditoria/semanal com o relatório no corpo (gh puro, sem action
 #    de terceiros) e redispara a validação na branch -- PR aberto com
 #    o token padrão não dispara workflow de pull_request. Sem diff,
@@ -42,10 +53,16 @@ on:
         description: "Abrir/atualizar o PR de melhoria quando houver diff"
         type: boolean
         default: true
+      relatar-novidades:
+        description: "Criar/atualizar a issue deduplicada de novidades"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
   pull-requests: write
+  # Para a issue única deduplicada de novidades.
+  issues: write
   # Para redisparar a validação na branch do PR de auditoria.
   actions: write
 
@@ -87,11 +104,56 @@ jobs:
       - name: Instala só o Ruff
         run: pip install ruff
 
-      - name: Auditoria determinística (foco async, docs, marcadores, workflows, pin)
+      - name: Auditoria determinística + novidades (async, docs, PyPI/OSV, Python, Actions, a-Shell)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           python .auditoria-ultra/tools/auditoria_semanal.py \
-            --raiz . --saida "$RUNNER_TEMP/relatorio-auditoria.md"
+            --raiz . --saida "$RUNNER_TEMP/relatorio-auditoria.md" --novidades
           cat "$RUNNER_TEMP/relatorio-auditoria.md" >> "$GITHUB_STEP_SUMMARY"
+
+      # Issue única deduplicada: só cria/edita quando o fingerprint
+      # muda; sem novidade e sem issue aberta, nada é criado. Issue
+      # fechada pelo Eduardo não reabre: novidade nova cria outra.
+      - name: Issue deduplicada de novidades (só quando o fingerprint muda)
+        if: ${{ inputs.relatar-novidades }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          titulo="Auditoria semanal: novidades e riscos"
+          fingerprint="$(python -c "import json,os;print(json.load(open(os.environ['RUNNER_TEMP']+'/novidades.json'))['fingerprint'])")"
+          total="$(python -c "import json,os;print(len(json.load(open(os.environ['RUNNER_TEMP']+'/novidades.json'))['itens']))")"
+          existente="$(gh issue list --state open --search "in:title \"$titulo\"" \
+            --json title,url,body,author \
+            --jq '[.[] | select(.title == "Auditoria semanal: novidades e riscos" and ((.author.login == "app/github-actions") or (.author.login == "github-actions[bot]")))][0] | if . then .url + "\t" + (.body // "") else empty end')"
+          url="${existente%%$'\t'*}"
+          if [ -n "$url" ] && printf '%s' "$existente" | grep -q "auditoria-novidades:fingerprint=$fingerprint"; then
+            echo "Novidades sem mudança (fingerprint igual): issue $url intacta."
+          elif [ -n "$url" ]; then
+            gh issue edit "$url" --body-file "$RUNNER_TEMP/novidades-issue.md"
+            echo "Issue de novidades atualizada: $url" >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$total" -gt 0 ] && gh issue list --state closed --search "in:title \"$titulo\"" \
+              --json title,body,author > "$RUNNER_TEMP/issues-fechadas.json" && python -c "
+          import hashlib,json,os,re
+          dados=json.load(open(os.environ['RUNNER_TEMP']+'/novidades.json'))
+          atual={i['chave'] for i in dados['itens']}
+          fechadas=json.load(open(os.environ['RUNNER_TEMP']+'/issues-fechadas.json'))
+          revisadas=set()
+          for issue in fechadas:
+              if issue.get('title')=='Auditoria semanal: novidades e riscos' and (issue.get('author') or {}).get('login') in ('app/github-actions','github-actions[bot]'):
+                  achado=re.search(r'auditoria-novidades:chaves=([^ ]*)',issue.get('body') or '')
+                  if achado: revisadas.update(c for c in achado.group(1).split(',') if c)
+                  elif 'auditoria-novidades:fingerprint='+dados['fingerprint'] in (issue.get('body') or ''): revisadas.update(atual)
+                  elif 'auditoria-novidades:fingerprint='+hashlib.sha256(json.dumps(sorted(c.replace('+',',') if c.startswith('dep-python:') else c for c in atual),ensure_ascii=False).encode()).hexdigest() in (issue.get('body') or ''): revisadas.update(atual)
+          raise SystemExit(0 if atual and atual<=revisadas else 1)
+          "; then
+            echo "Issue fechada já revisou estas novidades: nada recriado sem chave nova."
+          elif [ "$total" -gt 0 ]; then
+            url="$(gh issue create --title "$titulo" --body-file "$RUNNER_TEMP/novidades-issue.md")"
+            echo "Issue de novidades criada: $url" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Sem novidades que exijam decisão e sem issue aberta: nada criado."
+          fi
 
       # --exit-zero: infração sem autofix não impede formatar/commitar o
       # que já foi corrigido; o ruff.yml bloqueante acusa o que sobrou.

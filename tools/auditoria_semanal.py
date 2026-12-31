@@ -15,11 +15,16 @@ from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
 import io
 import json
+import os
 import re
 import sys
 import tokenize
+import urllib.request
+from collections.abc import Callable
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -755,7 +760,857 @@ def auditar(raiz: Path) -> list[dict[str, Any]]:
     return achados
 
 
-def relatorio_markdown(achados: list[dict[str, Any]], metricas: dict[str, Any] | None = None) -> str:
+# --- Novidades externas: dependências, Python, Actions, a-Shell -------
+# Relatório deduplicado: só entra item que exige decisão (versão fora da
+# faixa, major/0.x nova dentro da faixa, vulnerabilidade que alcança a
+# faixa, Python suportado excluído, wheel sem pureza p/ o a-Shell, EOL,
+# action major nova/branch móvel, a-Shell recente relevante, API Python
+# depreciada no código). O restante vira inventário no corpo da issue,
+# sem mudar o fingerprint -- patch dentro da faixa não gera ruído
+# semanal. Nada é atualizado automaticamente: item traz mudança,
+# impacto, risco, teste necessário e recomendação p/ decisão humana.
+# Fontes oficiais/automatizáveis: PyPI JSON, OSV, API do GitHub e
+# endoflife.date (ciclo/EOL do Python, cruzado com o devguide). Serviço
+# de streaming sem fonte oficial automatizável vira limitação registrada,
+# nunca endpoint inventado; o canary de cada programa cobre a quebra.
+PY_SUPORTADOS = ("3.10", "3.11", "3.12", "3.13", "3.14", "3.15")
+Buscador = Callable[[str, str, dict[str, Any] | None], Any]
+
+
+def _buscar_padrao(url: str, metodo: str = "GET", carga: dict[str, Any] | None = None) -> Any:
+    dados = json.dumps(carga).encode("utf-8") if carga is not None else None
+    pedido = urllib.request.Request(
+        url,
+        data=dados,
+        method=metodo,
+        headers={
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "User-Agent": "auditoria-semanal-ultra",
+        },
+    )
+    if url.startswith("https://api.github.com/"):
+        token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+        if token:
+            pedido.add_header("Authorization", f"Bearer {token}")
+    with urllib.request.urlopen(pedido, timeout=20) as resposta:
+        return json.loads(resposta.read().decode("utf-8"))
+
+
+def _versao_tupla(versao: str) -> tuple[tuple[int, ...], int]:
+    """Tupla comparável simples (PEP 440 reduzido): pré-release < release."""
+    achado = re.match(r"(\d+(?:\.\d+)*)(.*)", versao.strip().lstrip("v"))
+    if not achado:
+        return (0,), 0
+    numeros = tuple(int(parte) for parte in achado.group(1).split("."))
+    resto = achado.group(2).lower()
+    pre = 0 if re.search(r"(a|b|rc|alpha|beta|dev|pre)", resto) else 1
+    return numeros, pre
+
+
+def _comparar_versoes(a: str, b: str) -> int:
+    ta, pa = _versao_tupla(a)
+    tb, pb = _versao_tupla(b)
+    tamanho = max(len(ta), len(tb))
+    ta += (0,) * (tamanho - len(ta))
+    tb += (0,) * (tamanho - len(tb))
+    if ta != tb:
+        return -1 if ta < tb else 1
+    return (pa > pb) - (pa < pb)
+
+
+def _satisfaz(versao: str, especificacao: str) -> bool:
+    """Avalia cláusulas >=,<=,>,<,==,!=,~= (suficiente p/ os pins ultra)."""
+    for clausula in especificacao.split(","):
+        clausula = clausula.strip()
+        if not clausula:
+            continue
+        achado = re.match(r"(===|==|!=|>=|<=|~=|>|<)\s*([^\s;]+)", clausula)
+        if not achado:
+            return False
+        operador, alvo = achado.groups()
+        alvo = alvo.rstrip(".*")
+        cmp = _comparar_versoes(versao, alvo)
+        if operador == ">=" and cmp < 0:
+            return False
+        if operador == ">" and cmp <= 0:
+            return False
+        if operador == "<=" and cmp > 0:
+            return False
+        if operador == "<" and cmp >= 0:
+            return False
+        if operador in {"==", "==="} and cmp != 0:
+            return False
+        if operador == "!=" and cmp == 0:
+            return False
+        if operador == "~=":
+            partes = alvo.split(".")
+            teto = ".".join([*partes[:-2], str(int(partes[-2]) + 1)]) if len(partes) > 1 else alvo
+            if cmp < 0 or _comparar_versoes(versao, teto) >= 0:
+                return False
+    return True
+
+
+def _piso(especificacao: str) -> str | None:
+    pisos = re.findall(r"(?:>=|~=|==)\s*([0-9][^\s,;]*)", especificacao)
+    if not pisos:
+        return None
+    return max(pisos, key=lambda v: (_versao_tupla(v)[0], _versao_tupla(v)[1]))
+
+
+def _normalizar_nome(nome: str) -> str:
+    return re.sub(r"[-_.]+", "-", nome).lower()
+
+
+def dependencias_declaradas(raiz: Path) -> list[dict[str, Any]]:
+    """Dependências do pyproject (runtime, opcionais e build), sem tomllib."""
+    texto = _texto(raiz / "pyproject.toml")
+    projeto = _normalizar_nome(nome_projeto(raiz) or "")
+    brutas: list[tuple[str, str]] = []  # (requisito, origem)
+    secao = ""
+    linhas = texto.splitlines()
+    indice = 0
+    while indice < len(linhas):
+        linha = linhas[indice]
+        cabecalho = re.match(r"\s*\[([^\]]+)\]", linha)
+        if cabecalho:
+            secao = cabecalho.group(1).strip()
+            indice += 1
+            continue
+        chave = re.match(r"\s*([\w-]+)\s*=\s*\[(.*)", linha)
+        if chave and secao in {"project", "project.optional-dependencies", "build-system"}:
+            corpo = chave.group(2)
+            # Extras (httpx[http2,socks]) têm ] dentro da string: só o
+            # colchete fora de aspas fecha o array.
+            while "]" not in re.sub(r'"[^"]*"|\'[^\']*\'', "", corpo) and indice + 1 < len(linhas):
+                indice += 1
+                corpo += " " + linhas[indice]
+            origem = (
+                "runtime"
+                if secao == "project" and chave.group(1) == "dependencies"
+                else "build"
+                if secao == "build-system"
+                else f"opcional:{chave.group(1)}"
+                if secao == "project.optional-dependencies"
+                else ""
+            )
+            if origem:
+                brutas.extend(
+                    (req, origem)
+                    for dupla, simples in re.findall(r'"([^"]+)"|\'([^\']+)\'', corpo)
+                    for req in (dupla or simples,)
+                )
+        indice += 1
+    agrupadas: dict[str, dict[str, Any]] = {}
+    for requisito, origem in brutas:
+        achado = re.match(r"\s*([A-Za-z0-9_.-]+)(\[[^\]]*\])?\s*([^;]*?)\s*(?:;(.*))?$", requisito)
+        if not achado:
+            continue
+        nome = _normalizar_nome(achado.group(1))
+        if nome == projeto:
+            continue
+        item = agrupadas.setdefault(
+            nome,
+            {
+                "nome": nome,
+                "especificacoes": [],
+                "origens": [],
+                "marcadores": [],
+                "requisitos": [],
+                "_conjuntos": {},
+            },
+        )
+        especificacao = achado.group(3).strip()
+        # Mesma origem e mesmo marcador: piso e teto em entradas
+        # separadas valem juntos (ruff>=0.17.8 + ruff<0.18), não como
+        # alternativas. Marcador diferente é alternativa de verdade.
+        chave_conjunto = (origem, (achado.group(4) or "").strip())
+        conjunto = item["_conjuntos"].setdefault(chave_conjunto, [])
+        if especificacao and especificacao not in conjunto:
+            conjunto.append(especificacao)
+        if origem not in item["origens"]:
+            item["origens"].append(origem)
+        if achado.group(4) and achado.group(4).strip() not in item["marcadores"]:
+            item["marcadores"].append(achado.group(4).strip())
+        item["requisitos"].append(requisito)
+    for item in agrupadas.values():
+        item["especificacoes"] = [",".join(partes) for partes in item.pop("_conjuntos").values() if partes]
+    return [agrupadas[nome] for nome in sorted(agrupadas)]
+
+
+def _item_novidade(
+    chave: str,
+    tipo: str,
+    titulo: str,
+    mudanca: str,
+    impacto: str,
+    risco: str,
+    teste: str,
+    recomendacao: str,
+    fonte: str,
+) -> dict[str, Any]:
+    return {
+        "chave": chave,
+        "tipo": tipo,
+        "titulo": titulo,
+        "mudanca": mudanca,
+        "impacto": impacto,
+        "risco": risco,
+        "teste": teste,
+        "recomendacao": recomendacao,
+        "fonte": fonte,
+    }
+
+
+def _link_changelog(info: dict[str, Any]) -> str:
+    urls = info.get("project_urls") or {}
+    for chave in ("Changelog", "Change Log", "Release notes", "Release Notes", "History", "Releases"):
+        if urls.get(chave):
+            return str(urls[chave])
+    for chave in ("Source", "Source Code", "Repository", "Homepage", "Home"):
+        if urls.get(chave):
+            return str(urls[chave])
+    return str(info.get("home_page") or "")
+
+
+def _wheel_pura(arquivos: list[dict[str, Any]]) -> tuple[bool, bool]:
+    """(tem wheel pura py3-none-any, tem algum arquivo) da versão nova."""
+    pura = any(str(a.get("filename", "")).endswith("-none-any.whl") for a in arquivos)
+    return pura, bool(arquivos)
+
+
+def _novidades_dependencias(
+    raiz: Path, buscar: Buscador, limitacoes: list[str]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    dependencias = dependencias_declaradas(raiz)
+    itens: list[dict[str, Any]] = []
+    inventario: list[dict[str, Any]] = []
+    detalhes: dict[str, dict[str, Any]] = {}
+    for dep in dependencias:
+        try:
+            dados = buscar(f"https://pypi.org/pypi/{dep['nome']}/json", "GET", None)
+        except Exception as erro:  # fonte fora do ar não derruba a auditoria
+            limitacoes.append(f"PyPI indisponível para `{dep['nome']}` ({type(erro).__name__}).")
+            continue
+        info = dados.get("info") or {}
+        nova = str(info.get("version") or "")
+        if not nova:
+            continue
+        detalhes[dep["nome"]] = dados
+        especificacoes = dep["especificacoes"] or [""]
+        dentro = any(_satisfaz(nova, esp) for esp in especificacoes)
+        piso = max(
+            (p for esp in especificacoes if (p := _piso(esp))),
+            key=lambda v: _versao_tupla(v)[0],
+            default=None,
+        )
+        pura, tem_arquivo = _wheel_pura(dados.get("urls") or [])
+        exclui_ios = bool(dep["marcadores"]) and all("ios" in m for m in dep["marcadores"])
+        ashell = (
+            "fora do iOS por marcador"
+            if exclui_ios
+            else "wheel pura (provável instalação sem compilar)"
+            if pura
+            else "sem wheel pura: risco de compilação no a-Shell"
+            if tem_arquivo
+            else "sem arquivos publicados na versão"
+        )
+        inventario.append(
+            {
+                "nome": dep["nome"],
+                "origens": ", ".join(dep["origens"]),
+                "faixa": " ou ".join(especificacoes) or "sem faixa declarada",
+                "nova": nova,
+                "ashell": ashell,
+            }
+        )
+        fonte = f"https://pypi.org/project/{dep['nome']}/{nova}/"
+        changelog = _link_changelog(info)
+        if changelog:
+            fonte += f" · changelog/release notes: {changelog}"
+        teste = (
+            "suíte completa + Ruff/mypy/Vulture, instalação limpa e, sendo runtime, "
+            "instalação/uso no a-Shell (iPhone) antes de subir o piso"
+        )
+        if not dentro:
+            numeros = _versao_tupla(nova)[0]
+            serie = numeros[1] if numeros[0] == 0 and len(numeros) > 1 else 0
+            itens.append(
+                _item_novidade(
+                    f"dep-fora-da-faixa:{dep['nome']}:{numeros[0]}.{serie}",
+                    "dependência",
+                    f"`{dep['nome']}` {nova} fora da faixa declarada",
+                    f"faixa atual {' ou '.join(especificacoes)} ({', '.join(dep['origens'])}); "
+                    f"PyPI já serve {nova}",
+                    "usuário não recebe a versão nova; correções e segurança dela ficam de fora "
+                    "até decisão de ampliar a faixa",
+                    "médio (alto se houver vulnerabilidade corrigida só nela)",
+                    teste,
+                    "ler changelog/release notes, testar a faixa ampliada em PR próprio "
+                    "nos irmãos que usam o pacote e só então ajustar o pin; sem auto-update",
+                    fonte,
+                )
+            )
+        elif piso:
+            numeros_nova, _ = _versao_tupla(nova)
+            numeros_piso, _ = _versao_tupla(piso)
+            major_nova = numeros_nova[0] > numeros_piso[0] or (
+                numeros_piso[0] == 0 and len(numeros_nova) > 1 and numeros_nova[1] > numeros_piso[1]
+            )
+            if major_nova:
+                serie = numeros_nova[1] if numeros_nova[0] == 0 and len(numeros_nova) > 1 else 0
+                itens.append(
+                    _item_novidade(
+                        f"dep-major-na-faixa:{dep['nome']}:{numeros_nova[0]}.{serie}",
+                        "dependência",
+                        f"`{dep['nome']}` {nova}: major/0.x nova dentro da faixa",
+                        f"piso {piso}, faixa {' ou '.join(especificacoes)} já permite {nova}",
+                        "instalação nova/atualizada já pode receber mudança incompatível sem PR que a valide",
+                        "médio",
+                        teste,
+                        "validar contra a versão nova e subir o piso (ou pôr teto) em PR "
+                        "próprio, conferindo breaking/depreciação no changelog",
+                        fonte,
+                    )
+                )
+        requer_python = str(info.get("requires_python") or "")
+        if requer_python:
+            excluidos = [py for py in PY_SUPORTADOS if not _satisfaz(py, requer_python)]
+            if excluidos and dentro:
+                itens.append(
+                    _item_novidade(
+                        f"dep-python:{dep['nome']}:{'+'.join(excluidos)}",
+                        "dependência",
+                        f"`{dep['nome']}` {nova} exclui Python {', '.join(excluidos)}",
+                        f"requires-python da versão nova: `{requer_python}`; suporte ultra: "
+                        f"{PY_SUPORTADOS[0]}–{PY_SUPORTADOS[-1]}",
+                        "nesses Pythons o resolvedor volta p/ versão antiga do pacote ou falha; "
+                        "a-Shell e matriz 3.10–3.15 podem divergir",
+                        "médio",
+                        "matriz CI 3.10–3.15 + instalação no a-Shell; conferir marcador "
+                        "python_version por faixa",
+                        "declarar marcador/faixa por Python ou segurar o piso até o suporte "
+                        "à versão excluída ser revisto pelo Eduardo",
+                        fonte,
+                    )
+                )
+        if "runtime" in dep["origens"] and not pura and not exclui_ios and tem_arquivo:
+            itens.append(
+                _item_novidade(
+                    f"dep-ashell:{dep['nome']}",
+                    "a-Shell",
+                    f"`{dep['nome']}` {nova} sem wheel pura",
+                    f"arquivos da versão nova não trazem wheel `-none-any` ({ashell})",
+                    "no a-Shell/iOS a instalação pode exigir compilação e quebrar, "
+                    "como já ocorreu com extensão compilada",
+                    "alto p/ o a-Shell",
+                    "instalar limpo no a-Shell real; sem aparelho, não declarar instalável",
+                    "segurar piso/teto na última versão com wheel pura ou marcador "
+                    "sys_platform, com fallback Python puro quando houver",
+                    fonte,
+                )
+            )
+    ultimas = {d["nome"]: d["nova"] for d in inventario}
+    itens.extend(_novidades_vulnerabilidades(dependencias, ultimas, buscar, limitacoes))
+    return itens, inventario
+
+
+def _intervalo(especificacao: str) -> tuple[str | None, str | None]:
+    piso = _piso(especificacao)
+    tetos = re.findall(r"<\s*([0-9][^\s,;]*)", especificacao)
+    teto = min(tetos, key=lambda v: _versao_tupla(v)[0]) if tetos else None
+    return piso, teto
+
+
+def _vuln_alcanca_faixa(vuln: dict[str, Any], especificacoes: list[str], ultima: str) -> str | None:
+    """Correção se a versão nova do PyPI está afetada e a faixa a alcança.
+
+    Faixa antiga permitir versão vulnerável não vira item: o resolvedor
+    instala a mais nova compatível. Item é quando nem a mais nova está
+    corrigida, ou a correção ficou fora da faixa declarada.
+    """
+    for afetado in vuln.get("affected") or []:
+        pacote = (afetado.get("package") or {}).get("ecosystem")
+        if pacote and pacote != "PyPI":
+            continue
+        if ultima and ultima in (afetado.get("versions") or []):
+            # Correção só do intervalo que abrange a versão; fixed de
+            # outra série não é correção confirmada desta.
+            corrigidas: list[str] = []
+            for faixa in afetado.get("ranges") or []:
+                if faixa.get("type") not in (None, "ECOSYSTEM", "SEMVER"):
+                    continue
+                introduzida_v: str | None = None
+                for evento in faixa.get("events") or []:
+                    if "introduced" in evento:
+                        introduzida_v = str(evento["introduced"])
+                    if "fixed" in evento:
+                        fixa = str(evento["fixed"])
+                        abrange = (
+                            introduzida_v in (None, "0") or _comparar_versoes(ultima, introduzida_v) >= 0
+                        ) and _comparar_versoes(ultima, fixa) < 0
+                        if abrange:
+                            corrigidas.append(fixa)
+                        introduzida_v = None
+            return min(corrigidas, key=lambda v: _versao_tupla(v)[0], default="sem correção publicada")
+        for faixa in afetado.get("ranges") or []:
+            # Range GIT traz hash de commit, não versão do PyPI.
+            if faixa.get("type") not in (None, "ECOSYSTEM", "SEMVER"):
+                continue
+            introduzida: str | None = None
+            for evento in faixa.get("events") or []:
+                if "introduced" in evento:
+                    introduzida = str(evento["introduced"])
+                if "fixed" in evento or evento is (faixa.get("events") or [None])[-1]:
+                    corrigida = str(evento["fixed"]) if "fixed" in evento else None
+                    for especificacao in especificacoes or [""]:
+                        piso, teto = _intervalo(especificacao)
+                        baixo = max(
+                            [v for v in (piso, introduzida) if v and v != "0"],
+                            key=lambda v: _versao_tupla(v)[0],
+                            default=None,
+                        )
+                        alto = min(
+                            [v for v in (teto, corrigida) if v],
+                            key=lambda v: _versao_tupla(v)[0],
+                            default=None,
+                        )
+                        afetada = (
+                            introduzida in (None, "0") or _comparar_versoes(ultima, introduzida) >= 0
+                        ) and (corrigida is None or _comparar_versoes(ultima, corrigida) < 0)
+                        if afetada and (baixo is None or alto is None or _comparar_versoes(baixo, alto) < 0):
+                            return corrigida or "sem correção publicada"
+                    introduzida = None
+    return None
+
+
+def _novidades_vulnerabilidades(
+    dependencias: list[dict[str, Any]],
+    ultimas: dict[str, str],
+    buscar: Buscador,
+    limitacoes: list[str],
+) -> list[dict[str, Any]]:
+    if not dependencias:
+        return []
+    try:
+        resposta = buscar(
+            "https://api.osv.dev/v1/querybatch",
+            "POST",
+            {
+                # Só a versão nova: histórico inteiro seria lento e ruidoso.
+                "queries": [
+                    {
+                        "package": {"name": dep["nome"], "ecosystem": "PyPI"},
+                        "version": ultimas.get(dep["nome"], ""),
+                    }
+                    for dep in dependencias
+                    if ultimas.get(dep["nome"])
+                ]
+            },
+        )
+    except Exception as erro:
+        limitacoes.append(f"OSV indisponível nesta rodada ({type(erro).__name__}).")
+        return []
+    itens: list[dict[str, Any]] = []
+    resultados = resposta.get("results") or []
+    consultadas = 0
+    consultaveis = [dep for dep in dependencias if ultimas.get(dep["nome"])]
+    for dep, resultado in zip(consultaveis, resultados, strict=False):
+        for resumo in (resultado or {}).get("vulns") or []:
+            if consultadas >= 60:
+                limitacoes.append("OSV: teto de 60 detalhes por rodada atingido.")
+                return itens
+            consultadas += 1
+            try:
+                vuln = buscar(f"https://api.osv.dev/v1/vulns/{resumo['id']}", "GET", None)
+            except Exception:
+                continue
+            corrigida = _vuln_alcanca_faixa(vuln, dep["especificacoes"], ultimas.get(dep["nome"], ""))
+            if corrigida is None:
+                continue
+            severidade = str((vuln.get("database_specific") or {}).get("severity") or "não informada")
+            itens.append(
+                _item_novidade(
+                    f"vuln:{dep['nome']}:{resumo['id']}",
+                    "vulnerabilidade",
+                    f"`{dep['nome']}`: {resumo['id']} afeta a versão nova do PyPI",
+                    f"{vuln.get('summary') or 'sem resumo no OSV'}; severidade {severidade}; "
+                    f"corrigida em {corrigida}",
+                    "instalação dentro da faixa atual pode trazer a versão afetada",
+                    "alto" if severidade.upper() in {"HIGH", "CRITICAL"} else "médio",
+                    "suíte completa + pip-audit/OSV limpo após subir o piso; a-Shell se runtime",
+                    "subir o piso p/ a versão corrigida em PR próprio (irmãos conferidos), "
+                    "sem auto-update silencioso",
+                    f"https://osv.dev/vulnerability/{resumo['id']}",
+                )
+            )
+    return itens
+
+
+_APIS_DEPRECIADAS = {
+    "datetime.utcnow": "depreciado desde 3.12; usar datetime.now(timezone.utc)",
+    "datetime.utcfromtimestamp": "depreciado desde 3.12; usar fromtimestamp com tz",
+    "asyncio.get_event_loop": "depreciado sem laço rodando; usar get_running_loop",
+    "pkg_resources": "depreciado; usar importlib.metadata/resources",
+    "distutils": "removido no 3.12; usar setuptools/packaging",
+    "inspect.getargspec": "removido no 3.11; usar inspect.signature",
+    "threading.currentThread": "alias depreciado; usar current_thread",
+    "ssl.wrap_socket": "depreciado; usar SSLContext.wrap_socket",
+    "locale.getdefaultlocale": "depreciado desde 3.11; usar locale.getlocale",
+    "unittest.makeSuite": "removido no 3.13; usar TestLoader.loadTestsFromTestCase",
+}
+
+
+def _novidades_python_codigo(raiz: Path) -> list[dict[str, Any]]:
+    evidencias: dict[str, list[str]] = {}
+    for caminho in _arquivos(raiz, (".py",)):
+        relativo = caminho.relative_to(raiz).as_posix()
+        if any(parte in _FORA_PRODUCAO for parte in caminho.relative_to(raiz).parts):
+            continue
+        try:
+            arvore = ast.parse(_texto(caminho))
+        except SyntaxError:
+            continue
+        for no in ast.walk(arvore):
+            nome = ""
+            if isinstance(no, ast.Attribute):
+                nome = _nome_chamada(no)
+            elif isinstance(no, ast.Import):
+                nome = no.names[0].name.split(".")[0] if no.names else ""
+            elif isinstance(no, ast.ImportFrom) and no.module:
+                nome = no.module.split(".")[0]
+            for api in _APIS_DEPRECIADAS:
+                if nome == api or nome.endswith("." + api):
+                    evidencias.setdefault(api, []).append(f"{relativo}:{getattr(no, 'lineno', 0)}")
+    return [
+        _item_novidade(
+            f"python-api-depreciada:{api}",
+            "Python",
+            f"API depreciada no código: `{api}`",
+            _APIS_DEPRECIADAS[api],
+            "quebra ou warning na matriz 3.10–3.15 e no Python embutido do a-Shell",
+            "médio",
+            "suíte na matriz 3.10–3.15 sem warnings novos + a-Shell",
+            "migrar p/ a substituta com detecção de recurso, mantendo 3.10",
+            "https://docs.python.org/3/whatsnew/ · evidência: " + ", ".join(sorted(set(locais))[:10]),
+        )
+        for api, locais in sorted(evidencias.items())
+    ]
+
+
+def _novidades_python(
+    buscar: Buscador, limitacoes: list[str], hoje: date
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    try:
+        ciclos = buscar("https://endoflife.date/api/python.json", "GET", None)
+    except Exception as erro:
+        limitacoes.append(f"endoflife.date indisponível nesta rodada ({type(erro).__name__}).")
+        return [], []
+    itens: list[dict[str, Any]] = []
+    inventario: list[dict[str, Any]] = []
+    for ciclo in ciclos:
+        serie = str(ciclo.get("cycle") or "")
+        if serie not in PY_SUPORTADOS and _comparar_versoes(serie, PY_SUPORTADOS[-1]) <= 0:
+            continue
+        inventario.append(
+            {
+                "serie": serie,
+                "ultima": str(ciclo.get("latest") or ""),
+                "eol": str(ciclo.get("eol") or ""),
+            }
+        )
+        if serie not in PY_SUPORTADOS:
+            itens.append(
+                _item_novidade(
+                    f"python-serie-nova:{serie}",
+                    "Python",
+                    f"Python {serie} publicado, fora do suporte declarado",
+                    f"série {serie} (última {ciclo.get('latest')}, EOL {ciclo.get('eol')}); "
+                    f"suporte ultra declarado {PY_SUPORTADOS[0]}–{PY_SUPORTADOS[-1]}",
+                    "classifiers, matriz CI e dependências podem ficar atrás da série nova",
+                    "baixo",
+                    "matriz CI com a série nova + a-Shell (Python embutido) antes de declarar",
+                    "decidir ampliar o suporte em PR próprio; sem declarar sem testar",
+                    "https://endoflife.date/python · https://devguide.python.org/versions/",
+                )
+            )
+            continue
+        try:
+            eol = date.fromisoformat(str(ciclo.get("eol")))
+        except ValueError:
+            continue
+        if eol <= hoje + timedelta(days=180):
+            estado = "já passou" if eol <= hoje else "está próximo"
+            itens.append(
+                _item_novidade(
+                    f"python-eol:{serie}:{eol.isoformat()}",
+                    "Python",
+                    f"EOL do Python {serie} {estado} ({eol.isoformat()})",
+                    f"série suportada {serie}, última {ciclo.get('latest')}, EOL {eol.isoformat()}",
+                    "sem correções de segurança do CPython; dependências passam a excluir "
+                    "a série e o a-Shell pode ficar nela",
+                    "médio",
+                    "matriz 3.10–3.15 + instalação no a-Shell antes de qualquer remoção",
+                    "Eduardo decide manter (compatibilidade a-Shell) ou remover a série; "
+                    "a auditoria não remove suporte sozinha",
+                    "https://endoflife.date/python · https://devguide.python.org/versions/",
+                )
+            )
+    return itens, inventario
+
+
+def _novidades_actions(raiz: Path, buscar: Buscador, limitacoes: list[str]) -> list[dict[str, Any]]:
+    usos: dict[str, set[str]] = {}
+    pasta = raiz / ".github" / "workflows"
+    if pasta.exists():
+        for workflow in sorted(pasta.glob("*.y*ml")):
+            for linha in _texto(workflow).splitlines():
+                if linha.lstrip().startswith("#"):
+                    continue
+                achado = re.search(r"uses:\s*([\w.-]+/[\w.-]+)(?:/[\w./-]+)?@([^\s#]+)", linha)
+                if achado:
+                    usos.setdefault(achado.group(1), set()).add(achado.group(2))
+            if re.search(r"(?m)^\s*permissions:\s*write-all\s*$", _texto(workflow)):
+                usos.setdefault("__write-all__", set()).add(workflow.name)
+    itens: list[dict[str, Any]] = []
+    for repo, refs in sorted(usos.items()):
+        if repo == "__write-all__":
+            itens.append(
+                _item_novidade(
+                    f"action-write-all:{','.join(sorted(refs))}",
+                    "GitHub Actions",
+                    "Workflow com `permissions: write-all`",
+                    f"workflows: {', '.join(sorted(refs))}",
+                    "token mais amplo que o necessário em caso de action comprometida",
+                    "médio",
+                    "rodar o workflow manual/CI após restringir",
+                    "declarar permissions mínimas por job",
+                    "https://docs.github.com/actions/security-guides/automatic-token-authentication",
+                )
+            )
+            continue
+        for ref in sorted(refs):
+            if ref in {"main", "master"} or ref.startswith("release/"):
+                itens.append(
+                    _item_novidade(
+                        f"action-branch-movel:{repo}@{ref}",
+                        "GitHub Actions",
+                        f"`{repo}@{ref}` em branch móvel",
+                        "a referência muda sem PR neste repositório",
+                        "mudança externa entra sozinha no CI/publicação (supply chain)",
+                        "médio",
+                        "CI completo do workflow afetado após fixar",
+                        "avaliar fixar por tag major revisada ou SHA, como os demais pins",
+                        f"https://github.com/{repo}",
+                    )
+                )
+        try:
+            if repo.startswith("kaduvercosa/"):
+                dados = buscar(f"https://api.github.com/repos/{repo}", "GET", None)
+                padrao = str(dados.get("default_branch") or "master")
+                branch = buscar(f"https://api.github.com/repos/{repo}/branches/{padrao}", "GET", None)
+                cabeca = str((branch.get("commit") or {}).get("sha") or "")
+                for ref in sorted(refs):
+                    if re.fullmatch(r"[0-9a-f]{40}", ref) and cabeca and ref != cabeca:
+                        itens.append(
+                            _item_novidade(
+                                f"action-pin-atrasado:{repo}:{cabeca[:12]}",
+                                "GitHub Actions",
+                                f"Pin de `{repo}` atrás da branch padrão",
+                                f"pin {ref[:12]}…; {padrao} em {cabeca[:12]}…",
+                                "correções do workflow compartilhado não chegam até o bump deliberado",
+                                "baixo",
+                                "disparo manual da auditoria/changelog após o bump + CI",
+                                "revisar o diff do reutilizável e bumpar o SHA em PR próprio",
+                                f"https://github.com/{repo}/compare/{ref}...{cabeca}",
+                            )
+                        )
+                continue
+            release = buscar(f"https://api.github.com/repos/{repo}/releases/latest", "GET", None)
+        except Exception as erro:
+            limitacoes.append(f"GitHub indisponível para `{repo}` ({type(erro).__name__}).")
+            continue
+        tag = str(release.get("tag_name") or "")
+        major_nova = re.match(r"v?(\d+)", tag)
+        if not major_nova:
+            continue
+        for ref in sorted(refs):
+            major_atual = re.fullmatch(r"v(\d+)", ref)
+            if major_atual and int(major_nova.group(1)) > int(major_atual.group(1)):
+                itens.append(
+                    _item_novidade(
+                        f"action-major:{repo}:v{major_nova.group(1)}",
+                        "GitHub Actions",
+                        f"`{repo}` {tag}: major nova (uso atual @{ref})",
+                        f"release {tag} publicada em {str(release.get('published_at') or '')[:10]}",
+                        "major de action pode mudar runtime, permissões e comportamento do CI",
+                        "médio",
+                        "CI completo + disparo manual dos workflows que usam a action",
+                        "ler release notes, bumpar em PR próprio conferindo permissions; sem auto-update",
+                        str(release.get("html_url") or f"https://github.com/{repo}/releases"),
+                    )
+                )
+    return itens
+
+
+_PALAVRAS_ASHELL = ("python", "subprocess", "shortcut", "atalho", "pip", "ios_system")
+
+
+def _novidades_ashell(buscar: Buscador, limitacoes: list[str], hoje: date) -> list[dict[str, Any]]:
+    itens: list[dict[str, Any]] = []
+    desde = (hoje - timedelta(days=90)).isoformat()
+    try:
+        releases = buscar("https://api.github.com/repos/holzschu/a-shell/releases?per_page=5", "GET", None)
+        commits = buscar(
+            f"https://api.github.com/repos/holzschu/a-shell/commits?since={desde}T00:00:00Z&per_page=50",
+            "GET",
+            None,
+        )
+    except Exception as erro:
+        limitacoes.append(f"GitHub indisponível para holzschu/a-shell ({type(erro).__name__}).")
+        return itens
+    for release in releases if isinstance(releases, list) else []:
+        publicado = str(release.get("published_at") or "")[:10]
+        try:
+            recente = date.fromisoformat(publicado) >= hoje - timedelta(days=90)
+        except ValueError:
+            recente = False
+        if recente:
+            itens.append(
+                _item_novidade(
+                    f"ashell-release:{release.get('tag_name')}",
+                    "a-Shell",
+                    f"a-Shell {release.get('tag_name')} publicado em {publicado}",
+                    "release nova do ambiente de teste no iPhone (Python embutido, "
+                    "subprocesso/Atalho, arquivos e rede podem mudar)",
+                    "comportamento no aparelho pode divergir do CI Linux/Windows",
+                    "médio",
+                    "validar no iPhone/a-Shell real: instalação editável, download, "
+                    "Atalho e fila antes de declarar compatível",
+                    "ler as release notes e testar no aparelho; sem presumir pelo CI",
+                    str(release.get("html_url") or "https://github.com/holzschu/a-shell/releases"),
+                )
+            )
+    relevantes = []
+    for commit in commits if isinstance(commits, list) else []:
+        mensagem = str((commit.get("commit") or {}).get("message") or "").splitlines()
+        primeira = mensagem[0] if mensagem else ""
+        if any(palavra in primeira.lower() for palavra in _PALAVRAS_ASHELL):
+            relevantes.append(
+                f"{str(commit.get('sha') or '')[:7]} {primeira[:90]} ({commit.get('html_url') or ''})"
+            )
+    if relevantes:
+        itens.append(
+            _item_novidade(
+                "ashell-commits:" + hashlib.sha256("\n".join(relevantes).encode()).hexdigest()[:12],
+                "a-Shell",
+                "Commits recentes do a-Shell em Python/subprocesso/Atalho/pip",
+                "; ".join(relevantes[:5]),
+                "mudança no ambiente do iPhone pode afetar partida, banner do Atalho, "
+                "subprocesso e instalação editável",
+                "médio",
+                "teste no aparelho real (Atalho direto e delegado, fila, download) após atualizar o a-Shell",
+                "acompanhar até virar release e validar no iPhone; nada muda no código só pelo commit",
+                "https://github.com/holzschu/a-shell/commits",
+            )
+        )
+    return itens
+
+
+def auditar_novidades(
+    raiz: Path, buscar: Buscador = _buscar_padrao, hoje: date | None = None
+) -> dict[str, Any]:
+    """Novidades que exigem decisão + inventário + limitações das fontes."""
+    raiz = raiz.resolve()
+    hoje = hoje or datetime.now(timezone.utc).date()
+    limitacoes = [
+        "Plataformas/serviços de streaming: sem fonte oficial automatizável de "
+        "changelog de API identificada; a auditoria não inventa endpoint. "
+        "Quebra de catálogo/login é coberta pelo canary do programa e por "
+        "validação com conta real do Eduardo.",
+        "Versão instalada de cada dependência não é conhecida no CI: a "
+        "comparação é faixa declarada no pyproject × versão nova do PyPI.",
+        "Breaking/depreciação de dependência só é afirmado com evidência; "
+        "sem leitura do changelog, o item traz o link p/ conferência humana.",
+    ]
+    itens_dep, inventario_dep = _novidades_dependencias(raiz, buscar, limitacoes)
+    itens_py, inventario_py = _novidades_python(buscar, limitacoes, hoje)
+    itens = (
+        itens_dep
+        + itens_py
+        + _novidades_python_codigo(raiz)
+        + _novidades_actions(raiz, buscar, limitacoes)
+        + _novidades_ashell(buscar, limitacoes, hoje)
+    )
+    # Deduplica por chave (mesma novidade vinda de duas origens = um item).
+    unicos = {item["chave"]: item for item in itens}
+    itens = [unicos[chave] for chave in sorted(unicos)]
+    base = json.dumps([i["chave"] for i in itens], ensure_ascii=False, sort_keys=True)
+    return {
+        "itens": itens,
+        "inventario_dependencias": inventario_dep,
+        "inventario_python": inventario_py,
+        "limitacoes": limitacoes,
+        "fingerprint": hashlib.sha256(base.encode("utf-8")).hexdigest(),
+        "gerado_em": hoje.isoformat(),
+    }
+
+
+def relatorio_novidades_markdown(novidades: dict[str, Any]) -> str:
+    linhas = [
+        f"<!-- auditoria-novidades:fingerprint={novidades['fingerprint']} -->",
+        "<!-- auditoria-novidades:chaves=" + ",".join(item["chave"] for item in novidades["itens"]) + " -->",
+        "",
+        "## Novidades que exigem decisão",
+        "",
+        "Relatório deduplicado da auditoria semanal: uma única issue por",
+        "programa, atualizada só quando este fingerprint muda. Nada é",
+        "atualizado automaticamente; cada item espera decisão do Eduardo.",
+        "",
+    ]
+    if not novidades["itens"]:
+        linhas += ["Nenhuma novidade que exija decisão nesta rodada.", ""]
+    for item in novidades["itens"]:
+        linhas += [
+            f"### [{item['tipo']}] {item['titulo']}",
+            "",
+            f"- **Mudança:** {item['mudanca']}",
+            f"- **Impacto:** {item['impacto']}",
+            f"- **Risco:** {item['risco']}",
+            f"- **Teste necessário:** {item['teste']}",
+            f"- **Recomendação:** {item['recomendacao']}",
+            f"- **Fonte:** {item['fonte']}",
+            "",
+        ]
+    if novidades["inventario_dependencias"]:
+        linhas += [
+            "## Inventário de dependências (faixa × PyPI × a-Shell)",
+            "",
+            "| Pacote | Origem | Faixa declarada | Nova no PyPI | a-Shell |",
+            "|---|---|---|---|---|",
+        ]
+        linhas += [
+            f"| `{d['nome']}` | {d['origens']} | `{d['faixa']}` | {d['nova']} | {d['ashell']} |"
+            for d in novidades["inventario_dependencias"]
+        ]
+        linhas.append("")
+    if novidades["inventario_python"]:
+        linhas += ["## Inventário Python", ""]
+        linhas += [
+            f"- {p['serie']}: última {p['ultima']}, EOL {p['eol']}" for p in novidades["inventario_python"]
+        ]
+        linhas.append("")
+    linhas += ["## Limitações das fontes", ""]
+    linhas += [f"- {limitacao}" for limitacao in novidades["limitacoes"]]
+    linhas.append("")
+    return "\n".join(linhas)
+
+
+def relatorio_markdown(
+    achados: list[dict[str, Any]],
+    metricas: dict[str, Any] | None = None,
+    novidades: dict[str, Any] | None = None,
+) -> str:
     linhas = [
         "# Auditoria semanal ultra",
         "",
@@ -800,23 +1655,45 @@ def relatorio_markdown(achados: list[dict[str, Any]], metricas: dict[str, Any] |
         if achado.get("evidencia"):
             linhas.append("- **Evidência:** " + ", ".join(f"`{item}`" for item in achado["evidencia"]))
         linhas.append("")
-    return "\n".join(linhas) + "\n"
+    texto = "\n".join(linhas) + "\n"
+    if novidades is not None:
+        texto += "\n" + relatorio_novidades_markdown(novidades)
+    return texto
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Auditoria determinística semanal dos repositórios ultra.")
     parser.add_argument("--raiz", default=".", help="raiz do repositório auditado")
     parser.add_argument("--saida", default="relatorio-auditoria.md", help="caminho do relatório Markdown")
+    parser.add_argument(
+        "--novidades",
+        action="store_true",
+        help="consultar PyPI/OSV/GitHub/endoflife.date e gerar o relatório de novidades",
+    )
     args = parser.parse_args(argv)
     achados = auditar(Path(args.raiz))
     _achados_async, metricas = auditar_assincronicidade(Path(args.raiz))
+    novidades = auditar_novidades(Path(args.raiz)) if args.novidades else None
     saida = Path(args.saida)
     saida.parent.mkdir(parents=True, exist_ok=True)
-    saida.write_text(relatorio_markdown(achados, metricas), encoding="utf-8")
+    saida.write_text(relatorio_markdown(achados, metricas, novidades), encoding="utf-8")
     saida.with_name("achados.json").write_text(
         json.dumps(achados, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
-    print(f"{len(achados)} achado(s); relatório em {saida}")
+    if novidades is not None:
+        saida.with_name("novidades.json").write_text(
+            json.dumps(novidades, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        saida.with_name("novidades-issue.md").write_text(
+            "# Auditoria semanal: novidades e riscos\n\n" + relatorio_novidades_markdown(novidades),
+            encoding="utf-8",
+        )
+        print(
+            f"{len(achados)} achado(s), {len(novidades['itens'])} novidade(s) "
+            f"(fingerprint {novidades['fingerprint'][:12]}); relatório em {saida}"
+        )
+    else:
+        print(f"{len(achados)} achado(s); relatório em {saida}")
     return 0
 
 
