@@ -135,13 +135,15 @@ jobs:
           elif [ "$total" -gt 0 ] && gh issue list --state closed --search "in:title \"$titulo\"" \
               --json title,body,author > "$RUNNER_TEMP/issues-fechadas.json" && python -c "
           import json,os,re
-          atual={i['chave'] for i in json.load(open(os.environ['RUNNER_TEMP']+'/novidades.json'))['itens']}
+          dados=json.load(open(os.environ['RUNNER_TEMP']+'/novidades.json'))
+          atual={i['chave'] for i in dados['itens']}
           fechadas=json.load(open(os.environ['RUNNER_TEMP']+'/issues-fechadas.json'))
           revisadas=set()
           for issue in fechadas:
               if issue.get('title')=='Auditoria semanal: novidades e riscos' and (issue.get('author') or {}).get('login') in ('app/github-actions','github-actions[bot]'):
                   achado=re.search(r'auditoria-novidades:chaves=([^ ]*)',issue.get('body') or '')
                   if achado: revisadas.update(c for c in achado.group(1).split(',') if c)
+                  elif 'auditoria-novidades:fingerprint='+dados['fingerprint'] in (issue.get('body') or ''): revisadas.update(atual)
           raise SystemExit(0 if atual and atual<=revisadas else 1)
           "; then
             echo "Issue fechada já revisou estas novidades: nada recriado sem chave nova."
