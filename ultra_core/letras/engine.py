@@ -143,7 +143,7 @@ def lyrics_source_rank(
         "automatic",
     }
     bilingue_humana = bool(bilingual) and not automatica
-    if "qobuz" in nome:
+    if any(servico in nome for servico in ("qobuz", "tidal", "deezer")):
         return RANK_QOBUZ_BILINGUAL if bilingue_humana else RANK_QOBUZ_SYNCED
     if "binilyrics" in nome:
         return RANK_BINILYRICS

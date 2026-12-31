@@ -14,7 +14,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from ultra_core.letras import decidir_substituicao_letra, letra_sincronizada_valida
-from ultra_core.letras.engine import LyricsCandidate, LyricsEngine
+from ultra_core.letras.engine import LyricsCandidate, LyricsEngine, lyrics_source_rank
 from ultra_core.letras.provedores import OpcoesLetra
 from ultra_core.tags.escrita import gravar_tags, ler_tags
 
@@ -93,6 +93,13 @@ def test_humana_nao_vira_automatica_nem_sem_traducao():
 def test_rank_desconhecido_conta_como_boa():
     assert not decidir_substituicao_letra(SINCRONIZADA, candidata(), forcar=True)
     assert not decidir_substituicao_letra(SINCRONIZADA, candidata(), forcar=True, rank_existente=None)
+
+
+@pytest.mark.parametrize("fonte", ["Qobuz", "Tidal", "Deezer"])
+def test_fontes_nativas_tem_rank_conhecido_para_force(fonte):
+    assert lyrics_source_rank(fonte) == 2
+    assert lyrics_source_rank(fonte, bilingual=True, translation_kind="humana") == 1
+    assert lyrics_source_rank(fonte, bilingual=True, translation_kind="automatica") == 2
 
 
 def test_plana_liberada_so_preenche_vazio_ou_renova_plana():
