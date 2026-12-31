@@ -23,6 +23,9 @@ if _porta_udl and (
 ):
     from . import _partida
 
-    _partida.ligar()
+    # Só comando que baixa liga: consulta/simulação com o ambiente
+    # herdado não emite banner nem andamento falso (igual irmãos).
+    if _partida.comando_baixa(_sys.argv[1:]):
+        _partida.ligar()
 
 __version__ = "0.10.9"

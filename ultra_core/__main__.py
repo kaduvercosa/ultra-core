@@ -20,7 +20,8 @@ if (
 ):
     from ultra_core import _partida
 
-    _partida.ligar()
+    if _partida.comando_baixa(sys.argv[1:]):
+        _partida.ligar()
 
 from ultra_core.orquestrador.cli import main
 

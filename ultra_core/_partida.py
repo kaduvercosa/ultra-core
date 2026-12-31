@@ -162,6 +162,101 @@ def eh_ios(plataforma: str | None = None, casa: str | None = None) -> bool:
     return "/Containers/Data/Application/" in lar
 
 
+# Comandos do udl que baixam (filtro leve, pré-CLI, igual aos irmãos):
+# só neles a importação liga a partida. Consulta (`fila listar`,
+# `doctor`, `config`) ou simulação (`--simular`) com `--atalho`/ambiente
+# herdado não emite banner enganoso nem grava andamento falso.
+_COMANDOS_BAIXA = frozenset(
+    {
+        "dl",
+        "download",
+        "baixar",
+        "search",
+        "buscar",
+        "retry",
+        "lucky",
+        "sync-playlist",
+        "import-playlist",
+        "sync-favorites",
+    }
+)
+_PROGRAMAS = frozenset({"qobuz", "qdl", "tidal", "tdl", "deezer", "dzdl"})
+# Subcomando do dono no repasse direto (`udl deezer dl LINK`).
+_SUBCOMANDOS_BAIXA = _COMANDOS_BAIXA | {"sp", "ip", "sf", "search", "interactive", "i", "fun"}
+
+
+def _eh_referencia(token: str) -> bool:
+    return "://" in token or token.startswith(("@", "www."))
+
+
+def comando_baixa(argv: list[str]) -> bool:
+    """O argv do udl é de um comando que baixa? (filtro leve, pré-CLI).
+
+    Opção global com valor antes do comando (`--perfil casa dl ...`)
+    não vira comando; `--opt=valor` idem. Ajuda/versão/simulação
+    nunca ligam a partida: simulação é só leitura, sem banner nem
+    andamento. `fila` só baixa em `baixar`/`rodar`/`run`/`retry`;
+    repasse direto só em subcomando que baixa ou link solto.
+    """
+    if any(a in ("-h", "--help", "--version", "-V") for a in argv):
+        return False
+    # `--simular` do orquestrador vale antes do `--` (depois é repasse).
+    antes = argv[: argv.index("--")] if "--" in argv else argv
+    if "--simular" in antes:
+        return False
+    tokens: list[str] = []
+    pula = False
+    for token in argv:
+        if pula:
+            pula = False
+            continue
+        if token in ("--perfil", "--em"):
+            pula = True
+            continue
+        if token.startswith(("--perfil=", "--em=")):
+            continue
+        tokens.append(token)
+    if not tokens:
+        return False
+    primeiro = tokens[0].lower()
+    if primeiro in ("--atalho", "--atalho-json"):
+        # Porta solta do Atalho: só baixa com link/@fila depois.
+        return any(_eh_referencia(t) for t in tokens[1:] if not t.startswith("-"))
+    if primeiro in _COMANDOS_BAIXA or _eh_referencia(tokens[0]):
+        return True
+    if primeiro in ("fila", "queue"):
+        return len(tokens) > 1 and tokens[1].lower() in ("baixar", "rodar", "run", "retry")
+    if primeiro in _PROGRAMAS:
+        # Opção global do dono com valor (`udl qobuz --ui compact dl`)
+        # não é subcomando: pula o valor antes de decidir.
+        com_valor = {
+            "--perfil",
+            "--profile",
+            "--proxy",
+            "--ui",
+            "--layout",
+            "--interactive-layout",
+            "--log-level",
+            "--limit-rate",
+        }
+        resto: list[str] = []
+        pula = False
+        for token in tokens[1:]:
+            if pula:
+                pula = False
+                continue
+            if token in com_valor:
+                pula = True
+                continue
+            if token.startswith("-"):
+                continue
+            resto.append(token)
+        if not resto:
+            return False
+        return resto[0].lower() in _SUBCOMANDOS_BAIXA or _eh_referencia(resto[0])
+    return False
+
+
 def ligar(
     executar: Callable[[str], int] | None = None,
     plataforma: str | None = None,

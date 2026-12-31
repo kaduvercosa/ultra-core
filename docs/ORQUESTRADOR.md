@@ -153,7 +153,10 @@ links -- ver abaixo; `Fila i/N` no título do banner só
 quando a rodada tem mais de 1 link -- desenho de 32 caracteres),
 baixando os próprios e delegando os do outro programa ao dono em
 sessão externa do Atalho: ambiente `ULTRA_DL_FILA_SESSAO=1`,
-`ULTRA_DL_FILA_POSICAO=i/N`, `ULTRA_DL_FILA_PROGRESSO=<arquivo>`
+`ULTRA_DL_FILA_POSICAO=i/N`, `ULTRA_DL_FILA_PROGRESSO=<arquivo>`,
+`ULTRA_DL_FILA_SEM_DONE=1` (quem consome é dono do banner e fecha
+só no fim da rodada; o delegado não manda `--done` no meio --
+consumidores irmãos sem canal de arquivo usam o mesmo sinal)
 (o dono escreve cada tela `progress ...` nesse arquivo e quem
 consome -- primeira thread do processo, a única que o ios_system
 do a-Shell registra -- reemite no banner na ordem, com piso de

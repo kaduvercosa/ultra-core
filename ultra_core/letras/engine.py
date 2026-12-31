@@ -592,6 +592,15 @@ class LyricsEngine:
         "_provider_megalobiz": "Megalobiz",
     }
 
+    def _word_sync_ligado(self) -> bool:
+        """`lyrics_word_sync` com padrão desligado, mesmo sem `settings`.
+
+        `_inject_metadata` é chamado sem instância completa pelos
+        programas (teste/ponte antiga: `self=None` ou `__new__` sem
+        `__init__`); o padrão é linha por linha (Neutron), nunca erro.
+        """
+        return bool(getattr(getattr(self, "settings", None), "lyrics_word_sync", False))
+
     def __init__(
         self,
         genius_token: Any = None,
@@ -1328,7 +1337,7 @@ class LyricsEngine:
 
         # Por palavra so se o projeto pedir (settings.lyrics_word_sync):
         # a maioria dos players nao entende o LRC estendido.
-        use_words = doc.timing == "word" and getattr(self.settings, "lyrics_word_sync", False)
+        use_words = doc.timing == "word" and self._word_sync_ligado()
         text = binilyrics.to_word_lrc(doc) if use_words else binilyrics.to_line_lrc(doc)
         if trans_lang:
             trans = binilyrics.translation_lrc(doc, trans_lang)
@@ -1644,7 +1653,7 @@ class LyricsEngine:
         # Fonte dentro do próprio TTML (arquivo e embutido): a próxima
         # atualização lê o rank dele, sem herdar o da LRC independente.
         texto_ttml = renderizar_ttml(estruturada, fonte=candidate.source) if estruturada is not None else None
-        if not getattr(self.settings, "lyrics_word_sync", False):
+        if not self._word_sync_ligado():
             # Neutron é linha por linha: word-sync da candidata só
             # fica com lyrics_word_sync=true explícito. A estruturada
             # já derivada (spans) continua alimentando campo/TTML.
@@ -1913,7 +1922,7 @@ class LyricsEngine:
             provider_name,
             identidade,
             getattr(self.settings, "lyrics_translation_lang", ""),
-            bool(getattr(self.settings, "lyrics_word_sync", False)),
+            bool(self._word_sync_ligado()),
             network_budget,
             resposta,
         )
@@ -3270,7 +3279,7 @@ class LyricsEngine:
                     local=destinos.local if destinos else None,
                     only_synced_lyrics=self._somente_sincronizadas(),
                     forcar=forcar,
-                    lyrics_word_sync=bool(getattr(self.settings, "lyrics_word_sync", False)),
+                    lyrics_word_sync=bool(self._word_sync_ligado()),
                     duracao=duration,
                     destinos_exatos=(
                         _DestinosExatos(
@@ -3663,7 +3672,7 @@ class LyricsEngine:
         Retorna True/False para indicar sucesso. Letra plana (sem timestamps)
         nunca e' salva: devolve False sem tocar no disco.
         """
-        if not getattr(self.settings, "lyrics_word_sync", False):
+        if not self._word_sync_ligado():
             synced_lyrics = remover_sincronizacao_palavra_lrc(synced_lyrics)
         if not letra_sincronizada_valida(synced_lyrics):
             logger.debug("Letra plana/sem verso recusada: .lrc nao gravado")
@@ -3748,7 +3757,8 @@ class LyricsEngine:
         traceback resumido), nao mais engolidas em silencio.
         Retorna True/False para permitir que o chamador confira o resultado real.
         """
-        if lyrics and not getattr(self.settings, "lyrics_word_sync", False):
+        # `self` pode ser None (ponte antiga): chama sem ligar.
+        if lyrics and not LyricsEngine._word_sync_ligado(self):
             lyrics = remover_sincronizacao_palavra_lrc(str(lyrics))
         tem_lrc = bool(str(lyrics or "").strip())
         tem_ttml = bool(str(texto_ttml or "").strip())

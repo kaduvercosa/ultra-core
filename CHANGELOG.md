@@ -2,6 +2,15 @@
 
 ## Em desenvolvimento
 
+- **Atalho: coordenação do `--done` e simulação sem banner:** o
+  pai passa `ULTRA_DL_FILA_SEM_DONE=1` junto do canal de progresso
+  (fecha só no fim da rodada; consumidores irmãos sem canal usam o
+  mesmo sinal) e a partida do udl/`-m` só liga em comando que
+  baixa -- consulta, ajuda e `--simular` com ambiente herdado não
+  emitem banner enganoso. Motor de letras: `_inject_metadata` sem
+  instância completa (`self=None`/`__new__` sem `settings`) usa o
+  padrão linha por linha em vez de `AttributeError`.
+
 - **Atalho delegado sem timeout em 0%:** `python3 -m ultra_core dl
   --atalho LINK` (deezer/qobuz/tidal) ganha a partida dos irmãos no
   pai -- primeiro `progress` já na importação pela porta do udl,

@@ -499,7 +499,13 @@ def _com_utf8(ambiente: Mapping[str, str] | None) -> dict[str, str]:
 # Variáveis do banner que a sonda nunca herda: `--version` não é o
 # download -- com elas, a partida do dono ligaria na sonda e escreveria
 # telas no arquivo do consumidor antes do filho de verdade.
-_SEM_PROGRESSO = (_partida.ENV_PROGRESSO, "QOBUZ_DL_ATALHO", "TIDAL_DL_ATALHO", "DEEZER_DL_ATALHO")
+_SEM_PROGRESSO = (
+    _partida.ENV_PROGRESSO,
+    "ULTRA_DL_FILA_SEM_DONE",
+    "QOBUZ_DL_ATALHO",
+    "TIDAL_DL_ATALHO",
+    "DEEZER_DL_ATALHO",
+)
 
 
 def _sem_progresso(ambiente: Mapping[str, str]) -> dict[str, str]:
@@ -524,7 +530,14 @@ def arquivo_progresso(dono: str) -> Iterator[dict[str, str]]:
         os.close(descritor)
         caminho = temporario
     try:
-        yield {_partida.ENV_PROGRESSO: caminho, f"{dono.upper()}_DL_ATALHO": "1"}
+        # O pai é dono do banner e fecha só no fim da rodada: o
+        # delegado não manda `--done` (canal + SEM_DONE, igual aos
+        # consumidores irmãos sem canal de arquivo).
+        yield {
+            _partida.ENV_PROGRESSO: caminho,
+            "ULTRA_DL_FILA_SEM_DONE": "1",
+            f"{dono.upper()}_DL_ATALHO": "1",
+        }
     finally:
         if temporario:
             with contextlib.suppress(OSError):

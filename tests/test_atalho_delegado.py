@@ -61,16 +61,23 @@ def test_partida_do_pai_avisa_ja_no_primeiro_progress():
 
 
 def test_import_pela_porta_do_udl_liga_e_como_biblioteca_nao(tmp_path):
-    # iOS simulado, processo novo: a porta `udl`/`ultra-dl` manda o
+    # iOS simulado como o a-Shell `darwin` real (HOME no container;
+    # `sys.platform='ios'` quebra no Python 3.13+ fora do iOS --
+    # `platform.ios_ver` tenta carregar libobjc ao importar `uuid`),
+    # processo novo: a porta `udl`/`ultra-dl` manda o
     # primeiro progress já na importação do pacote; importar o núcleo
     # como biblioteca de um irmão (argv0 do irmão) não emite por cima
     # dele. (`python3 -m ultra_core` é o teste seguinte: na importação
     # do pacote o argv[0] ainda é `-m`.)
     for argv0, esperado in (("/x/udl", True), ("/x/ultra-dl", True), ("/x/dzdl", False)):
         registro = tmp_path / ("udl.txt" if esperado else "irmao.txt")
+        casa = str(tmp_path / "Containers" / "Data" / "Application" / "ABC-123")
         codigo = (
             "import os, sys\n"
-            "sys.platform = 'ios'\n"
+            "import platform, urllib.request, uuid\n"
+            "sys.platform = 'darwin'\n"
+            f"os.environ['HOME'] = {casa!r}\n"
+            f"os.environ['USERPROFILE'] = {casa!r}\n"
             "def _sistema(c):\n"
             f"    open({str(registro)!r}, 'a', encoding='utf-8').write(c + chr(10))\n"
             "    return 0\n"
@@ -91,30 +98,38 @@ def test_import_pela_porta_do_udl_liga_e_como_biblioteca_nao(tmp_path):
 def test_entrada_m_real_liga_partida_antes_da_cli(tmp_path):
     # Entrada real `python3 -m ultra_core ... --atalho` (argv[0] é
     # `-m` na importação do pacote -- devin PR #114): quem liga é o
-    # __main__, antes de importar a CLI. iOS simulado por
-    # sitecustomize (plataforma + registro do `progress` nativo);
-    # `--help` encerra sem baixar nada, mas a partida já avisou.
+    # __main__, antes de importar a CLI. iOS simulado como o
+    # a-Shell `darwin` (HOME no container; `sys.platform='ios'`
+    # quebra no Python 3.13+ fora do iOS ao importar `uuid`) por
+    # sitecustomize; `retry` sem falhas encerra sem baixar, mas a
+    # partida já avisou. Ajuda/simulação/consulta não ligam.
     registro = tmp_path / "progress.txt"
     sitio = tmp_path / "sitio"
     sitio.mkdir()
     (sitio / "sitecustomize.py").write_text(
         "import os, sys\n"
-        "sys.platform = 'ios'\n"
+        # Pré-importa o que lê a plataforma ao importar (urllib
+        # darwin pediria _scproxy, só do macOS; uuid/platform idem).
+        "import platform, urllib.request, uuid\n"
+        "sys.platform = 'darwin'\n"
         "def _sistema(c):\n"
         f"    open({str(registro)!r}, 'a', encoding='utf-8').write(c + chr(10))\n"
         "    return 0\n"
         "os.system = _sistema\n",
         encoding="utf-8",
     )
+    casa = str(tmp_path / "Containers" / "Data" / "Application" / "ABC-123")
     ambiente = {
         **os.environ,
         "PYTHONPATH": str(sitio),
-        "HOME": str(tmp_path),
+        "HOME": casa,
+        "USERPROFILE": casa,
+        "ULTRA_DL_FILA_DIR": str(tmp_path / "fila"),
     }
     ambiente.pop(ENV_PROGRESSO, None)
     ambiente.pop("ULTRA_DL_ATALHO", None)
     resultado = subprocess.run(
-        [sys.executable, "-m", "ultra_core", "dl", "--atalho", "--help"],
+        [sys.executable, "-m", "ultra_core", "retry", "--atalho"],
         capture_output=True,
         text=True,
         timeout=60,
@@ -128,7 +143,7 @@ def test_entrada_m_real_liga_partida_antes_da_cli(tmp_path):
     # Sem --atalho, a mesma entrada não emite banner nenhum.
     registro.unlink()
     resultado = subprocess.run(
-        [sys.executable, "-m", "ultra_core", "dl", "--help"],
+        [sys.executable, "-m", "ultra_core", "retry"],
         capture_output=True,
         text=True,
         timeout=60,
@@ -370,3 +385,27 @@ def test_direto_deezer_resumo_puro_e_banner_do_pai(tmp_path, monkeypatch, capsys
     ]
     assert feitos == sorted(feitos)
     assert os.environ.get(ENV_PROGRESSO) is None
+
+
+def test_comando_baixa_udl_opcoes_e_simulacao():
+    # Só comando que baixa liga a partida do pai: consulta,
+    # ajuda e simulação com ambiente herdado não emitem banner.
+    assert _partida.comando_baixa(["dl", "--atalho", "LINK"])
+    assert _partida.comando_baixa(["--perfil", "casa", "dl", "LINK"])
+    assert _partida.comando_baixa(["--atalho", "https://www.deezer.com/track/1"])
+    assert _partida.comando_baixa(["--atalho", "@fila"])
+    assert _partida.comando_baixa(["fila", "baixar", "--atalho"])
+    assert _partida.comando_baixa(["deezer", "--ui", "compact", "dl", "LINK"])
+    assert not _partida.comando_baixa(["fila", "listar", "--atalho"])
+    assert not _partida.comando_baixa(["retry", "--simular", "--atalho"])
+    assert not _partida.comando_baixa(["dl", "--atalho", "--help"])
+    assert not _partida.comando_baixa(["doctor", "--atalho"])
+    assert not _partida.comando_baixa(["--atalho"])
+
+
+def test_arquivo_progresso_traz_sem_done_do_pai():
+    # Pai dono do banner fecha só no fim da rodada (canal + SEM_DONE).
+    with programas.arquivo_progresso("deezer") as ambiente:
+        assert ambiente[ENV_PROGRESSO]
+        assert ambiente["ULTRA_DL_FILA_SEM_DONE"] == "1"
+        assert ambiente["DEEZER_DL_ATALHO"] == "1"

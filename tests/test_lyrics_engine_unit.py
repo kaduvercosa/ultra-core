@@ -513,3 +513,31 @@ def test_inject_metadata_mp3_preserva_unsyncedlyrics(engine, tmp_path):
         "UNSYNCEDLYRICS": "letra plana",
         "LRCLIB": "[00:01.000]Letra nova",
     }
+
+
+def test_inject_metadata_sem_settings_nao_quebra(tmp_path):
+    # Contrato dos programas/ponte antiga: `_inject_metadata` chamado
+    # sem instância completa (`self=None` ou `__new__` sem settings)
+    # usa o padrão linha por linha, sem AttributeError (CI qobuz:
+    # `getattr(self.settings, ...)` quebrava antes do padrão).
+    assert LyricsEngine._word_sync_ligado(None) is False
+    assert LyricsEngine.__new__(LyricsEngine)._word_sync_ligado() is False
+    import struct
+
+    from mutagen.flac import FLAC
+
+    info = (
+        struct.pack(">HH", 4096, 4096)
+        + (0).to_bytes(3, "big")
+        + (0).to_bytes(3, "big")
+        + ((44100 << 44) | (1 << 41) | (15 << 36)).to_bytes(8, "big")
+        + bytes(16)
+    )
+    caminho = tmp_path / "faixa.flac"
+    caminho.write_bytes(b"fLaC" + bytes([0x80, 0, 0, len(info)]) + info)
+    arquivo = str(caminho)
+    assert LyricsEngine._inject_metadata(None, arquivo, "[00:01.00]ola") is True
+    assert FLAC(arquivo)["LYRICS"] == ["[00:01.00]ola"]
+    sem_init = LyricsEngine.__new__(LyricsEngine)
+    assert sem_init._inject_metadata(arquivo, "[00:02.00]outra") is True
+    assert FLAC(arquivo)["LYRICS"] == ["[00:02.00]outra"]
