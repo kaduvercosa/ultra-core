@@ -882,7 +882,7 @@ def dependencias_declaradas(raiz: Path) -> list[dict[str, Any]]:
             corpo = chave.group(2)
             # Extras (httpx[http2,socks]) têm ] dentro da string: só o
             # colchete fora de aspas fecha o array.
-            while "]" not in re.sub(r'"[^"]*"', "", corpo) and indice + 1 < len(linhas):
+            while "]" not in re.sub(r'"[^"]*"|\'[^\']*\'', "", corpo) and indice + 1 < len(linhas):
                 indice += 1
                 corpo += " " + linhas[indice]
             origem = (
@@ -895,7 +895,11 @@ def dependencias_declaradas(raiz: Path) -> list[dict[str, Any]]:
                 else ""
             )
             if origem:
-                brutas.extend((req, origem) for req in re.findall(r'"([^"]+)"', corpo))
+                brutas.extend(
+                    (req, origem)
+                    for dupla, simples in re.findall(r'"([^"]+)"|\'([^\']+)\'', corpo)
+                    for req in (dupla or simples,)
+                )
         indice += 1
     agrupadas: dict[str, dict[str, Any]] = {}
     for requisito, origem in brutas:
@@ -907,16 +911,30 @@ def dependencias_declaradas(raiz: Path) -> list[dict[str, Any]]:
             continue
         item = agrupadas.setdefault(
             nome,
-            {"nome": nome, "especificacoes": [], "origens": [], "marcadores": [], "requisitos": []},
+            {
+                "nome": nome,
+                "especificacoes": [],
+                "origens": [],
+                "marcadores": [],
+                "requisitos": [],
+                "_conjuntos": {},
+            },
         )
         especificacao = achado.group(3).strip()
-        if especificacao and especificacao not in item["especificacoes"]:
-            item["especificacoes"].append(especificacao)
+        # Mesma origem e mesmo marcador: piso e teto em entradas
+        # separadas valem juntos (ruff>=0.17.8 + ruff<0.18), não como
+        # alternativas. Marcador diferente é alternativa de verdade.
+        chave_conjunto = (origem, (achado.group(4) or "").strip())
+        conjunto = item["_conjuntos"].setdefault(chave_conjunto, [])
+        if especificacao and especificacao not in conjunto:
+            conjunto.append(especificacao)
         if origem not in item["origens"]:
             item["origens"].append(origem)
         if achado.group(4) and achado.group(4).strip() not in item["marcadores"]:
             item["marcadores"].append(achado.group(4).strip())
         item["requisitos"].append(requisito)
+    for item in agrupadas.values():
+        item["especificacoes"] = [",".join(partes) for partes in item.pop("_conjuntos").values() if partes]
     return [agrupadas[nome] for nome in sorted(agrupadas)]
 
 
@@ -1061,7 +1079,7 @@ def _novidades_dependencias(
             if excluidos and dentro:
                 itens.append(
                     _item_novidade(
-                        f"dep-python:{dep['nome']}:{','.join(excluidos)}",
+                        f"dep-python:{dep['nome']}:{'+'.join(excluidos)}",
                         "dependência",
                         f"`{dep['nome']}` {nova} exclui Python {', '.join(excluidos)}",
                         f"requires-python da versão nova: `{requer_python}`; suporte ultra: "
@@ -1541,6 +1559,7 @@ def auditar_novidades(
 def relatorio_novidades_markdown(novidades: dict[str, Any]) -> str:
     linhas = [
         f"<!-- auditoria-novidades:fingerprint={novidades['fingerprint']} -->",
+        "<!-- auditoria-novidades:chaves=" + ",".join(item["chave"] for item in novidades["itens"]) + " -->",
         "",
         "## Novidades que exigem decisão",
         "",
