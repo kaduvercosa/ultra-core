@@ -88,6 +88,7 @@ with open(registro, 'a', encoding='utf-8') as f:
         'argv': sys.argv[1:],
         'sessao': os.environ.get('ULTRA_DL_FILA_SESSAO', ''),
         'posicao': os.environ.get('ULTRA_DL_FILA_POSICAO', ''),
+        'executados': os.environ.get('ULTRA_DL_FILA_EXECUTADOS', ''),
         'modo': os.environ.get('ULTRA_DL_FILA_MODO', ''),
         'andamento': andamento,
     }) + '\\n')
@@ -1044,3 +1045,19 @@ def test_erro_persistido_perfil_com_espacos_windows_sem_duplicar(tmp_path, monke
     legado = resumo_retry_texto(Resultado(links=1, falharam=[relido], codigo=1), fila, {id(relido): detalhe})
     assert legado.count(comando) == 1
     assert "--perfil Casa Principal login" not in legado
+
+
+def test_retry_um_com_dois_falhos_envia_executados_um_de_um(ambiente, capsys):
+    # `retry 1` com 2 falhas: POSICAO 1/2 é o título (`Retry 1/2`),
+    # EXECUTADOS 1/1 é o contrato do `--done` -- dono novo sem
+    # canal/SEM_DONE fecha no fim deste item, sem pendurar o banner
+    # esperando um segundo que não roda.
+    fila = FilaCompartilhada()
+    falho(fila, T_COMPLETA)
+    falho(fila, T_PARCIAL)
+    assert retry_fila(ler_config(), fila=fila, somente=1, atalho=True) == 0
+    regs = chamadas(ambiente)
+    assert len(regs) == 1
+    assert regs[0]["posicao"] == "1/2"
+    assert regs[0]["executados"] == "1/1"
+    assert regs[0]["modo"] == "retry"

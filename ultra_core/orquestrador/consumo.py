@@ -9,23 +9,29 @@ deezer-dl-ultra -- o udl não baixa
 nada por conta própria, delega em sessão externa do Atalho:
 
 - ambiente do filho: ``ULTRA_DL_FILA_SESSAO=1``,
-  ``ULTRA_DL_FILA_POSICAO=i/N`` e, com mais de 1 link na rodada,
+  ``ULTRA_DL_FILA_POSICAO=i/N``, ``ULTRA_DL_FILA_PROGRESSO=<arquivo>``
+  (telas do dono sobem por arquivo p/ o pai reemitir), a variável
+  ``<PROGRAMA>_DL_ATALHO=1`` e, com mais de 1 link na rodada,
   ``ULTRA_DL_FILA_ANEL=feito/total`` (base cumulativa do anel);
 - linha de comando: ``<programa> dl LINK [flags do item] [--perfil
   NOME] [--atalho --atalho-json]`` (perfil efetivo: o gravado no
   item, ou o da rodada p/ item sem perfil -- o mesmo que executável/
   flags, dedup da rodada e login recomendado enxergam; flags do
   config do udl continuam anexadas como em toda chamada);
-- o dono é quem emite o banner, inclusive o progresso escalonado
+- o dono produz as telas do banner, inclusive o progresso escalonado,
+  mas quem emite é o pai: no a-Shell o ``progress`` da thread do
+  filho delegado não chega ao banner (ios_system só registra a
+  primeira thread), então as telas sobem pelo arquivo de progresso
+  e o pai reemite na thread principal, com partida própria desde a
+  importação, heartbeat de 2 s sem tela nova e ``--done`` só no fim
+  da rodada. Detalhe:
   (``[01/10] Nome - Download/Capa/Letra/LRCRED - sincronizada/Tags/
   Pronta ✓``, nome cortado com ``…``, etapa inteira, ≤ 32,
   buffer ordenado por item na ordem total, 1 s por tela, sem
-  intercalar nem descartar etapa): o núcleo não emite banner
-  por cima, não sobrescreve o andamento durante a delegação (o
-  batimento só renova a marca ``ativo``), não intercala telas
-  por cima do buffer do dono e não zera o anel cumulativo --
-  só grava o andamento inicial do link e, entre tentativas, a
-  tela de espera do Atalho. Heartbeat/"processando a fila" é só
+  intercalar nem descartar etapa): o núcleo não intercala tela
+  própria por cima do buffer do dono nem zera o anel cumulativo
+  -- só a partida/heartbeat e, entre tentativas, a tela de
+  espera do Atalho. Heartbeat/"processando a fila" é só
   do Atalho, nunca do terminal (sem ``--atalho`` o delegado nem
   recebe a flag e a saída rica dele herda o terminal);
 - o dono prefixa o banner com ``Fila i/N ·`` (só com mais de 1
@@ -82,11 +88,13 @@ import time
 from collections.abc import Callable, Iterable
 from fractions import Fraction
 
+from ultra_core import _partida
 from ultra_core.atalho import motivo_curto, nome_curto, prefixo_download, prefixo_fila
 from ultra_core.demora import tela_espera_atalho, vigia_padrao, vigiar
 from ultra_core.fila import (
     ATIVO_VALIDADE_S,
     ENV_ANEL,
+    ENV_EXECUTADOS,
     ENV_MODO,
     ENV_POSICAO,
     ENV_SESSAO,
@@ -878,6 +886,12 @@ def baixar_fila(
         )
         print(f"⚠ {rodada} ({motivo_curto(motivo)})")
         return 1
+    finally:
+        if atalho:
+            # Quem fecha o banner é o consumidor, depois do resumo
+            # total: o `--done` do dono do link é ignorado no
+            # encaminhamento (rodada com vários links não fecha no 1º).
+            _partida.fechar()
 
 
 def _baixar_fila_impl(
@@ -1004,18 +1018,24 @@ def _baixar_fila_impl(
             item.perfil = config.perfil
         posicao = f"{indice}/{total}"
         nome_conhecido = f.nome_do_item(item)
+        dono_inicial = resolver_dono(config, item)
+        flags_config_iniciais = config_do_item(config, item).flags(dono_inicial) if dono_inicial else []
+        # Dry-run (rodada, item ou config do dono) é simulação:
+        # sem andamento nem canal de telas, só o resumo total.
+        simulando = "--dry-run" in (*extras, *item.flags, *flags_config_iniciais)
         # Direto não diz "Fila" no banner/andamento: é Download i/N.
         prefixo = prefixo_download(indice, total) if somente_iniciais else prefixo_fila(indice, total)
         corpo = (
             nome_curto(nome_conhecido, 32 - len(prefixo)) if nome_conhecido else rotulo_com_nome(item.link)
         )
-        f.gravar_andamento(
-            prefixo + corpo,
-            nome_conhecido,
-            programa=resolver_dono(config, item) or item.programa,
-            posicao=posicao,
-            modo=MODO_DIRETO if somente_iniciais else "",
-        )
+        if not simulando:
+            f.gravar_andamento(
+                prefixo + corpo,
+                nome_conhecido,
+                programa=dono_inicial or item.programa,
+                posicao=posicao,
+                modo=MODO_DIRETO if somente_iniciais else "",
+            )
         # Flags digitadas na rodada viram parte do pedido: o comando
         # leva uma vez só e o .falhou guarda p/ o retry repetir o
         # mesmo pedido (perfil já viaja no item).
@@ -1076,6 +1096,7 @@ def _baixar_fila_impl(
         ambiente = {
             ENV_SESSAO: "1",
             ENV_POSICAO: posicao,
+            ENV_EXECUTADOS: posicao,
             **anel.ambiente(indice, total),
             **ambiente_resolucao,
         }
@@ -1093,14 +1114,19 @@ def _baixar_fila_impl(
                     # Captura para agregar o JSON e suprimir o resumo
                     # do link: o resumo final é de quem consumiu.
                     # Avisos/erros do dono continuam saindo no stderr.
-                    codigo, saida, erro_texto = programas.executar_capturado(
-                        comando,
-                        timeout=None,
-                        programa=dono,
-                        base=base,
-                        ambiente=ambiente,
-                        batimento=f.marcar_ativo,
-                    )
+                    # Banner é do pai (primeira thread): o dono escreve
+                    # as telas no arquivo de progresso e o pai reemite;
+                    # a fase cobre sonda/importação do dono até a 1ª tela.
+                    _partida.fase("delegando")
+                    with programas.arquivo_progresso(dono, ativo=not simulando) as progresso:
+                        codigo, saida, erro_texto = programas.executar_capturado(
+                            comando,
+                            timeout=None,
+                            programa=dono,
+                            base=base,
+                            ambiente={**ambiente, **progresso},
+                            batimento=f.marcar_ativo,
+                        )
                     # Atalho: stderr do dono é só fonte do motivo
                     # sanitizado; repassar cru vazaria barra/log.
                     avisar_antes_resumo(erro_texto, atalho=atalho)
@@ -1176,7 +1202,7 @@ def _baixar_fila_impl(
                 espera_conhecida=restante,
             ) as espera_demora:
                 while restante > 0:
-                    if atalho or atalho_json:
+                    if (atalho or atalho_json) and not simulando:
                         # Banner do Atalho com regressiva (<= 32, texto
                         # puro): sem isto ele congela e some aos 30 s.
                         f.gravar_andamento(
@@ -1190,11 +1216,14 @@ def _baixar_fila_impl(
                             posicao=posicao,
                             modo=MODO_DIRETO if somente_iniciais else "",
                         )
-                    passo = min(5.0, restante)
+                    if atalho:
+                        _partida.fase("aguardando")
+                    passo = min(1.0 if atalho else 5.0, restante)
                     (dormir or time.sleep)(passo)
                     restante -= passo
                     espera_demora.atualizar(proxima_em=restante)
                     vigia_padrao().tick()
+                    _partida.renovar()
                     f.marcar_ativo()
         if codigo == 0 and dono:
             concluidas.add(destino)

@@ -153,7 +153,33 @@ links -- ver abaixo; `Fila i/N` no título do banner só
 quando a rodada tem mais de 1 link -- desenho de 32 caracteres),
 baixando os próprios e delegando os do outro programa ao dono em
 sessão externa do Atalho: ambiente `ULTRA_DL_FILA_SESSAO=1`,
-`ULTRA_DL_FILA_POSICAO=i/N` e, com mais de 1 link na rodada,
+`ULTRA_DL_FILA_POSICAO=i/N`, `ULTRA_DL_FILA_EXECUTADOS=i/N`
+(posição na rodada executada: `retry 1` com 2 falhas manda
+posição `1/2` p/ o título e executados `1/1` p/ o `--done`;
+dono novo sem canal/SEM_DONE só suprime o fechamento com
+executados `i < N` e, sem o sinal de consumidor antigo, fecha
+em vez de pendurar o banner -- no multi-item antigo fecha entre
+itens e o próximo reabre com as telas dele),
+`ULTRA_DL_FILA_SEM_DONE=1` (quem consome é dono do banner e fecha
+só no fim da rodada; o delegado não manda `--done` no meio --
+consumidores irmãos sem canal de arquivo usam o mesmo sinal).
+Banner aberto sempre fecha exatamente uma vez em qualquer saída
+(erro de sintaxe/validação, dry-run/simulação tardia, exceção,
+ajuda tardia), sem fechar o banner do pai delegado; dry-run
+detectável antes não abre, tardio fecha sem telas, resumo mantido.
+Ajuda/versão global antes do subcomando no repasse (`udl deezer
+--help dl --atalho LINK`, `--version`, abreviações `--he`/`--vers`
+do qobuz/tidal) é pedido terminal do dono e não abre banner;
+`--help` depois do `dl` segue vetado e termo depois do `--` é dado
+(o dono escreve cada tela `progress ...` nesse arquivo e quem
+consome -- primeira thread do processo, a única que o ios_system
+do a-Shell registra -- reemite no banner na ordem, com piso de
+anel e heartbeat de 2 s sem tela nova; da thread do filho o
+comando nativo se perdia e o banner ficava em 0% até o timeout),
+`<PROGRAMA>_DL_ATALHO=1` (protocolo novo, coordenado com os PRs
+dos programas donos e ainda não publicado no PyPI: dono antigo,
+sem o arquivo, degrada p/ o heartbeat do pai) e, com mais de 1
+link na rodada,
 `ULTRA_DL_FILA_ANEL=feito/total` -- a base cumulativa do anel do
 Atalho (desde a 0.10.3 publicada no PyPI):
 o anel nunca zera entre links da fila/direto/retry, porque o
@@ -190,10 +216,12 @@ com buffer ordenado por item na ordem total no paralelo --
 etapas completas de um item antes das do próximo, numeração
 geral no misto, 1 s por tela, sem intercalar e sem descartar/
 coalescer etapa, Pronta/Falha na ordem do item; `%` só no
-anel) e quem emite é o programa dono, inclusive delegado --
-o núcleo não emite banner por cima, não sobrescreve o
-andamento durante a delegação, não intercala telas por cima
-do buffer do dono e não zera o anel cumulativo (progresso
+anel). Quem exibe no banner é quem consome (partida já na
+importação pela porta do udl, fases carregando/configuração/
+preparando/delegando, telas do dono reemitidas do arquivo de
+progresso sem atraso, heartbeat sem tela nova e `--done` só no
+fim da rodada): o núcleo não intercala tela própria por cima
+do buffer do dono nem zera o anel cumulativo (progresso
 escalonado desde a 0.10.4 publicada no PyPI em 2026-12-25;
 buffer ordenado na 0.10.5 publicada no PyPI em 2026-12-25;
 a 0.10.6 publicada traz formato/local das letras). Sem evento de etapa, vale a rotação de 2,5 s com
@@ -209,7 +237,10 @@ link atual à fila. Programa dono não instalado: o item falha com a
 instrução de instalação e os demais seguem.
 
 **Download direto no Atalho** (`udl dl --atalho LINK`, desde a
-0.10.0 publicada no PyPI): sem `@fila`, o `--atalho` pode vir
+0.10.0 publicada no PyPI; forma sem `dl` -- `udl --atalho LINK`
+ou `udl LINK --atalho` -- reconhece na partida toda referência
+válida do roteador: host sem esquema, app link, prefixo
+`programa:<id>`, `@fila` e ISRC/ID com `--em`/padrão do config): sem `@fila`, o `--atalho` pode vir
 antes, entre ou depois dos links, misto Qobuz+Tidal+Deezer inclusive, e o
 resultado é **um resumo total único** em texto puro com
 `Artista — Título` em sucesso, parcial, falha e já existia
@@ -334,16 +365,18 @@ Chaves: `accent_color`, `programa_padrao`, `isrc_padrao`,
 4. módulo Python instalado (`python -m qobuz_dl`/`tidal_dl`/`deezer_dl`, editável
    registrado inclusive), caminho do a-Shell quando o script de entrada não
    está no PATH;
-5. só o Deezer, último recurso: clone validado irmão do clone do ultra-core
-   (`<pai do ultra-core>/deezer-dl-ultra`) ou em `~/deezer-dl-ultra`, porque ele
-   ainda não está no PyPI e vive como clone editável ao lado do núcleo. O clone
-   só vale com `pyproject.toml` (`name = "deezer-dl-ultra"` em `[project]`) e os
-   marcadores `deezer_dl/__init__.py`, `__main__.py` e `fila.py`; nunca a pasta
-   atual. O filho (sonda e execução, direto/fila/Atalho/retry/nome/doctor) roda
-   `python -m deezer_dl` com `PYTHONPATH` = clone + raiz do ultra-core, então
-   funciona sem instalação editável registrada, igual ao instalado em toda
-   porta. Explícito, PATH e módulo instalado continuam vencendo o clone, e
-   explícito quebrado não cai para ele.
+5. último recurso igual para os três: clone validado irmão do clone do
+   ultra-core (`<pai do ultra-core>/<programa>-dl-ultra`) ou em
+   `~/<programa>-dl-ultra`, porque no a-Shell eles vivem como clones
+   editáveis lado a lado, sem PATH nem módulo registrado. O clone só vale
+   com `pyproject.toml` (nome do pacote em `[project]`) e os marcadores
+   `<modulo>/__init__.py`, `__main__.py` e o módulo leve de fila
+   (`auxiliares/fila.py` no qobuz/tidal, `fila.py` no deezer); nunca a
+   pasta atual. O filho (sonda e execução, direto/fila/Atalho/retry/nome/
+   doctor) roda `python -m <modulo>` com `PYTHONPATH` = clone + raiz do
+   ultra-core, então funciona sem instalação editável registrada, igual
+   ao instalado em toda porta. Explícito, PATH e módulo instalado
+   continuam vencendo o clone, e explícito quebrado não cai para ele.
 
 No Windows, nome sem extensão só casa via `PATHEXT`: um arquivo
 pelado `qdl`/`tdl` não sombreia mais o `qdl.exe`/`tdl.exe` (PR #36;
@@ -376,9 +409,11 @@ sem clone reconhecido, o aviso aponta deixar o clone em
 `executavel_deezer`), e o `.falhou` grava esse próximo passo com
 `udl retry`. Depois de instalar, confira com `udl doctor` -- ele
 mostra a origem de cada programa (`configurado`/`path`/`modulo`/
-`clone`, com a pasta do clone). Se o programa já estiver instalado
-fora do PATH, aponte com `udl config set executavel_qobuz <caminho>`
-(ou `executavel_tidal`/`executavel_deezer`).
+`clone`, com a pasta do clone). Clone editável ao lado do ultra-core
+ou em `~/<programa>-dl-ultra` também é reconhecido sozinho. Se o
+programa já estiver instalado fora do PATH, aponte com
+`udl config set executavel_qobuz <caminho>` (ou
+`executavel_tidal`/`executavel_deezer`).
 
 ## Novidades sugeridas (não implementadas)
 
@@ -417,7 +452,7 @@ têm pip próprio.
   dispositivo, Python, config,
   downloads padrão, cache, terminal e os três programas, cada um com
   a origem da resolução (`origem`/`clone` no JSON; `clone em
-  ~/deezer-dl-ultra` no painel/home/rotear); `--json` entrega
+  ~/<programa>-dl-ultra` no painel/home/rotear); `--json` entrega
   estruturado, o item **Lixeira** mostra tamanho/itens/regra e o
   que liberou (objeto `trash` no JSON; `--fix` força a varredura
   ignorando o throttle de 24h, `--dry-run` só simula) e

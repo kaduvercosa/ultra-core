@@ -46,8 +46,10 @@ import json
 import time
 from collections.abc import Iterable
 
+from ultra_core import _partida
 from ultra_core.fila import (
     ATIVO_VALIDADE_S,
+    ENV_EXECUTADOS,
     ENV_MODO,
     ENV_POSICAO,
     ENV_SESSAO,
@@ -381,6 +383,9 @@ def retry_fila(
         motivo = motivo_do_stderr(str(erro)) or "falha sem detalhe do programa"
         print(f"⚠ Retry: não consegui concluir a rodada ({motivo})")
         return 1
+    finally:
+        if atalho:
+            _partida.fechar()  # banner fecha no consumidor, após o resumo
 
 
 def _retry_fila_impl(
@@ -487,15 +492,21 @@ def _retry_fila_impl(
         comeco = time.monotonic()
         nome = f.nome_do_item(item)
         falta = _falta_conhecida(item)
+        # Dry-run guardado no item/rodada/config é simulação:
+        # sem andamento nem canal de telas, só o resumo.
+        dono_inicial = resolver_dono(config, item)
+        flags_config_iniciais = config_do_item(config, item).flags(dono_inicial) if dono_inicial else []
+        simulando = "--dry-run" in (*extras, *item.flags, *flags_config_iniciais)
         # Banner ≤ 32: posição entre os falhos + nome; o andamento
         # guarda também a tela do que falta, quando conhecida.
-        f.gravar_andamento(
-            titulo_retry(posicao, total_falhos, nome),
-            titulo_falta(falta) if falta else nome,
-            programa=resolver_dono(config, item) or item.programa,
-            posicao=f"{posicao}/{total_falhos}",
-            modo=MODO_RETRY,
-        )
+        if not simulando:
+            f.gravar_andamento(
+                titulo_retry(posicao, total_falhos, nome),
+                titulo_falta(falta) if falta else nome,
+                programa=dono_inicial or item.programa,
+                posicao=f"{posicao}/{total_falhos}",
+                modo=MODO_RETRY,
+            )
         if not atalho:
             print(titulo_retry(posicao, total_falhos, nome))
             if falta:
@@ -550,6 +561,9 @@ def _retry_fila_impl(
         ambiente = {
             ENV_SESSAO: "1",
             ENV_POSICAO: f"{posicao}/{total_falhos}",
+            # Executados: `retry 1` roda 1 de 1, mesmo com 2 falhos
+            # (a POSICAO 1/2 fica só p/ o título `Retry 1/2`).
+            ENV_EXECUTADOS: f"{1 if somente is not None else posicao}/{len(selecionados)}",
             ENV_MODO: MODO_RETRY,
             **ambiente_resolucao,
             # Reserva conta os falhos selecionados da rodada.
@@ -561,14 +575,16 @@ def _retry_fila_impl(
             # terminal e inclusive com código 1 de parcial. No
             # terminal avisos/erros do dono saem no stderr; no Atalho
             # o resultado final é só o resumo do retry.
-            codigo, saida, erro_texto = programas.executar_capturado(
-                comando,
-                timeout=None,
-                programa=dono,
-                base=base,
-                ambiente=ambiente,
-                batimento=f.marcar_ativo,
-            )
+            _partida.fase("delegando")
+            with programas.arquivo_progresso(dono, ativo=not simulando) as progresso:
+                codigo, saida, erro_texto = programas.executar_capturado(
+                    comando,
+                    timeout=None,
+                    programa=dono,
+                    base=base,
+                    ambiente={**ambiente, **progresso},
+                    batimento=f.marcar_ativo,
+                )
         except ProgramaAusente as erro:
             motivos[id(item)] = str(erro)
             avisar_antes_resumo(f"[!] {erro}", atalho=atalho)

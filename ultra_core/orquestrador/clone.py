@@ -1,32 +1,31 @@
-"""Clone irmão do deezer-dl-ultra: descoberta validada, último recurso.
+"""Clones irmãos dos programas ultra: descoberta validada, último recurso.
 
-O deezer-dl-ultra ainda não está no PyPI: na prática ele vive como
-clone (editável ou não) ao lado do clone do ultra-core
-(``~/deezer-dl-ultra`` ao lado de ``~/ultra-core``), sem executável
-no PATH e sem módulo instalado neste interpretador. Sem esta
-descoberta, o ``udl`` tratava o Deezer como ausente -- fila/Atalho
-caíam em ``.falhou`` com instrução de ``pip install`` impossível e o
-nome do link ficava tipo+id -- mesmo com o clone presente e válido.
+No a-Shell os programas vivem como clones editáveis lado a lado
+(``~/ultra-core``, ``~/qobuz-dl-ultra``, ``~/tidal-dl-ultra`` e
+``~/deezer-dl-ultra``), muitas vezes sem executável no PATH e sem
+módulo registrado neste interpretador. Sem esta descoberta, a fila
+compartilhada enxergava os itens, mas o ``udl`` tratava o programa
+dono como ausente e não conseguia baixar/delegar.
 
 Ordem (quem vence continua vencendo): executável explícito
 (config/ambiente), comando no PATH e módulo instalado resolvem
 antes; só então o clone entra. Candidatos, nesta ordem:
 
-1. irmão do clone do ultra-core (``<pai do ultra-core>/deezer-dl-ultra``),
+1. irmão do clone do ultra-core (``<pai do ultra-core>/<programa>``),
    só quando a raiz de onde o ``ultra_core`` importa é mesmo um clone
    do ultra-core (``pyproject.toml`` com ``name = "ultra-core"`` e
    ``ultra_core/__init__.py``) -- instalado em ``site-packages`` não
    gera candidato irmão;
-2. ``~/deezer-dl-ultra`` (a casa do usuário).
+2. ``~/<programa>`` (a casa do usuário).
 
 Nunca a pasta atual: clone plantado no cwd não executa. Candidato só
-vale validado -- ``pyproject.toml`` com ``name = "deezer-dl-ultra"``
-na seção ``[project]`` e os marcadores ``deezer_dl/__init__.py``,
-``deezer_dl/__main__.py`` e ``deezer_dl/fila.py`` --, então pasta
-homônima qualquer não vira programa. Quem chama roda o filho com
+vale validado -- ``pyproject.toml`` com o nome do pacote na seção
+``[project]`` e os marcadores do pacote (``__init__.py``,
+``__main__.py`` e o módulo leve de fila) --, então pasta homônima
+qualquer não vira programa. Quem chama roda o filho com
 ``PYTHONPATH`` = clone + raiz do ultra-core (nesta ordem, antes do
-herdado): o ``deezer_dl`` vem do clone e o ``ultra_core`` é o mesmo
-deste processo, sem depender de instalação editável registrada.
+herdado): o pacote do programa vem do clone e o ``ultra_core`` é o
+mesmo deste processo, sem depender de instalação editável registrada.
 
 Módulo leve de propósito (só biblioteca padrão): a fila
 compartilhada importa daqui para a rota de nome sem puxar o
@@ -40,15 +39,29 @@ import re
 import sys
 from collections.abc import Mapping
 
-_PACOTE_DEEZER = "deezer-dl-ultra"
 _PACOTE_ULTRA = "ultra-core"
-_MARCADORES = (
-    os.path.join("deezer_dl", "__init__.py"),
-    os.path.join("deezer_dl", "__main__.py"),
-    os.path.join("deezer_dl", "fila.py"),
-)
+# programa -> (pacote, módulo, módulo leve de fila)
+_PROGRAMAS: dict[str, tuple[str, str, str]] = {
+    "qobuz": ("qobuz-dl-ultra", "qobuz_dl", "qobuz_dl.auxiliares.fila"),
+    "tidal": ("tidal-dl-ultra", "tidal_dl", "tidal_dl.auxiliares.fila"),
+    "deezer": ("deezer-dl-ultra", "deezer_dl", "deezer_dl.fila"),
+}
 _SECAO = re.compile(r"^\s*\[([^\]]+)\]\s*(?:#.*)?$")
 _NOME = re.compile(r"""^\s*name\s*=\s*["']([^"']+)["']""")
+
+
+def _marcadores(modulo: str, modulo_fila: str) -> tuple[str, ...]:
+    partes_fila = modulo_fila.split(".")
+    return (
+        os.path.join(modulo, "__init__.py"),
+        os.path.join(modulo, "__main__.py"),
+        os.path.join(*partes_fila) + ".py",
+    )
+
+
+def modulo_fila_clone(programa: str) -> str:
+    """Módulo leve de fila do programa (contrato ``nome LINK``)."""
+    return _PROGRAMAS[programa][2]
 
 
 def raiz_ultra_core() -> str:
@@ -99,15 +112,16 @@ def _validar(caminho: str, pacote: str, marcadores: tuple[str, ...]) -> str:
     return real
 
 
-def candidatos_clone_deezer() -> list[str]:
-    """Onde o clone do deezer pode estar, em ordem (sem validar)."""
+def candidatos_clone(programa: str) -> list[str]:
+    """Onde o clone do programa pode estar, em ordem (sem validar)."""
+    pacote = _PROGRAMAS[programa][0]
     candidatos: list[str] = []
     raiz = raiz_ultra_core()
     if _validar(raiz, _PACOTE_ULTRA, (os.path.join("ultra_core", "__init__.py"),)):
-        candidatos.append(os.path.join(os.path.dirname(raiz), _PACOTE_DEEZER))
+        candidatos.append(os.path.join(os.path.dirname(raiz), pacote))
     casa = os.path.expanduser("~")
     if casa and casa != "~":
-        candidatos.append(os.path.join(casa, _PACOTE_DEEZER))
+        candidatos.append(os.path.join(casa, pacote))
     unicos: list[str] = []
     for candidato in candidatos:
         real = os.path.realpath(candidato)
@@ -116,22 +130,33 @@ def candidatos_clone_deezer() -> list[str]:
     return unicos
 
 
-def clone_deezer() -> str:
-    """Clone validado do deezer-dl-ultra (irmão ou casa); "" se nenhum."""
-    for candidato in candidatos_clone_deezer():
-        valido = _validar(candidato, _PACOTE_DEEZER, _MARCADORES)
+def clone_programa(programa: str) -> str:
+    """Clone validado do programa (irmão ou casa); "" se nenhum."""
+    pacote, modulo, modulo_fila = _PROGRAMAS[programa]
+    for candidato in candidatos_clone(programa):
+        valido = _validar(candidato, pacote, _marcadores(modulo, modulo_fila))
         if valido:
             return valido
     return ""
 
 
+def candidatos_clone_deezer() -> list[str]:
+    """Compatibilidade: candidatos do clone do deezer."""
+    return candidatos_clone("deezer")
+
+
+def clone_deezer() -> str:
+    """Compatibilidade: clone validado do deezer-dl-ultra."""
+    return clone_programa("deezer")
+
+
 def ambiente_clone(clone: str, base: Mapping[str, str] | None = None) -> dict[str, str]:
     """Ambiente do filho da rota clone: ``PYTHONPATH`` clone+ultra.
 
-    O herdado continua depois (sem duplicar clone/raiz): o
-    ``deezer_dl`` resolve no clone e o ``ultra_core`` na mesma raiz
-    deste processo, mesmo com ``PYTHONPATH`` herdado apontando para
-    outra cópia. ``PYTHONSAFEPATH=1`` tira a pasta atual da frente do
+    O herdado continua depois (sem duplicar clone/raiz): o pacote do
+    programa resolve no clone e o ``ultra_core`` na mesma raiz deste
+    processo, mesmo com ``PYTHONPATH`` herdado apontando para outra
+    cópia. ``PYTHONSAFEPATH=1`` tira a pasta atual da frente do
     ``sys.path`` do filho (Python 3.11+): módulo plantado no cwd não
     substitui o clone validado que a sonda aprovou fora dele.
     """
@@ -160,9 +185,9 @@ def comando_clone(modulo: str, versao: tuple[int, ...] | None = None) -> list[st
     """Argv base da rota clone sem a pasta atual no ``sys.path``.
 
     ``python -P -m modulo`` no 3.11+; no 3.10, bootstrap equivalente
-    via ``-c``. Sem isso, ``deezer_dl`` plantado no cwd executaria no
-    lugar do clone validado (a sonda roda isolada e aprovaria o
-    clone, a execução real rodaria o plantado).
+    via ``-c``. Sem isso, pacote plantado no cwd executaria no lugar
+    do clone validado (a sonda roda isolada e aprovaria o clone, a
+    execução real rodaria o plantado).
     """
     atual = sys.version_info if versao is None else versao
     if tuple(atual[:2]) >= (3, 11):

@@ -67,6 +67,18 @@ está na skill de cada programa.
 - Correção de Atalho só fecha com validação no iPhone/a-Shell real;
   teste simulado prova a lógica, não o aparelho. Até lá, diga o que falta
   validar em vez de declarar fechado.
+- Partida (`comando_baixa` leve, pré-argparse) reconhece o que o parser/
+  roteador aceita: referência pelada (host sem esquema, app link,
+  prefixo `programa:<id>`, `@fila`; ISRC/ID com `--em`/padrão do config
+  no udl), opção válida da `fila` antes/depois da ação conforme o parser
+  de cada programa e `-v`/`-vv`/`-vvv` combinados (com ação global, ex.
+  `-vr`, nunca). Consulta, ajuda e simulação (`--simular`/`--dry-run`)
+  não abrem banner. Fechamento do banner delegado: canal de progresso
+  ou `ULTRA_DL_FILA_SEM_DONE=1` = pai fecha no fim; sem eles, dono decide
+  por `ULTRA_DL_FILA_EXECUTADOS=i/N` (rodada executada, não a posição
+  informativa -- `retry 1` com 2 falhas é executados `1/1`); sem sinal
+  de consumidor antigo, dono fecha em vez de pendurar (multi-item antigo
+  fecha entre itens e o próximo reabre; validar no aparelho).
 
 ## Fila única, portas e retry
 

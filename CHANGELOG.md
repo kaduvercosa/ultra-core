@@ -5,6 +5,94 @@
 - **Respiro entre blocos de faixa:** a saída sequencial/paralela insere
   uma única linha em branco entre grupos concluídos sem criar uma linha
   vazia antes da primeira faixa nem quebrar a escrita atômica dos workers.
+  Linhas vivas começam separadas, atualizam no mesmo lugar e deixam
+  espaço antes da próxima saída permanente.
+- **Atalho: ajuda/versão global no repasse sem banner (sem
+  publicar):** `udl deezer --help dl --atalho LINK` (idem
+  `--version` e abreviações `--he`/`--vers` do qobuz/tidal) é
+  pedido terminal do dono e não abre mais o banner da partida;
+  `--help` depois do `dl` segue vetado, termo depois do `--`
+  continua dado e valor com `=` (`--ui=--help`) não é ajuda.
+  Irmãos auditados: qobuz/tidal/deezer já vetavam ajuda/versão
+  global antes do comando (regressão travada nos três).
+
+- **Atalho: banner aberto sempre fecha, exatamente uma vez (sem
+  publicar):** posse do banner sobrevive à transferência p/ o
+  emissor (`parar()` não apaga o aberto); qualquer saída -- erro
+  de sintaxe/validação, dry-run/simulação tardia, exceção, ajuda
+  tardia, `SystemExit` -- fecha com `progress --done` uma vez
+  (`finally` do `main` + `atexit`), sem fechar o banner do pai
+  delegado/canal/`SEM_DONE`. `fila baixar --tentativas +2/-2` e
+  `--espera +.5/-1` valem igual à CLI (`int()`/`float()`);
+  repasse reconhece abreviação longa única dos donos com
+  `allow_abbrev` (qobuz/tidal) e as opções válidas da `fila` de
+  cada dono antes da ação. Dry-run detectável antes não abre;
+  detectado tarde, fecha sem telas de download, resumo mantido.
+
+- **Atalho: forma sem `dl`, fila e `--done` do retry único (sem
+  publicar):** a partida reconhece toda referência válida do
+  roteador na forma sem `dl` (`tidal.com/browse/track/9`,
+  `deezer:3135556`, host sem esquema www/open/play, app link,
+  prefixo `programa:<id>`, `@fila`/`@lista` e ISRC/ID com `--em`
+  ou `isrc_padrao`/`id_padrao` do config, leitura leve sem importar
+  a CLI); consulta, ajuda e simulação (`--simular`/`--dry-run`)
+  não ligam. `fila` só baixa com as opções da ação (opção antes da
+  ação é erro de uso do parser manual). Consumidor passa
+  `ULTRA_DL_FILA_EXECUTADOS=i/N` (rodada executada; `retry 1` com
+  2 falhas é `1/1`, a posição `1/2` fica só p/ o título): dono
+  novo sem canal/SEM_DONE decide o `--done` por esse sinal e, sem
+  sinal (consumidor antigo), fecha em vez de pendurar o banner --
+  no multi-item antigo fecha entre itens e o próximo reabre com
+  as telas dele (reabertura só o aparelho prova). `--` conforme
+  o parser manual: `--atalho -- LINK` e `fila retry -- 1
+  --atalho` ligam a partida; dry-run/ajuda depois do `--` no
+  `dl`/`fila` vetam (voltam a ser flag), no repasse são termo do
+  dono; repasse com referência pelada ou `--` antes do
+  subcomando é erro do dono e não abre banner, `fila baixar` do
+  dono abre. Erro inicial fecha o banner (`fechar()` no fim do
+  `main`, respeitando o dono); dry-run delegado sem andamento
+  nem canal de telas, resumo preservado.
+
+- **Atalho: coordenação do `--done` e simulação sem banner:** o
+  pai passa `ULTRA_DL_FILA_SEM_DONE=1` junto do canal de progresso
+  (fecha só no fim da rodada; consumidores irmãos sem canal usam o
+  mesmo sinal) e a partida do udl/`-m` só liga em comando que
+  baixa -- consulta, ajuda e `--simular` com ambiente herdado não
+  emitem banner enganoso. Motor de letras: `_inject_metadata` sem
+  instância completa (`self=None`/`__new__` sem `settings`) usa o
+  padrão linha por linha em vez de `AttributeError`.
+
+- **Atalho delegado sem timeout em 0%:** `python3 -m ultra_core dl
+  --atalho LINK` (deezer/qobuz/tidal) ganha a partida dos irmãos no
+  pai -- primeiro `progress` já na importação pela porta do udl,
+  fases carregando/configuração/preparando/delegando, heartbeat de
+  2 s e `--done` só no fim da rodada. O dono delegado escreve as
+  telas escalonadas no arquivo `ULTRA_DL_FILA_PROGRESSO` (com
+  `<PROGRAMA>_DL_ATALHO=1` no ambiente) e o pai reemite na thread
+  principal enquanto captura a saída, sem engolir nem atrasar: da
+  thread do filho o `progress` nativo não chegava ao banner
+  (ios_system só registra a primeira thread) e a sonda `--version`
+  importava o dono em silêncio antes disso. Sonda sem herdar o
+  ambiente do banner; dono antigo degrada p/ o heartbeat do pai.
+  Revisão (devin): em `-m` quem liga é o `__main__` antes da CLI
+  (na importação do pacote o `argv[0]` ainda é `-m`; biblioteca de
+  irmão segue sem banner), a partida aceita o a-Shell `darwin` com
+  HOME no container (mesmo critério leve do detector de
+  dispositivo; macOS comum não liga) e, entre links, a fase
+  `delegando` preserva a fração cumulativa do dono em vez de
+  reaplicar a da partida sobre o piso (anel saltava p/ 901/902 e o
+  heartbeat avançava). Protocolo coordenado com os PRs dos donos
+  (qobuz/tidal/deezer): esta é a ponta consumidora; sem publicar.
+
+- **Clone irmão igual para qobuz/tidal/deezer:** a descoberta validada
+  de clone editável irmão do ultra-core ou em `~/<programa>-dl-ultra`,
+  que só existia para o deezer, agora vale também para qobuz e tidal.
+  No a-Shell, com os clones lado a lado e sem PATH/módulo registrado,
+  a fila compartilhada enxerga e chama o programa dono em
+  direto/fila/retry/Atalho/nome/doctor/home/rotear, com `PYTHONPATH`
+  clone+ultra e origem `clone` no doctor. Explícito/PATH/módulo
+  instalado continuam vencendo; explícito quebrado não cai para o
+  clone e clone no cwd nunca vale.
 
 ## 0.10.9 - 2026-12-30
 

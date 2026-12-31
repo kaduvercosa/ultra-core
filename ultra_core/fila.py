@@ -83,7 +83,7 @@ from typing import Any
 
 from ultra_core.demora import vigia_padrao
 from ultra_core.executores import isolada, thread_isolada
-from ultra_core.orquestrador.clone import ambiente_clone, clone_deezer, comando_clone
+from ultra_core.orquestrador.clone import ambiente_clone, clone_programa, comando_clone, modulo_fila_clone
 from ultra_core.orquestrador.referencia import DEEZER, PROGRAMAS, QOBUZ, TIDAL, rotear
 from ultra_core.plataforma import (
     detectar_dispositivo,
@@ -107,9 +107,11 @@ __all__ = [
     "BATIMENTO_S",
     "BUSCA_TIMEOUT_S",
     "ENV_ANEL",
+    "ENV_EXECUTADOS",
     "ENV_FILA_DIR",
     "ENV_MODO",
     "ENV_POSICAO",
+    "ENV_PROGRESSO",
     "ENV_SESSAO",
     "LIMPAR_OPCOES",
     "LISTAR_ORCAMENTO_S",
@@ -183,6 +185,13 @@ ENV_SEM_MIGRACAO = "ULTRA_DL_FILA_SEM_MIGRACAO"
 # resumo continua único porque quem chamou captura a saída.
 ENV_SESSAO = "ULTRA_DL_FILA_SESSAO"
 ENV_POSICAO = "ULTRA_DL_FILA_POSICAO"
+# Posição na rodada EXECUTADA (`i/N`): a POSICAO é informativa
+# (retry 1 de 2 falhos manda `1/2` executando um só) e ambígua p/
+# decidir o `--done`; EXECUTADOS diz quantos itens esta rodada
+# realmente roda. Dono novo sem canal/SEM_DONE só suprime o
+# `--done` com EXECUTADOS `i < N`; sem o sinal (consumidor antigo)
+# ele fecha, p/ o retry único não deixar o banner pendurado.
+ENV_EXECUTADOS = "ULTRA_DL_FILA_EXECUTADOS"
 ENV_MODO = "ULTRA_DL_FILA_MODO"
 # Base cumulativa do anel do Atalho na rodada (``feito/total`` em
 # unidades finas): o a-Shell guarda o maior ``done`` já enviado ao
@@ -194,6 +203,15 @@ ENV_MODO = "ULTRA_DL_FILA_MODO"
 # próximo link. Dono antigo ignora a variável e degrada p/ o anel
 # por link de antes.
 ENV_ANEL = "ULTRA_DL_FILA_ANEL"
+# Arquivo de progresso do banner: quem consome cria e passa o caminho;
+# partida/emissor do dono anexam cada comando `progress ...` nele (flush
+# por linha) em vez de chamar o comando nativo da thread do filho, que o
+# ios_system do a-Shell não registra (só a primeira thread do processo, a
+# do consumidor) -- era o banner em 0% com timeout no delegado. Quem
+# consome lê o arquivo enquanto espera e reemite cada tela na thread
+# principal, na ordem, com piso de anel; o `--done` é do consumidor.
+# Dono antigo ignora a variável e degrada p/ o heartbeat do consumidor.
+ENV_PROGRESSO = "ULTRA_DL_FILA_PROGRESSO"
 MODO_RETRY = "retry"
 MODO_DIRETO = "direto"
 
@@ -679,8 +697,8 @@ def _nome_pelo_executavel(
 
     Só quando o módulo não importa neste interpretador. Explícito
     (config efetiva/perfil ou ambiente, mesma precedência do
-    resolvedor de download) e PATH vencem; sem eles, o Deezer cai no clone
-    validado irmão/casa (``python -m deezer_dl.fila nome LINK`` com
+    resolvedor de download) e PATH vencem; sem eles, qualquer dono
+    cai no clone validado irmão/casa (módulo leve de fila dele com
     ``PYTHONPATH`` clone+ultra, módulo leve sem importar a CLI
     inteira), igual ao download pela rota clone. A saída é o
     texto puro do contrato (``[ QOBUZ · ÁLBUM ] Artista — Título`` ou
@@ -706,10 +724,10 @@ def _nome_pelo_executavel(
                 base = [achado]
                 break
     clone = ""
-    if not base and not configurado and programa == DEEZER:
-        clone = clone_deezer()
+    if not base and not configurado:
+        clone = clone_programa(programa)
         if clone:
-            base = comando_clone("deezer_dl.fila")
+            base = comando_clone(modulo_fila_clone(programa))
     if not base:
         return None, f"módulo do {_NOME_PROGRAMA[programa]} indisponível"
     # Lançador configurado pelo nome (qdl.cmd no PATH) resolve antes

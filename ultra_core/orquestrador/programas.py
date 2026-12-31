@@ -7,11 +7,11 @@ ambiente (``ULTRA_DL_QOBUZ_CMD``/``ULTRA_DL_TIDAL_CMD``/
 (``qdl``/``qobuz-dl``, ``tdl``/``tidal-dl``, ``dzdl``/``deezer-dl``)
 -> módulo Python instalado (``python -m qobuz_dl``/``tidal_dl``/
 ``deezer_dl``), que é o caminho do a-Shell quando o script de
-entrada não está no PATH. Só o Deezer tem um último recurso: o
-clone validado irmão do ultra-core ou em ``~/deezer-dl-ultra``
-(ver ``clone.py``), porque ele ainda não está no PyPI e vive como
-clone editável ao lado do núcleo -- explícito, PATH e módulo
-instalado continuam vencendo o clone.
+entrada não está no PATH -> clone validado irmão do ultra-core ou
+em ``~/<programa>-dl-ultra`` (ver ``clone.py``), último recurso
+igual para os três: no a-Shell eles vivem como clones editáveis
+lado a lado, sem PATH nem módulo registrado. Explícito, PATH e
+módulo instalado continuam vencendo o clone.
 """
 
 from __future__ import annotations
@@ -28,12 +28,13 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from ultra_core import _partida
 from ultra_core.demora import vigia_padrao, vigiar
-from ultra_core.orquestrador.clone import ambiente_clone, clone_deezer, comando_clone
+from ultra_core.orquestrador.clone import ambiente_clone, clone_programa, comando_clone
 from ultra_core.orquestrador.config import Config
 from ultra_core.orquestrador.exceptions import ProgramaAusente, ProgramaQuebrado
 from ultra_core.orquestrador.referencia import DEEZER, QOBUZ, TIDAL
@@ -83,11 +84,11 @@ class Resolucao:
 
     ``origem``: ``configurado`` (config/ambiente), ``path`` (comando
     no PATH), ``modulo`` (módulo instalado neste interpretador,
-    editável registrado inclusive) ou ``clone`` (clone validado do
-    deezer, último recurso). Na rota clone, ``clone`` é a pasta do
-    clone e o filho precisa do ``PYTHONPATH`` de :meth:`ambiente`
-    na sonda e na execução -- sem ele, ``python -m deezer_dl`` não
-    acha o módulo que não está instalado.
+    editável registrado inclusive) ou ``clone`` (clone validado
+    irmão/casa, último recurso igual para os três). Na rota clone,
+    ``clone`` é a pasta do clone e o filho precisa do
+    ``PYTHONPATH`` de :meth:`ambiente` na sonda e na execução --
+    sem ele, ``python -m <modulo>`` não acha o pacote do clone.
     """
 
     comando: list[str]
@@ -199,6 +200,9 @@ def aviso_ausente(
         f"Se ele já estiver instalado fora do PATH, aponte com: "
         f"udl config set executavel_{programa} <caminho>"
     )
+    linhas.append(
+        f"Clone editável ao lado do ultra-core ou em ~/{dados['nome']} também é reconhecido sozinho."
+    )
     return "\n".join(linhas)
 
 
@@ -284,7 +288,8 @@ def resolver_detalhado(programa: str, config: Config) -> Resolucao | None:
     outras rotas (nem para o clone): o caminho configurado é a
     escolha do usuário e o erro precisa nomeá-lo. Sem explícito,
     PATH vence módulo instalado (editável registrado inclusive), que
-    vence o clone validado do Deezer -- último recurso, só dele.
+    vence o clone validado irmão/casa -- último recurso igual
+    para qobuz, tidal e deezer.
     """
     dados = _INFO[programa]
     explicito = configurado(programa, config)
@@ -310,18 +315,17 @@ def resolver_detalhado(programa: str, config: Config) -> Resolucao | None:
             return Resolucao([caminho], "path")
     if _spec_modulo(str(dados["modulo"])) is not None:
         return Resolucao([sys.executable, "-m", str(dados["modulo"])], "modulo")
-    if programa == DEEZER:
-        clone = clone_deezer()
-        if clone:
-            return Resolucao(comando_clone(str(dados["modulo"])), "clone", clone)
+    clone = clone_programa(programa)
+    if clone:
+        return Resolucao(comando_clone(str(dados["modulo"])), "clone", clone)
     return None
 
 
 def resolver(programa: str, config: Config) -> list[str] | None:
     """Argv do programa irmão, ou ``None`` (ver :func:`resolver_detalhado`).
 
-    Quem executa o filho usa a forma detalhada: na rota clone do
-    Deezer o argv sozinho não basta, o ``PYTHONPATH`` da
+    Quem executa o filho usa a forma detalhada: na rota clone o
+    argv sozinho não basta, o ``PYTHONPATH`` da
     :class:`Resolucao` precisa ir junto na sonda e na execução.
     """
     resolucao = resolver_detalhado(programa, config)
@@ -492,31 +496,137 @@ def _com_utf8(ambiente: Mapping[str, str] | None) -> dict[str, str]:
     return {**(os.environ if ambiente is None else ambiente), "PYTHONIOENCODING": "utf-8"}
 
 
+# Variáveis do banner que a sonda nunca herda: `--version` não é o
+# download -- com elas, a partida do dono ligaria na sonda e escreveria
+# telas no arquivo do consumidor antes do filho de verdade.
+_SEM_PROGRESSO = (
+    _partida.ENV_PROGRESSO,
+    "ULTRA_DL_FILA_SEM_DONE",
+    "ULTRA_DL_FILA_EXECUTADOS",
+    "QOBUZ_DL_ATALHO",
+    "TIDAL_DL_ATALHO",
+    "DEEZER_DL_ATALHO",
+)
+
+
+def _sem_progresso(ambiente: Mapping[str, str]) -> dict[str, str]:
+    return {chave: valor for chave, valor in ambiente.items() if chave not in _SEM_PROGRESSO}
+
+
+@contextlib.contextmanager
+def arquivo_progresso(dono: str, *, ativo: bool = True) -> Iterator[dict[str, str]]:
+    """Ambiente do banner p/ delegar ao dono: arquivo + flag do Atalho.
+
+    ``ativo=False`` (dry-run/simulação): sem canal, sem
+    `SEM_DONE` e sem ligar o Atalho do dono pelo ambiente --
+    simulação não emite tela nem andamento, só o resumo.
+
+    Herdado de um consumidor acima, o arquivo é o mesmo (as telas do
+    dono sobem até quem é a primeira thread); sem herança, cria um
+    temporário desta delegação e apaga no fim. A variável do programa
+    (``DEEZER_DL_ATALHO=1`` e irmãs) liga a partida do dono mesmo se a
+    flag da linha de comando se perder num repasse.
+    """
+    if not ativo:
+        yield {}
+        return
+    herdado = os.environ.get(_partida.ENV_PROGRESSO, "").strip()
+    caminho = herdado
+    temporario = ""
+    if not caminho:
+        descritor, temporario = tempfile.mkstemp(prefix="udl-progresso-", suffix=".log")
+        os.close(descritor)
+        caminho = temporario
+    try:
+        # O pai é dono do banner e fecha só no fim da rodada: o
+        # delegado não manda `--done` (canal + SEM_DONE, igual aos
+        # consumidores irmãos sem canal de arquivo).
+        yield {
+            _partida.ENV_PROGRESSO: caminho,
+            "ULTRA_DL_FILA_SEM_DONE": "1",
+            f"{dono.upper()}_DL_ATALHO": "1",
+        }
+    finally:
+        if temporario:
+            with contextlib.suppress(OSError):
+                os.remove(temporario)
+
+
+class _EncaminhadorProgresso:
+    """Lê o arquivo de progresso do dono e reemite as telas no banner.
+
+    O filho delegado anexa cada comando ``progress ...`` no arquivo
+    (``ULTRA_DL_FILA_PROGRESSO``); o pai drena nos laços de espera, na
+    thread principal -- a única que o ios_system registra --, na ordem
+    escrita e sem atrasar a tela escalonada (1 s/tela do dono). Linha
+    parcial (escrita em andamento) espera o resto; arquivo ausente ou
+    ilegível é só heartbeat do pai, nunca erro do download.
+    """
+
+    def __init__(self, ambiente: Mapping[str, str] | None) -> None:
+        caminho = str((ambiente or {}).get(_partida.ENV_PROGRESSO, "") or "").strip()
+        self.caminho = caminho if caminho and _partida.dono_banner() else ""
+        self._posicao = 0
+        self._resto = ""
+
+    def drenar(self) -> None:
+        if not self.caminho:
+            return
+        try:
+            with open(self.caminho, encoding="utf-8", errors="replace") as arquivo:
+                arquivo.seek(self._posicao)
+                texto = arquivo.read()
+                self._posicao = arquivo.tell()
+        except OSError:
+            return
+        if not texto:
+            return
+        linhas = (self._resto + texto).split("\n")
+        self._resto = linhas.pop()
+        for linha in linhas:
+            if linha.strip():
+                _partida.encaminhar(linha)
+
+
 def _sondar(argv: list[str], pasta: str, ambiente: Mapping[str, str] | None) -> tuple[bool, str, str] | None:
     """Roda a sonda: (importou, linha do erro, linha de versão).
 
     ``None`` é inconclusivo (não executou ou estourou o tempo): sonda
-    inconclusiva nunca bloqueia o programa, como já era.
+    inconclusiva nunca bloqueia o programa, como já era. A espera é em
+    laço na thread principal renovando o banner do Atalho: a sonda
+    importa o programa dono inteiro e, bloqueada num ``subprocess.run``
+    mudo, era metade do silêncio até o timeout em 0%.
     """
     try:
         with vigiar("verificando programa", motivo="sonda"):
-            resultado = subprocess.run(
+            processo = subprocess.Popen(
                 _argv_executavel(argv),
-                capture_output=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=30,
-                check=False,
                 cwd=pasta,
-                env=_com_utf8(ambiente),
+                env=_com_utf8(_sem_progresso(ambiente) if ambiente is not None else None),
             )
-    except (OSError, subprocess.TimeoutExpired):
+            limite = time.monotonic() + 30
+            while True:
+                try:
+                    saida, erro_texto = processo.communicate(timeout=0.5)
+                    break
+                except subprocess.TimeoutExpired:
+                    if time.monotonic() >= limite:
+                        with contextlib.suppress(OSError):
+                            processo.kill()
+                        processo.communicate()
+                        return None
+                    _partida.renovar()
+    except OSError:
         return None
-    if resultado.returncode == 0 and "Traceback" not in (resultado.stderr or ""):
-        saida = (resultado.stdout or "").strip().splitlines()
-        return (True, "", saida[0].strip() if saida else "")
-    linhas = [linha.strip() for linha in (resultado.stderr or "").splitlines() if linha.strip()]
+    if processo.returncode == 0 and "Traceback" not in (erro_texto or ""):
+        linhas_saida = (saida or "").strip().splitlines()
+        return (True, "", linhas_saida[0].strip() if linhas_saida else "")
+    linhas = [linha.strip() for linha in (erro_texto or "").splitlines() if linha.strip()]
     for linha in reversed(linhas):
         if "Error" in linha:
             return (False, linha, "")
@@ -856,31 +966,49 @@ def _esperar(
     batimento: Callable[[], None] | None = None,
     intervalo_batimento: float = 5.0,
     timeout: float | None = None,
+    encaminhador: _EncaminhadorProgresso | None = None,
 ) -> int:
     """Espera o filho acordando para o batimento (sem thread nova).
 
     O consumidor da fila compartilhada renova a marca ``ativo`` por
     aqui enquanto o programa dono baixa: download longo não deixa a
-    marca expirar nem outro consumidor entrar no meio.
+    marca expirar nem outro consumidor entrar no meio. No Atalho, o
+    mesmo laço drena as telas do dono do arquivo de progresso e renova
+    o banner -- tudo na thread principal, a única registrada.
     """
     limite = None if timeout is None else time.monotonic() + timeout
+    ultimo_batimento = time.monotonic()
     while True:
         # Fatia de até 5 s mesmo sem batimento: o vigia de demora
-        # ticka aqui, sem thread nova, enquanto o filho roda.
+        # ticka aqui, sem thread nova, enquanto o filho roda. Com
+        # telas p/ encaminhar, fatia curta p/ não atrasar a tela de
+        # 1 s do dono; com banner ligado, no máximo 1 s p/ heartbeat.
         espera = intervalo_batimento if batimento is not None else 5.0
+        if encaminhador is not None and encaminhador.caminho:
+            espera = min(espera, 0.25)
+        elif _partida.ligado():
+            espera = min(espera, 1.0)
         if limite is not None:
             restante = limite - time.monotonic()
             if restante <= 0:
                 raise subprocess.TimeoutExpired(processo.args, timeout or 0)
             espera = restante if espera is None else min(espera, restante)
         try:
-            return processo.wait(timeout=espera)
+            codigo = processo.wait(timeout=espera)
         except subprocess.TimeoutExpired:
             if limite is not None and time.monotonic() >= limite:
                 raise
             vigia_padrao().tick()
-            if batimento is not None:
+            if encaminhador is not None:
+                encaminhador.drenar()
+            _partida.renovar()
+            if batimento is not None and time.monotonic() - ultimo_batimento >= intervalo_batimento:
+                ultimo_batimento = time.monotonic()
                 batimento()
+        else:
+            if encaminhador is not None:
+                encaminhador.drenar()  # telas finais antes do resumo
+            return codigo
 
 
 def executar(
@@ -921,7 +1049,12 @@ def executar(
 
     try:
         with sinais_encerramento(_encerrar):
-            codigo = _esperar(processo, batimento=batimento, intervalo_batimento=intervalo_batimento)
+            codigo = _esperar(
+                processo,
+                batimento=batimento,
+                intervalo_batimento=intervalo_batimento,
+                encaminhador=_EncaminhadorProgresso(ambiente),
+            )
     except KeyboardInterrupt:
         with contextlib.suppress(OSError):
             processo.terminate()
@@ -984,13 +1117,23 @@ def executar_capturado(
 
     # communicate em laço (não wait + communicate): saída maior que o
     # pipe travaria o filho esperando leitura. TimeoutExpired permite
-    # chamar communicate de novo sem perder o que já saiu.
+    # chamar communicate de novo sem perder o que já saiu. O mesmo
+    # laço drena as telas do dono do arquivo de progresso e renova o
+    # banner na thread principal: capturar a saída não pode engolir
+    # nem atrasar o progresso (fatia de 0,25 s com arquivo, tela do
+    # dono é de 1 s; heartbeat a cada 2 s sem tela nova).
     limite = None if timeout is None else time.monotonic() + timeout
     saida = erro_texto = ""
+    encaminhador = _EncaminhadorProgresso(ambiente)
+    ultimo_batimento = time.monotonic()
     try:
         with sinais_encerramento(_encerrar):
             while True:
                 espera = intervalo_batimento if batimento is not None else 5.0
+                if encaminhador.caminho:
+                    espera = min(espera, 0.25)
+                elif _partida.ligado():
+                    espera = min(espera, 1.0)
                 if limite is not None:
                     restante = limite - time.monotonic()
                     if restante <= 0:
@@ -1003,19 +1146,25 @@ def executar_capturado(
                     if limite is not None and time.monotonic() >= limite:
                         raise
                     vigia_padrao().tick()
-                    if batimento is not None:
+                    encaminhador.drenar()
+                    _partida.renovar()
+                    if batimento is not None and time.monotonic() - ultimo_batimento >= intervalo_batimento:
+                        ultimo_batimento = time.monotonic()
                         batimento()
     except subprocess.TimeoutExpired:
         with contextlib.suppress(OSError):
             processo.kill()
         saida, erro_texto = processo.communicate()
+        encaminhador.drenar()
         return 124, saida or "", erro_texto or f"tempo esgotado ({timeout:g}s)"
     except KeyboardInterrupt:
         with contextlib.suppress(OSError):
             processo.terminate()
         processo.communicate()
+        encaminhador.drenar()
         _CANCELADO_POR_SINAL = True
         return 130, "", ""
+    encaminhador.drenar()  # telas finais do dono antes do resumo
     codigo = processo.returncode or 0
     if recebido:
         _CANCELADO_POR_SINAL = True
@@ -1052,7 +1201,7 @@ def versao(comando: list[str], ambiente: Mapping[str, str] | None = None) -> str
                 errors="replace",
                 timeout=15,
                 check=False,
-                env=_com_utf8({**os.environ, **(ambiente or {})}),
+                env=_com_utf8(_sem_progresso({**os.environ, **(ambiente or {})})),
             )
     except (OSError, subprocess.TimeoutExpired):
         return ""
