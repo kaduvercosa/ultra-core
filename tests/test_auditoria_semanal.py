@@ -583,7 +583,7 @@ def test_novidades_dependencias_python_e_fingerprint(tmp_path: Path) -> None:
     # excluído, série nova e EOL vencido; rapidfuzz fora do iOS não gera
     # item de a-Shell e patch dentro da faixa (pytest) não gera ruído.
     assert "dep-major-na-faixa:httpx:0.28" in chaves
-    assert "dep-fora-da-faixa:mutagen:2" in chaves
+    assert "dep-fora-da-faixa:mutagen:2.0" in chaves
     assert "dep-ashell:compilado" in chaves
     assert "dep-python:compilado:3.10" in chaves
     assert "python-serie-nova:3.16" in chaves
@@ -746,3 +746,19 @@ def test_vuln_osv_por_lista_de_versoes() -> None:
     }
     assert auditoria._vuln_alcanca_faixa(vuln, [">=1.0"], "1.1") == "1.2"
     assert auditoria._vuln_alcanca_faixa(vuln, [">=1.0"], "1.2") is None
+
+
+def test_vuln_osv_versoes_sem_intervalo_que_abrange() -> None:
+    # fixed de outra série não vira correção confirmada desta versão.
+    vuln = {
+        "affected": [
+            {
+                "package": {"ecosystem": "PyPI"},
+                "versions": ["2.0"],
+                "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "3.0"}, {"fixed": "3.1"}]}],
+            }
+        ]
+    }
+    assert auditoria._vuln_alcanca_faixa(vuln, [">=2.0"], "2.0") == "sem correção publicada"
+    sem_intervalo = {"affected": [{"package": {"ecosystem": "PyPI"}, "versions": ["2.0"]}]}
+    assert auditoria._vuln_alcanca_faixa(sem_intervalo, [">=2.0"], "2.0") == "sem correção publicada"

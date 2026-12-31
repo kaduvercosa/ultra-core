@@ -1015,9 +1015,11 @@ def _novidades_dependencias(
             "instalação/uso no a-Shell (iPhone) antes de subir o piso"
         )
         if not dentro:
+            numeros = _versao_tupla(nova)[0]
+            serie = numeros[1] if numeros[0] == 0 and len(numeros) > 1 else 0
             itens.append(
                 _item_novidade(
-                    f"dep-fora-da-faixa:{dep['nome']}:{_versao_tupla(nova)[0][0]}",
+                    f"dep-fora-da-faixa:{dep['nome']}:{numeros[0]}.{serie}",
                     "dependência",
                     f"`{dep['nome']}` {nova} fora da faixa declarada",
                     f"faixa atual {' ou '.join(especificacoes)} ({', '.join(dep['origens'])}); "
@@ -1114,13 +1116,24 @@ def _vuln_alcanca_faixa(vuln: dict[str, Any], especificacoes: list[str], ultima:
         if pacote and pacote != "PyPI":
             continue
         if ultima and ultima in (afetado.get("versions") or []):
-            corrigidas = [
-                str(evento["fixed"])
-                for faixa in afetado.get("ranges") or []
-                if faixa.get("type") in (None, "ECOSYSTEM", "SEMVER")
-                for evento in faixa.get("events") or []
-                if "fixed" in evento and _comparar_versoes(str(evento["fixed"]), ultima) > 0
-            ]
+            # Correção só do intervalo que abrange a versão; fixed de
+            # outra série não é correção confirmada desta.
+            corrigidas: list[str] = []
+            for faixa in afetado.get("ranges") or []:
+                if faixa.get("type") not in (None, "ECOSYSTEM", "SEMVER"):
+                    continue
+                introduzida_v: str | None = None
+                for evento in faixa.get("events") or []:
+                    if "introduced" in evento:
+                        introduzida_v = str(evento["introduced"])
+                    if "fixed" in evento:
+                        fixa = str(evento["fixed"])
+                        abrange = (
+                            introduzida_v in (None, "0") or _comparar_versoes(ultima, introduzida_v) >= 0
+                        ) and _comparar_versoes(ultima, fixa) < 0
+                        if abrange:
+                            corrigidas.append(fixa)
+                        introduzida_v = None
             return min(corrigidas, key=lambda v: _versao_tupla(v)[0], default="sem correção publicada")
         for faixa in afetado.get("ranges") or []:
             # Range GIT traz hash de commit, não versão do PyPI.
