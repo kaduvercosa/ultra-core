@@ -400,6 +400,30 @@ def test_comando_baixa_udl_opcoes_e_simulacao():
     assert not _partida.comando_baixa(["retry", "--simular", "--atalho"])
     assert not _partida.comando_baixa(["dl", "--atalho", "--help"])
     assert not _partida.comando_baixa(["doctor", "--atalho"])
+    # `--` conforme o parser manual: o separador sai e o resto
+    # volta a ser flag/posicional (`--atalho -- LINK`,
+    # `fila retry -- 1 --atalho` baixam; dry/ajuda depois do
+    # `--` no dl vetam; no repasse são termo do dono).
+    link = "https://www.deezer.com/track/1"
+    assert _partida.comando_baixa(["--atalho", "--", link])
+    assert _partida.comando_baixa([link, "--", "--atalho"])
+    assert _partida.comando_baixa(["dl", "--atalho", "--", link])
+    assert _partida.comando_baixa(["fila", "retry", "--", "1", "--atalho"])
+    assert _partida.comando_baixa(["fila", "retry", "1", "--", "--atalho"])
+    assert _partida.comando_baixa(["fila", "baixar", "--", "--atalho"])
+    assert _partida.comando_baixa(["retry", "--", "1", "--atalho"])
+    assert not _partida.comando_baixa(["fila", "--", "retry", "--atalho"])
+    assert not _partida.comando_baixa(["dl", link, "--", "--dry-run", "--atalho"])
+    assert not _partida.comando_baixa(["dl", link, "--", "--help", "--atalho"])
+    assert _partida.comando_baixa(["deezer", "search", "--atalho", "--", "--dry-run", "termo"])
+    # Repasse: referência pelada/`--` antes do subcomando é erro do
+    # dono; `fila baixar` do dono baixa; -vv global do dono vale.
+    assert not _partida.comando_baixa(["deezer", link, "--atalho"])
+    assert not _partida.comando_baixa(["deezer", "--", "dl", link, "--atalho"])
+    assert not _partida.comando_baixa(["deezer", "--atalho", "dl", link])
+    assert _partida.comando_baixa(["deezer", "fila", "baixar", "--atalho"])
+    assert _partida.comando_baixa(["deezer", "-vv", "dl", link, "--atalho"])
+    assert not _partida.comando_baixa(["-vv", "dl", link, "--atalho"])
     assert not _partida.comando_baixa(["--atalho"])
     # Forma sem dl: toda referência válida do roteador liga --
     # host sem esquema (www/open/play), app link, prefixo, @fila.

@@ -184,8 +184,45 @@ _COMANDOS_BAIXA = frozenset(
     }
 )
 _PROGRAMAS = frozenset({"qobuz", "qdl", "tidal", "tdl", "deezer", "dzdl"})
-# Subcomando do dono no repasse direto (`udl deezer dl LINK`).
-_SUBCOMANDOS_BAIXA = _COMANDOS_BAIXA | {"sp", "ip", "sf", "search", "interactive", "i", "fun"}
+# Subcomando do dono no repasse direto (`udl deezer dl LINK`): só os
+# que o parser do dono aceita (sem os aliases do udl `download`/
+# `baixar`/`buscar` e sem referência pelada -- `udl deezer LINK`
+# é erro de uso do dono, igual `dzdl LINK`).
+_SUBCOMANDOS_BAIXA = frozenset(
+    {
+        "dl",
+        "search",
+        "interactive",
+        "i",
+        "fun",
+        "lucky",
+        "sync-playlist",
+        "sp",
+        "import-playlist",
+        "ip",
+        "sync-favorites",
+        "sf",
+        "retry",
+    }
+)
+# Ajuda/versão/simulação: veto conforme o parser de cada porta.
+_VETO = frozenset({"-h", "--help", "--version", "-V", "--simular", "--dry-run"})
+
+
+def _vetado(tokens: list[str], *, qualquer_posicao: bool = False) -> bool:
+    """Ajuda/simulação é flag (não dado) nestes tokens?
+
+    No repasse/search o `--` encerra as flags do dono: depois dele
+    `--help`/`--dry-run` é termo/posicional (`deezer search
+    --atalho -- --dry-run termo` baixa). No `dl`/`fila`/`retry`
+    do udl o `_extrair_orquestrador` tira o `--` e o resto volta
+    a ser lido como flag (`dl LINK -- --dry-run` simula no dono,
+    `fila retry -- --simular` é erro de uso): veto em qualquer
+    posição.
+    """
+    if not qualquer_posicao and "--" in tokens:
+        tokens = tokens[: tokens.index("--")]
+    return any(token in _VETO for token in tokens)
 
 
 # Referências válidas do roteador (`orquestrador/referencia.py`),
@@ -324,18 +361,28 @@ def _refs_antes_das_flags(tokens: list[str]) -> list[str]:
     """Referências posicionais antes da primeira flag do irmão.
 
     `--atalho`/`--atalho-json`/`--em` são do orquestrador e não
-    cortam a lista (igual `_baixar`); depois da primeira flag do
-    dono, tudo é repasse e valor de flag não vira referência.
+    cortam a lista (igual `_baixar`); o `--` também não corta
+    (`--atalho -- LINK`), mas `--em` depois dele não é mais do
+    orquestrador. Depois da primeira flag do dono, tudo é repasse
+    e valor de flag não vira referência.
     """
     refs: list[str] = []
     pula = False
+    depois_separador = False
     for token in tokens:
         if pula:
             pula = False
             continue
-        if token in ("--atalho", "--atalho-json") or token.startswith("--em="):
+        if token == "--" and not depois_separador:
+            # `_extrair_orquestrador` tira o separador: `--atalho --
+            # LINK` e `LINK -- --atalho` são o mesmo download.
+            depois_separador = True
             continue
-        if token == "--em":
+        if token in ("--atalho", "--atalho-json"):
+            continue  # do consumidor em qualquer posição (igual `_baixar`)
+        if not depois_separador and token.startswith("--em="):
+            continue
+        if not depois_separador and token == "--em":
             pula = True
             continue
         if token.startswith("-") and token != "-":
@@ -356,35 +403,158 @@ def _refs_validas(refs: list[str], em: str, perfil: str) -> bool:
 def _fila_baixa(resto: list[str]) -> bool:
     """`fila` do udl: ação é o primeiro token (parser manual).
 
-    Opção antes da ação (`fila --atalho baixar`) é erro de uso na
-    CLI e não abre banner; depois da ação só valem as opções dela:
+    Opção antes da ação (`fila --atalho baixar`, `fila -- retry`)
+    é erro de uso na CLI e não abre banner; depois da ação só
+    valem as opções dela, com o `--` tirado pelo
+    `_extrair_orquestrador` (`fila retry -- 1 --atalho`,
+    `fila baixar -- --atalho` baixam; `--simular`/`--dry-run`/
+    ajuda depois do `--` voltam a ser flag e vetam, igual `dl`):
     baixar/rodar/run aceita `--atalho`/`--atalho-json`/`--em`/
     `--tentativas N`/`--espera SEGUNDOS`, retry aceita `[N]` e
-    `--atalho`/`--atalho-json` (sem `--em`). Simulação já foi
-    vetada antes (`--simular`/`--dry-run`).
+    `--atalho`/`--atalho-json` (sem `--em`).
     """
-    if not resto:
+    if not resto or _vetado(resto, qualquer_posicao=True):
         return False
     acao = resto[0].lower()
     if acao in ("baixar", "rodar", "run"):
-        com_valor = {"--em", "--tentativas", "--espera"}
-        pula = False
+        # `--em`/`--simular` só antes do `--` (extrair); o resto
+        # das opções vale em qualquer posição (loop da CLI).
+        em = _extrair_em(resto[1:])
+        if em and em not in ("qobuz", "tidal", "deezer", "ambos"):
+            return False
+        pula = ""
+        depois_separador = False
         for token in resto[1:]:
             if pula:
-                pula = False
+                if pula == "--tentativas" and not token.isdigit():
+                    return False
+                if pula == "--espera":
+                    try:
+                        float(token)
+                    except ValueError:
+                        return False
+                pula = ""
                 continue
-            if token in com_valor:
-                pula = True
+            if token == "--" and not depois_separador:
+                depois_separador = True
                 continue
-            if token.startswith("--em=") or token in ("--atalho", "--atalho-json", "--"):
+            if not depois_separador and token == "--em":
+                pula = "--em"
+                continue
+            if not depois_separador and token.startswith("--em="):
+                continue
+            if token in ("--tentativas", "--espera"):
+                pula = token
+                continue
+            if token in ("--atalho", "--atalho-json"):
                 continue
             return False
         return not pula
     if acao == "retry":
-        return (
-            all(token in ("--atalho", "--atalho-json") or token.isdigit() for token in resto[1:])
-            and sum(token.isdigit() for token in resto[1:]) <= 1
-        )
+        if _extrair_em(resto[1:]):
+            return False  # retry da fila não aceita --em
+        sobra = [t for t in resto[1:] if t not in ("--atalho", "--atalho-json", "--")]
+        return len(sobra) <= 1 and all(token.isdigit() for token in sobra)
+    return False
+
+
+def _repasse_baixa(resto: list[str]) -> bool:
+    """Repasse direto (`udl deezer ...`): subcomando que baixa?
+
+    Opção global do dono com valor (`udl qobuz --ui compact dl`)
+    não é subcomando: pula o valor antes de decidir. `-v`/`-vv`/
+    `-vvv` são o verbose repetido do dono; combinado com ação
+    global (`-vr` reset, `-vp` purge, `-sc`) não baixa. `--`
+    antes do subcomando e referência pelada (`udl deezer LINK`)
+    são erro de uso do parser do dono. `fila` só em
+    baixar/retry (ação é o primeiro posicional depois dela,
+    pulando opção válida antes da ação nos donos de parser
+    plano; no deezer opção antes da ação é erro, mas o banner
+    fecha no erro inicial).
+    """
+    com_valor = {
+        "--perfil",
+        "--profile",
+        "--proxy",
+        "--ui",
+        "--layout",
+        "--interactive-layout",
+        "--log-level",
+    }
+    acao_global = {
+        "-r",
+        "--reset",
+        "-p",
+        "--purge",
+        "-sc",
+        "--show-config",
+        "--sync-db",
+        "--find-duplicates",
+        "--watch",
+    }
+    sub: list[str] = []
+    pula = False
+    for token in resto:
+        if pula:
+            pula = False
+            continue
+        if sub:
+            sub.append(token)
+            continue
+        if token == "--":
+            return False
+        if token in com_valor:
+            pula = True
+            continue
+        if token.startswith("-") and token != "-":
+            nome = token.split("=", 1)[0]
+            if nome in acao_global or re.fullmatch(r"-v*[rp]", nome):
+                return False
+            if (
+                nome not in com_valor
+                and nome
+                not in (
+                    "-v",
+                    "--verbose",
+                    "--quiet",
+                    "--no-color",
+                )
+                and not re.fullmatch(r"-v+", nome)
+            ):
+                return False  # opção global desconhecida: erro de uso
+            continue
+        sub.append(token)
+    if pula or not sub:
+        return False
+    comando = sub[0].lower()
+    if comando in _SUBCOMANDOS_BAIXA:
+        return not _vetado(sub[1:])
+    if comando == "fila":
+        if _vetado(sub[1:]):
+            return False
+        # Ação = primeiro posicional depois de `fila` (opção com
+        # valor antes dela pula o valor; `--` antes da ação só
+        # vale nos donos de parser plano e a ação continua sendo
+        # o posicional seguinte).
+        com_valor_fila = com_valor | {
+            "--max-workers",
+            "--concurrency",
+            "--segment-workers",
+            "--download-parts",
+            "--limit-rate",
+        }
+        pula = False
+        for token in sub[1:]:
+            if pula:
+                pula = False
+                continue
+            if token == "--":
+                continue
+            if token.startswith("-") and token != "-":
+                pula = token.split("=", 1)[0] in com_valor_fila and "=" not in token
+                continue
+            return token.lower() in ("baixar", "retry")
+        return False
     return False
 
 
@@ -393,19 +563,19 @@ def comando_baixa(argv: list[str]) -> bool:
 
     `--perfil casa` antes do comando não vira comando (é o único
     global que a CLI tira da frente). Ajuda/versão/simulação
-    (`--simular`/`--dry-run`) nunca ligam a partida. Forma sem
-    `dl` (`udl LINK`, `udl --atalho LINK`) reconhece toda
-    referência válida do roteador -- host sem esquema, app link,
-    prefixo `programa:<id>`, `@fila`/`@lista` e ISRC/ID com
-    `--em` ou padrão do config -- e só ela: consulta ou referência
-    que o roteador recusa não abre banner. `fila` só baixa em
-    `baixar`/`rodar`/`run`/`retry` com as opções da ação; repasse
-    direto só em subcomando que baixa ou referência do dono.
+    (`--simular`/`--dry-run`) nunca ligam a partida -- no
+    `dl`/`fila`/`retry`/forma sem `dl` em qualquer posição (o
+    `--` é tirado e o resto volta a ser flag), no
+    repasse só antes do `--` (depois é termo/posicional
+    do dono). Forma sem `dl` (`udl LINK`, `udl --atalho LINK`,
+    `udl --atalho -- LINK`) reconhece toda referência válida do
+    roteador -- host sem esquema, app link, prefixo
+    `programa:<id>`, `@fila`/`@lista` e ISRC/ID com `--em` ou
+    padrão do config -- e só ela: consulta ou referência que o
+    roteador recusa não abre banner. `fila` só baixa em
+    `baixar`/`rodar`/`run`/`retry` com as opções da ação;
+    repasse direto só em subcomando que baixa do dono.
     """
-    if any(a in ("-h", "--help", "--version", "-V") for a in argv):
-        return False
-    if "--simular" in argv or "--dry-run" in argv:
-        return False
     tokens = list(argv)
     perfil = os.environ.get("ULTRA_DL_PERFIL", "").strip()
     while tokens[:1] == ["--perfil"]:
@@ -415,74 +585,49 @@ def comando_baixa(argv: list[str]) -> bool:
     if not tokens:
         return False
     primeiro = tokens[0].lower()
-    if primeiro in ("--atalho", "--atalho-json"):
+    if primeiro in ("--atalho", "--atalho-json") or primeiro in (
+        "dl",
+        "download",
+        "baixar",
+        "retry",
+    ):
+        if _vetado(tokens, qualquer_posicao=True):
+            return False
+        if primeiro == "retry":
+            # Mesmo parser do `fila retry` (sem --em, [N] opcional).
+            return _fila_baixa(["retry", *tokens[1:]])
+        if primeiro in ("dl", "download", "baixar"):
+            return True
         # Porta solta do Atalho: `udl --atalho LINK`/`@fila` é o
         # mesmo `udl dl --atalho ...`, com `--em`/config valendo
         # p/ ISRC/ID pelado.
-        if "@fila" in tokens:
+        refs = _refs_antes_das_flags(tokens[1:])
+        if "@fila" in tokens and all(
+            _eh_referencia(ref, _extrair_em(tokens)) or ref == "@fila" for ref in refs
+        ):
             return True
-        return _refs_validas(_refs_antes_das_flags(tokens[1:]), _extrair_em(tokens), perfil)
-    if primeiro in _COMANDOS_BAIXA:
-        return True
+        return _refs_validas(refs, _extrair_em(tokens), perfil)
+    if primeiro in ("search", "buscar", "comparar", "compare"):
+        # Parser manual: ajuda é procurada no resto inteiro
+        # (depois do `--` continua ajuda, não termo).
+        return not _vetado(tokens[1:], qualquer_posicao=True)
+    if primeiro in _COMANDOS_BAIXA:  # lucky/sync-*/import-playlist
+        return not _vetado(tokens[1:])
     if primeiro in ("fila", "queue"):
         return _fila_baixa(tokens[1:])
     if primeiro in _PROGRAMAS:
-        # Opção global do dono com valor (`udl qobuz --ui compact dl`)
-        # não é subcomando: pula o valor antes de decidir. `-v`/
-        # `-vv`/`-vvv` são o verbose repetido do dono; combinado com
-        # ação global (`-vr` reset, `-vp` purge, `-sc`) não baixa.
-        com_valor = {
-            "--perfil",
-            "--profile",
-            "--proxy",
-            "--ui",
-            "--layout",
-            "--interactive-layout",
-            "--log-level",
-        }
-        acao_global = {
-            "-r",
-            "--reset",
-            "-p",
-            "--purge",
-            "-sc",
-            "--show-config",
-            "--sync-db",
-            "--find-duplicates",
-            "--watch",
-        }
-        resto: list[str] = []
-        pula = False
-        for token in tokens[1:]:
-            if pula:
-                pula = False
-                continue
-            if resto:
-                resto.append(token)
-                continue
-            if token in com_valor:
-                pula = True
-                continue
-            if token.startswith("-") and token != "-":
-                nome = token.split("=", 1)[0]
-                if nome in acao_global or re.fullmatch(r"-v*[rp]", nome):
-                    return False
-                continue
-            resto.append(token)
-        if not resto:
-            return False
-        if resto[0].lower() in _SUBCOMANDOS_BAIXA:
-            return True
-        dono = {"qdl": "qobuz", "tdl": "tidal", "dzdl": "deezer"}.get(primeiro, primeiro)
-        return _eh_referencia(resto[0], em=dono)
+        return _repasse_baixa(tokens[1:])
     # Forma sem `dl`: a CLI só entra se a primeira referência roteia
     # sozinha (sem `--em`/config); as seguintes valem com o `--em`
     # da linha e os padrões do config, igual `_baixar`.
+    if _vetado(tokens, qualquer_posicao=True):
+        return False
     if not _eh_referencia(tokens[0]):
         return False
-    if "@fila" in tokens:
+    refs = _refs_antes_das_flags(tokens)
+    if "@fila" in tokens and all(_eh_referencia(ref, _extrair_em(tokens)) or ref == "@fila" for ref in refs):
         return True
-    return _refs_validas(_refs_antes_das_flags(tokens), _extrair_em(tokens), perfil)
+    return _refs_validas(refs, _extrair_em(tokens), perfil)
 
 
 def ligar(

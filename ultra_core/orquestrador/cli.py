@@ -205,9 +205,12 @@ def _rodar(config: Config, programa: str, args: list[str], *, simular: bool = Fa
     if not simular and "--atalho" in completo:
         # Repasse direto no Atalho (`udl deezer dl --atalho LINK`): o
         # banner é do pai (primeira thread); o dono escreve as telas
-        # no arquivo de progresso e o pai reemite/fecha.
+        # no arquivo de progresso e o pai reemite/fecha. Dry-run
+        # antes do `--` é simulação: sem canal/telas, só o resumo
+        # do dono (depois do `--` é termo/posicional dele).
         _partida.fase("delegando")
-        with programas.arquivo_progresso(programa) as progresso:
+        antes = completo[: completo.index("--")] if "--" in completo else completo
+        with programas.arquivo_progresso(programa, ativo="--dry-run" not in antes) as progresso:
             codigo = programas.executar(completo, programa, base=comando, ambiente={**ambiente, **progresso})
         _partida.fechar()
         return codigo
@@ -1491,3 +1494,9 @@ def main(argv: list[str] | None = None) -> int:
         return 130
     except BrokenPipeError:
         return 0
+    finally:
+        # Erro inicial (uso/validação/login) depois da partida:
+        # fecha o banner em vez de pendurar no Long Command.
+        # Idempotente e respeita o dono do banner (delegado com
+        # canal herdado não manda --done; quem fecha é o pai).
+        _partida.fechar()

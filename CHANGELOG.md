@@ -16,7 +16,15 @@
   novo sem canal/SEM_DONE decide o `--done` por esse sinal e, sem
   sinal (consumidor antigo), fecha em vez de pendurar o banner --
   no multi-item antigo fecha entre itens e o próximo reabre com
-  as telas dele (reabertura só o aparelho prova).
+  as telas dele (reabertura só o aparelho prova). `--` conforme
+  o parser manual: `--atalho -- LINK` e `fila retry -- 1
+  --atalho` ligam a partida; dry-run/ajuda depois do `--` no
+  `dl`/`fila` vetam (voltam a ser flag), no repasse são termo do
+  dono; repasse com referência pelada ou `--` antes do
+  subcomando é erro do dono e não abre banner, `fila baixar` do
+  dono abre. Erro inicial fecha o banner (`fechar()` no fim do
+  `main`, respeitando o dono); dry-run delegado sem andamento
+  nem canal de telas, resumo preservado.
 
 - **Atalho: coordenação do `--done` e simulação sem banner:** o
   pai passa `ULTRA_DL_FILA_SEM_DONE=1` junto do canal de progresso

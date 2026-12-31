@@ -492,15 +492,21 @@ def _retry_fila_impl(
         comeco = time.monotonic()
         nome = f.nome_do_item(item)
         falta = _falta_conhecida(item)
+        # Dry-run guardado no item/rodada/config é simulação:
+        # sem andamento nem canal de telas, só o resumo.
+        dono_inicial = resolver_dono(config, item)
+        flags_config_iniciais = config_do_item(config, item).flags(dono_inicial) if dono_inicial else []
+        simulando = "--dry-run" in (*extras, *item.flags, *flags_config_iniciais)
         # Banner ≤ 32: posição entre os falhos + nome; o andamento
         # guarda também a tela do que falta, quando conhecida.
-        f.gravar_andamento(
-            titulo_retry(posicao, total_falhos, nome),
-            titulo_falta(falta) if falta else nome,
-            programa=resolver_dono(config, item) or item.programa,
-            posicao=f"{posicao}/{total_falhos}",
-            modo=MODO_RETRY,
-        )
+        if not simulando:
+            f.gravar_andamento(
+                titulo_retry(posicao, total_falhos, nome),
+                titulo_falta(falta) if falta else nome,
+                programa=dono_inicial or item.programa,
+                posicao=f"{posicao}/{total_falhos}",
+                modo=MODO_RETRY,
+            )
         if not atalho:
             print(titulo_retry(posicao, total_falhos, nome))
             if falta:
@@ -570,7 +576,7 @@ def _retry_fila_impl(
             # terminal avisos/erros do dono saem no stderr; no Atalho
             # o resultado final é só o resumo do retry.
             _partida.fase("delegando")
-            with programas.arquivo_progresso(dono) as progresso:
+            with programas.arquivo_progresso(dono, ativo=not simulando) as progresso:
                 codigo, saida, erro_texto = programas.executar_capturado(
                     comando,
                     timeout=None,

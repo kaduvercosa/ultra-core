@@ -1018,18 +1018,24 @@ def _baixar_fila_impl(
             item.perfil = config.perfil
         posicao = f"{indice}/{total}"
         nome_conhecido = f.nome_do_item(item)
+        dono_inicial = resolver_dono(config, item)
+        flags_config_iniciais = config_do_item(config, item).flags(dono_inicial) if dono_inicial else []
+        # Dry-run (rodada, item ou config do dono) é simulação:
+        # sem andamento nem canal de telas, só o resumo total.
+        simulando = "--dry-run" in (*extras, *item.flags, *flags_config_iniciais)
         # Direto não diz "Fila" no banner/andamento: é Download i/N.
         prefixo = prefixo_download(indice, total) if somente_iniciais else prefixo_fila(indice, total)
         corpo = (
             nome_curto(nome_conhecido, 32 - len(prefixo)) if nome_conhecido else rotulo_com_nome(item.link)
         )
-        f.gravar_andamento(
-            prefixo + corpo,
-            nome_conhecido,
-            programa=resolver_dono(config, item) or item.programa,
-            posicao=posicao,
-            modo=MODO_DIRETO if somente_iniciais else "",
-        )
+        if not simulando:
+            f.gravar_andamento(
+                prefixo + corpo,
+                nome_conhecido,
+                programa=dono_inicial or item.programa,
+                posicao=posicao,
+                modo=MODO_DIRETO if somente_iniciais else "",
+            )
         # Flags digitadas na rodada viram parte do pedido: o comando
         # leva uma vez só e o .falhou guarda p/ o retry repetir o
         # mesmo pedido (perfil já viaja no item).
@@ -1112,7 +1118,7 @@ def _baixar_fila_impl(
                     # as telas no arquivo de progresso e o pai reemite;
                     # a fase cobre sonda/importação do dono até a 1ª tela.
                     _partida.fase("delegando")
-                    with programas.arquivo_progresso(dono) as progresso:
+                    with programas.arquivo_progresso(dono, ativo=not simulando) as progresso:
                         codigo, saida, erro_texto = programas.executar_capturado(
                             comando,
                             timeout=None,
@@ -1196,7 +1202,7 @@ def _baixar_fila_impl(
                 espera_conhecida=restante,
             ) as espera_demora:
                 while restante > 0:
-                    if atalho or atalho_json:
+                    if (atalho or atalho_json) and not simulando:
                         # Banner do Atalho com regressiva (<= 32, texto
                         # puro): sem isto ele congela e some aos 30 s.
                         f.gravar_andamento(

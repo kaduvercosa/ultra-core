@@ -514,8 +514,12 @@ def _sem_progresso(ambiente: Mapping[str, str]) -> dict[str, str]:
 
 
 @contextlib.contextmanager
-def arquivo_progresso(dono: str) -> Iterator[dict[str, str]]:
+def arquivo_progresso(dono: str, *, ativo: bool = True) -> Iterator[dict[str, str]]:
     """Ambiente do banner p/ delegar ao dono: arquivo + flag do Atalho.
+
+    ``ativo=False`` (dry-run/simulação): sem canal, sem
+    `SEM_DONE` e sem ligar o Atalho do dono pelo ambiente --
+    simulação não emite tela nem andamento, só o resumo.
 
     Herdado de um consumidor acima, o arquivo é o mesmo (as telas do
     dono sobem até quem é a primeira thread); sem herança, cria um
@@ -523,6 +527,9 @@ def arquivo_progresso(dono: str) -> Iterator[dict[str, str]]:
     (``DEEZER_DL_ATALHO=1`` e irmãs) liga a partida do dono mesmo se a
     flag da linha de comando se perder num repasse.
     """
+    if not ativo:
+        yield {}
+        return
     herdado = os.environ.get(_partida.ENV_PROGRESSO, "").strip()
     caminho = herdado
     temporario = ""
