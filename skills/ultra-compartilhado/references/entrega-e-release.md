@@ -42,8 +42,16 @@ repositórios; o comando exato de cada suíte está na skill do programa.
   local). Auditoria determinística com foco principal em assincronicidade
   (bloqueios no laço, pools/filas sem teto, tasks, offload
   `to_thread`/`rodar` + inventário async; docs x versão, marcadores,
-  workflows sem `permissions:`/branch móvel, pin sem faixa) + só
-  correções seguras do Ruff; havendo diff, um PR `auditoria/semanal`
+  workflows sem `permissions:`/branch móvel, pin sem faixa) +
+  novidades deduplicadas (PyPI/OSV faixa x nova/vulnerabilidade/
+  requires-python/wheel pura a-Shell, Python série/EOL/API
+  depreciada, Actions major/branch móvel/write-all/pin atrasado,
+  a-Shell release/commit Python/subprocesso/Atalho/pip; streaming
+  sem fonte oficial automatizável = limitação, sem endpoint
+  inventado) em issue única por programa atualizada só com
+  fingerprint novo, sem auto-update, item com
+  mudança/impacto/risco/teste/recomendação + só correções
+  seguras do Ruff; manual `somente-relatorio` é dry-run; havendo diff, um PR `auditoria/semanal`
   com motivo/melhoria/evidência e validação redisparada na branch;
   sem diff, nenhum PR; nunca merge automático. Bump do pin é
   deliberado, como o do changelog. Ocorrência async justificada

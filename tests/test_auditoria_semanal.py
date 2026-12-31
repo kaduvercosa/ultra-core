@@ -509,3 +509,256 @@ def test_excecao_async_usa_linha_fisica_com_separador_unicode(tmp_path: Path) ->
     assert len(filas) == 1
     assert filas[0]["evidencia"] == ["programa/modulo.py:9 asyncio.Queue() sem maxsize"]
     assert metricas["excecoes_async"] == ["programa/modulo.py:8 async-fila-sem-teto — acesso serializado"]
+
+
+# --- Novidades externas (buscador falso, sem rede) --------------------
+
+
+def _buscador_falso(respostas: dict[str, object]):  # type: ignore[no-untyped-def]
+    def buscar(url: str, metodo: str = "GET", carga: object = None) -> object:
+        for prefixo, resposta in respostas.items():
+            if url.startswith(prefixo):
+                if isinstance(resposta, Exception):
+                    raise resposta
+                return resposta
+        raise AssertionError(f"URL inesperada no teste: {url}")
+
+    return buscar
+
+
+def _pypi(versao: str, *, pura: bool = True, requer_python: str = ">=3.10") -> dict[str, object]:
+    arquivo = f"pacote-{versao}-py3-none-any.whl" if pura else f"pacote-{versao}-cp312-cp312-win_amd64.whl"
+    return {
+        "info": {
+            "version": versao,
+            "requires_python": requer_python,
+            "project_urls": {"Changelog": "https://exemplo.invalid/changelog"},
+        },
+        "urls": [{"filename": arquivo}],
+    }
+
+
+def _repo_novidades(tmp_path: Path) -> Path:
+    raiz = _repo(tmp_path)
+    (raiz / "pyproject.toml").write_text(
+        '[project]\nname = "programa-ultra"\nversion = "1.2.3"\n'
+        'dependencies = ["httpx>=0.26", "mutagen>=1.45,<2", "compilado>=1.0"]\n'
+        "[project.optional-dependencies]\n"
+        "speed = [\"rapidfuzz; sys_platform != 'ios'\"]\n"
+        'dev = ["pytest>=8"]\n'
+        '[build-system]\nrequires = ["setuptools>=77"]\n',
+        encoding="utf-8",
+    )
+    return raiz
+
+
+def _respostas_base() -> dict[str, object]:
+    return {
+        "https://pypi.org/pypi/httpx/json": _pypi("0.28.1"),
+        "https://pypi.org/pypi/mutagen/json": _pypi("2.0.0"),
+        "https://pypi.org/pypi/compilado/json": _pypi("1.1.0", pura=False, requer_python=">=3.11"),
+        "https://pypi.org/pypi/rapidfuzz/json": _pypi("3.14.0", pura=False),
+        "https://pypi.org/pypi/pytest/json": _pypi("8.4.0"),
+        "https://pypi.org/pypi/setuptools/json": _pypi("80.0.0"),
+        "https://api.osv.dev/v1/querybatch": {"results": [{}, {}, {}, {}, {}, {}]},
+        "https://endoflife.date/api/python.json": [
+            {"cycle": "3.16", "latest": "3.16.0", "eol": "2032-10-31"},
+            {"cycle": "3.15", "latest": "3.15.3", "eol": "2031-10-31"},
+            {"cycle": "3.10", "latest": "3.10.22", "eol": "2026-10-01"},
+        ],
+        "https://api.github.com/repos/holzschu/a-shell/releases": [],
+        "https://api.github.com/repos/holzschu/a-shell/commits": [],
+    }
+
+
+def test_novidades_dependencias_python_e_fingerprint(tmp_path: Path) -> None:
+    from datetime import date
+
+    raiz = _repo_novidades(tmp_path)
+    novidades = auditoria.auditar_novidades(
+        raiz, buscar=_buscador_falso(_respostas_base()), hoje=date(2026, 12, 31)
+    )
+    chaves = {item["chave"] for item in novidades["itens"]}
+    # 0.x nova dentro da faixa, fora da faixa, sem wheel pura, Python
+    # excluído, série nova e EOL vencido; rapidfuzz fora do iOS não gera
+    # item de a-Shell e patch dentro da faixa (pytest) não gera ruído.
+    assert "dep-major-na-faixa:httpx:0.28" in chaves
+    assert "dep-fora-da-faixa:mutagen:2.0" in chaves
+    assert "dep-ashell:compilado" in chaves
+    assert "dep-python:compilado:3.10" in chaves
+    assert "python-serie-nova:3.16" in chaves
+    assert "python-eol:3.10:2026-10-01" in chaves
+    assert not any("rapidfuzz" in chave or "pytest" in chave for chave in chaves)
+    assert all(
+        item["mudanca"] and item["impacto"] and item["risco"] and item["teste"] and item["recomendacao"]
+        for item in novidades["itens"]
+    )
+    inventario = {d["nome"]: d for d in novidades["inventario_dependencias"]}
+    assert inventario["rapidfuzz"]["ashell"] == "fora do iOS por marcador"
+    assert any("streaming" in limitacao for limitacao in novidades["limitacoes"])
+    # Fingerprint estável: mesma entrada, mesmo fingerprint (dedupe).
+    de_novo = auditoria.auditar_novidades(
+        raiz, buscar=_buscador_falso(_respostas_base()), hoje=date(2027, 1, 7)
+    )
+    assert de_novo["fingerprint"] == novidades["fingerprint"]
+    texto = auditoria.relatorio_novidades_markdown(novidades)
+    assert f"auditoria-novidades:fingerprint={novidades['fingerprint']}" in texto
+    assert "Inventário de dependências" in texto
+
+
+def test_novidades_vulnerabilidade_osv_so_quando_alcanca_faixa(tmp_path: Path) -> None:
+    from datetime import date
+
+    raiz = _repo_novidades(tmp_path)
+    respostas = _respostas_base()
+    respostas["https://api.osv.dev/v1/querybatch"] = {
+        # Ordem alfabética das dependências: compilado, httpx, mutagen...
+        "results": [
+            {},
+            {"vulns": [{"id": "GHSA-teste-1"}]},
+            {"vulns": [{"id": "GHSA-teste-2"}]},
+            {},
+            {},
+            {},
+        ]
+    }
+    respostas["https://api.osv.dev/v1/vulns/GHSA-teste-1"] = {
+        "summary": "falha de exemplo",
+        "database_specific": {"severity": "HIGH"},
+        "affected": [
+            {
+                "package": {"ecosystem": "PyPI"},
+                "ranges": [{"events": [{"introduced": "0"}, {"fixed": "0.29.0"}]}],
+            }
+        ],
+    }
+    # Versão nova já corrigida: faixa antiga permitir a vulnerável
+    # não vira item (o resolvedor instala a mais nova compatível).
+    respostas["https://api.osv.dev/v1/vulns/GHSA-teste-2"] = {
+        "summary": "falha antiga",
+        "affected": [
+            {
+                "package": {"ecosystem": "PyPI"},
+                "ranges": [{"events": [{"introduced": "0"}, {"fixed": "1.40"}]}],
+            }
+        ],
+    }
+    novidades = auditoria.auditar_novidades(raiz, buscar=_buscador_falso(respostas), hoje=date(2026, 12, 31))
+    chaves = {item["chave"] for item in novidades["itens"]}
+    assert "vuln:httpx:GHSA-teste-1" in chaves
+    assert not any("GHSA-teste-2" in chave for chave in chaves)
+
+
+def test_novidades_actions_e_ashell(tmp_path: Path) -> None:
+    from datetime import date
+
+    raiz = _repo_novidades(tmp_path)
+    pasta = raiz / ".github" / "workflows"
+    pasta.mkdir(parents=True)
+    (pasta / "ci.yml").write_text(
+        "name: CI\npermissions:\n  contents: read\njobs:\n  t:\n    steps:\n"
+        "      - uses: actions/checkout@v7\n"
+        "      - uses: pypa/gh-action-pypi-publish@release/v1\n"
+        "  reutilizavel:\n"
+        "    uses: kaduvercosa/ultra-core/.github/workflows/auditoria-reutilizavel.yml@" + "a" * 40 + "\n",
+        encoding="utf-8",
+    )
+    respostas = _respostas_base()
+    respostas["https://api.github.com/repos/actions/checkout/releases/latest"] = {
+        "tag_name": "v8.0.0",
+        "published_at": "2026-12-01T00:00:00Z",
+        "html_url": "https://github.com/actions/checkout/releases/tag/v8.0.0",
+    }
+    respostas["https://api.github.com/repos/pypa/gh-action-pypi-publish/releases/latest"] = {
+        "tag_name": "v1.14.0",
+        "published_at": "2026-12-01T00:00:00Z",
+        "html_url": "https://github.com/pypa/gh-action-pypi-publish/releases",
+    }
+    respostas["https://api.github.com/repos/kaduvercosa/ultra-core/branches/master"] = {
+        "commit": {"sha": "b" * 40}
+    }
+    respostas["https://api.github.com/repos/kaduvercosa/ultra-core"] = {"default_branch": "master"}
+    respostas["https://api.github.com/repos/holzschu/a-shell/releases"] = [
+        {
+            "tag_name": "1.17.0",
+            "published_at": "2026-12-20T00:00:00Z",
+            "html_url": "https://github.com/holzschu/a-shell/releases/tag/1.17.0",
+        }
+    ]
+    respostas["https://api.github.com/repos/holzschu/a-shell/commits"] = [
+        {
+            "sha": "c" * 40,
+            "html_url": "https://github.com/holzschu/a-shell/commit/" + "c" * 40,
+            "commit": {"message": "Update embedded Python to 3.14"},
+        },
+        {
+            "sha": "d" * 40,
+            "html_url": "https://github.com/holzschu/a-shell/commit/" + "d" * 40,
+            "commit": {"message": "Fix typo in README"},
+        },
+    ]
+    novidades = auditoria.auditar_novidades(raiz, buscar=_buscador_falso(respostas), hoje=date(2026, 12, 31))
+    chaves = {item["chave"] for item in novidades["itens"]}
+    assert "action-major:actions/checkout:v8" in chaves
+    assert "action-branch-movel:pypa/gh-action-pypi-publish@release/v1" in chaves
+    assert any(chave.startswith("action-pin-atrasado:kaduvercosa/ultra-core") for chave in chaves)
+    assert "ashell-release:1.17.0" in chaves
+    assert any(chave.startswith("ashell-commits:") for chave in chaves)
+
+
+def test_novidades_api_depreciada_e_fonte_fora_do_ar(tmp_path: Path) -> None:
+    from datetime import date
+
+    raiz = _repo_novidades(tmp_path)
+    pacote = raiz / "programa"
+    pacote.mkdir()
+    (pacote / "modulo.py").write_text(
+        "from datetime import datetime\n\n\ndef agora():\n    return datetime.utcnow()\n",
+        encoding="utf-8",
+    )
+    respostas = _respostas_base()
+    respostas["https://pypi.org/pypi/httpx/json"] = OSError("sem rede")
+    novidades = auditoria.auditar_novidades(raiz, buscar=_buscador_falso(respostas), hoje=date(2026, 12, 31))
+    chaves = {item["chave"] for item in novidades["itens"]}
+    assert "python-api-depreciada:datetime.utcnow" in chaves
+    assert any("httpx" in limitacao for limitacao in novidades["limitacoes"])
+
+
+def test_versoes_e_faixas() -> None:
+    assert auditoria._satisfaz("0.28.1", ">=0.26")
+    assert not auditoria._satisfaz("2.0.0", ">=1.45,<2")
+    assert auditoria._satisfaz("3.10", ">=3.10")
+    assert not auditoria._satisfaz("3.10", ">=3.11")
+    assert auditoria._satisfaz("1.4.5", "~=1.4.2")
+    assert not auditoria._satisfaz("1.5.0", "~=1.4.2")
+    assert auditoria._comparar_versoes("1.0.0rc1", "1.0.0") < 0
+
+
+def test_vuln_osv_por_lista_de_versoes() -> None:
+    vuln = {
+        "affected": [
+            {
+                "package": {"ecosystem": "PyPI"},
+                "versions": ["1.0", "1.1"],
+                "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "1.2"}]}],
+            }
+        ]
+    }
+    assert auditoria._vuln_alcanca_faixa(vuln, [">=1.0"], "1.1") == "1.2"
+    assert auditoria._vuln_alcanca_faixa(vuln, [">=1.0"], "1.2") is None
+
+
+def test_vuln_osv_versoes_sem_intervalo_que_abrange() -> None:
+    # fixed de outra série não vira correção confirmada desta versão.
+    vuln = {
+        "affected": [
+            {
+                "package": {"ecosystem": "PyPI"},
+                "versions": ["2.0"],
+                "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "3.0"}, {"fixed": "3.1"}]}],
+            }
+        ]
+    }
+    assert auditoria._vuln_alcanca_faixa(vuln, [">=2.0"], "2.0") == "sem correção publicada"
+    sem_intervalo = {"affected": [{"package": {"ecosystem": "PyPI"}, "versions": ["2.0"]}]}
+    assert auditoria._vuln_alcanca_faixa(sem_intervalo, [">=2.0"], "2.0") == "sem correção publicada"

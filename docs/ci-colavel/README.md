@@ -225,7 +225,16 @@ em assincronicidade: bloqueios no laço, pools/filas sem teto,
 tasks e offload `to_thread`/`rodar`, com inventário async;
 documentação x versão do código, marcadores pendentes, workflows sem
 `permissions:`/action em branch móvel, pin do ultra-core sem
-faixa -- cada achado com motivo, melhoria e evidência), aplica só
+faixa -- cada achado com motivo, melhoria e evidência; e as
+novidades externas deduplicadas (PyPI/OSV faixa x versão nova,
+vulnerabilidade, requires-python e wheel pura p/ o a-Shell; Python
+série nova/EOL e API depreciada; Actions major nova/branch
+móvel/write-all/pin atrasado; a-Shell release/commit recente em
+Python/subprocesso/Atalho/pip; streaming sem fonte oficial
+automatizável vira limitação registrada) numa issue única por
+programa, atualizada só quando o fingerprint muda, sem
+auto-update e com mudança/impacto/risco/teste/recomendação por
+item; manual com `somente-relatorio` é dry-run), aplica só
 correções seguras do Ruff e, havendo diff, abre/atualiza um PR
 `auditoria/semanal` com o relatório no corpo, redisparando a
 validação na branch. Sem diff, nenhum PR; nunca merge automático.
