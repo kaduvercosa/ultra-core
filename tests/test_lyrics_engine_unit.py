@@ -426,12 +426,7 @@ def test_fetch_and_inject_qobuz_plain_failure(engine, tmp_path, monkeypatch):
     monkeypatch.setattr(engine, "_save_lrc_file", salvou)
     # Sem rede: as outras fontes nao devolvem nada.
     monkeypatch.setattr(engine, "_fetch_musixmatch_lyrics", lambda *args, **kwargs: None)
-    monkeypatch.setattr(
-        engine.session,
-        "get",
-        lambda *a, **k: MagicMock(status_code=404),
-        raising=False,
-    )
+    monkeypatch.setattr(engine, "_provider_lrclib", lambda *a, **k: None)
 
     result = engine.fetch_and_inject(
         str(audio_file),
