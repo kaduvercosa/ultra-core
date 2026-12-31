@@ -107,6 +107,7 @@ __all__ = [
     "BATIMENTO_S",
     "BUSCA_TIMEOUT_S",
     "ENV_ANEL",
+    "ENV_EXECUTADOS",
     "ENV_FILA_DIR",
     "ENV_MODO",
     "ENV_POSICAO",
@@ -184,6 +185,13 @@ ENV_SEM_MIGRACAO = "ULTRA_DL_FILA_SEM_MIGRACAO"
 # resumo continua único porque quem chamou captura a saída.
 ENV_SESSAO = "ULTRA_DL_FILA_SESSAO"
 ENV_POSICAO = "ULTRA_DL_FILA_POSICAO"
+# Posição na rodada EXECUTADA (`i/N`): a POSICAO é informativa
+# (retry 1 de 2 falhos manda `1/2` executando um só) e ambígua p/
+# decidir o `--done`; EXECUTADOS diz quantos itens esta rodada
+# realmente roda. Dono novo sem canal/SEM_DONE só suprime o
+# `--done` com EXECUTADOS `i < N`; sem o sinal (consumidor antigo)
+# ele fecha, p/ o retry único não deixar o banner pendurado.
+ENV_EXECUTADOS = "ULTRA_DL_FILA_EXECUTADOS"
 ENV_MODO = "ULTRA_DL_FILA_MODO"
 # Base cumulativa do anel do Atalho na rodada (``feito/total`` em
 # unidades finas): o a-Shell guarda o maior ``done`` já enviado ao

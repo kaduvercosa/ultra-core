@@ -502,6 +502,7 @@ def _com_utf8(ambiente: Mapping[str, str] | None) -> dict[str, str]:
 _SEM_PROGRESSO = (
     _partida.ENV_PROGRESSO,
     "ULTRA_DL_FILA_SEM_DONE",
+    "ULTRA_DL_FILA_EXECUTADOS",
     "QOBUZ_DL_ATALHO",
     "TIDAL_DL_ATALHO",
     "DEEZER_DL_ATALHO",

@@ -401,6 +401,66 @@ def test_comando_baixa_udl_opcoes_e_simulacao():
     assert not _partida.comando_baixa(["dl", "--atalho", "--help"])
     assert not _partida.comando_baixa(["doctor", "--atalho"])
     assert not _partida.comando_baixa(["--atalho"])
+    # Forma sem dl: toda referência válida do roteador liga --
+    # host sem esquema (www/open/play), app link, prefixo, @fila.
+    for ref in (
+        "tidal.com/browse/track/9",
+        "www.tidal.com/track/9",
+        "open.tidal.com/track/9",
+        "listen.tidal.com/track/9",
+        "play.qobuz.com/track/1",
+        "open.qobuz.com/track/1",
+        "qobuz.com/track/1",
+        "www.deezer.com/track/3135556",
+        "open.deezer.com/track/3135556",
+        "link.deezer.com/abc",
+        "deezer.page.link/abc",
+        "dzr.page.link/abc",
+        "deezer://track/3135556",
+        "tidal://track/9",
+        "qobuz:123",
+        "tidal:9",
+        "deezer:3135556",
+        "@fila",
+        "@lista.txt",
+    ):
+        assert _partida.comando_baixa([ref, "--atalho"]), ref
+        assert _partida.comando_baixa(["--atalho", ref]), ref
+    # ISRC/ID pelado só com dono definido (--em na porta do Atalho).
+    assert _partida.comando_baixa(["--atalho", "--em", "tidal", "GBUM72300123"])
+    assert _partida.comando_baixa(["--atalho", "123456", "--em", "deezer"])
+    assert _partida.comando_baixa(["--atalho", "isrc:GBUM72300123", "--em", "qobuz"])
+    # Consulta/simulação/ajuda e referência recusada não ligam.
+    assert not _partida.comando_baixa(["adicionar", "tidal.com/track/9"])
+    assert not _partida.comando_baixa(["fila", "adicionar", "tidal.com/track/9"])
+    assert not _partida.comando_baixa(["rotear", "tidal.com/track/9"])
+    assert not _partida.comando_baixa(["--atalho", "https://example.com/track/1"])
+    assert not _partida.comando_baixa(["example.com/track/1", "--atalho"])
+    assert not _partida.comando_baixa(["dl", "LINK", "--dry-run", "--atalho"])
+    assert not _partida.comando_baixa(["fila", "--atalho", "baixar"])  # ação é 1º token
+    assert _partida.comando_baixa(["fila", "baixar", "--atalho", "--tentativas", "2"])
+    assert _partida.comando_baixa(["fila", "retry", "1", "--atalho"])
+    assert not _partida.comando_baixa(["fila", "retry", "--em", "tidal"])
+    # Verbose repetido do dono no repasse; combinado com reset não.
+    assert _partida.comando_baixa(["deezer", "-vv", "dl", "LINK", "--atalho"])
+    assert not _partida.comando_baixa(["deezer", "-vr", "dl", "LINK"])
+    assert not _partida.comando_baixa(["-vv", "dl", "LINK"])  # udl não tem -v global
+
+
+def test_comando_baixa_isrc_id_com_padrao_do_config(tmp_path, monkeypatch):
+    # ISRC/ID pelado na porta do Atalho vale com isrc_padrao/
+    # id_padrao gravados (leitura leve, sem importar a CLI); sem
+    # padrão o roteador recusa e o banner não abre.
+    monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(tmp_path))
+    monkeypatch.delenv("ULTRA_DL_PERFIL", raising=False)
+    assert not _partida.comando_baixa(["--atalho", "GBUM72300123"])
+    assert not _partida.comando_baixa(["--atalho", "123456"])
+    (tmp_path / "config.ini").write_text(
+        "[geral]\nisrc_padrao = tidal\nid_padrao = deezer\n", encoding="utf-8"
+    )
+    assert _partida.comando_baixa(["--atalho", "GBUM72300123"])
+    assert _partida.comando_baixa(["--atalho", "123456"])
+    assert _partida.comando_baixa(["--atalho", "isrc:GBUM72300123"])
 
 
 def test_arquivo_progresso_traz_sem_done_do_pai():

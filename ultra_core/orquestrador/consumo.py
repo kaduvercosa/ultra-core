@@ -94,6 +94,7 @@ from ultra_core.demora import tela_espera_atalho, vigia_padrao, vigiar
 from ultra_core.fila import (
     ATIVO_VALIDADE_S,
     ENV_ANEL,
+    ENV_EXECUTADOS,
     ENV_MODO,
     ENV_POSICAO,
     ENV_SESSAO,
@@ -1089,6 +1090,7 @@ def _baixar_fila_impl(
         ambiente = {
             ENV_SESSAO: "1",
             ENV_POSICAO: posicao,
+            ENV_EXECUTADOS: posicao,
             **anel.ambiente(indice, total),
             **ambiente_resolucao,
         }

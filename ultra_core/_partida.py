@@ -44,13 +44,16 @@
 
 from __future__ import annotations
 
+import configparser
 import contextlib
 import os
+import re
 import shlex
 import sys
 import time
 from collections.abc import Callable
 from typing import Any
+from urllib.parse import urlparse
 
 _relogio: Callable[[], float] = time.monotonic  # trocável nos testes
 T0 = _relogio()  # início do processo, para contar os segundos da partida
@@ -185,50 +188,249 @@ _PROGRAMAS = frozenset({"qobuz", "qdl", "tidal", "tdl", "deezer", "dzdl"})
 _SUBCOMANDOS_BAIXA = _COMANDOS_BAIXA | {"sp", "ip", "sf", "search", "interactive", "i", "fun"}
 
 
-def _eh_referencia(token: str) -> bool:
-    return "://" in token or token.startswith(("@", "www."))
+# Referências válidas do roteador (`orquestrador/referencia.py`),
+# espelhadas aqui sem importar o orquestrador na partida: host com ou
+# sem esquema (www/open/play/listen/link e demais subdomínios), link
+# curto do Deezer, link do app (`tidal://`/`deezer://`), prefixo
+# `qobuz:`/`tidal:`/`deezer:<id>` e, com dono definido (`--em` ou
+# `isrc_padrao`/`id_padrao` do config), `isrc:<ISRC>`, ISRC e ID
+# pelados. Manter em sincronia com o roteador: referência que ele
+# recusa não pode abrir banner (o erro sairia com o banner pendurado).
+_HOSTS_REFERENCIA = (
+    "qobuz.com",
+    "tidal.com",
+    "deezer.com",
+    "deezer.page.link",
+    "dzr.page.link",
+)
+_PROGRAMA_DO_HOST = {
+    "qobuz.com": "qobuz",
+    "tidal.com": "tidal",
+    "deezer.com": "deezer",
+    "deezer.page.link": "deezer",
+    "dzr.page.link": "deezer",
+}
+_PREFIXO_REFERENCIA = re.compile(r"^(qobuz|tidal|deezer|isrc):(.+)$", re.IGNORECASE)
+_APP_TIDAL = re.compile(
+    r"^tidal://(?:browse/)?(?:album/\d+/)?(?:album|track|playlist|mix|artist|video)/[0-9A-Za-z-]+",
+    re.IGNORECASE,
+)
+_APP_DEEZER = re.compile(r"^deezer://(?:[a-z]{2}/)?(?:album|track|playlist|artist)/\d+", re.IGNORECASE)
+_ISRC = re.compile(r"^[A-Za-z]{2}-?[A-Za-z0-9]{3}-?\d{2}-?\d{5}$")
+_ID_PELADO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{2,63}$")
+
+
+def _programa_do_host(host: str) -> str:
+    host = host.lower().rstrip(".")
+    for dominio in _HOSTS_REFERENCIA:
+        if host == dominio or host.endswith("." + dominio):
+            return _PROGRAMA_DO_HOST[dominio]
+    return ""
+
+
+def _eh_referencia(token: str, em: str = "", isrc_padrao: str = "", id_padrao: str = "") -> bool:
+    """O token é referência que o roteador aceita (com o dono dado)?"""
+    bruto = token.strip()
+    if bruto == "@fila" or (bruto.startswith("@") and len(bruto) > 1):
+        return True  # @fila ou @arquivo de lista
+    forcado = em.strip().lower()
+    if forcado and forcado not in ("qobuz", "tidal", "deezer"):
+        return False
+    if _APP_TIDAL.match(bruto):
+        return forcado in ("", "tidal")
+    if _APP_DEEZER.match(bruto):
+        return forcado in ("", "deezer")
+    prefixo = _PREFIXO_REFERENCIA.match(bruto)
+    if prefixo:
+        nome, resto = prefixo.group(1).lower(), prefixo.group(2).strip()
+        if nome == "isrc":
+            dono = forcado or isrc_padrao.strip().lower()
+            return bool(_ISRC.match(resto)) and dono in ("qobuz", "tidal", "deezer")
+        return bool(resto)
+    if "://" in bruto or _programa_do_host(bruto.split("/", 1)[0].split(":")[0]):
+        url = bruto if "://" in bruto else "https://" + bruto
+        do_host = _programa_do_host(urlparse(url).hostname or "")
+        return bool(do_host) and forcado in ("", do_host)
+    if _ISRC.match(bruto):
+        dono = forcado or isrc_padrao.strip().lower()
+        return dono in ("qobuz", "tidal", "deezer")
+    if _ID_PELADO.match(bruto):
+        dono = forcado or id_padrao.strip().lower()
+        return dono in ("qobuz", "tidal", "deezer")
+    return False
+
+
+def _precisa_padrao(token: str) -> bool:
+    """ISRC/ID pelado (ou `isrc:`): só roteia com `--em`/config."""
+    bruto = token.strip()
+    if _ISRC.match(bruto) or _ID_PELADO.match(bruto):
+        return not _PREFIXO_REFERENCIA.match(bruto)
+    prefixo = _PREFIXO_REFERENCIA.match(bruto)
+    return bool(prefixo and prefixo.group(1).lower() == "isrc")
+
+
+def _padroes_config(perfil: str) -> tuple[str, str]:
+    """``(isrc_padrao, id_padrao)`` do config do udl, leitura leve.
+
+    Só é lido quando a forma sem `dl` traz ISRC/ID pelado sem
+    `--em`: sem o padrão gravado o roteador recusa e o banner não
+    pode abrir. Qualquer falha de leitura vale como sem padrão.
+    """
+    manual = os.environ.get("ULTRA_DL_CONFIG_DIR", "").strip()
+    if manual:
+        pasta = os.path.expanduser(os.path.expandvars(manual))
+    elif eh_ios():
+        pasta = os.path.join(os.path.expanduser("~"), "Documents", ".ultra-dl")
+    elif sys.platform.startswith("win"):
+        base = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Roaming")
+        pasta = os.path.join(base, "ultra-dl")
+    elif sys.platform == "darwin":
+        pasta = os.path.join(os.path.expanduser("~"), "Library", "Application Support", "ultra-dl")
+    else:
+        xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+        pasta = os.path.join(xdg or os.path.join(os.path.expanduser("~"), ".config"), "ultra-dl")
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read(os.path.join(pasta, "config.ini"), encoding="utf-8")
+    except (OSError, configparser.Error):
+        return "", ""
+    valores = {"isrc_padrao": "", "id_padrao": ""}
+    for secao in ("geral", f"perfil:{perfil}" if perfil else ""):
+        if secao and parser.has_section(secao):
+            for chave in valores:
+                if parser.has_option(secao, chave):
+                    valores[chave] = parser.get(secao, chave).strip().lower()
+    return valores["isrc_padrao"], valores["id_padrao"]
+
+
+def _extrair_em(tokens: list[str]) -> str:
+    """Valor do `--em` antes do `--` (o último, igual à CLI)."""
+    em = ""
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        if token == "--":
+            break
+        if token == "--em" and i + 1 < len(tokens):
+            em = tokens[i + 1]
+            i += 1
+        elif token.startswith("--em="):
+            em = token.split("=", 1)[1]
+        i += 1
+    return em.strip().lower()
+
+
+def _refs_antes_das_flags(tokens: list[str]) -> list[str]:
+    """Referências posicionais antes da primeira flag do irmão.
+
+    `--atalho`/`--atalho-json`/`--em` são do orquestrador e não
+    cortam a lista (igual `_baixar`); depois da primeira flag do
+    dono, tudo é repasse e valor de flag não vira referência.
+    """
+    refs: list[str] = []
+    pula = False
+    for token in tokens:
+        if pula:
+            pula = False
+            continue
+        if token in ("--atalho", "--atalho-json") or token.startswith("--em="):
+            continue
+        if token == "--em":
+            pula = True
+            continue
+        if token.startswith("-") and token != "-":
+            break
+        refs.append(token)
+    return refs
+
+
+def _refs_validas(refs: list[str], em: str, perfil: str) -> bool:
+    if not refs:
+        return False
+    isrc_padrao = id_padrao = ""
+    if not em and any(_precisa_padrao(ref) for ref in refs):
+        isrc_padrao, id_padrao = _padroes_config(perfil)
+    return all(_eh_referencia(ref, em, isrc_padrao, id_padrao) for ref in refs)
+
+
+def _fila_baixa(resto: list[str]) -> bool:
+    """`fila` do udl: ação é o primeiro token (parser manual).
+
+    Opção antes da ação (`fila --atalho baixar`) é erro de uso na
+    CLI e não abre banner; depois da ação só valem as opções dela:
+    baixar/rodar/run aceita `--atalho`/`--atalho-json`/`--em`/
+    `--tentativas N`/`--espera SEGUNDOS`, retry aceita `[N]` e
+    `--atalho`/`--atalho-json` (sem `--em`). Simulação já foi
+    vetada antes (`--simular`/`--dry-run`).
+    """
+    if not resto:
+        return False
+    acao = resto[0].lower()
+    if acao in ("baixar", "rodar", "run"):
+        com_valor = {"--em", "--tentativas", "--espera"}
+        pula = False
+        for token in resto[1:]:
+            if pula:
+                pula = False
+                continue
+            if token in com_valor:
+                pula = True
+                continue
+            if token.startswith("--em=") or token in ("--atalho", "--atalho-json", "--"):
+                continue
+            return False
+        return not pula
+    if acao == "retry":
+        return (
+            all(token in ("--atalho", "--atalho-json") or token.isdigit() for token in resto[1:])
+            and sum(token.isdigit() for token in resto[1:]) <= 1
+        )
+    return False
 
 
 def comando_baixa(argv: list[str]) -> bool:
     """O argv do udl é de um comando que baixa? (filtro leve, pré-CLI).
 
-    Opção global com valor antes do comando (`--perfil casa dl ...`)
-    não vira comando; `--opt=valor` idem. Ajuda/versão/simulação
-    nunca ligam a partida: simulação é só leitura, sem banner nem
-    andamento. `fila` só baixa em `baixar`/`rodar`/`run`/`retry`;
-    repasse direto só em subcomando que baixa ou link solto.
+    `--perfil casa` antes do comando não vira comando (é o único
+    global que a CLI tira da frente). Ajuda/versão/simulação
+    (`--simular`/`--dry-run`) nunca ligam a partida. Forma sem
+    `dl` (`udl LINK`, `udl --atalho LINK`) reconhece toda
+    referência válida do roteador -- host sem esquema, app link,
+    prefixo `programa:<id>`, `@fila`/`@lista` e ISRC/ID com
+    `--em` ou padrão do config -- e só ela: consulta ou referência
+    que o roteador recusa não abre banner. `fila` só baixa em
+    `baixar`/`rodar`/`run`/`retry` com as opções da ação; repasse
+    direto só em subcomando que baixa ou referência do dono.
     """
     if any(a in ("-h", "--help", "--version", "-V") for a in argv):
         return False
-    # `--simular` do orquestrador vale antes do `--` (depois é repasse).
-    antes = argv[: argv.index("--")] if "--" in argv else argv
-    if "--simular" in antes:
+    if "--simular" in argv or "--dry-run" in argv:
         return False
-    tokens: list[str] = []
-    pula = False
-    for token in argv:
-        if pula:
-            pula = False
-            continue
-        if token in ("--perfil", "--em"):
-            pula = True
-            continue
-        if token.startswith(("--perfil=", "--em=")):
-            continue
-        tokens.append(token)
+    tokens = list(argv)
+    perfil = os.environ.get("ULTRA_DL_PERFIL", "").strip()
+    while tokens[:1] == ["--perfil"]:
+        if len(tokens) < 2:
+            return False
+        perfil, tokens = tokens[1], tokens[2:]
     if not tokens:
         return False
     primeiro = tokens[0].lower()
     if primeiro in ("--atalho", "--atalho-json"):
-        # Porta solta do Atalho: só baixa com link/@fila depois.
-        return any(_eh_referencia(t) for t in tokens[1:] if not t.startswith("-"))
-    if primeiro in _COMANDOS_BAIXA or _eh_referencia(tokens[0]):
+        # Porta solta do Atalho: `udl --atalho LINK`/`@fila` é o
+        # mesmo `udl dl --atalho ...`, com `--em`/config valendo
+        # p/ ISRC/ID pelado.
+        if "@fila" in tokens:
+            return True
+        return _refs_validas(_refs_antes_das_flags(tokens[1:]), _extrair_em(tokens), perfil)
+    if primeiro in _COMANDOS_BAIXA:
         return True
     if primeiro in ("fila", "queue"):
-        return len(tokens) > 1 and tokens[1].lower() in ("baixar", "rodar", "run", "retry")
+        return _fila_baixa(tokens[1:])
     if primeiro in _PROGRAMAS:
         # Opção global do dono com valor (`udl qobuz --ui compact dl`)
-        # não é subcomando: pula o valor antes de decidir.
+        # não é subcomando: pula o valor antes de decidir. `-v`/
+        # `-vv`/`-vvv` são o verbose repetido do dono; combinado com
+        # ação global (`-vr` reset, `-vp` purge, `-sc`) não baixa.
         com_valor = {
             "--perfil",
             "--profile",
@@ -237,7 +439,17 @@ def comando_baixa(argv: list[str]) -> bool:
             "--layout",
             "--interactive-layout",
             "--log-level",
-            "--limit-rate",
+        }
+        acao_global = {
+            "-r",
+            "--reset",
+            "-p",
+            "--purge",
+            "-sc",
+            "--show-config",
+            "--sync-db",
+            "--find-duplicates",
+            "--watch",
         }
         resto: list[str] = []
         pula = False
@@ -245,16 +457,32 @@ def comando_baixa(argv: list[str]) -> bool:
             if pula:
                 pula = False
                 continue
+            if resto:
+                resto.append(token)
+                continue
             if token in com_valor:
                 pula = True
                 continue
-            if token.startswith("-"):
+            if token.startswith("-") and token != "-":
+                nome = token.split("=", 1)[0]
+                if nome in acao_global or re.fullmatch(r"-v*[rp]", nome):
+                    return False
                 continue
             resto.append(token)
         if not resto:
             return False
-        return resto[0].lower() in _SUBCOMANDOS_BAIXA or _eh_referencia(resto[0])
-    return False
+        if resto[0].lower() in _SUBCOMANDOS_BAIXA:
+            return True
+        dono = {"qdl": "qobuz", "tdl": "tidal", "dzdl": "deezer"}.get(primeiro, primeiro)
+        return _eh_referencia(resto[0], em=dono)
+    # Forma sem `dl`: a CLI só entra se a primeira referência roteia
+    # sozinha (sem `--em`/config); as seguintes valem com o `--em`
+    # da linha e os padrões do config, igual `_baixar`.
+    if not _eh_referencia(tokens[0]):
+        return False
+    if "@fila" in tokens:
+        return True
+    return _refs_validas(_refs_antes_das_flags(tokens), _extrair_em(tokens), perfil)
 
 
 def ligar(

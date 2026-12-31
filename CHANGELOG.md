@@ -2,6 +2,22 @@
 
 ## Em desenvolvimento
 
+- **Atalho: forma sem `dl`, fila e `--done` do retry único (sem
+  publicar):** a partida reconhece toda referência válida do
+  roteador na forma sem `dl` (`tidal.com/browse/track/9`,
+  `deezer:3135556`, host sem esquema www/open/play, app link,
+  prefixo `programa:<id>`, `@fila`/`@lista` e ISRC/ID com `--em`
+  ou `isrc_padrao`/`id_padrao` do config, leitura leve sem importar
+  a CLI); consulta, ajuda e simulação (`--simular`/`--dry-run`)
+  não ligam. `fila` só baixa com as opções da ação (opção antes da
+  ação é erro de uso do parser manual). Consumidor passa
+  `ULTRA_DL_FILA_EXECUTADOS=i/N` (rodada executada; `retry 1` com
+  2 falhas é `1/1`, a posição `1/2` fica só p/ o título): dono
+  novo sem canal/SEM_DONE decide o `--done` por esse sinal e, sem
+  sinal (consumidor antigo), fecha em vez de pendurar o banner --
+  no multi-item antigo fecha entre itens e o próximo reabre com
+  as telas dele (reabertura só o aparelho prova).
+
 - **Atalho: coordenação do `--done` e simulação sem banner:** o
   pai passa `ULTRA_DL_FILA_SEM_DONE=1` junto do canal de progresso
   (fecha só no fim da rodada; consumidores irmãos sem canal usam o

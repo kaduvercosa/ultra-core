@@ -153,7 +153,13 @@ links -- ver abaixo; `Fila i/N` no título do banner só
 quando a rodada tem mais de 1 link -- desenho de 32 caracteres),
 baixando os próprios e delegando os do outro programa ao dono em
 sessão externa do Atalho: ambiente `ULTRA_DL_FILA_SESSAO=1`,
-`ULTRA_DL_FILA_POSICAO=i/N`, `ULTRA_DL_FILA_PROGRESSO=<arquivo>`,
+`ULTRA_DL_FILA_POSICAO=i/N`, `ULTRA_DL_FILA_EXECUTADOS=i/N`
+(posição na rodada executada: `retry 1` com 2 falhas manda
+posição `1/2` p/ o título e executados `1/1` p/ o `--done`;
+dono novo sem canal/SEM_DONE só suprime o fechamento com
+executados `i < N` e, sem o sinal de consumidor antigo, fecha
+em vez de pendurar o banner -- no multi-item antigo fecha entre
+itens e o próximo reabre com as telas dele),
 `ULTRA_DL_FILA_SEM_DONE=1` (quem consome é dono do banner e fecha
 só no fim da rodada; o delegado não manda `--done` no meio --
 consumidores irmãos sem canal de arquivo usam o mesmo sinal)
@@ -223,7 +229,10 @@ link atual à fila. Programa dono não instalado: o item falha com a
 instrução de instalação e os demais seguem.
 
 **Download direto no Atalho** (`udl dl --atalho LINK`, desde a
-0.10.0 publicada no PyPI): sem `@fila`, o `--atalho` pode vir
+0.10.0 publicada no PyPI; forma sem `dl` -- `udl --atalho LINK`
+ou `udl LINK --atalho` -- reconhece na partida toda referência
+válida do roteador: host sem esquema, app link, prefixo
+`programa:<id>`, `@fila` e ISRC/ID com `--em`/padrão do config): sem `@fila`, o `--atalho` pode vir
 antes, entre ou depois dos links, misto Qobuz+Tidal+Deezer inclusive, e o
 resultado é **um resumo total único** em texto puro com
 `Artista — Título` em sucesso, parcial, falha e já existia

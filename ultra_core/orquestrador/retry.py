@@ -49,6 +49,7 @@ from collections.abc import Iterable
 from ultra_core import _partida
 from ultra_core.fila import (
     ATIVO_VALIDADE_S,
+    ENV_EXECUTADOS,
     ENV_MODO,
     ENV_POSICAO,
     ENV_SESSAO,
@@ -554,6 +555,9 @@ def _retry_fila_impl(
         ambiente = {
             ENV_SESSAO: "1",
             ENV_POSICAO: f"{posicao}/{total_falhos}",
+            # Executados: `retry 1` roda 1 de 1, mesmo com 2 falhos
+            # (a POSICAO 1/2 fica só p/ o título `Retry 1/2`).
+            ENV_EXECUTADOS: f"{1 if somente is not None else posicao}/{len(selecionados)}",
             ENV_MODO: MODO_RETRY,
             **ambiente_resolucao,
             # Reserva conta os falhos selecionados da rodada.
