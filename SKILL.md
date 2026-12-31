@@ -698,7 +698,12 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   tentativas/perfis preservados, fontes ficam como backup com marca
   (`MIGRADA.txt`/`migracao.json`). **Contrato de delegação** (quem
   consome -> dono do link; os irmãos implementam os dois lados):
-  ambiente `ULTRA_DL_FILA_SESSAO=1` + `ULTRA_DL_FILA_POSICAO=i/N`,
+  ambiente `ULTRA_DL_FILA_SESSAO=1` + `ULTRA_DL_FILA_POSICAO=i/N` +
+  `ULTRA_DL_FILA_PROGRESSO=<arquivo>` + `<PROGRAMA>_DL_ATALHO=1`
+  (banner é do pai/primeira thread: partida do udl na importação,
+  telas do dono sobem pelo arquivo e o pai reemite na ordem com
+  piso de anel, heartbeat 2 s sem tela nova, sonda sem ambiente do
+  banner, `--done` só do consumidor; `ultra_core/_partida.py`),
   comando `<programa> dl LINK [flags do item] [--perfil NOME]
   [--atalho --atalho-json]`; o dono prefixa o banner com
   `Fila i/N ·` só com mais de 1 link (32 caracteres), suprime o

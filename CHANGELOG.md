@@ -2,6 +2,19 @@
 
 ## Em desenvolvimento
 
+- **Atalho delegado sem timeout em 0%:** `python3 -m ultra_core dl
+  --atalho LINK` (deezer/qobuz/tidal) ganha a partida dos irmãos no
+  pai -- primeiro `progress` já na importação pela porta do udl,
+  fases carregando/configuração/preparando/delegando, heartbeat de
+  2 s e `--done` só no fim da rodada. O dono delegado escreve as
+  telas escalonadas no arquivo `ULTRA_DL_FILA_PROGRESSO` (com
+  `<PROGRAMA>_DL_ATALHO=1` no ambiente) e o pai reemite na thread
+  principal enquanto captura a saída, sem engolir nem atrasar: da
+  thread do filho o `progress` nativo não chegava ao banner
+  (ios_system só registra a primeira thread) e a sonda `--version`
+  importava o dono em silêncio antes disso. Sonda sem herdar o
+  ambiente do banner; dono antigo degrada p/ o heartbeat do pai.
+
 - **Clone irmão igual para qobuz/tidal/deezer:** a descoberta validada
   de clone editável irmão do ultra-core ou em `~/<programa>-dl-ultra`,
   que só existia para o deezer, agora vale também para qobuz e tidal.

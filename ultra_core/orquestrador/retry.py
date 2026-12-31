@@ -46,6 +46,7 @@ import json
 import time
 from collections.abc import Iterable
 
+from ultra_core import _partida
 from ultra_core.fila import (
     ATIVO_VALIDADE_S,
     ENV_MODO,
@@ -381,6 +382,9 @@ def retry_fila(
         motivo = motivo_do_stderr(str(erro)) or "falha sem detalhe do programa"
         print(f"⚠ Retry: não consegui concluir a rodada ({motivo})")
         return 1
+    finally:
+        if atalho:
+            _partida.fechar()  # banner fecha no consumidor, após o resumo
 
 
 def _retry_fila_impl(
@@ -561,14 +565,16 @@ def _retry_fila_impl(
             # terminal e inclusive com código 1 de parcial. No
             # terminal avisos/erros do dono saem no stderr; no Atalho
             # o resultado final é só o resumo do retry.
-            codigo, saida, erro_texto = programas.executar_capturado(
-                comando,
-                timeout=None,
-                programa=dono,
-                base=base,
-                ambiente=ambiente,
-                batimento=f.marcar_ativo,
-            )
+            _partida.fase("delegando")
+            with programas.arquivo_progresso(dono) as progresso:
+                codigo, saida, erro_texto = programas.executar_capturado(
+                    comando,
+                    timeout=None,
+                    programa=dono,
+                    base=base,
+                    ambiente={**ambiente, **progresso},
+                    batimento=f.marcar_ativo,
+                )
         except ProgramaAusente as erro:
             motivos[id(item)] = str(erro)
             avisar_antes_resumo(f"[!] {erro}", atalho=atalho)

@@ -110,6 +110,7 @@ __all__ = [
     "ENV_FILA_DIR",
     "ENV_MODO",
     "ENV_POSICAO",
+    "ENV_PROGRESSO",
     "ENV_SESSAO",
     "LIMPAR_OPCOES",
     "LISTAR_ORCAMENTO_S",
@@ -194,6 +195,15 @@ ENV_MODO = "ULTRA_DL_FILA_MODO"
 # próximo link. Dono antigo ignora a variável e degrada p/ o anel
 # por link de antes.
 ENV_ANEL = "ULTRA_DL_FILA_ANEL"
+# Arquivo de progresso do banner: quem consome cria e passa o caminho;
+# partida/emissor do dono anexam cada comando `progress ...` nele (flush
+# por linha) em vez de chamar o comando nativo da thread do filho, que o
+# ios_system do a-Shell não registra (só a primeira thread do processo, a
+# do consumidor) -- era o banner em 0% com timeout no delegado. Quem
+# consome lê o arquivo enquanto espera e reemite cada tela na thread
+# principal, na ordem, com piso de anel; o `--done` é do consumidor.
+# Dono antigo ignora a variável e degrada p/ o heartbeat do consumidor.
+ENV_PROGRESSO = "ULTRA_DL_FILA_PROGRESSO"
 MODO_RETRY = "retry"
 MODO_DIRETO = "direto"
 

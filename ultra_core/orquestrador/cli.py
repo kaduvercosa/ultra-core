@@ -19,7 +19,7 @@ import platform
 import sys
 import urllib.request
 
-from ultra_core import __version__
+from ultra_core import __version__, _partida
 from ultra_core.configuracao import backup_sem_segredos
 from ultra_core.demora import configurar_demora, vigiar
 from ultra_core.fila import TOKEN as TOKEN_FILA
@@ -202,6 +202,15 @@ def _rodar(config: Config, programa: str, args: list[str], *, simular: bool = Fa
         comando = resolucao.comando
         ambiente = resolucao.ambiente()
     completo = [*comando, *args, *config.flags(programa)]
+    if not simular and "--atalho" in completo:
+        # Repasse direto no Atalho (`udl deezer dl --atalho LINK`): o
+        # banner é do pai (primeira thread); o dono escreve as telas
+        # no arquivo de progresso e o pai reemite/fecha.
+        _partida.fase("delegando")
+        with programas.arquivo_progresso(programa) as progresso:
+            codigo = programas.executar(completo, programa, base=comando, ambiente={**ambiente, **progresso})
+        _partida.fechar()
+        return codigo
     if simular:
         # Rota clone: o PYTHONPATH faz parte do que rodaria.
         prefixo = f"PYTHONPATH={ambiente['PYTHONPATH']} " if ambiente else ""
@@ -1397,6 +1406,7 @@ def main(argv: list[str] | None = None) -> int:
             print("[!] --perfil pede um nome", file=sys.stderr)
             return 2
         perfil, args = args[1], args[2:]
+    _partida.fase("lendo a configuração")
     try:
         config = ler_config(perfil)
         # Superfície do aviso de demora: Atalho/JSON sem linha de texto

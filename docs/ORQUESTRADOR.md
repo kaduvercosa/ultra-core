@@ -153,7 +153,13 @@ links -- ver abaixo; `Fila i/N` no título do banner só
 quando a rodada tem mais de 1 link -- desenho de 32 caracteres),
 baixando os próprios e delegando os do outro programa ao dono em
 sessão externa do Atalho: ambiente `ULTRA_DL_FILA_SESSAO=1`,
-`ULTRA_DL_FILA_POSICAO=i/N` e, com mais de 1 link na rodada,
+`ULTRA_DL_FILA_POSICAO=i/N`, `ULTRA_DL_FILA_PROGRESSO=<arquivo>`
+(o dono escreve cada tela `progress ...` nesse arquivo e quem
+consome -- primeira thread do processo, a única que o ios_system
+do a-Shell registra -- reemite no banner na ordem, com piso de
+anel e heartbeat de 2 s sem tela nova; da thread do filho o
+comando nativo se perdia e o banner ficava em 0% até o timeout),
+`<PROGRAMA>_DL_ATALHO=1` e, com mais de 1 link na rodada,
 `ULTRA_DL_FILA_ANEL=feito/total` -- a base cumulativa do anel do
 Atalho (desde a 0.10.3 publicada no PyPI):
 o anel nunca zera entre links da fila/direto/retry, porque o
@@ -190,10 +196,12 @@ com buffer ordenado por item na ordem total no paralelo --
 etapas completas de um item antes das do próximo, numeração
 geral no misto, 1 s por tela, sem intercalar e sem descartar/
 coalescer etapa, Pronta/Falha na ordem do item; `%` só no
-anel) e quem emite é o programa dono, inclusive delegado --
-o núcleo não emite banner por cima, não sobrescreve o
-andamento durante a delegação, não intercala telas por cima
-do buffer do dono e não zera o anel cumulativo (progresso
+anel). Quem exibe no banner é quem consome (partida já na
+importação pela porta do udl, fases carregando/configuração/
+preparando/delegando, telas do dono reemitidas do arquivo de
+progresso sem atraso, heartbeat sem tela nova e `--done` só no
+fim da rodada): o núcleo não intercala tela própria por cima
+do buffer do dono nem zera o anel cumulativo (progresso
 escalonado desde a 0.10.4 publicada no PyPI em 2026-12-25;
 buffer ordenado na 0.10.5 publicada no PyPI em 2026-12-25;
 a 0.10.6 publicada traz formato/local das letras). Sem evento de etapa, vale a rotação de 2,5 s com
