@@ -144,7 +144,7 @@ jobs:
                   achado=re.search(r'auditoria-novidades:chaves=([^ ]*)',issue.get('body') or '')
                   if achado: revisadas.update(c for c in achado.group(1).split(',') if c)
                   elif 'auditoria-novidades:fingerprint='+dados['fingerprint'] in (issue.get('body') or ''): revisadas.update(atual)
-                  elif 'auditoria-novidades:fingerprint='+hashlib.sha256(json.dumps(sorted(c.replace('+',',') if c.startswith('dep-python:') else c for c in atual)).encode()).hexdigest() in (issue.get('body') or ''): revisadas.update(atual)
+                  elif 'auditoria-novidades:fingerprint='+hashlib.sha256(json.dumps(sorted(c.replace('+',',') if c.startswith('dep-python:') else c for c in atual),ensure_ascii=False).encode()).hexdigest() in (issue.get('body') or ''): revisadas.update(atual)
           raise SystemExit(0 if atual and atual<=revisadas else 1)
           "; then
             echo "Issue fechada já revisou estas novidades: nada recriado sem chave nova."
