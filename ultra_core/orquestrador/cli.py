@@ -337,9 +337,7 @@ def _dry_run_efetivo(config: Config, flags: list[str], programas_alvo: tuple[str
     if any(_eh_dry_run(flag) for flag in flags):
         return True
     alvos = PROGRAMAS if programas_alvo is None else programas_alvo
-    return any(
-        any(_eh_dry_run(flag) for flag in config.flags(programa)) for programa in alvos
-    )
+    return any(any(_eh_dry_run(flag) for flag in config.flags(programa)) for programa in alvos)
 
 
 def _baixar(config: Config, args: list[str]) -> int:

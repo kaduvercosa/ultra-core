@@ -2,6 +2,15 @@
 
 ## Em desenvolvimento
 
+- **Atalho: ajuda/versão global no repasse sem banner (sem
+  publicar):** `udl deezer --help dl --atalho LINK` (idem
+  `--version` e abreviações `--he`/`--vers` do qobuz/tidal) é
+  pedido terminal do dono e não abre mais o banner da partida;
+  `--help` depois do `dl` segue vetado, termo depois do `--`
+  continua dado e valor com `=` (`--ui=--help`) não é ajuda.
+  Irmãos auditados: qobuz/tidal/deezer já vetavam ajuda/versão
+  global antes do comando (regressão travada nos três).
+
 - **Atalho: banner aberto sempre fecha, exatamente uma vez (sem
   publicar):** posse do banner sobrevive à transferência p/ o
   emissor (`parar()` não apaga o aberto); qualquer saída -- erro

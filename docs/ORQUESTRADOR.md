@@ -166,7 +166,11 @@ consumidores irmãos sem canal de arquivo usam o mesmo sinal).
 Banner aberto sempre fecha exatamente uma vez em qualquer saída
 (erro de sintaxe/validação, dry-run/simulação tardia, exceção,
 ajuda tardia), sem fechar o banner do pai delegado; dry-run
-detectável antes não abre, tardio fecha sem telas, resumo mantido
+detectável antes não abre, tardio fecha sem telas, resumo mantido.
+Ajuda/versão global antes do subcomando no repasse (`udl deezer
+--help dl --atalho LINK`, `--version`, abreviações `--he`/`--vers`
+do qobuz/tidal) é pedido terminal do dono e não abre banner;
+`--help` depois do `dl` segue vetado e termo depois do `--` é dado
 (o dono escreve cada tela `progress ...` nesse arquivo e quem
 consome -- primeira thread do processo, a única que o ios_system
 do a-Shell registra -- reemite no banner na ordem, com piso de

@@ -504,7 +504,12 @@ def _repasse_baixa(resto: list[str], programa: str = "") -> bool:
     """Repasse direto (`udl deezer ...`): subcomando que baixa?
 
     Opção global do dono com valor (`udl qobuz --ui compact dl`)
-    não é subcomando: pula o valor antes de decidir. `-v`/`-vv`/
+    não é subcomando: pula o valor antes de decidir. Ajuda/versão
+    global antes do subcomando (`udl deezer --help dl --atalho
+    LINK`, `--version`, abreviações `--he`/`--vers` do qobuz/tidal)
+    é pedido terminal do dono: só ajuda/versão sai, sem banner --
+    o `--help` depois do `dl` continua vetado por `_vetado` e o
+    termo depois do `--` continua dado. `-v`/`-vv`/
     `-vvv` são o verbose repetido do dono; combinado com ação
     global (`-vr` reset, `-vp` purge, `-sc`) não baixa. `--`
     antes do subcomando e referência pelada (`udl deezer LINK`)
@@ -542,6 +547,11 @@ def _repasse_baixa(resto: list[str], programa: str = "") -> bool:
     for token in resto:
         if pula:
             pula = False
+            if _eh_veto(token):
+                # `--ui --help dl`: o argparse recusa flag como
+                # valor (erro de uso), não é download com valor
+                # "--help" -- `--ui=--help dl` é valor e baixa.
+                return False
             continue
         if sub:
             sub.append(token)
@@ -552,6 +562,8 @@ def _repasse_baixa(resto: list[str], programa: str = "") -> bool:
             nome = _resolver_longa(token.split("=", 1)[0], globais, abrevia=abrevia)
             if nome in acao_global or re.fullmatch(r"-v*[rp]", token.split("=", 1)[0]):
                 return False
+            if nome in ("--help", "--version"):
+                return False  # ajuda/versão global: terminal, sem banner
             if nome in com_valor:
                 pula = "=" not in token
                 continue
@@ -608,6 +620,7 @@ def _repasse_baixa(resto: list[str], programa: str = "") -> bool:
             return token.lower() in ("baixar", "retry")
         return False
     return False
+
 
 def comando_baixa(argv: list[str]) -> bool:
     """O argv do udl é de um comando que baixa? (filtro leve, pré-CLI).

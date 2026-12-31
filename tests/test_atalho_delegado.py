@@ -523,10 +523,32 @@ def test_fila_baixar_valores_sinalizados_iguais_a_cli():
     assert _partida.comando_baixa(["tidal", "fila", "--limit-r", "1M", "baixar", "--atalho"])
     assert not _partida.comando_baixa(["qobuz", "fila", "--limit-r", "1M", "baixar", "--atalho"])
     assert not _partida.comando_baixa(["deezer", "fila", "--atalho", "baixar"])
-    assert _partida.comando_baixa(
-        ["deezer", "fila", "baixar", "--directory", "Musica", "--atalho"]
-    )
+    assert _partida.comando_baixa(["deezer", "fila", "baixar", "--directory", "Musica", "--atalho"])
     assert not _partida.comando_baixa(["qobuz", "dl", "--atalho", "--dry", "LINK"])
+
+
+def test_comando_baixa_repasse_ajuda_versao_global_sem_banner():
+    # `udl deezer --help dl --atalho LINK`: o dono só mostra a
+    # ajuda; a partida do pai não pode abrir banner p/ isso.
+    # Idem --version e abreviações --he/--vers (qobuz/tidal,
+    # allow_abbrev; no deezer são erro de uso, também sem banner).
+    for argv in (
+        ["deezer", "--help", "dl", "--atalho", "LINK"],
+        ["deezer", "--version", "dl", "--atalho", "LINK"],
+        ["qobuz", "--he", "dl", "--atalho", "LINK"],
+        ["tidal", "--vers", "dl", "--atalho", "LINK"],
+        ["deezer", "--he", "dl", "--atalho", "LINK"],
+        ["qobuz", "-h", "dl", "LINK", "--atalho"],
+        ["qobuz", "--help", "fila", "baixar", "--atalho"],
+        ["deezer", "--ui", "--help", "dl", "LINK", "--atalho"],
+    ):
+        assert not _partida.comando_baixa(argv), argv
+    # Sem quebrar o resto: --help depois do dl segue vetado, termo
+    # depois do -- é dado e valor com = não é pedido de ajuda.
+    assert not _partida.comando_baixa(["deezer", "dl", "--help", "--atalho"])
+    assert _partida.comando_baixa(["deezer", "search", "--atalho", "--", "--help", "termo"])
+    assert _partida.comando_baixa(["deezer", "--ui=--help", "dl", "LINK", "--atalho"])
+    assert _partida.comando_baixa(["deezer", "--ui", "compact", "dl", "LINK", "--atalho"])
 
 
 def test_partida_aberta_fecha_exatamente_uma_vez(monkeypatch):
