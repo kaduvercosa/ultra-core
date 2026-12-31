@@ -234,7 +234,7 @@ def test_dependencias_declaradas_no_pyproject():
         '"wcwidth>=0.2.5,<0.9"',
         '"mutagen>=1.45"',
         '"tqdm>=4.62"',
-        '"cryptography<52"',
+        '"cryptography>=3.4.8,<52"',
         '"pytest>=9,<10"',
         '"vulture>=2.11,<3"',
     ):

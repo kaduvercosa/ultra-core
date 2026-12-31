@@ -83,7 +83,7 @@ speed = [
 ]
 # Criptografia autenticada opcional para arquivos/dados do próprio usuário.
 security = [
-    "cryptography<52",
+    "cryptography>=3.4.8,<52",
 ]
 all = [
     "ultra-core[covers,speed]",
