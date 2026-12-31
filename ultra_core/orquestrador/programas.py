@@ -7,11 +7,11 @@ ambiente (``ULTRA_DL_QOBUZ_CMD``/``ULTRA_DL_TIDAL_CMD``/
 (``qdl``/``qobuz-dl``, ``tdl``/``tidal-dl``, ``dzdl``/``deezer-dl``)
 -> módulo Python instalado (``python -m qobuz_dl``/``tidal_dl``/
 ``deezer_dl``), que é o caminho do a-Shell quando o script de
-entrada não está no PATH. Só o Deezer tem um último recurso: o
-clone validado irmão do ultra-core ou em ``~/deezer-dl-ultra``
-(ver ``clone.py``), porque ele ainda não está no PyPI e vive como
-clone editável ao lado do núcleo -- explícito, PATH e módulo
-instalado continuam vencendo o clone.
+entrada não está no PATH -> clone validado irmão do ultra-core ou
+em ``~/<programa>-dl-ultra`` (ver ``clone.py``), último recurso
+igual para os três: no a-Shell eles vivem como clones editáveis
+lado a lado, sem PATH nem módulo registrado. Explícito, PATH e
+módulo instalado continuam vencendo o clone.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ultra_core.demora import vigia_padrao, vigiar
-from ultra_core.orquestrador.clone import ambiente_clone, clone_deezer, comando_clone
+from ultra_core.orquestrador.clone import ambiente_clone, clone_programa, comando_clone
 from ultra_core.orquestrador.config import Config
 from ultra_core.orquestrador.exceptions import ProgramaAusente, ProgramaQuebrado
 from ultra_core.orquestrador.referencia import DEEZER, QOBUZ, TIDAL
@@ -83,11 +83,11 @@ class Resolucao:
 
     ``origem``: ``configurado`` (config/ambiente), ``path`` (comando
     no PATH), ``modulo`` (módulo instalado neste interpretador,
-    editável registrado inclusive) ou ``clone`` (clone validado do
-    deezer, último recurso). Na rota clone, ``clone`` é a pasta do
-    clone e o filho precisa do ``PYTHONPATH`` de :meth:`ambiente`
-    na sonda e na execução -- sem ele, ``python -m deezer_dl`` não
-    acha o módulo que não está instalado.
+    editável registrado inclusive) ou ``clone`` (clone validado
+    irmão/casa, último recurso igual para os três). Na rota clone,
+    ``clone`` é a pasta do clone e o filho precisa do
+    ``PYTHONPATH`` de :meth:`ambiente` na sonda e na execução --
+    sem ele, ``python -m <modulo>`` não acha o pacote do clone.
     """
 
     comando: list[str]
@@ -199,6 +199,9 @@ def aviso_ausente(
         f"Se ele já estiver instalado fora do PATH, aponte com: "
         f"udl config set executavel_{programa} <caminho>"
     )
+    linhas.append(
+        f"Clone editável ao lado do ultra-core ou em ~/{dados['nome']} também é reconhecido sozinho."
+    )
     return "\n".join(linhas)
 
 
@@ -284,7 +287,8 @@ def resolver_detalhado(programa: str, config: Config) -> Resolucao | None:
     outras rotas (nem para o clone): o caminho configurado é a
     escolha do usuário e o erro precisa nomeá-lo. Sem explícito,
     PATH vence módulo instalado (editável registrado inclusive), que
-    vence o clone validado do Deezer -- último recurso, só dele.
+    vence o clone validado irmão/casa -- último recurso igual
+    para qobuz, tidal e deezer.
     """
     dados = _INFO[programa]
     explicito = configurado(programa, config)
@@ -310,18 +314,17 @@ def resolver_detalhado(programa: str, config: Config) -> Resolucao | None:
             return Resolucao([caminho], "path")
     if _spec_modulo(str(dados["modulo"])) is not None:
         return Resolucao([sys.executable, "-m", str(dados["modulo"])], "modulo")
-    if programa == DEEZER:
-        clone = clone_deezer()
-        if clone:
-            return Resolucao(comando_clone(str(dados["modulo"])), "clone", clone)
+    clone = clone_programa(programa)
+    if clone:
+        return Resolucao(comando_clone(str(dados["modulo"])), "clone", clone)
     return None
 
 
 def resolver(programa: str, config: Config) -> list[str] | None:
     """Argv do programa irmão, ou ``None`` (ver :func:`resolver_detalhado`).
 
-    Quem executa o filho usa a forma detalhada: na rota clone do
-    Deezer o argv sozinho não basta, o ``PYTHONPATH`` da
+    Quem executa o filho usa a forma detalhada: na rota clone o
+    argv sozinho não basta, o ``PYTHONPATH`` da
     :class:`Resolucao` precisa ir junto na sonda e na execução.
     """
     resolucao = resolver_detalhado(programa, config)

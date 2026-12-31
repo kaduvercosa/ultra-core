@@ -334,16 +334,18 @@ Chaves: `accent_color`, `programa_padrao`, `isrc_padrao`,
 4. módulo Python instalado (`python -m qobuz_dl`/`tidal_dl`/`deezer_dl`, editável
    registrado inclusive), caminho do a-Shell quando o script de entrada não
    está no PATH;
-5. só o Deezer, último recurso: clone validado irmão do clone do ultra-core
-   (`<pai do ultra-core>/deezer-dl-ultra`) ou em `~/deezer-dl-ultra`, porque ele
-   ainda não está no PyPI e vive como clone editável ao lado do núcleo. O clone
-   só vale com `pyproject.toml` (`name = "deezer-dl-ultra"` em `[project]`) e os
-   marcadores `deezer_dl/__init__.py`, `__main__.py` e `fila.py`; nunca a pasta
-   atual. O filho (sonda e execução, direto/fila/Atalho/retry/nome/doctor) roda
-   `python -m deezer_dl` com `PYTHONPATH` = clone + raiz do ultra-core, então
-   funciona sem instalação editável registrada, igual ao instalado em toda
-   porta. Explícito, PATH e módulo instalado continuam vencendo o clone, e
-   explícito quebrado não cai para ele.
+5. último recurso igual para os três: clone validado irmão do clone do
+   ultra-core (`<pai do ultra-core>/<programa>-dl-ultra`) ou em
+   `~/<programa>-dl-ultra`, porque no a-Shell eles vivem como clones
+   editáveis lado a lado, sem PATH nem módulo registrado. O clone só vale
+   com `pyproject.toml` (nome do pacote em `[project]`) e os marcadores
+   `<modulo>/__init__.py`, `__main__.py` e o módulo leve de fila
+   (`auxiliares/fila.py` no qobuz/tidal, `fila.py` no deezer); nunca a
+   pasta atual. O filho (sonda e execução, direto/fila/Atalho/retry/nome/
+   doctor) roda `python -m <modulo>` com `PYTHONPATH` = clone + raiz do
+   ultra-core, então funciona sem instalação editável registrada, igual
+   ao instalado em toda porta. Explícito, PATH e módulo instalado
+   continuam vencendo o clone, e explícito quebrado não cai para ele.
 
 No Windows, nome sem extensão só casa via `PATHEXT`: um arquivo
 pelado `qdl`/`tdl` não sombreia mais o `qdl.exe`/`tdl.exe` (PR #36;
@@ -376,9 +378,11 @@ sem clone reconhecido, o aviso aponta deixar o clone em
 `executavel_deezer`), e o `.falhou` grava esse próximo passo com
 `udl retry`. Depois de instalar, confira com `udl doctor` -- ele
 mostra a origem de cada programa (`configurado`/`path`/`modulo`/
-`clone`, com a pasta do clone). Se o programa já estiver instalado
-fora do PATH, aponte com `udl config set executavel_qobuz <caminho>`
-(ou `executavel_tidal`/`executavel_deezer`).
+`clone`, com a pasta do clone). Clone editável ao lado do ultra-core
+ou em `~/<programa>-dl-ultra` também é reconhecido sozinho. Se o
+programa já estiver instalado fora do PATH, aponte com
+`udl config set executavel_qobuz <caminho>` (ou
+`executavel_tidal`/`executavel_deezer`).
 
 ## Novidades sugeridas (não implementadas)
 
@@ -417,7 +421,7 @@ têm pip próprio.
   dispositivo, Python, config,
   downloads padrão, cache, terminal e os três programas, cada um com
   a origem da resolução (`origem`/`clone` no JSON; `clone em
-  ~/deezer-dl-ultra` no painel/home/rotear); `--json` entrega
+  ~/<programa>-dl-ultra` no painel/home/rotear); `--json` entrega
   estruturado, o item **Lixeira** mostra tamanho/itens/regra e o
   que liberou (objeto `trash` no JSON; `--fix` força a varredura
   ignorando o throttle de 24h, `--dry-run` só simula) e
