@@ -2,6 +2,10 @@
 
 ## Em desenvolvimento
 
+- **Respiro entre blocos de faixa:** a saída sequencial/paralela insere
+  uma única linha em branco entre grupos concluídos sem criar uma linha
+  vazia antes da primeira faixa nem quebrar a escrita atômica dos workers.
+
 ## 0.10.9 - 2026-12-30
 
 Preparada na `master`, ainda sem tag/release; o PyPI serve a

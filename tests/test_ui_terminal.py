@@ -6,6 +6,8 @@ o que o programa injeta (nome do serviço nas métricas, qualidade).
 
 from __future__ import annotations
 
+from contextvars import copy_context
+
 import pytest
 
 from ultra_core.ui import TerminalUI
@@ -244,6 +246,48 @@ def test_arvore_paralela_bloco_atomico_snapshot():
         "           ├─ Origem   via Servico · 4 conexões\n"
         "           └─ Letras   sincronizadas · bilíngue PT\n"
     )
+
+
+def test_blocos_sequenciais_separados_sem_linha_vazia_inicial():
+    ui, saida = terminal()
+    for indice, titulo in ((1, "Primeira"), (2, "Segunda")):
+        token = ui.begin_track_view(parallel=False)
+        token_indice = ui.set_track_index(ui.format_index(indice, 2))
+        try:
+            ui.progress(f"Baixando: {titulo}")
+            ui.finish_track_view(titulo, True)
+        finally:
+            ui.reset_track_index(token_indice)
+            ui.end_track_view(token)
+
+    texto = "".join(saida)
+    assert not texto.startswith("\n")
+    assert texto.count("\n\n") == 1
+    assert "Concluído: Primeira\n\n[02/02] Baixando: Segunda" in texto
+
+
+def test_blocos_paralelos_separados_mesmo_se_as_tarefas_ja_comecaram():
+    ui, saida = terminal()
+    primeira = copy_context()
+    segunda = copy_context()
+    token_a = primeira.run(ui.begin_track_view, True)
+    indice_a = primeira.run(ui.set_track_index, ui.format_index(1, 2))
+    primeira.run(ui.progress, "Baixando: Primeira")
+    token_b = segunda.run(ui.begin_track_view, True)
+    indice_b = segunda.run(ui.set_track_index, ui.format_index(2, 2))
+    segunda.run(ui.progress, "Baixando: Segunda")
+
+    primeira.run(ui.finish_track_view, "Primeira", True)
+    segunda.run(ui.finish_track_view, "Segunda", True)
+    primeira.run(ui.end_track_view, token_a)
+    primeira.run(ui.reset_track_index, indice_a)
+    segunda.run(ui.end_track_view, token_b)
+    segunda.run(ui.reset_track_index, indice_b)
+
+    texto = "".join(saida)
+    assert not texto.startswith("\n")
+    assert texto.count("\n\n") == 1
+    assert "\n\n[02/02] └─ Concluído: Segunda\n" in texto
 
 
 def test_arvore_paralela_erro_de_letra_sai_no_quiet():
