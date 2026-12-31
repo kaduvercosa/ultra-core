@@ -1079,7 +1079,7 @@ def _novidades_dependencias(
             if excluidos and dentro:
                 itens.append(
                     _item_novidade(
-                        f"dep-python:{dep['nome']}:{','.join(excluidos)}",
+                        f"dep-python:{dep['nome']}:{'+'.join(excluidos)}",
                         "dependência",
                         f"`{dep['nome']}` {nova} exclui Python {', '.join(excluidos)}",
                         f"requires-python da versão nova: `{requer_python}`; suporte ultra: "
