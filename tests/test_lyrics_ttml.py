@@ -746,7 +746,10 @@ class TestBordasCobertura:
         assert resultado.campo_traducao is None
         assert resultado.ttml is None
         assert resultado.alterou is False
-        assert "ambígua" in resultado.motivo
+        # Pares sem idioma da tradução: bilíngue de classe incerta
+        # protegida -- TTML derivado perderia a tradução, não nasce.
+        assert resultado.bilingue is True
+        assert "classe incerta" in resultado.motivo
 
 
 class TestDevin80:
@@ -1339,3 +1342,54 @@ class TestDevinFormato3:
         conteudo = (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
         assert "[00:01.500]Hello" in conteudo
         assert "[00:01.500]Olá" in conteudo
+
+    def test_export_lrc_word_span_parcial_preserva_texto_fora_dos_spans(self, tmp_path):
+        # Span parcial: texto antes/depois do span temporizado fica na
+        # posição original no LRC exportado com word-sync; reconstrução
+        # incompleta (palavras sem o verso inteiro) cai no verso
+        # inteiro no tempo da linha, sem omitir trecho.
+        from ultra_core.letras.ttml import texto_principal_lrc
+        from ultra_core.tags.escrita import gravar_tags
+
+        ttml_parcial = (
+            '<tt xmlns="http://www.w3.org/ns/ttml" xml:lang="en"><body><div>'
+            '<p begin="1.000" end="3.000">Hello '
+            '<span begin="1.400" end="2.000">world</span>!</p>'
+            "</div></body></tt>"
+        )
+        assert bl.to_word_lrc(bl.parse_ttml(ttml_parcial)) == "[00:01.000]Hello <00:01.400>world!"
+        # Espaço dentro da borda do span (final do primeiro ou
+        # inicial do segundo) separa os fragmentos igual ao espaço
+        # fora deles: sem isso a reconstrução divergia do verso e a
+        # exportação perdia a sincronia por palavra.
+        for corpo in (
+            '<span begin="1.000" end="1.300">Hello </span><span begin="1.300" end="2.000">world</span>',
+            '<span begin="1.000" end="1.300">Hello</span><span begin="1.300" end="2.000"> world</span>',
+        ):
+            ttml_borda = (
+                '<tt xmlns="http://www.w3.org/ns/ttml" xml:lang="en"><body><div>'
+                f'<p begin="1.000" end="2.000">{corpo}</p>'
+                "</div></body></tt>"
+            )
+            assert bl.to_word_lrc(bl.parse_ttml(ttml_borda)) == "[00:01.000]<00:01.000>Hello <00:01.300>world"
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        gravar_tags(
+            arquivo,
+            {"LYRICS_TTML": ttml_parcial, "LYRICS_LANG": "en"},
+            opcoes=OpcoesTags(lyrics_word_sync=True),
+        )
+        resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="arquivo", lyrics_word_sync=True)
+        assert resultado.lrc_acrescentado is True
+        conteudo = (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
+        assert "[00:01.000]Hello <00:01.400>world!" in conteudo
+        incompleta = LetraEstruturada(
+            linhas=(
+                LinhaLetra(
+                    texto="Hello world!",
+                    inicio_ms=1000,
+                    palavras=(PalavraLetra(texto="world", inicio_ms=1400),),
+                ),
+            ),
+            idioma_original="en",
+        )
+        assert texto_principal_lrc(incompleta, com_palavras=True) == "[00:01.000]Hello world!"

@@ -526,6 +526,23 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
   `unknown`, sem chute).
 - Traduções TTML associadas às linhas (BiniLyrics e afins) e tradução do
   Musixmatch com checagens de completude, versão e idioma.
+- **Prioridade do idioma alvo** (`lyrics_translation_lang`, padrão
+  `pt-BR` quando ausente; explícito preservado): PT humana > PT
+  automática opt-in > EN/outra humana > monolíngue, por classe de
+  idioma antes do rank da fonte, na cascata, no retroativo e no
+  `--force`. Bilíngue fora do alvo é reserva (não encerra a busca;
+  TTML EN rotulado PT idem, e adaptadores TTML devolvem humana fora
+  do alvo como reserva quando não há PT), o Qobuz só entrega
+  tradução no alvo, existente es+en sobe p/ PT e PT gravada nunca é
+  rebaixada. Sidecar/TTML/campo PT humana local vence principal EN
+  sem rede e sem `--force`, só nos destinos pedidos; bilíngue
+  `en+unknown` pode já ser PT e não é apagada por automática
+  opt-in nem humana fora do alvo; automática PT de TTML sem opt-in
+  não promove sobre humana (só último recurso) e a já gravada fica
+  protegida; fonte sem tradução (LRCLIB) não é pulada, pois
+  original PT vence a reserva. Ficou fora do alvo provado, o
+  resultado marca `translation_pending` e
+  `pendencia_traducao_letra()` sinaliza p/ o modo `tags`, sem rede.
 - Tradução automática **opt-in** (`lyrics_auto_translation`, desligada por
   padrão): sem tradução humana de nenhuma fonte, a melhor letra ganha
   tradução do Google Tradutor web não oficial -- as linhas da letra são
@@ -857,7 +874,7 @@ engine = LyricsEngine(
     # lyrics_separate_translation=False é o padrão (juntas em LYRICS,
     # timestamps iguais); True = separadas (original em LYRICS,
     # tradução em LYRICS-<LANG>, sem duplicar).
-    settings=OpcoesLetra(lyrics_translation_lang="pt"),
+    settings=OpcoesLetra(lyrics_translation_lang="pt-BR"),
     # fetch_and_inject(..., total_budget=45) põe um prazo total opcional
     # na cascata (provedores + tradução automática): timeout de cada
     # requisição limitado ao restante e reserva sincronizada entregue

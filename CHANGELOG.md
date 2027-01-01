@@ -118,6 +118,61 @@
   partida; `--em` sem valor/vazio/inválido, `programa_padrao`
   inválido gravado à mão e link no lugar da pasta do `tags` são
   erro nomeado sem delegar. Sem tag/release/PyPI/wiki.
+- **Prioridade PT da tradução de letras (sem publicar):** alvo padrão
+  `pt-BR` quando `lyrics_translation_lang` está ausente (explícito,
+  inclusive vazio/outro idioma, preservado) e hierarquia por classe de
+  idioma antes do rank da fonte -- PT humana > PT automática opt-in >
+  EN/outra humana > monolíngue -- na cascata, no retroativo e no
+  `--force`. Bilíngue fora do alvo vira reserva e não encerra a busca
+  (TTML EN rotulado PT idem, reconciliado pelo texto), o provedor
+  Qobuz só entrega tradução no alvo, existente es+en sobe p/ PT
+  humana/automática em qualquer rank e PT gravada nunca é rebaixada.
+  Resultado ganha `translation_pending`/`translation_pending_reason` e
+  `pendencia_traducao_letra()` p/ o modo `tags` sinalizar sem rede;
+  `fetch_and_inject(current_language=...)` e `classe_traducao()`
+  exportados. Correções do review: sidecar/TTML/campo PT humana local
+  vence principal EN sem rede/`--force` nos destinos pedidos
+  (`aplicar_derivados_letra(idioma_alvo=, traducao_automatica=)`);
+  bilíngue `en+unknown` tem classe não comprovada e não é apagada por
+  automática opt-in nem humana fora do alvo (`decidir_substituicao_letra`
+  conservadora por intervalo); automática PT de TTML sem opt-in não
+  promove sobre humana fora do alvo (avaliada pelo original, último
+  recurso) e a já gravada fica protegida; cascata não pula
+  LRCLIB/fontes sem tradução (original PT classe 0 vence a reserva);
+  adaptadores TTML devolvem humana fora do alvo como reserva quando
+  não há PT, exceto Qobuz e alvo vazio. Correções do review seguinte:
+  bilíngue fora do alvo empatada com a existente e elegível p/
+  automática opt-in não é descartada antes de traduzir (seleção presume
+  classe/tipo/rank da entrega; falha do Google não piora a gravada nem
+  a reserva); automática sobre TTML bilíngue preserva
+  palavras/fins/agentes/seções com `lyrics_word_sync=true` e o LRC sai
+  no nível da configuração; `pendencia_traducao_letra()` lê e compara
+  os quatro destinos (campo alternativo inclusive, `destinos=` p/ o
+  destino pedido do `fetch`/`kept_existing`); `.lrc` criado de TTML
+  mono PT sai com cabeçalho/idioma/fonte/corpo do TTML, sem herdar da
+  principal preservada; campo separado alternativo (`LYRICS-PT` sobre
+  principal es+en) é candidata independente com pareamento inequívoco
+  de timestamps, a classe decide a principal e o campo é preservado;
+  promovê-lo com `lyrics_word_sync=true` intercala sobre os originais
+  pareados (tradução antiga sai, PT entra) sem perder os tempos por
+  palavra, e o fallback renderiza as palavras da candidata. Review
+  seguinte: reparo bilíngue com `lyrics_word_sync=true` não reutiliza
+  o LRC antigo além da duração (`principal_cabe` falso renderiza a
+  candidata válida nos tempos próprios); span TTML parcial preserva
+  o texto fora dos spans na posição original (fragmento sem tempo) e,
+  sem reconstruir o verso inteiro, o LRC exportado sai com o verso
+  inteiro no tempo da linha, sem omitir trecho; espaço dentro da
+  borda do span (`Hello ` ou ` world`) separa os fragmentos igual
+  ao espaço fora dele, sem derrubar a sincronia por palavra. Review
+  do PR seguinte: `.lrc` bilíngue sem `[la:]` é bilíngue de classe
+  incerta protegida (pares sincronizados), nunca monolíngue
+  sobrescrevível; idioma só no COMMENT (sem `LYRICS_LANG`) vale no
+  retroativo p/ seleção e proteção; upgrade PT nas separadas sem
+  `--force` preserva juntas trocando a tradução vencedora e com
+  `--force` separa gravando a vencedora nos tempos do original final
+  (antiga só se for a vencedora/parcial do mesmo campo); TTML local
+  com `xml:lang` divergente dos versos é reconciliado pelo texto
+  (mesma reconciliação do motor) antes da escolha e da classe.
 
 - **Respiro entre blocos de faixa:** a saída sequencial/paralela insere
   uma única linha em branco entre grupos concluídos sem criar uma linha

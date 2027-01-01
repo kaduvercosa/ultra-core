@@ -218,10 +218,14 @@ def test_pt_br_tem_prioridade_sobre_en_us():
 
 
 @pytest.mark.unit
-def test_en_us_nao_substitui_pt_br():
+def test_en_us_sem_pt_vira_reserva_humana_fora_do_alvo():
+    # Sem PT, humana fora do alvo entra como reserva (classe 2,
+    # vence monolíngue e a cascata segue procurando PT); sem alvo
+    # pedido, nenhuma tradução entra.
     doc = bl.parse_ttml(TTML_WORD)
     doc.translations.pop("pt-BR")
-    assert bl.pick_translation_lang(doc, "pt") is None
+    assert bl.pick_translation_lang(doc, "pt") == "en-US"
+    assert bl.pick_translation_lang(doc, "") is None
 
 
 @pytest.mark.unit
