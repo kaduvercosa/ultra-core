@@ -1134,3 +1134,130 @@ def test_login_com_perfil_global_repassa_perfil_ao_dono(ambiente, capsys):
     assert main(["login", "--em", "tidal"]) == 0
     capsys.readouterr()
     assert "--perfil" not in chamadas(ambiente)[-1]
+
+
+def test_tags_ajuda_sem_destino_abre_home_sem_erro(ambiente, capsys):
+    # `udl tags --help` sem --em/programa_padrao era erro 2; pedir
+    # ajuda nunca é erro: abre a home (que lista o modo), sem
+    # delegar nada. Com destino, a ajuda é do dono e vai fiel.
+    for argv in (["tags", "--help"], ["tags", "-h"], ["tags", "--help", "--atalho"]):
+        assert main(argv) == 0
+        assert "tags" in capsys.readouterr().out
+    assert chamadas(ambiente) == []
+    assert main(["tags", "--help", "--em", "tidal"]) == 0
+    assert chamadas(ambiente)[-1] == ["tdl", "tags", "--help"]
+    # Sem ajuda e sem destino continua erro de uso (não chuta dono).
+    assert main(["tags", "pasta"]) == 2
+    assert len(chamadas(ambiente)) == 1
+
+
+def test_tags_perfil_global_repassa_ao_dono(ambiente, capsys):
+    # O --perfil global escolhia executável/flags do udl, mas o
+    # dono rodava no perfil padrão dele: sessão/config erradas.
+    assert main(["config", "set", "--perfil", "casa", "programa_padrao", "tidal"]) == 0
+    capsys.readouterr()
+    assert main(["--perfil", "casa", "tags", "pasta"]) == 0
+    assert chamadas(ambiente)[-1] == ["tdl", "tags", "pasta", "--perfil", "casa"]
+    # Forma com igual e Deezer (perfil global dele, antes do modo).
+    assert main(["--perfil=casa", "tags", "pasta", "--em", "deezer"]) == 0
+    assert chamadas(ambiente)[-1] == ["dzdl", "--perfil", "casa", "tags", "pasta"]
+    # Explícito digitado vence, sem duplicar.
+    assert main(["--perfil", "casa", "tags", "pasta", "--em", "tidal", "--perfil", "viagem"]) == 0
+    feita = chamadas(ambiente)[-1]
+    assert feita.count("--perfil") == 1 and feita[feita.index("--perfil") + 1] == "viagem"
+    # Depois do `--` é posicional do dono: o repassado entra antes.
+    assert main(["--perfil", "casa", "tags", "--em", "tidal", "--", "-pasta"]) == 0
+    assert chamadas(ambiente)[-1] == ["tdl", "tags", "--perfil", "casa", "--", "-pasta"]
+    # Sem nome é erro de uso nas duas formas, sem delegar.
+    total = len(chamadas(ambiente))
+    assert main(["--perfil"]) == 2
+    assert main(["--perfil=", "tags", "pasta"]) == 2
+    assert len(chamadas(ambiente)) == total
+
+
+def test_tags_atalho_recusa_limpa_sem_delegar_nem_perguntar(ambiente, capsys):
+    # Tags não baixa e pode perguntar (tags/capas/ambos): no Atalho
+    # o canal abria sem banner da partida, as telas se perdiam e a
+    # pergunta pendurava. Recusa limpa antes de delegar, com o
+    # caminho do terminal; simulação da recusa também recusa.
+    for argv in (
+        ["tags", "pasta", "--em", "tidal", "--atalho"],
+        ["tags", "pasta", "--em", "tidal", "--atalho-json"],
+        ["tags", "pasta", "--atalho"],
+        ["tags", "pasta", "--em", "tidal", "--atalho", "--simular"],
+        ["login", "--em", "tidal", "--atalho"],
+    ):
+        assert main(argv) == 2, argv
+        erro = capsys.readouterr().err
+        assert "não roda no Atalho" in erro and "terminal" in erro
+    assert chamadas(ambiente) == []
+    # Compartilhado que baixa continua valendo no Atalho.
+    assert main(["sync-playlist", "https://tidal.com/playlist/x", "--atalho"]) == 0
+    assert chamadas(ambiente)[-1] == ["tdl", "sync-playlist", "https://tidal.com/playlist/x", "--atalho"]
+
+
+def test_tags_destino_e_flags_validados(ambiente, capsys):
+    # --em sem valor/vazio/inválido e programa_padrao inválido são
+    # erro nomeado, sem delegar flag solta nem chutar dono.
+    for argv in (
+        ["tags", "pasta", "--em"],
+        ["tags", "pasta", "--em="],
+        ["tags", "pasta", "--em", "invalido"],
+        ["tags", "pasta", "--em", "--"],
+    ):
+        assert main(argv) == 2, argv
+        assert "--em" in capsys.readouterr().err
+    # Gravado à mão no config (o `config set` já valida): o erro
+    # nomeia a chave em vez de virar "sem destino" genérico.
+    caminho = ler_config().caminho
+    os.makedirs(os.path.dirname(caminho), exist_ok=True)
+    with open(caminho, "w", encoding="utf-8") as arquivo:
+        arquivo.write("[geral]\nprograma_padrao = spotify\n")
+    assert main(["tags", "pasta"]) == 2
+    assert "programa_padrao inválido" in capsys.readouterr().err
+    # Link não é pasta: recusa nomeada em vez de repassar a URL
+    # como posicional do tags (com ou sem --em).
+    with open(caminho, "w", encoding="utf-8") as arquivo:
+        arquivo.write("[geral]\n")
+    for argv in (
+        ["tags", "https://tidal.com/album/1"],
+        ["tags", "https://tidal.com/album/1", "--em", "tidal"],
+    ):
+        assert main(argv) == 2, argv
+        assert "pasta já baixada" in capsys.readouterr().err
+    assert chamadas(ambiente) == []
+
+
+def test_repasse_tags_atalho_sem_canal_e_dl_com_canal(ambiente, monkeypatch):
+    # Direto (`udl tidal tags ... --atalho`): sem canal de
+    # progresso (banner nunca abriu p/ modo que não baixa) e
+    # repasse fiel p/ o dono recusar/responder. Download direto
+    # continua com canal do pai.
+    import contextlib
+
+    from ultra_core.orquestrador import cli as cli_mod
+
+    canais = []
+
+    @contextlib.contextmanager
+    def arquivo_falso(programa, *, ativo=True):
+        canais.append((programa, ativo))
+        yield {}
+
+    monkeypatch.setattr(cli_mod.programas, "arquivo_progresso", arquivo_falso)
+    assert main(["tidal", "tags", "pasta", "--atalho"]) == 0
+    assert chamadas(ambiente)[-1] == ["tdl", "tags", "pasta", "--atalho"]
+    assert canais == []
+    assert main(["tidal", "dl", "https://tidal.com/album/1", "--atalho"]) == 0
+    assert canais == [("tidal", True)]
+
+
+def test_partida_tags_nao_abre_banner_e_perfil_igual():
+    from ultra_core import _partida
+
+    assert not _partida.comando_baixa(["tags", "pasta", "--em", "tidal", "--atalho"])
+    assert not _partida.comando_baixa(["tidal", "tags", "pasta", "--atalho"])
+    assert not _partida.repasse_baixa(["tags", "pasta", "--atalho"], "tidal")
+    assert _partida.repasse_baixa(["dl", "https://tidal.com/album/1", "--atalho"], "tidal")
+    assert _partida.comando_baixa(["--perfil=casa", "dl", "https://tidal.com/album/1", "--atalho"])
+    assert not _partida.comando_baixa(["--perfil=", "dl", "https://tidal.com/album/1", "--atalho"])

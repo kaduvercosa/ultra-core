@@ -3,12 +3,18 @@
 Parsing manual de propósito: flag que o orquestrador não conhece é
 do programa irmão e vai repassada sem interpretação. Flags do
 orquestrador: ``--em``, ``--simular`` e o ``--perfil`` global antes
-do comando. No ``dl``, ``@fila``/``--atalho``/``--atalho-json`` são
-do consumidor em qualquer posição (antes, entre ou depois dos
-links): com @fila consome a fila; sem @fila, ``--atalho LINK`` é o
-download direto do Atalho -- um resumo total único em texto puro,
-sem consumir pendentes. Sem ``--atalho`` e sem @fila, o terminal
-mantém o repasse rico agrupado por programa.
+do comando (``--perfil NOME`` ou ``--perfil=NOME``; nos modos
+compartilhados ele também vai ao programa dono, p/ a sessão/config
+ser a do perfil, não a padrão dele). No ``dl``,
+``@fila``/``--atalho``/``--atalho-json`` são do consumidor em
+qualquer posição (antes, entre ou depois dos links): com @fila
+consome a fila; sem @fila, ``--atalho LINK`` é o download direto
+do Atalho -- um resumo total único em texto puro, sem consumir
+pendentes. Sem ``--atalho`` e sem @fila, o terminal mantém o
+repasse rico agrupado por programa. Modo compartilhado que não
+baixa (``tags`` e irmãos) não roda no Atalho: sem banner/progress
+falso e sem pergunta pendurada no Long Command, é recusa limpa
+pedindo o terminal; ajuda sem destino abre a home, nunca erro.
 """
 
 from __future__ import annotations
@@ -80,6 +86,21 @@ _COMPARTILHADOS = {
     "lucky",
 }
 
+# Compartilhados que baixam: neles o Atalho vale (banner da partida
+# + canal de progresso do pai, igual ao dl). Os demais (tags,
+# lyrics, organize, login...) são terminal: --atalho/--atalho-json
+# neles é recusa limpa antes de delegar -- sem pergunta pendurada
+# no Long Command, sem canal aberto sem banner e sem progress
+# falso de um modo que não baixa. O modo `atalho` do dono é a
+# exceção: ele já é a superfície do Atalho dele, repasse fiel sem
+# canal do pai (quem responde em texto puro é o dono).
+_COMPARTILHADOS_BAIXA = {
+    "sync-playlist",
+    "import-playlist",
+    "sync-favorites",
+    "lucky",
+}
+
 _COMANDOS = (
     "dl",
     "download",
@@ -128,22 +149,38 @@ _FLAGS_COMPLETION = (
 )
 
 
-def _extrair_orquestrador(args: list[str]) -> tuple[str, bool, list[str]]:
-    """Tira ``--em``/``--simular`` (antes de ``--``) e devolve o resto."""
+def _extrair_orquestrador(
+    args: list[str], *, preservar_separador: bool = False
+) -> tuple[str, bool, list[str]]:
+    """Tira ``--em``/``--simular`` (antes de ``--``) e devolve o resto.
+
+    ``--em`` sem valor (fim da linha ou outra flag) é erro de uso
+    nomeado, nunca flag solta repassada ao dono nem destino
+    chutado. ``preservar_separador`` (modos compartilhados) mantém
+    o ``--`` no resto: depois dele tudo é posicional do dono
+    (pasta começando com ``-`` inclusive), e o ``--perfil``
+    repassado entra antes dele, nunca como posicional.
+    """
     em, simular, resto = "", False, []
     i = 0
     while i < len(args):
         arg = args[i]
         if arg == "--":
+            if preservar_separador:
+                resto.append(arg)
             resto.extend(args[i + 1 :])
             break
         if arg == "--simular":
             simular = True
-        elif arg == "--em" and i + 1 < len(args):
+        elif arg == "--em":
+            if i + 1 >= len(args) or args[i + 1] == "--":
+                raise ErroUso("--em pede qobuz, tidal, deezer ou ambos (ex.: --em tidal)")
             em = args[i + 1]
             i += 1
         elif arg.startswith("--em="):
             em = arg.split("=", 1)[1]
+            if not em.strip():
+                raise ErroUso("--em pede qobuz, tidal, deezer ou ambos (ex.: --em tidal)")
         else:
             resto.append(arg)
         i += 1
@@ -202,12 +239,17 @@ def _rodar(config: Config, programa: str, args: list[str], *, simular: bool = Fa
         comando = resolucao.comando
         ambiente = resolucao.ambiente()
     completo = [*comando, *args, *config.flags(programa)]
-    if not simular and "--atalho" in completo:
-        # Repasse direto no Atalho (`udl deezer dl --atalho LINK`): o
-        # banner é do pai (primeira thread); o dono escreve as telas
-        # no arquivo de progresso e o pai reemite/fecha. Dry-run
-        # antes do `--` é simulação: sem canal/telas, só o resumo
-        # do dono (depois do `--` é termo/posicional dele).
+    if not simular and "--atalho" in completo and _partida.repasse_baixa(args, programa):
+        # Repasse direto que baixa no Atalho (`udl deezer dl
+        # --atalho LINK`): o banner é do pai (primeira thread); o
+        # dono escreve as telas no arquivo de progresso e o pai
+        # reemite/fecha. Modo que não baixa (`udl tidal tags pasta
+        # --atalho`) não abre canal: a partida não abriu banner
+        # p/ ele, e canal sem banner só engoliria as telas do dono
+        # e suprimiria o --done dele -- repasse fiel, o dono
+        # recusa/responde em texto puro como no direto dele.
+        # Dry-run antes do `--` é simulação: sem canal/telas, só o
+        # resumo do dono (depois do `--` é termo/posicional dele).
         _partida.fase("delegando")
         antes = completo[: completo.index("--")] if "--" in completo else completo
         ativo = not any(_eh_dry_run(token) for token in antes)
@@ -642,22 +684,49 @@ def _buscar(config: Config, args: list[str], *, comparar: bool) -> int:
 
 
 def _compartilhado(config: Config, comando: str, args: list[str]) -> int:
-    em, simular, resto = _extrair_orquestrador(args)
+    em, simular, resto = _extrair_orquestrador(args, preservar_separador=True)
+    # Antes do `--` é flag; depois é posicional do dono (pasta).
+    antes = resto[: resto.index("--")] if "--" in resto else resto
+    ajuda = _pediu_ajuda_flags(resto)
 
     def args_do_dono(programa: str) -> list[str]:
-        if (
-            comando == "login"
-            and config.perfil
-            and not any(arg == "--perfil" or arg.startswith("--perfil=") for arg in resto)
-        ):
+        explicito = any(arg == "--perfil" or arg.startswith("--perfil=") for arg in antes) or any(
+            arg == "--perfil" or arg.startswith("--perfil=") for arg in config.flags(programa)
+        )
+        if config.perfil and not explicito:
             # O --perfil global já escolheu executável/flags do
-            # perfil; repassa ao dono p/ a sessão ser a do perfil,
-            # não a padrão dele (é o comando que o resumo/.falhou
-            # recomenda). No dzdl ele é global: antes do subcomando.
+            # perfil; repassa ao dono em todo modo compartilhado
+            # (tags inclusive, não só login) p/ a sessão/config
+            # ser a do perfil, não a padrão dele. Perfil explícito
+            # digitado ou nas flags do config vence, sem duplicar.
+            # No dzdl ele é global: antes do subcomando; nos outros
+            # entra antes do `--`, nunca como posicional.
             if programa == DEEZER:
                 return ["--perfil", config.perfil, comando, *resto]
+            if "--" in resto:
+                corte = resto.index("--")
+                return [comando, *resto[:corte], "--perfil", config.perfil, *resto[corte:]]
             return [comando, *resto, "--perfil", config.perfil]
         return [comando, *resto]
+
+    # Atalho em modo que não baixa: recusa limpa ANTES de delegar
+    # (e antes do destino: a mensagem já diz o caminho certo).
+    # Sem isto o canal de progresso abria sem banner da partida,
+    # as telas do dono se perdiam e a pergunta do modo (tags/
+    # capas/ambos) pendurava no Long Command sem ninguém p/
+    # responder. Ajuda vence: pedir ajuda nunca é recusa.
+    if (
+        not ajuda
+        and comando not in _COMPARTILHADOS_BAIXA
+        and comando != "atalho"
+        and any(arg in ("--atalho", "--atalho-json") for arg in antes)
+    ):
+        raise ErroUso(
+            f"`udl {comando}` não roda no Atalho: é modo de terminal "
+            f"(pode perguntar e não emite progresso de download); "
+            f"rode no terminal, ex.: udl {comando} --em tidal "
+            "(--atalho vale p/ dl, fila baixar e retry)"
+        )
 
     # Destino resolvido ANTES de qualquer efeito: cleanup sem
     # destino é erro de uso e não pode apagar a lixeira no caminho.
@@ -668,7 +737,7 @@ def _compartilhado(config: Config, comando: str, args: list[str]) -> int:
     else:
         alvos = ()
         # URL entre os argumentos decide sozinha.
-        for arg in resto:
+        for arg in antes:
             if arg.startswith("-"):
                 continue
             try:
@@ -679,15 +748,43 @@ def _compartilhado(config: Config, comando: str, args: list[str]) -> int:
                 alvos = (referencia.programa,)
                 break
         if not alvos:
-            padrao = config["programa_padrao"].lower()
+            padrao = config["programa_padrao"].strip().lower()
             if padrao in PROGRAMAS:
                 alvos = (padrao,)
+            elif padrao and not ajuda:
+                raise ErroUso(
+                    f"programa_padrao inválido no config: {padrao!r} "
+                    "(use qobuz, tidal ou deezer; ou escolha com --em)"
+                )
     if not alvos:
+        if ajuda:
+            # `udl tags --help` sem destino é pedido de ajuda, não
+            # erro de uso: abre a home (que lista o modo), igual
+            # `udl dl --help` e os comandos próprios. Com destino,
+            # a ajuda é do dono e vai fiel abaixo.
+            return _mostrar_home(config)
         raise ErroUso(
             f"`udl {comando}` existe nos programas ultra: escolha com "
             f"--em qobuz, --em tidal, --em deezer ou --em ambos "
             "(ou grave programa_padrao no config)"
         )
+    if comando == "tags" and not ajuda:
+        # Tags corrige pasta já baixada: URL não é pasta, e
+        # repassá-la como posicional só virava erro confuso do
+        # dono (ou destino chutado pela URL). Recusa nomeada.
+        for arg in antes:
+            if arg.startswith("-"):
+                continue
+            try:
+                referencia = rotear(arg)
+            except ErroUso:
+                continue
+            if referencia.tipo == "url":
+                raise ErroUso(
+                    "`udl tags` corrige pasta já baixada, não link: "
+                    "passe a pasta local e o programa, ex.: "
+                    "udl tags <pasta> --em tidal"
+                )
     if comando == "cleanup" and not simular and not _pediu_ajuda_flags(resto):
         # cleanup é força explícita da lixeira (ignora o throttle de
         # 24h); --dry-run digitado ou do perfil nunca apaga.
@@ -1414,11 +1511,17 @@ def main(argv: list[str] | None = None) -> int:
     try:
         # Dentro do try: erro inicial (ex.: --perfil sem nome) depois
         # da partida também fecha o banner no finally abaixo.
-        while args[:1] == ["--perfil"]:
-            if len(args) < 2:
-                print("[!] --perfil pede um nome", file=sys.stderr)
-                return 2
-            perfil, args = args[1], args[2:]
+        while args and (args[0] == "--perfil" or args[0].startswith("--perfil=")):
+            if args[0] == "--perfil":
+                if len(args) < 2:
+                    print("[!] --perfil pede um nome", file=sys.stderr)
+                    return 2
+                perfil, args = args[1], args[2:]
+            else:
+                perfil, args = args[0].split("=", 1)[1], args[1:]
+                if not perfil:
+                    print("[!] --perfil pede um nome", file=sys.stderr)
+                    return 2
         _partida.fase("lendo a configuração")
         config = ler_config(perfil)
         # Superfície do aviso de demora: Atalho/JSON sem linha de texto

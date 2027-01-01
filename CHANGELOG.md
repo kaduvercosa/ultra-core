@@ -2,6 +2,22 @@
 
 ## Em desenvolvimento
 
+- **Tags compartilhado: ajuda, perfil e Atalho (sem publicar):**
+  `udl tags --help` sem destino abre a home em vez de erro 2 (com
+  destino, a ajuda do dono vai fiel); o `--perfil` global
+  (`--perfil NOME` ou `--perfil=NOME`) passa a ir ao programa dono
+  em todo modo compartilhado, não só no `login`, p/ a sessão/config
+  ser a do perfil (explícito vence sem duplicar; no Deezer antes do
+  modo, nos outros antes do `--`); modo que não baixa (`tags` e
+  irmãos) com `--atalho`/`--atalho-json` é recusa limpa pedindo o
+  terminal — sem pergunta pendurada no Long Command, sem canal de
+  progresso aberto sem banner da partida e sem progress falso — e
+  no repasse direto (`udl tidal tags pasta --atalho`) o canal do
+  pai só abre em subcomando que baixa, com o mesmo critério da
+  partida; `--em` sem valor/vazio/inválido, `programa_padrao`
+  inválido gravado à mão e link no lugar da pasta do `tags` são
+  erro nomeado sem delegar. Sem tag/release/PyPI/wiki.
+
 - **Respiro entre blocos de faixa:** a saída sequencial/paralela insere
   uma única linha em branco entre grupos concluídos sem criar uma linha
   vazia antes da primeira faixa nem quebrar a escrita atômica dos workers.

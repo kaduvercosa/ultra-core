@@ -592,6 +592,14 @@ o que faltou, nome nunca só ID -- adicionar/listar/nome sem cache/slug pergunta
 gravado em `nomes.json`; sem dono/rede, tipo+id + motivo curto) --
 e resultado do Atalho só o resumo total da fila em texto puro,
 sem barra/aviso/log intermediário em stdout/stderr),
+modos compartilhados delegados ao dono (`tags` e irmãos: ajuda
+sem destino abre a home em vez de erro, `--perfil` global —
+`--perfil NOME` ou `--perfil=NOME` — também vai ao dono p/ a
+sessão/config ser a do perfil, `--em` sem valor/inválido e link
+no lugar da pasta do `tags` são recusa nomeada sem delegar, e
+modo que não baixa não roda no Atalho: recusa limpa pedindo o
+terminal, sem pergunta pendurada, canal sem banner nem progress
+falso; no repasse direto o canal do pai só abre em download),
 config/perfis na pasta nativa
 de cada sistema (com backup sem segredos) e completion
 (bash/zsh/fish/PowerShell). Programa ausente avisa com o dispositivo detectado

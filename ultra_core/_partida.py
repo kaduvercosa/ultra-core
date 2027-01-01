@@ -500,8 +500,13 @@ def _resolver_longa(nome: str, opcoes: set[str], *, abrevia: bool) -> str:
     return candidatas[0] if len(candidatas) == 1 else ""
 
 
-def _repasse_baixa(resto: list[str], programa: str = "") -> bool:
+def repasse_baixa(resto: list[str], programa: str = "") -> bool:
     """Repasse direto (`udl deezer ...`): subcomando que baixa?
+
+    Público p/ a CLI decidir o canal de progresso com o mesmo
+    critério da partida: canal só abre onde o banner abriu (modo
+    que baixa); `tags --atalho` repassado não abre canal sem
+    banner p/ engolir as telas do dono.
 
     Opção global do dono com valor (`udl qobuz --ui compact dl`)
     não é subcomando: pula o valor antes de decidir. Ajuda/versão
@@ -642,10 +647,15 @@ def comando_baixa(argv: list[str]) -> bool:
     """
     tokens = list(argv)
     perfil = os.environ.get("ULTRA_DL_PERFIL", "").strip()
-    while tokens[:1] == ["--perfil"]:
-        if len(tokens) < 2:
-            return False
-        perfil, tokens = tokens[1], tokens[2:]
+    while tokens and (tokens[0] == "--perfil" or tokens[0].startswith("--perfil=")):
+        if tokens[0] == "--perfil":
+            if len(tokens) < 2:
+                return False
+            perfil, tokens = tokens[1], tokens[2:]
+        else:
+            perfil, tokens = tokens[0].split("=", 1)[1], tokens[1:]
+            if not perfil:
+                return False
     if not tokens:
         return False
     primeiro = tokens[0].lower()
@@ -681,7 +691,7 @@ def comando_baixa(argv: list[str]) -> bool:
         return _fila_baixa(tokens[1:])
     if primeiro in _PROGRAMAS:
         programa = {"qdl": "qobuz", "tdl": "tidal", "dzdl": "deezer"}.get(primeiro, primeiro)
-        return _repasse_baixa(tokens[1:], programa)
+        return repasse_baixa(tokens[1:], programa)
     # Forma sem `dl`: a CLI só entra se a primeira referência roteia
     # sozinha (sem `--em`/config); as seguintes valem com o `--em`
     # da linha e os padrões do config, igual `_baixar`.

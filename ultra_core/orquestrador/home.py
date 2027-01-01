@@ -136,6 +136,7 @@ INICIO_RAPIDO: tuple[tuple[str, str, str], ...] = (
 
 FLAGS: tuple[tuple[str, str], ...] = (
     ("--perfil NOME", "perfil do udl, antes do comando"),
+    ("--perfil=NOME", "mesmo perfil, forma com igual"),
     ("--em qobuz|tidal|deezer|ambos", "escolhe o programa dono"),
     ("--em=NOME", "mesma escolha, forma com igual"),
     ("--simular", "mostra o comando, sem executar"),
