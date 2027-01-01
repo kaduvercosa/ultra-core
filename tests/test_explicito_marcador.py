@@ -145,6 +145,16 @@ class TestNomeArquivo:
         valores = {"track_number": 1, "track_title": "X (Remix) [E]", "version": "Remix"}
         assert nome_faixa(valores, template) == "01. X 🅴"
 
+    def test_marcador_antes_da_versao_inferido_da_base(self):
+        # "X 🅴 (Remix)": marcador só aparece no fim da base derivada;
+        # {explicit} recebe o inferido sem cair no reserva (devin #122).
+        template = "{track_number}. {track_title_base} ({version}) {explicit}"
+        valores = {"track_number": 1, "track_title": "X 🅴 (Remix)", "version": "Remix"}
+        assert nome_faixa(valores, template) == "01. X (Remix) 🅴"
+        # E depois da versão continua igual.
+        valores = {"track_number": 1, "track_title": "X (Remix) 🅴", "version": "Remix"}
+        assert nome_faixa(valores, template) == "01. X (Remix) 🅴"
+
     def test_fallback_do_template_nao_perde_marcador(self):
         # Campo faltando no template principal: o reserva reprepara
         # os valores e mantém o 🅴 (devin #122), faixa e playlist.

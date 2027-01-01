@@ -594,6 +594,12 @@ def _preparar_valores(
                 titulo_sem_marcador_explicito(preparados["track_title"]),
                 preparados.get("version"),
             )
+            if not estado_conhecido:
+                # Marcador antes da versão ("X 🅴 (Remix)") só aparece
+                # no fim da base derivada ("X 🅴"): inferir dela também,
+                # senão {explicit} fica indefinido e cai no reserva.
+                explicito = tem_marcador_explicito(preparados["track_title_base"])
+                estado_conhecido = explicito
         for chave in ("track_title", "track_title_base"):
             titulo = preparados.get(chave)
             if not isinstance(titulo, str) or not titulo:
