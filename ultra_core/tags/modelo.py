@@ -92,6 +92,22 @@ class OpcoesTags:
       converte LRC estendido/TTML por palavra para linha por linha;
       só ``True`` explícito mantém os spans de palavra. Letra plana
       nunca é gravada, com qualquer valor.
+    - ``lyrics_separate_translation``: campo separado
+      ``LYRICS-<LANG>`` só da tradução, além da principal intercalada.
+      ``False`` (padrão, o ``lyrics_separate_translation=false`` da
+      configuração) não deriva nem grava campo novo pela sessão/
+      retroativo; ``True`` explícito é o opt-in. Chave de campo
+      entregue explicitamente no dicionário de ``gravar_tags`` é
+      pedido explícito de quem chama e continua valendo.
+    - ``forcar_letra``: ``--force`` da letra nas tags. Com
+      ``lyrics_separate_translation=False``, remove só o valor de
+      campo exatamente igual à tradução já intercalada na principal
+      final; alternativa diferente é preservada. Sem force, campo
+      existente fica intacto.
+    - ``lyrics_preserve_field_values``: uso interno do retroativo --
+      valores de campo entregues são os restantes já existentes após
+      remover a duplicata exata e voltam como estão (plano/word
+      inclusive), para a remoção não perder a alternativa.
     """
 
     multi_value_fields: Collection[str] = CAMPOS_MULTI_VALOR_PADRAO
@@ -102,6 +118,9 @@ class OpcoesTags:
     aplicar_link_tags: bool = True
     id3_v2_version: int | None = None
     lyrics_word_sync: bool = False
+    lyrics_separate_translation: bool = False
+    forcar_letra: bool = False
+    lyrics_preserve_field_values: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "multi_value_fields", _conjunto_maiusculo(self.multi_value_fields))
@@ -113,6 +132,9 @@ class OpcoesTags:
         object.__setattr__(self, "idioma_uslt", uslt_lang(self.idioma_uslt))
         object.__setattr__(self, "remover_chaves", _conjunto_maiusculo(self.remover_chaves))
         object.__setattr__(self, "lyrics_word_sync", bool(self.lyrics_word_sync))
+        object.__setattr__(self, "lyrics_separate_translation", bool(self.lyrics_separate_translation))
+        object.__setattr__(self, "forcar_letra", bool(self.forcar_letra))
+        object.__setattr__(self, "lyrics_preserve_field_values", bool(self.lyrics_preserve_field_values))
         if self.id3_v2_version not in (None, 3, 4):
             raise ValueError(f"id3_v2_version deve ser 3, 4 ou None: {self.id3_v2_version!r}")
 

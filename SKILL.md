@@ -309,15 +309,22 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   automática (humana vence), `xml:id`/`for`, `end` só conhecido ou da
   próxima linha/palavra, spans de palavra só com
   `lyrics_word_sync=true` explícito. A principal continua o LRC intercalado duplicado
-  (Neutron intocável); o campo `LYRICS-<LANG>` só da tradução é o
-  padrão com tradução estruturada inequívoca (FLAC Vorbis, MP3 TXXX
-  com principal único USLT, M4A freeform; vários USLT de outro
-  programa leem sem colapsar e remoção do campo não toca a
-  principal; vazio nunca apaga). COMMENT slot 07 nomeia só o gravado
-  (`campo LYRICS-PT, TTML embutido, TTML arquivo`). Retroativo `aplicar_derivados_letra`
-  sem rede/Google só acrescenta derivável inequívoco, sem apagar/
-  substituir existente, idempotente; `.ttml` é relacionado no
-  `organize` (`relacionados_letra`/`destino_relacionado`).
+  (Neutron intocável); o campo `LYRICS-<LANG>` só da tradução é
+  opt-in (`lyrics_separate_translation=false` padrão na tabela/
+  completar/ajuda, `OpcoesLetra`, destinos, motor, retroativo e
+  tags/sessão = só principal; `true` = campo além dela, só com LRC
+  embutida na matriz formato x local; FLAC Vorbis, MP3 TXXX com
+  principal USLT e tradução USLT preservada, M4A freeform; vários
+  USLT de outro programa leem sem colapsar; vazio nunca apaga).
+  Campo existente fica sem force; `--force` com `false` remove só
+  valor exatamente igual à tradução já na principal final
+  (download/lyrics/tags/existente/sidecar/TTML), preservando
+  alternativa diferente/multivalor/outro idioma. COMMENT slot 07
+  nomeia só o que existe (`campo LYRICS-PT, TTML embutido, TTML
+  arquivo`). Retroativo `aplicar_derivados_letra` sem rede/Google
+  completa derivável inequívoco conforme matriz/opt-in, sem
+  rebaixar, idempotente; `.ttml` é relacionado no `organize`
+  (`relacionados_letra`/`destino_relacionado`).
 - Tradução automática das letras é opt-in e vem desligada
   (`lyrics_auto_translation = false` na tabela comum e em
   `OpcoesLetra`): ligada pelo usuário (assistente dos programas pergunta
@@ -995,3 +1002,4 @@ de release são as do changelog automático, sem descrição manual.
 | 2027-01-01 | **Linha viva única etapa × demora (sem publicar):** etapa (`step_inline`, stdout) e demora (stderr) se terminavam mutuamente no a-Shell/iPad -- demora abria linha abaixo da etapa, etapa apagava avançando e repetia, branco a mais/salto a cada alternância (deezer MusicBrainz 5 s/7 s); slot físico único no núcleo (`assumir_linha_viva`/`limpar_slot_vivo`/`registrar_saida_permanente`/`estado_linha_viva`/`reiniciar_linha_viva` em `ultra_core.demora`, estado da tela desconhecido/conteúdo/branco/parcial/viva/slot limpo/permanente da demora), atualização no mesmo lugar, um branco antes, limpar sem avançar, permanente/separador/lead de caixa ocupando o slot sem duplicar respiro, fim da espera sem apagar etapa que assumiu, permanente da demora com respiro exato e redesenho um branco abaixo; largura viva do TTY vencendo `COLUMNS`/teto do boot maiores que a janela atual na demora e na etapa (linha quebrada duplicava a cada redesenho), etapa truncada à largura viva menos uma coluna; testes de tela simulada MusicBrainz 5 s/7 s, separador/caixa, permanente/redesenho, branco já impresso, etapa assumindo e largura viva; sem tag/release/PyPI/wiki, validação no aparelho pendente | `ultra_core/demora.py`, `ultra_core/ui/terminal.py`, `tests/test_demora.py`, `tests/test_ui_terminal.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `skills/ultra-compartilhado/references/design-e-superficies.md` |
 | 2027-01-01 | **Tags compartilhado: ajuda/perfil/Atalho (sem publicar):** Eduardo mandou corrigir as divergências do `tags` no `udl` -- `udl tags --help` sem destino abre a home (antes erro 2; com destino a ajuda do dono vai fiel), `--perfil` global (`--perfil NOME`/`--perfil=NOME`, partida sincronizada) repassado ao dono em todo modo compartilhado e não só no `login` (explícito digitado/`flags_<programa>` vence sem duplicar; Deezer antes do modo, outros antes do `--` preservado), modo que não baixa com `--atalho`/`--atalho-json` é recusa limpa pedindo o terminal (sem pergunta pendurada, canal sem banner nem progress falso; compartilhado que baixa continua no Atalho) e no repasse direto o canal do pai só abre em subcomando que baixa (`_partida.repasse_baixa` público, mesmo critério da partida), `--em` sem valor/vazio/inválido, `programa_padrao` inválido à mão e link no lugar da pasta do `tags` viram erro nomeado sem delegar; sem tag/release/PyPI/wiki, validação no aparelho pendente | `ultra_core/orquestrador/cli.py`, `ultra_core/orquestrador/home.py`, `ultra_core/_partida.py`, `tests/test_orquestrador.py`, `README.md`, `docs/ORQUESTRADOR.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2027-01-01 | **Letras somente sincronizadas, sem exceção (master, sem publicar):** Eduardo mandou só aceitar sincronizada em qualquer hipótese (download/fila/retry/Atalho/delegado via núcleo, `lyrics`/`tags`/`--force`/existente/sidecar/`UNSYNCEDLYRICS`; LRCLIB plain, TTML sem tempos, nativa sem sincronia e Google sobre plana recusados), `only_synced_lyrics=false` antigo normalizado p/ `true` sem reabrir, sem sincronizada nada novo grava, existente plana não completa e só sobe com upgrade seguro (principal sincronizada aposenta `UNSYNCEDLYRICS`); matching LrcRed com identidade forte título/artista/álbum/ISRC vencendo duração divergente (PRISCILLA HIGH 2:12 x 2:28), sem ela tolerância recusa homônimo; word-by-word desativado por padrão em todos (`lyrics_word_sync=false` na ausência, config exemplo/completar e docs; explícito `true` preservado), desligado converte LRC estendido/TTML palavra->linha preservando timestamp da linha e tradução no mesmo timestamp; sem tag/release/PyPI/wiki, validação no aparelho/a-Shell pendente | `ultra_core/configuracao.py`, `ultra_core/letras/`, `ultra_core/tags/`, `tests/test_letras_somente_sincronizadas_absoluto.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `skills/` |
+| 2027-01-01 | **Campo separado de tradução opt-in (sobre a master pós-#121, sem publicar):** Eduardo mandou `lyrics_separate_translation=false` padrão -- principal LYRICS bilíngue intercalada intacta p/ Neutron, campo `LYRICS-PT`/`EN` só com `true` e LRC embutida na matriz `lyrics_format` x `lyrics_location`; `--force` com `false` remove campo antigo só se exatamente igual à tradução já na principal, preservando alternativa diferente/multivalor/outro idioma (download/lyrics/tags/existente/sidecar/TTML, FLAC/MP3/M4A, COMMENT coerente); config/completar/ajuda/docs/skills sincronizados, sem tag/release/PyPI/wiki, validação no aparelho pendente | `ultra_core/configuracao.py`, `ultra_core/letras/`, `ultra_core/tags/`, `tests/test_lyrics_separate_translation.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `skills/` |
