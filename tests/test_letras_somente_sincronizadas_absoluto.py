@@ -848,3 +848,82 @@ def test_ttml_multivalor_preserva_sincronizados_e_exporta_valido_na_duracao(tmp_
     valores = ler_tags(arquivo)["LYRICS_TTML"]
     assert len(valores) == 2
     assert any("Olá mundo" in valor for valor in valores)
+
+
+def test_retroativo_word_principal_bilingue_nao_rebaixa_por_ttml_monolingue(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    bilingue_word = (
+        "[00:01.000]<00:01.000>Hello <00:01.300>world\n[00:01.000]Olá mundo\n"
+        "[02:20.000]Again\n[02:20.000]De novo"
+    )
+    monolingue = renderizar_ttml(
+        LetraEstruturada(linhas=(LinhaLetra(texto="Hello world", inicio_ms=1000),), idioma_original="en")
+    )
+    gravar_existente(
+        arquivo,
+        "flac",
+        {
+            "LYRICS": bilingue_word,
+            "LYRICS_SOURCE": "LrcRed",
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_BILINGUAL": "1",
+            "LYRICS_TTML": monolingue,
+        },
+    )
+    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", duracao=132)
+    assert resultado.principal_atualizada is True
+    principal = ler_tags(arquivo)["LYRICS"][0]
+    assert "<00:" not in principal
+    assert "[00:01.000]Olá mundo" in principal
+    assert "[02:20.000]De novo" in principal
+    assert ler_tags(arquivo)["LYRICS_LANG"] == ["en+pt"]
+    assert ler_tags(arquivo)["LYRICS_BILINGUAL"] == ["1"]
+
+
+def test_export_ttml_incompativel_renderiza_do_lrc_valido(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    longo = renderizar_ttml(
+        LetraEstruturada(linhas=(LinhaLetra(texto="Longe", inicio_ms=210000),), idioma_original="en"),
+        fonte="OutraFonte",
+    )
+    gravar_existente(
+        arquivo,
+        "flac",
+        {
+            "LYRICS": "[00:01.000]Hello world\n[01:50.000]Again",
+            "LYRICS_LANG": "en",
+            "LYRICS_SOURCE": "LRCLIB",
+            "LYRICS_TTML": longo,
+        },
+    )
+    resultado = aplicar_derivados_letra(arquivo, formato="ttml", local="arquivo", duracao=120)
+    assert resultado.ttml_acrescentado is True
+    conteudo = (tmp_path / "faixa.ttml").read_text(encoding="utf-8")
+    assert "Hello world" in conteudo
+    assert "210" not in conteudo and "Longe" not in conteudo
+    assert ler_tags(arquivo)["LYRICS_TTML"] == [longo]  # tag existente fica
+
+
+def test_sidecar_ttml_sem_fonte_nao_herda_excecao_lrcred(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    gravar_existente(
+        arquivo,
+        "flac",
+        {
+            "LYRICS": "[02:20.000]Again",
+            "LYRICS_LANG": "en",
+            "LYRICS_SOURCE": "LrcRed",
+        },
+    )
+    externo = renderizar_ttml(
+        LetraEstruturada(
+            linhas=(LinhaLetra(texto="Again", inicio_ms=140000, traducao="De novo"),),
+            idioma_original="en",
+            idioma_traducao="pt",
+            tipo_traducao="humana",
+        )
+    )
+    (tmp_path / "faixa.ttml").write_text(externo, encoding="utf-8")
+    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="arquivo", duracao=120)
+    assert resultado.lrc_acrescentado is False
+    assert not (tmp_path / "faixa.lrc").exists()

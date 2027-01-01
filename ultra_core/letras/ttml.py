@@ -1452,7 +1452,7 @@ def aplicar_derivados_letra(
     duracao_s = _duracao_s
     if duracao_s > 0 and estruturada.linhas:
         ultimo_ms = max((linha.inicio_ms or 0) for linha in estruturada.linhas if linha.texto)
-        if ultimo_ms > (duracao_s + 5) * 1000 and (fonte_estruturada or fonte_tags).lower() != "lrcred":
+        if ultimo_ms > (duracao_s + 5) * 1000 and fonte_estruturada.lower() != "lrcred":
             return _resultado_sem_tocar("letra local além da duração da faixa (versão errada)")
 
     def _intercalada_timestamps_iguais(texto: str) -> bool:
@@ -1547,13 +1547,19 @@ def aplicar_derivados_letra(
     # arquivo continua valendo mesmo com principal plana (a fonte
     # desse destino é o próprio TTML, que tem tempos).
     embutido_sincronizado = any(ttml_sincronizado_valido(v) for v in ttml_embutido_valores)
+    marca_embutido = re.search(r"<!--\s*ultra-core:fonte=(.*?)\s*-->", ttml_embutido_existente)
+    fonte_embutido = marca_embutido.group(1).strip() if marca_embutido else fonte_tags
+    embutido_copiavel = bool(
+        embutido_sincronizado
+        and (_ttml_cabe_duracao(ttml_embutido_existente) or fonte_embutido.lower() == "lrcred")
+    )
     derivados_bloqueados = bool(
         not estruturada.sincronizada and (quer_campo or quer_ttml_arquivo or quer_ttml_embutido)
     )
     if derivados_bloqueados:
         quer_campo = False
         quer_ttml_embutido = False
-        if not embutido_sincronizado:
+        if not embutido_copiavel:
             quer_ttml_arquivo = False
     # TTML gravado segue o word-sync da configuração: desligado, a
     # estruturada vira linha por linha antes de renderizar.
@@ -1565,18 +1571,33 @@ def aplicar_derivados_letra(
     principal_acrescentada = False
     principal_atualizada = False
     if quer_principal:
-        texto_principal = _intercalar_preservando(principal)
+        principal_bilingue = bool(
+            _intercalada_timestamps_iguais(principal) or "+" in idioma or campo_existente
+        )
+        so_remover_palavra = bool(
+            principal
+            and _tem_verso_sincronizado(principal)
+            and not lyrics_word_sync
+            and _TAG_PALAVRA_RE.search(principal)
+            and (principal_bilingue or not estruturada.bilingue)
+        )
+        texto_principal = (
+            remover_sincronizacao_palavra_lrc(principal)
+            if so_remover_palavra
+            else _intercalar_preservando(principal)
+        )
         if texto_principal and texto_principal.strip() != principal.strip():
             novas_tags["LYRICS"] = texto_principal
             principal_acrescentada = not principal
             principal_atualizada = bool(principal)
-            novas_tags["LYRICS_BILINGUAL"] = "1" if estruturada.bilingue else "0"
-            if estruturada.idioma_original and estruturada.idioma_traducao and estruturada.bilingue:
-                novas_tags["LYRICS_LANG"] = f"{estruturada.idioma_original}+{estruturada.idioma_traducao}"
-            elif estruturada.idioma_original and not idioma:
-                novas_tags["LYRICS_LANG"] = estruturada.idioma_original
-            if fonte_estruturada and not fonte_tags:
-                novas_tags["LYRICS_SOURCE"] = fonte_estruturada
+            if not so_remover_palavra:
+                novas_tags["LYRICS_BILINGUAL"] = "1" if estruturada.bilingue else "0"
+                if estruturada.idioma_original and estruturada.idioma_traducao and estruturada.bilingue:
+                    novas_tags["LYRICS_LANG"] = f"{estruturada.idioma_original}+{estruturada.idioma_traducao}"
+                elif estruturada.idioma_original and not idioma:
+                    novas_tags["LYRICS_LANG"] = estruturada.idioma_original
+                if fonte_estruturada and not fonte_tags:
+                    novas_tags["LYRICS_SOURCE"] = fonte_estruturada
     ttml_embutido = bool(ttml_embutido_existente)
     ttml_embutido_acrescentado = False
     ttml_embutido_atualizado = False
@@ -1687,7 +1708,7 @@ def aplicar_derivados_letra(
                 ttml_atualizado = True
             except OSError:
                 ttml_atualizado = False
-        elif not ttml_presente and embutido_sincronizado:
+        elif not ttml_presente and embutido_copiavel:
             # Reaproveita o TTML embutido sincronizado; com word-sync
             # desligado, convertido para linha (tradução no mesmo
             # timestamp da linha).
