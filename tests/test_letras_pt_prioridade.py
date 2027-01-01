@@ -20,6 +20,7 @@ from ultra_core.configuracao import CHAVES_COMUNS, completar, faltando, ler_conf
 from ultra_core.letras import classe_traducao, decidir_substituicao_letra, pendencia_traducao_letra
 from ultra_core.letras.engine import LyricsCandidate, LyricsEngine, LyricsQuery
 from ultra_core.letras.provedores import OpcoesLetra
+from ultra_core.tags import OpcoesTags
 from ultra_core.tags.escrita import gravar_tags, ler_tags
 
 pytestmark = pytest.mark.unit
@@ -839,6 +840,55 @@ def test_campo_pt_alternativo_sobre_es_en_retroativo_local(tmp_path):
     assert ler_tags(arquivo2)["LYRICS-PT"] == [PT2]
     for provider in engine.PROVIDERS:
         getattr(engine, provider).assert_not_called()
+
+
+def test_campo_pt_sobre_es_en_word_sync_preserva_tempos_palavra(tmp_path):
+    from ultra_core.letras.ttml import aplicar_derivados_letra
+
+    # Devin #126: promover o LYRICS-PT sobre a principal es+en com
+    # lyrics_word_sync=true intercala sobre os originais pareados --
+    # os tempos por palavra do original ficam, a tradução EN antiga
+    # sai e a PT entra no mesmo timestamp (LRC embutido).
+    es_en_word = (
+        "[00:01.000]<00:01.000>Yo <00:01.400>te <00:01.800>quiero conmigo siempre\n"
+        "[00:01.000]I love you and I want you with me\n"
+        "[00:05.000]<00:05.000>Eres <00:05.600>la persona que esperé\n"
+        "[00:05.000]You are the one I waited for"
+    )
+    es_pt_word = (
+        "[00:01.000]<00:01.000>Yo <00:01.400>te <00:01.800>quiero conmigo siempre\n"
+        "[00:01.000]Eu amo você e quero você comigo\n"
+        "[00:05.000]<00:05.000>Eres <00:05.600>la persona que esperé\n"
+        "[00:05.000]Você é quem eu esperei"
+    )
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    gravar_tags(
+        arquivo,
+        {
+            "LYRICS": es_en_word,
+            "LYRICS_SOURCE": "LrcRed",
+            "LYRICS_BILINGUAL": "1",
+            "LYRICS_LANG": "es+en",
+            "LYRICS-PT": PT2,
+        },
+        opcoes=OpcoesTags(lyrics_word_sync=True),
+    )
+    resultado = aplicar_derivados_letra(
+        arquivo, formato="lrc", local="embutida", idioma_alvo="pt-BR", lyrics_word_sync=True
+    )
+    assert resultado.principal_atualizada is True
+    tags = ler_tags(arquivo)
+    assert tags["LYRICS"] == [es_pt_word]
+    assert tags["LYRICS_LANG"] == ["es+pt"]
+    assert tags["LYRICS-PT"] == [PT2]
+    # Idempotência: segunda vez não altera nem perde as palavras.
+    assert (
+        aplicar_derivados_letra(
+            arquivo, formato="lrc", local="embutida", idioma_alvo="pt-BR", lyrics_word_sync=True
+        ).alterou
+        is False
+    )
+    assert ler_tags(arquivo)["LYRICS"] == [es_pt_word]
 
 
 def test_campo_alternativo_ambiguo_ou_pior_nao_mexe_principal(tmp_path):

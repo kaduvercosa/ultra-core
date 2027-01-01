@@ -576,11 +576,13 @@ def ttml_sem_sincronizacao_palavra(texto: object, fonte: str = "") -> str | None
     return convertido + ("\n" if bruto.endswith("\n") else "")
 
 
-def texto_principal_lrc(letra: LetraEstruturada) -> str:
+def texto_principal_lrc(letra: LetraEstruturada, *, com_palavras: bool = False) -> str:
     """Principal LRC intercalada: original e tradução no mesmo timestamp.
 
     Sem sincronia devolve vazio: principal plana nunca é produzida
-    para gravação.
+    para gravação. ``com_palavras`` (só com ``lyrics_word_sync=true``)
+    renderiza os spans temporizados da candidata como LRC estendido
+    (``<mm:ss.mmm>frag``); sem ele, linha por linha (padrão Neutron).
     """
     if not letra.sincronizada:
         return ""
@@ -591,7 +593,19 @@ def texto_principal_lrc(letra: LetraEstruturada) -> str:
             if marca:
                 linhas.append(marca)  # pausa temporizada fica
             continue
-        linhas.append(f"{marca}{linha.texto}")
+        texto = linha.texto
+        palavras = [palavra for palavra in linha.palavras if palavra.texto]
+        if com_palavras and any(palavra.inicio_ms is not None for palavra in palavras):
+            pedacos: list[str] = []
+            for posicao, palavra in enumerate(palavras):
+                if palavra.inicio_ms is not None:
+                    pedacos.append(f"<{_marca_lrc(palavra.inicio_ms)[1:-1]}>{palavra.texto}")
+                else:
+                    pedacos.append(palavra.texto)
+                if palavra.espaco_apos and posicao < len(palavras) - 1:
+                    pedacos.append(" ")
+            texto = "".join(pedacos)
+        linhas.append(f"{marca}{texto}")
         if linha.traducao and letra.bilingue:
             linhas.append(f"{marca}{linha.traducao}")
     return "\n".join(linhas)
@@ -1176,9 +1190,9 @@ def candidata_campo_alternativo(
             return None
         traducao_por_tempo.setdefault(linha.inicio_ms, []).append(linha.texto)
     uteis_por_tempo: dict[int, list[int]] = {}
-    for indice, linha in enumerate(base.linhas):
-        if linha.inicio_ms is not None and linha.texto and linha.texto != _PAUSA:
-            uteis_por_tempo.setdefault(linha.inicio_ms, []).append(indice)
+    for indice, linha_base in enumerate(base.linhas):
+        if linha_base.inicio_ms is not None and linha_base.texto and linha_base.texto != _PAUSA:
+            uteis_por_tempo.setdefault(linha_base.inicio_ms, []).append(indice)
     if not uteis_por_tempo or set(traducao_por_tempo) != set(uteis_por_tempo):
         return None
     casadas: dict[int, str] = {}
@@ -1193,15 +1207,15 @@ def candidata_campo_alternativo(
     return LetraEstruturada(
         linhas=tuple(
             LinhaLetra(
-                texto=linha.texto,
-                inicio_ms=linha.inicio_ms,
-                fim_ms=linha.fim_ms,
+                texto=linha_base.texto,
+                inicio_ms=linha_base.inicio_ms,
+                fim_ms=linha_base.fim_ms,
                 traducao=casadas.get(indice),
-                palavras=linha.palavras,
-                agente=linha.agente,
-                secao=linha.secao,
+                palavras=linha_base.palavras,
+                agente=linha_base.agente,
+                secao=linha_base.secao,
             )
-            for indice, linha in enumerate(base.linhas)
+            for indice, linha_base in enumerate(base.linhas)
         ),
         idioma_original=base.idioma_original,
         idioma_traducao=idioma_campo,
@@ -1957,24 +1971,51 @@ def aplicar_derivados_letra(
 
         Tempos por palavra (LRC estendido) e marcas de pausa do texto
         existente ficam byte a byte; só a linha da tradução entra,
-        no timestamp do original. Sem correspondência verso a verso
-        com a estruturada, cai no texto derivado por linha.
+        no timestamp do original. Texto existente já bilíngue (ex.:
+        principal es+en promovida pelo ``LYRICS-PT``) intercala sobre
+        os originais pareados: a tradução antiga sai e a da candidata
+        entra no lugar, sem perder os tempos por palavra do original.
+        Sem correspondência verso a verso com a estruturada, cai no
+        texto derivado renderizando as palavras da candidata.
         """
-        if not texto_existente.strip() or not estruturada.bilingue or not lyrics_word_sync:
+        if not estruturada.bilingue or not lyrics_word_sync:
             # Padrão Neutron: linha por linha, sem word-sync. Pausas
             # temporizadas e timestamps iguais ficam.
             return texto_principal_lrc(estruturada)
+        if not texto_existente.strip():
+            return texto_principal_lrc(estruturada, com_palavras=True)
         linhas_existentes, offset_existente = _analisar_lrc(texto_existente)
         if offset_existente:
-            return texto_principal_lrc(estruturada)
+            return texto_principal_lrc(estruturada, com_palavras=True)
         uteis_existentes = [
             linha.texto
             for linha in linhas_existentes
             if linha.inicio_ms is not None and linha.texto and linha.texto != _PAUSA
         ]
         originais = [linha.texto for linha in estruturada.linhas if linha.texto and linha.texto != _PAUSA]
+        # Índices (em ``linhas_existentes``) da tradução antiga de uma
+        # bilíngue já intercalada: segunda linha de cada timestamp
+        # pareado. Comparar o texto completo com os originais da
+        # candidata nunca casava e o fallback apagava o word-sync.
+        traducoes_antigas: set[int] = set()
         if uteis_existentes != originais:
-            return texto_principal_lrc(estruturada)
+            derivada_antiga = _derivar_intercalada(linhas_existentes, "", "", "")
+            pareados = (
+                [linha.texto for linha in derivada_antiga.linhas if linha.texto and linha.texto != _PAUSA]
+                if derivada_antiga is not None
+                else []
+            )
+            if pareados != originais:
+                return texto_principal_lrc(estruturada, com_palavras=True)
+            tempos_vistos: set[int] = set()
+            for indice_existente, linha_existente in enumerate(linhas_existentes):
+                tempo_existente = linha_existente.inicio_ms
+                if tempo_existente is None:
+                    continue
+                if tempo_existente in tempos_vistos:
+                    traducoes_antigas.add(indice_existente)
+                else:
+                    tempos_vistos.add(tempo_existente)
         # Versos conferidos um a um acima: tradução casa pela posição,
         # mesmo se a fonte bilíngue usa timestamps diferentes dos da
         # linha existente (procurar pelo tempo omitia/trocava versos).
@@ -1984,6 +2025,11 @@ def aplicar_derivados_letra(
             if linha_estruturada.texto and linha_estruturada.texto != _PAUSA
         ]
         saida: list[str] = []
+        # Cada tag de tempo da varredura bruta é, em ordem, uma linha
+        # de ``linhas_existentes`` (mesma leitura de ``_analisar_lrc``):
+        # é assim que a tradução antiga pareada é pulada sem tocar no
+        # original bruto (word tags/pausas byte a byte).
+        indice_existente = 0
         for bruta in texto_existente.splitlines():
             linha_bruta = bruta.strip().lstrip("\ufeff").strip()
             marcas = list(_TAG_LRC_RE.finditer(linha_bruta))
@@ -1994,6 +2040,10 @@ def aplicar_derivados_letra(
             resto = _TAG_LRC_RE.sub("", linha_bruta).strip()
             visivel, _palavras = _palavras_de_lrc(resto)
             for tag in marcas:
+                eh_traducao_antiga = indice_existente in traducoes_antigas
+                indice_existente += 1
+                if eh_traducao_antiga:
+                    continue
                 tempo = _ms(tag.group(1), tag.group(2), tag.group(3))
                 saida.append(f"{_marca_lrc(tempo)}{resto}" if resto else _marca_lrc(tempo))
                 if not visivel or visivel == _PAUSA:
@@ -2592,7 +2642,7 @@ def aplicar_derivados_letra(
             )
             tipo_lrc = estruturada.tipo_traducao
         elif not principal or not estruturada_da_principal:
-            corpo = texto_principal_lrc(estruturada)
+            corpo = texto_principal_lrc(estruturada, com_palavras=lyrics_word_sync)
             fonte_lrc = fonte_estruturada
             idioma_lrc = (
                 f"{estruturada.idioma_original}+{estruturada.idioma_traducao}"

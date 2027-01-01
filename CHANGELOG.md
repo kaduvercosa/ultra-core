@@ -110,7 +110,10 @@
   mono PT sai com cabeçalho/idioma/fonte/corpo do TTML, sem herdar da
   principal preservada; campo separado alternativo (`LYRICS-PT` sobre
   principal es+en) é candidata independente com pareamento inequívoco
-  de timestamps, a classe decide a principal e o campo é preservado.
+  de timestamps, a classe decide a principal e o campo é preservado;
+  promovê-lo com `lyrics_word_sync=true` intercala sobre os originais
+  pareados (tradução antiga sai, PT entra) sem perder os tempos por
+  palavra, e o fallback renderiza as palavras da candidata.
 
 - **Respiro entre blocos de faixa:** a saída sequencial/paralela insere
   uma única linha em branco entre grupos concluídos sem criar uma linha
