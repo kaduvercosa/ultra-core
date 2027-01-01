@@ -578,7 +578,21 @@ def ttml_sem_sincronizacao_palavra(texto: object, fonte: str = "") -> str | None
     return convertido + ("\n" if bruto.endswith("\n") else "")
 
 
-def texto_original_lrc(letra: LetraEstruturada) -> str:
+def _palavras_reconstroem_texto(palavras: list[PalavraLetra], texto: str) -> bool:
+    """True se os fragmentos, na ordem, remontam o verso inteiro.
+
+    Span parcial (só parte do verso temporizada, sem os trechos de
+    fora) não reconstrói: renderizar só os fragmentos omitiria
+    texto, então o verso sai inteiro no tempo da linha.
+    """
+    reconstruido = "".join(
+        palavra.texto + (" " if palavra.espaco_apos and posicao < len(palavras) - 1 else "")
+        for posicao, palavra in enumerate(palavras)
+    )
+    return " ".join(reconstruido.split()) == " ".join(texto.split())
+
+
+def texto_original_lrc(letra: LetraEstruturada, *, com_palavras: bool = False) -> str:
     """Só o original sincronizado (representação separada em ``LYRICS``)."""
     if not letra.sincronizada:
         return ""
@@ -589,20 +603,41 @@ def texto_original_lrc(letra: LetraEstruturada) -> str:
             if marca:
                 linhas.append(marca)  # pausa temporizada fica
             continue
-        linhas.append(f"{marca}{linha.texto}")
+        texto = linha.texto
+        palavras = [palavra for palavra in linha.palavras if palavra.texto]
+        if (
+            com_palavras
+            and any(palavra.inicio_ms is not None for palavra in palavras)
+            and _palavras_reconstroem_texto(palavras, linha.texto)
+        ):
+            pedacos: list[str] = []
+            for posicao, palavra in enumerate(palavras):
+                if palavra.inicio_ms is not None:
+                    pedacos.append(f"<{_marca_lrc(palavra.inicio_ms)[1:-1]}>{palavra.texto}")
+                else:
+                    pedacos.append(palavra.texto)
+                if palavra.espaco_apos and posicao < len(palavras) - 1:
+                    pedacos.append(" ")
+            texto = "".join(pedacos)
+        linhas.append(f"{marca}{texto}")
     return "\n".join(linhas)
 
 
-def texto_principal_lrc(letra: LetraEstruturada, *, separada: bool = False) -> str:
+def texto_principal_lrc(
+    letra: LetraEstruturada, *, separada: bool = False, com_palavras: bool = False
+) -> str:
     """Principal LRC conforme a representação escolhida.
 
     ``separada=False`` (padrão, juntas): original e tradução
     intercalados no mesmo timestamp. ``separada=True``: só o original
     (a tradução vai só no campo ``LYRICS-<LANG>``). Sem sincronia
     devolve vazio: principal plana nunca é produzida para gravação.
+    ``com_palavras`` (só com ``lyrics_word_sync=true``) renderiza os
+    spans temporizados como LRC estendido (``<mm:ss.mmm>frag``); sem
+    ele, linha por linha (padrão Neutron).
     """
     if separada and letra.bilingue:
-        return texto_original_lrc(letra)
+        return texto_original_lrc(letra, com_palavras=com_palavras)
     if not letra.sincronizada:
         return ""
     linhas: list[str] = []
@@ -612,7 +647,23 @@ def texto_principal_lrc(letra: LetraEstruturada, *, separada: bool = False) -> s
             if marca:
                 linhas.append(marca)  # pausa temporizada fica
             continue
-        linhas.append(f"{marca}{linha.texto}")
+        texto = linha.texto
+        palavras = [palavra for palavra in linha.palavras if palavra.texto]
+        if (
+            com_palavras
+            and any(palavra.inicio_ms is not None for palavra in palavras)
+            and _palavras_reconstroem_texto(palavras, linha.texto)
+        ):
+            pedacos: list[str] = []
+            for posicao, palavra in enumerate(palavras):
+                if palavra.inicio_ms is not None:
+                    pedacos.append(f"<{_marca_lrc(palavra.inicio_ms)[1:-1]}>{palavra.texto}")
+                else:
+                    pedacos.append(palavra.texto)
+                if palavra.espaco_apos and posicao < len(palavras) - 1:
+                    pedacos.append(" ")
+            texto = "".join(pedacos)
+        linhas.append(f"{marca}{texto}")
         if linha.traducao and letra.bilingue:
             linhas.append(f"{marca}{linha.traducao}")
     return "\n".join(linhas)
@@ -1259,6 +1310,90 @@ def idioma_do_campo(campo: str) -> str:
     return casamento.group(1).lower() if casamento else ""
 
 
+def candidata_campo_alternativo(
+    principal: str,
+    idioma_principal: object = "",
+    tipo_principal: str = "",
+    campo: object = "",
+    texto_campo: object = "",
+    *,
+    tipo_campo: str = "humana",
+) -> LetraEstruturada | None:
+    """Candidata independente do campo separado sobre a principal.
+
+    Principal bilíngue ``es+en`` + ``LYRICS-PT`` alternativo: o campo
+    não é a tradução intercalada, mas pareia com as linhas originais
+    pelos timestamps. Só entra com pareamento inequívoco e completo:
+    campo sincronizado, mesmos timestamps e contagens por timestamp
+    dos versos úteis do original, sem offset nem verso plano -- campo
+    parcial/ambíguo não vira candidata e fica preservado como está.
+    A classe dela (ex.: es+pt humana) compete com a da principal na
+    hierarquia do alvo; quem decide a principal é a classe, e o
+    campo em si nunca é apagado por esta derivação. Campo que já é
+    exatamente a tradução intercalada não é alternativa (``None``:
+    a candidata da principal já a representa).
+    """
+    idioma_campo = idioma_do_campo(str(campo or ""))
+    texto = str(texto_campo or "")
+    if not idioma_campo or not texto.strip() or not texto_lrc_sincronizado_valido(texto):
+        return None
+    if campo_eh_traducao_exata_da_principal(principal, campo, texto, idioma_principal):
+        return None
+    base = derivar_de_principal(principal, idioma=idioma_principal, tipo_traducao=tipo_principal)
+    if base is None or not base.sincronizada:
+        return None
+    if base.idioma_original and base.idioma_original.split("-")[0] == idioma_campo.split("-")[0]:
+        return None  # campo no idioma do original não é tradução dele
+    for bruta in texto.splitlines():
+        linha_campo = bruta.strip().lstrip("\ufeff").strip()
+        if linha_campo and not _TAG_LRC_RE.match(linha_campo) and not _METADADO_LRC_RE.match(linha_campo):
+            return None  # verso plano no campo: pareamento não é inequívoco
+    linhas_campo, offset_campo = _analisar_lrc(texto)
+    if offset_campo:
+        return None
+    traducao_por_tempo: dict[int, list[str]] = {}
+    for linha in linhas_campo:
+        if not linha.texto or linha.texto == _PAUSA:
+            continue
+        if linha.inicio_ms is None:
+            return None
+        traducao_por_tempo.setdefault(linha.inicio_ms, []).append(linha.texto)
+    uteis_por_tempo: dict[int, list[int]] = {}
+    for indice, linha_base in enumerate(base.linhas):
+        if linha_base.inicio_ms is not None and linha_base.texto and linha_base.texto != _PAUSA:
+            uteis_por_tempo.setdefault(linha_base.inicio_ms, []).append(indice)
+    if not uteis_por_tempo or set(traducao_por_tempo) != set(uteis_por_tempo):
+        return None
+    casadas: dict[int, str] = {}
+    for tempo, textos in traducao_por_tempo.items():
+        indices = uteis_por_tempo[tempo]
+        if len(textos) != len(indices):
+            return None
+        for indice, texto_traducao in zip(indices, textos, strict=True):
+            if texto_traducao == base.linhas[indice].texto:
+                return None  # cópia do original não é tradução
+            casadas[indice] = texto_traducao
+    return LetraEstruturada(
+        linhas=tuple(
+            LinhaLetra(
+                texto=linha_base.texto,
+                inicio_ms=linha_base.inicio_ms,
+                fim_ms=linha_base.fim_ms,
+                traducao=casadas.get(indice),
+                palavras=linha_base.palavras,
+                agente=linha_base.agente,
+                secao=linha_base.secao,
+            )
+            for indice, linha_base in enumerate(base.linhas)
+        ),
+        idioma_original=base.idioma_original,
+        idioma_traducao=idioma_campo,
+        tipo_traducao=tipo_campo,
+        traducao_completa=True,
+        agentes=dict(base.agentes),
+    )
+
+
 def campo_eh_traducao_exata_da_principal(
     principal: object,
     campo: object,
@@ -1387,6 +1522,8 @@ class ResultadoDerivadosLetra:
     bilingue: bool = False  # estruturada usada é bilíngue completa
     sincronizada: bool = False
     fonte: str = ""  # fonte conhecida da estruturada usada
+    idioma: str = ""  # idioma da estruturada usada ("en+pt-br"/"pt")
+    tipo_traducao: str = ""  # tipo da tradução da estruturada usada
     # Destino plano (ou por palavra com word-sync desligado) subido
     # para sincronizado/linha a partir de fonte local sincronizada.
     campo_atualizado: bool = False
@@ -1419,6 +1556,49 @@ class ResultadoDerivadosLetra:
         )
 
 
+def _intervalo_classe_local(
+    idioma_original: object,
+    idioma_traducao: object,
+    bilingue: bool,
+    tipo_traducao: object,
+    idioma_alvo: object,
+    *,
+    promover_automatica: bool = True,
+) -> tuple[int, int]:
+    """Intervalo (melhor, pior) de classe na hierarquia do alvo.
+
+    Espelha `engine._intervalo_classe` sem importar o motor (ele
+    importa este módulo): PT humana 0 > PT automática opt-in 1 >
+    humana fora do alvo 2 > monolíngue 3. Bilíngue com um lado
+    desconhecido pode já estar no alvo -- intervalo (0, 2) humana,
+    (1, 3) automática -- e classe não comprovada nunca é apagada
+    por automática/fora do alvo. Automática no alvo sem opt-in
+    (`promover_automatica=False`) é avaliada pelo original (3) na
+    promoção; já gravada, continua protegida pelo intervalo real.
+    """
+    alvo = normalizar_idioma(idioma_alvo).split("-")[0] if str(idioma_alvo or "").strip() else ""
+    original = normalizar_idioma(idioma_original).split("-")[0]
+    traducao = normalizar_idioma(idioma_traducao).split("-")[0]
+    tipo = str(tipo_traducao or "").strip().lower()
+    tipo = "automatica" if tipo in ("automatica", "automática", "automatic") else "humana" if bilingue else ""
+    if not alvo:
+        if bilingue:
+            classe = 1 if tipo == "automatica" else 0
+            return (classe, classe)
+        return (2, 2)
+    if original == alvo:
+        return (0, 0)
+    if bilingue and traducao == alvo:
+        if tipo == "automatica":
+            return (1, 1) if promover_automatica else (3, 3)
+        return (0, 0)
+    if bilingue and (not original or not traducao):
+        return (1, 3) if tipo == "automatica" else (0, 2)
+    if bilingue and tipo == "humana":
+        return (2, 2)
+    return (3, 3)
+
+
 def aplicar_derivados_letra(
     caminho_audio: str | os.PathLike[str],
     *,
@@ -1432,6 +1612,8 @@ def aplicar_derivados_letra(
     destinos_exatos: DestinosLetra | None = None,
     lyrics_word_sync: bool = False,
     duracao: object = None,
+    idioma_alvo: object = "pt-BR",
+    traducao_automatica: bool = False,
 ) -> ResultadoDerivadosLetra:
     """Retroativo sem rede: completa/converte destinos formato x local.
 
@@ -1450,15 +1632,23 @@ def aplicar_derivados_letra(
     Fontes locais, nesta ordem de preferência em empate: principal +
     campo de tradução, TTML embutido, sidecar ``.ttml`` e sidecar
     ``.lrc`` (cabeçalhos ``[by:]``/``[la:]``/``[tr:]``). A melhor
-    estruturada (sincronizada e bilíngue completa primeiro) completa o
-    destino que falta e sobe principal/sidecar monolíngue ou plano
-    para a representação escolhida (juntas intercalada de timestamps
-    iguais ou separadas original+campo), sem rebaixar o que já é
-    bilíngue. Migração de representação já gravada é só com
-    ``forcar``: juntas -> separadas separa a principal e cria/mantém
-    o campo; separadas -> juntas intercala e remove o campo exato.
-    Sem ``forcar``, juntas existente fica juntas (campo novo não
-    duplica) e separadas existente fica separada. ``forcar`` também
+    estruturada é a sincronizada de melhor classe de idioma do alvo
+    (``idioma_alvo``, padrão pt-BR; explícito vazio preservado):
+    PT humana > PT automática com opt-in (``traducao_automatica``) >
+    humana fora do alvo > monolíngue. Sidecar PT humana vence
+    principal EN/fora do alvo sem rede e sem ``--force``, só nos
+    destinos da matriz e só com substituta sincronizada; automática
+    PT sem opt-in não promove sobre humana fora do alvo, e bilíngue
+    com tradução desconhecida (pode já ser PT) não é apagada.
+    Completa o destino que falta e sobe principal/sidecar
+    monolíngue, plano ou de classe pior para a representação
+    escolhida (juntas intercalada de timestamps iguais ou separadas
+    original+campo), sem rebaixar classe igual/melhor. Migração de
+    representação já gravada é só com ``forcar``: juntas ->
+    separadas separa a principal e cria/mantém o campo; separadas
+    -> juntas intercala e remove o campo exato. Sem ``forcar``,
+    juntas existente fica juntas (campo novo não duplica) e
+    separadas existente fica separada. ``forcar`` (``--force``) também
     converte localmente campo/intercalada com timestamps diferentes,
     pareando pela ordem quando as contagens casam. Sincronização por
     palavra/letra é removida na conversão (Neutron é linha por linha);
@@ -1472,17 +1662,24 @@ def aplicar_derivados_letra(
     - campo ``LYRICS-<LANG>`` só nasce/sobe nas separadas
       (``lyrics_separate_translation=True`` e LRC embutida na matriz),
       sempre com a principal só original; nas juntas (padrão), campo
-      existente fica intacto, salvo ``forcar=True`` removendo só o
-      valor exatamente igual à tradução já intercalada na principal
-      final -- alternativa diferente (mesmo campo multivalor ou outro
-      idioma) é preservada e bloqueia a migração sem perda;
-      nas separadas, campo sincronizado existente nunca é substituído
-      (humana existente vence derivação automática; na dúvida, fica)
-      e campo plano, ou por palavra com ``lyrics_word_sync=False``,
-      sobe para o sincronizado/linha derivado;
-    - ``.ttml``/``LYRICS_TTML`` sincronizado existente nunca é
-      sobrescrito nem apagado; o plano (ou por palavra com word-sync
-      desligado) sobe do mesmo jeito, só no destino pedido;
+      existente fica intacto, salvo
+      ``forcar=True`` removendo só o valor exatamente igual à
+      tradução já intercalada na principal final -- alternativa
+      diferente (mesmo campo multivalor ou outro idioma) é preservada
+      e bloqueia a migração sem perda; nas separadas, campo
+      sincronizado existente só é substituído por
+      classe provada estritamente melhor no mesmo campo (humana PT
+      sobre automática PT, preservando alternativas multivalor) e
+      classe melhor em outro idioma acrescenta o campo novo sem
+      apagar o antigo; humana existente vence derivação automática
+      sem opt-in, na dúvida fica, e campo plano, ou por palavra com
+      ``lyrics_word_sync=False``, sobe para o sincronizado/linha
+      derivado;
+    - ``.ttml``/``LYRICS_TTML`` sincronizado existente só é
+      sobrescrito por classe provada estritamente melhor no destino
+      pedido (automática PT gravada fica protegida de humana fora
+      do alvo); o plano (ou por palavra com word-sync desligado)
+      sobe do mesmo jeito, só no destino pedido;
     - COMMENT (fora o sufixo do slot 07) e demais tags ficam como
       estão; valor vazio nunca apaga valor existente;
     - segunda execução sobre o mesmo arquivo não altera nada
@@ -1643,6 +1840,27 @@ def aplicar_derivados_letra(
         letra_comentario.source_from_comment(comentario) or ""
     )
     destino_idioma = idioma.split("+")[-1] if "+" in idioma else idioma_do_campo(campo_existente or "")
+    alvo_local = str(idioma_alvo or "").strip()
+
+    def _estruturada_ttml_local(bruto: str) -> LetraEstruturada | None:
+        """Estruturada de um TTML local com a tradução da hierarquia.
+
+        Com alvo, a escolha é a dos adaptadores (humana no alvo >
+        automática opt-in > humana fora do alvo reserva > automática
+        sem opt-in último recurso); sem alvo, o idioma já gravado/
+        tradução única, como antes. O tipo vem da marca do próprio
+        TTML, nunca do COMMENT da principal independente.
+        """
+        try:
+            doc = binilyrics.parse_ttml(bruto)
+            if alvo_local:
+                escolhido = binilyrics.pick_translation_lang(
+                    doc, alvo_local, automatica_optin=bool(traducao_automatica)
+                )
+                return letra_de_ttml(doc, idioma_traducao=escolhido or "zxx")
+            return letra_de_ttml(doc, idioma_traducao=destino_idioma)
+        except Exception:
+            return None  # TTML inválido não bloqueia as outras fontes
 
     def _remover_campo_exato_cedo(motivo: str) -> ResultadoDerivadosLetra | None:
         """--force sem campo separado: só a duplicata exata sai.
@@ -1697,52 +1915,90 @@ def aplicar_derivados_letra(
             comentario_atualizado=comentario_atualizado,
         )
 
-    # Candidatas locais: (estruturada, fonte, veio_da_principal).
-    candidatas: list[tuple[LetraEstruturada, str, bool]] = []
+    # Candidatas locais: (estruturada, fonte, veio_da_principal,
+    # campo_alternativo_de_origem). O campo de origem é preservado:
+    # promover a alternativa dele à principal não o apaga.
+    candidatas: list[tuple[LetraEstruturada, str, bool, str | None]] = []
 
-    def _acrescentar(estruturada: LetraEstruturada | None, fonte: str, da_principal: bool) -> None:
+    def _acrescentar(
+        estruturada: LetraEstruturada | None,
+        fonte: str,
+        da_principal: bool,
+        campo_origem: str | None = None,
+    ) -> None:
         if estruturada is not None and any(linha.texto for linha in estruturada.linhas):
-            candidatas.append((estruturada, fonte, da_principal))
+            candidatas.append((estruturada, fonte, da_principal, campo_origem))
 
     if principal:
-        _acrescentar(
-            derivar_de_principal(
-                principal,
-                idioma=idioma,
-                tipo_traducao=tipo,
-                traducao=traducao_existente,
-                idioma_traducao=idioma_do_campo(campo_existente or ""),
-                parear_por_posicao=forcar,
-            ),
-            fonte_tags,
-            True,
+        principal_com_campo = derivar_de_principal(
+            principal,
+            idioma=idioma,
+            tipo_traducao=tipo,
+            traducao=traducao_existente,
+            idioma_traducao=idioma_do_campo(campo_existente or ""),
+            parear_por_posicao=forcar,
         )
+        _acrescentar(principal_com_campo, fonte_tags, True)
+        # Campo separado alternativo (ex.: principal es+en +
+        # LYRICS-PT) é candidata independente: pareia com o original
+        # pelos timestamps e a classe decide a principal, sem apagar
+        # o campo. A principal sozinha também compete -- campo
+        # divergente não é mais ambiguidade que bloqueia tudo.
+        alternativas: list[tuple[LetraEstruturada, str]] = []
+        for nome_campo, valores_campo in campos_valores_existentes.items():
+            for valor_campo in valores_campo:
+                alternativa = candidata_campo_alternativo(
+                    principal,
+                    idioma,
+                    tipo,
+                    nome_campo,
+                    valor_campo,
+                    # Marca automática do COMMENT é ambígua entre a
+                    # tradução da principal e a do campo: conservador,
+                    # o campo conta automática (só promove com opt-in).
+                    tipo_campo="automatica" if tipo == "automatica" else "humana",
+                )
+                if alternativa is not None:
+                    alternativas.append((alternativa, nome_campo))
+        if alternativas and principal_com_campo is None:
+            _acrescentar(
+                derivar_de_principal(principal, idioma=idioma, tipo_traducao=tipo),
+                fonte_tags,
+                True,
+            )
+        for alternativa, nome_campo in alternativas:
+            _acrescentar(alternativa, fonte_tags, False, nome_campo)
         if traducao_existente and forcar and not candidatas:
             # --force: principal intercalada com timestamps diferentes
             # + campo que não casa: converte a principal sozinha; o
             # campo existente fica intacto. Sem force, campo divergente
-            # é ambiguidade e nada muda.
+            # sem pareamento inequívoco continua ambiguidade.
             _acrescentar(
                 derivar_de_principal(principal, idioma=idioma, tipo_traducao=tipo, parear_por_posicao=True),
                 fonte_tags,
                 True,
             )
-    for bruto_ttml, fonte_ttml in [
-        *((valor, fonte_tags) for valor in ttml_embutido_valores),
-        (sidecar_ttml_bruto, ""),
+    ttml_embutido_estruturadas: list[LetraEstruturada] = []
+    sidecar_ttml_estruturada: LetraEstruturada | None = None
+    for bruto_ttml, fonte_ttml, eh_sidecar in [
+        *((valor, fonte_tags, False) for valor in ttml_embutido_valores),
+        (sidecar_ttml_bruto, "", True),
     ]:
         if not bruto_ttml.strip():
             continue
         marca_fonte = re.search(r"<!--\s*ultra-core:fonte=(.*?)\s*-->", bruto_ttml)
-        try:
-            de_ttml = letra_de_ttml(bruto_ttml, idioma_traducao=destino_idioma, tipo_traducao=tipo)
-        except Exception:
-            de_ttml = None  # TTML inválido não bloqueia as outras fontes
+        de_ttml = _estruturada_ttml_local(bruto_ttml)
+        if de_ttml is not None:
+            if eh_sidecar:
+                sidecar_ttml_estruturada = de_ttml
+            else:
+                ttml_embutido_estruturadas.append(de_ttml)
         _acrescentar(de_ttml, marca_fonte.group(1).strip() if marca_fonte else fonte_ttml, False)
     sidecar_texto = ""
     sidecar_idioma = ""
     sidecar_fonte = ""
     sidecar_tipo = ""
+    tipo_sidecar_efetivo = ""
     if sidecar_lrc_bruto.strip():
         linhas_sidecar = []
         for linha in sidecar_lrc_bruto.splitlines():
@@ -1760,11 +2016,16 @@ def aplicar_derivados_letra(
                 linhas_sidecar.append(linha)
         sidecar_texto = "\n".join(linhas_sidecar).strip()
         if sidecar_texto:
+            # Tipo da principal só herda cópia idêntica dela; sidecar
+            # independente sem [tr:] é humana, como no motor -- a
+            # marca automática da principal não rebaixa PT humana do
+            # sidecar (nem o contrário).
+            tipo_sidecar_efetivo = sidecar_tipo or (tipo if sidecar_texto == principal.strip() else "")
             _acrescentar(
                 derivar_de_principal(
                     sidecar_texto,
                     idioma=sidecar_idioma or idioma,
-                    tipo_traducao=sidecar_tipo or tipo,
+                    tipo_traducao=tipo_sidecar_efetivo,
                     traducao=traducao_existente if "+" not in sidecar_idioma else None,
                     idioma_traducao=idioma_do_campo(campo_existente or ""),
                     parear_por_posicao=forcar,
@@ -1785,13 +2046,31 @@ def aplicar_derivados_letra(
             motivo=motivo_ambiguo,
         )
 
-    def _chave_candidata(item: tuple[LetraEstruturada, str, bool]) -> tuple:
+    def _intervalo_estruturada(estruturada_c: LetraEstruturada) -> tuple[int, int]:
+        return _intervalo_classe_local(
+            estruturada_c.idioma_original,
+            estruturada_c.idioma_traducao,
+            estruturada_c.bilingue,
+            estruturada_c.tipo_traducao,
+            alvo_local,
+            promover_automatica=bool(traducao_automatica),
+        )
+
+    def _chave_candidata(item: tuple[LetraEstruturada, str, bool, str | None]) -> tuple:
         estruturada_c = item[0]
         ultimo_c = max((linha.inicio_ms or 0) for linha in estruturada_c.linhas if linha.texto)
         cabe = _duracao_s <= 0 or ultimo_c <= (_duracao_s + 5) * 1000
+        melhor_classe, pior_classe = _intervalo_estruturada(estruturada_c)
+        # Sincronia manda primeiro (plana nunca vence sincronizada);
+        # depois classe de idioma: pior caso menor vence, e no
+        # empate de pior caso o melhor caso menor (en+unknown humana
+        # (0, 2) sobre humana fora do alvo (2, 2), abaixo de
+        # automática opt-in (1, 1) e de PT humana provada (0, 0)).
         return (
             cabe,
             estruturada_c.sincronizada,
+            -pior_classe,
+            -melhor_classe,
             estruturada_c.bilingue,
             estruturada_c.traducao_completa,
             sum(1 for linha in estruturada_c.linhas if linha.traducao),
@@ -1799,7 +2078,10 @@ def aplicar_derivados_letra(
 
     # Melhor primeiro; empate fica com a fonte mais cedo da lista
     # (principal+campo vence TTML/sidecar equivalentes).
-    estruturada, fonte_estruturada, estruturada_da_principal = max(candidatas, key=_chave_candidata)
+    estruturada, fonte_estruturada, estruturada_da_principal, campo_origem_escolhida = max(
+        candidatas, key=_chave_candidata
+    )
+    classe_escolhida = _intervalo_estruturada(estruturada)
 
     def _resultado_sem_tocar(motivo: str) -> ResultadoDerivadosLetra:
         removido_cedo = _remover_campo_exato_cedo(motivo)
@@ -1814,16 +2096,28 @@ def aplicar_derivados_letra(
             bilingue=estruturada.bilingue,
             sincronizada=estruturada.sincronizada,
             fonte=fonte_estruturada or fonte_tags,
+            idioma=(
+                f"{estruturada.idioma_original}+{estruturada.idioma_traducao}"
+                if estruturada.bilingue and estruturada.idioma_original and estruturada.idioma_traducao
+                else estruturada.idioma_original
+            ),
+            tipo_traducao=estruturada.tipo_traducao,
         )
 
     # Tradução humana já gravada (campo ou intercalada, sem marca de
     # automática) nunca é substituída/completada por automática de
-    # outro formato, nem sem --force.
+    # outro formato sem opt-in, nem sem --force. Com opt-in, PT
+    # automática (classe 1) promove sobre humana fora do alvo
+    # (classe 2) destino a destino, sem tocar classe 0/1 gravada.
     humana_existente = bool(
         (tipo != "automatica" and (campo_existente or "+" in idioma))
-        or (sidecar_tipo != "automatica" and "+" in sidecar_idioma)
+        or (tipo_sidecar_efetivo != "automatica" and "+" in sidecar_idioma)
     )
-    if estruturada.tipo_traducao == "automatica" and humana_existente:
+    if (
+        estruturada.tipo_traducao == "automatica"
+        and humana_existente
+        and not (traducao_automatica and classe_escolhida == (1, 1))
+    ):
         return _resultado_sem_tocar("tradução humana existente preservada (automática não substitui)")
     # Verso além do fim da faixa (+ folga de 5 s, mesma da cascata) é
     # versão errada: conversão local não importa alinhamento inválido.
@@ -1855,24 +2149,51 @@ def aplicar_derivados_letra(
 
         Tempos por palavra (LRC estendido) e marcas de pausa do texto
         existente ficam byte a byte; só a linha da tradução entra,
-        no timestamp do original. Sem correspondência verso a verso
-        com a estruturada, cai no texto derivado por linha.
+        no timestamp do original. Texto existente já bilíngue (ex.:
+        principal es+en promovida pelo ``LYRICS-PT``) intercala sobre
+        os originais pareados: a tradução antiga sai e a da candidata
+        entra no lugar, sem perder os tempos por palavra do original.
+        Sem correspondência verso a verso com a estruturada, cai no
+        texto derivado renderizando as palavras da candidata.
         """
-        if not texto_existente.strip() or not estruturada.bilingue or not lyrics_word_sync:
+        if not estruturada.bilingue or not lyrics_word_sync:
             # Padrão Neutron: linha por linha, sem word-sync. Pausas
             # temporizadas e timestamps iguais ficam.
             return texto_principal_lrc(estruturada)
+        if not texto_existente.strip():
+            return texto_principal_lrc(estruturada, com_palavras=True)
         linhas_existentes, offset_existente = _analisar_lrc(texto_existente)
         if offset_existente:
-            return texto_principal_lrc(estruturada)
+            return texto_principal_lrc(estruturada, com_palavras=True)
         uteis_existentes = [
             linha.texto
             for linha in linhas_existentes
             if linha.inicio_ms is not None and linha.texto and linha.texto != _PAUSA
         ]
         originais = [linha.texto for linha in estruturada.linhas if linha.texto and linha.texto != _PAUSA]
+        # Índices (em ``linhas_existentes``) da tradução antiga de uma
+        # bilíngue já intercalada: segunda linha de cada timestamp
+        # pareado. Comparar o texto completo com os originais da
+        # candidata nunca casava e o fallback apagava o word-sync.
+        traducoes_antigas: set[int] = set()
         if uteis_existentes != originais:
-            return texto_principal_lrc(estruturada)
+            derivada_antiga = _derivar_intercalada(linhas_existentes, "", "", "")
+            pareados = (
+                [linha.texto for linha in derivada_antiga.linhas if linha.texto and linha.texto != _PAUSA]
+                if derivada_antiga is not None
+                else []
+            )
+            if pareados != originais:
+                return texto_principal_lrc(estruturada, com_palavras=True)
+            tempos_vistos: set[int] = set()
+            for indice_existente, linha_existente in enumerate(linhas_existentes):
+                tempo_existente = linha_existente.inicio_ms
+                if tempo_existente is None:
+                    continue
+                if tempo_existente in tempos_vistos:
+                    traducoes_antigas.add(indice_existente)
+                else:
+                    tempos_vistos.add(tempo_existente)
         # Versos conferidos um a um acima: tradução casa pela posição,
         # mesmo se a fonte bilíngue usa timestamps diferentes dos da
         # linha existente (procurar pelo tempo omitia/trocava versos).
@@ -1882,6 +2203,11 @@ def aplicar_derivados_letra(
             if linha_estruturada.texto and linha_estruturada.texto != _PAUSA
         ]
         saida: list[str] = []
+        # Cada tag de tempo da varredura bruta é, em ordem, uma linha
+        # de ``linhas_existentes`` (mesma leitura de ``_analisar_lrc``):
+        # é assim que a tradução antiga pareada é pulada sem tocar no
+        # original bruto (word tags/pausas byte a byte).
+        indice_existente = 0
         for bruta in texto_existente.splitlines():
             linha_bruta = bruta.strip().lstrip("\ufeff").strip()
             marcas = list(_TAG_LRC_RE.finditer(linha_bruta))
@@ -1892,6 +2218,10 @@ def aplicar_derivados_letra(
             resto = _TAG_LRC_RE.sub("", linha_bruta).strip()
             visivel, _palavras = _palavras_de_lrc(resto)
             for tag in marcas:
+                eh_traducao_antiga = indice_existente in traducoes_antigas
+                indice_existente += 1
+                if eh_traducao_antiga:
+                    continue
                 tempo = _ms(tag.group(1), tag.group(2), tag.group(3))
                 saida.append(f"{_marca_lrc(tempo)}{resto}" if resto else _marca_lrc(tempo))
                 if not visivel or visivel == _PAUSA:
@@ -2001,6 +2331,7 @@ def aplicar_derivados_letra(
             )
         )
     )
+    classe_escolhida = _intervalo_estruturada(estruturada)
     quer_campo = (traducao_separada or separada_preservada) and (destinos is None or destinos.lrc_embutida)
     migracao_separada_pendente = False
     quer_ttml_arquivo = gravar_ttml if destinos is None else destinos.ttml_arquivo
@@ -2028,6 +2359,70 @@ def aplicar_derivados_letra(
     so_remover_palavra_possivel = bool(
         principal and principal_cabe and not lyrics_word_sync and _TAG_PALAVRA_RE.search(principal)
     )
+    # Classe de cada destino já gravado (intervalo real, automática
+    # gravada protegida): destino sincronizado só é sobrescrito por
+    # classe provada estritamente melhor -- sidecar PT humana sobre
+    # principal EN/fora do alvo, sem rede/force; en+unknown humana
+    # (0, 2) não cai p/ automática PT nem humana fora do alvo.
+    if campo_existente and "+" not in idioma:
+        _orig_principal, _trad_principal = idioma, idioma_do_campo(campo_existente)
+        _bilingue_principal = True
+    elif "+" in idioma:
+        _orig_principal, _, _trad_principal = idioma.partition("+")
+        _bilingue_principal = True
+    elif principal and _intercalada_timestamps_iguais(principal):
+        _orig_principal, _trad_principal, _bilingue_principal = idioma, "", True
+    else:
+        _orig_principal, _trad_principal, _bilingue_principal = idioma, "", False
+    classe_principal = _intervalo_classe_local(
+        _orig_principal,
+        _trad_principal,
+        _bilingue_principal,
+        tipo or ("humana" if _bilingue_principal else ""),
+        alvo_local,
+    )
+    principal_upgrade_classe = bool(
+        principal
+        and _tem_verso_sincronizado(principal)
+        and estruturada.sincronizada
+        and classe_escolhida[1] < classe_principal[0]
+    )
+    _orig_sidecar, _, _trad_sidecar = sidecar_idioma.partition("+")
+    classe_sidecar_lrc = _intervalo_classe_local(
+        _orig_sidecar,
+        _trad_sidecar,
+        "+" in sidecar_idioma,
+        tipo_sidecar_efetivo or ("humana" if "+" in sidecar_idioma else ""),
+        alvo_local,
+    )
+    sidecar_lrc_upgrade_classe = bool(
+        sidecar_texto
+        and _tem_verso_sincronizado(sidecar_texto)
+        and estruturada.sincronizada
+        and classe_escolhida[1] < classe_sidecar_lrc[0]
+    )
+
+    def _upgrade_sobre_ttml(estruturadas_destino: list[LetraEstruturada]) -> bool:
+        sincronizadas_destino = [e for e in estruturadas_destino if e.sincronizada]
+        return bool(
+            sincronizadas_destino
+            and estruturada.sincronizada
+            and classe_escolhida[1]
+            < min(
+                _intervalo_classe_local(
+                    e.idioma_original, e.idioma_traducao, e.bilingue, e.tipo_traducao, alvo_local
+                )[0]
+                for e in sincronizadas_destino
+            )
+        )
+
+    ttml_embutido_upgrade_classe = _upgrade_sobre_ttml(ttml_embutido_estruturadas)
+    sidecar_ttml_upgrade_classe = _upgrade_sobre_ttml(
+        [sidecar_ttml_estruturada] if sidecar_ttml_estruturada is not None else []
+    )
+    principal_protegida_classe = bool(
+        principal and _tem_verso_sincronizado(principal) and classe_principal[0] < classe_escolhida[1]
+    )
     quer_principal = bool(
         (
             (destinos and destinos.lrc_embutida)
@@ -2041,12 +2436,14 @@ def aplicar_derivados_letra(
             )
         )
         and estruturada.sincronizada
+        and not (principal_protegida_classe and not so_remover_palavra_possivel)
         and not (
             principal_traducao_sem_par and fonte_tags.lower() != "lrcred" and not so_remover_palavra_possivel
         )
         and (
             not principal
             or not _tem_verso_sincronizado(principal)
+            or principal_upgrade_classe
             or (
                 estruturada.bilingue
                 and not _intercalada_timestamps_iguais(principal)
@@ -2117,6 +2514,7 @@ def aplicar_derivados_letra(
             principal
             and _tem_verso_sincronizado(principal)
             and principal_cabe
+            and not principal_upgrade_classe
             and not lyrics_word_sync
             and _TAG_PALAVRA_RE.search(principal)
             and (principal_bilingue or not estruturada.bilingue)
@@ -2186,14 +2584,17 @@ def aplicar_derivados_letra(
                     remover_sincronizacao_palavra_lrc(principal) if not lyrics_word_sync else principal
                 )
             else:
-                texto_principal = texto_original_lrc(estruturada)
+                texto_principal = texto_original_lrc(estruturada, com_palavras=lyrics_word_sync)
             if so_remover_palavra and not lyrics_word_sync:
                 texto_principal = remover_sincronizacao_palavra_lrc(texto_principal)
         else:
             texto_principal = (
                 remover_sincronizacao_palavra_lrc(principal)
                 if so_remover_palavra
-                else _intercalar_preservando(principal)
+                # Principal além da duração não é reutilizada nem com
+                # word-sync: a candidata válida renderiza com os
+                # tempos próprios.
+                else _intercalar_preservando(principal if principal_cabe else "")
             )
         if texto_principal and texto_principal.strip() != principal.strip():
             novas_tags["LYRICS"] = texto_principal
@@ -2209,9 +2610,9 @@ def aplicar_derivados_letra(
                         else estruturada.idioma_traducao
                     )
                     novas_tags["LYRICS_LANG"] = f"{estruturada.idioma_original}+{idioma_traducao_final}"
-                elif estruturada.idioma_original and not idioma:
+                elif estruturada.idioma_original and (not idioma or principal_upgrade_classe):
                     novas_tags["LYRICS_LANG"] = estruturada.idioma_original
-                if fonte_estruturada and not fonte_tags:
+                if fonte_estruturada and (not fonte_tags or principal_upgrade_classe):
                     novas_tags["LYRICS_SOURCE"] = fonte_estruturada
     ttml_embutido = bool(ttml_embutido_existente)
     ttml_embutido_acrescentado = False
@@ -2221,9 +2622,11 @@ def aplicar_derivados_letra(
             novas_tags["LYRICS_TTML"] = renderizar_ttml(estruturada_ttml)
             ttml_embutido = True
             ttml_embutido_acrescentado = True
-        elif not embutido_sincronizado:
+        elif not embutido_sincronizado or ttml_embutido_upgrade_classe:
             # Upgrade seguro: TTML embutido plano sobe para o
-            # sincronizado derivado; sincronizado existente fica.
+            # sincronizado derivado, e sincronizado de classe pior
+            # sobe p/ classe provada melhor (PT humana local sobre
+            # EN/fora do alvo); classe igual/melhor fica.
             novas_tags["LYRICS_TTML"] = renderizar_ttml(estruturada_ttml)
             ttml_embutido_atualizado = True
         elif len(ttml_embutido_valores) > 1 or not lyrics_word_sync:
@@ -2249,8 +2652,32 @@ def aplicar_derivados_letra(
     # Campo existente plano não completa: sobe para a tradução
     # sincronizada derivada (mesmo campo); campo por palavra com
     # word-sync desligado vira linha, timestamps intactos. Campo
-    # sincronizado existente nunca é substituído.
-    if quer_campo and campo is not None and traducao_existente:
+    # sincronizado existente só cede p/ classe provada melhor:
+    # mesmo campo substitui, outro idioma acrescenta sem apagar.
+    classe_campo_existente = (
+        _intervalo_classe_local("zz", idioma_do_campo(campo or ""), True, tipo or "humana", alvo_local)
+        if campo
+        else (3, 3)
+    )
+    campo_upgrade_classe = bool(
+        quer_campo
+        and campo is not None
+        and traducao_existente
+        and texto_lrc_sincronizado_valido(traducao_existente)
+        and estruturada.sincronizada
+        and estruturada.texto_traducao()
+        and classe_escolhida[1] < classe_campo_existente[0]
+        and estruturada.texto_traducao() != traducao_existente
+        and not (estruturada.campo_traducao != campo and estruturada.campo_traducao in campos_existentes)
+    )
+    if campo_upgrade_classe and campo is not None and estruturada.campo_traducao == campo:
+        # Classe melhor entra primeiro; alternativas multivalor do
+        # mesmo campo ficam preservadas depois dela.
+        texto_novo_campo = estruturada.texto_traducao() or ""
+        valores_novos = [texto_novo_campo] + [v for v in valores_campo_existente if v != texto_novo_campo]
+        novas_tags[campo] = valores_novos[0] if len(valores_novos) == 1 else valores_novos
+        campo_atualizado = True
+    if quer_campo and campo is not None and traducao_existente and not campo_upgrade_classe:
         sincronizados_campo = [
             v if lyrics_word_sync else remover_sincronizacao_palavra_lrc(v)
             for v in valores_campo_existente
@@ -2404,10 +2831,10 @@ def aplicar_derivados_letra(
                 valores_finais = [valor_corrigido, *outros_sincronizados]
                 novas_tags[campo] = valores_finais[0] if len(valores_finais) == 1 else valores_finais
                 campo_atualizado = True
-    if quer_campo and campo is None:
+    if quer_campo and (campo is None or (campo_upgrade_classe and estruturada.campo_traducao != campo)):
         # Separação local preserva word tags da tradução; sem
         # word-sync, vira linha como o resto.
-        texto_traducao = traducao_separada_local or estruturada.texto_traducao()
+        texto_traducao = (traducao_separada_local if campo is None else None) or estruturada.texto_traducao()
         if (
             traducao_separada_local
             and estruturada.texto_traducao()
@@ -2473,7 +2900,10 @@ def aplicar_derivados_letra(
             and not traducao_separada_local
         ):
             # Campo nos mesmos timestamps da principal gravada, mesmo
-            # quando a fonte bilíngue usava tempos diferentes dos dela.
+            # quando a fonte bilíngue usava tempos diferentes dos dela
+            # -- só quando a principal nova preservou esses tempos
+            # (intercalou sobre ela); principal substituída pela
+            # fonte mantém os tempos da fonte no campo também.
             # Os pares vêm da estruturada (nunca deduzidos de versos
             # simultâneos na principal relida): só o tempo é ajustado,
             # pela posição do verso original correspondente.
@@ -2523,6 +2953,7 @@ def aplicar_derivados_letra(
         and estruturada.sincronizada
         and (
             not sidecar_ttml_sincronizado
+            or sidecar_ttml_upgrade_classe
             or (
                 not lyrics_word_sync
                 and ttml_sem_sincronizacao_palavra(sidecar_ttml_bruto) not in (None, sidecar_ttml_bruto)
@@ -2532,7 +2963,12 @@ def aplicar_derivados_letra(
     if quer_ttml_arquivo and (not ttml_presente or quer_subir_ttml):
         from ultra_core.auxiliares.arquivos import atomic_write_text
 
-        if quer_subir_ttml and sidecar_ttml_sincronizado and not lyrics_word_sync:
+        if (
+            quer_subir_ttml
+            and sidecar_ttml_sincronizado
+            and not lyrics_word_sync
+            and not sidecar_ttml_upgrade_classe
+        ):
             convertido_sidecar = ttml_sem_sincronizacao_palavra(sidecar_ttml_bruto)
             try:
                 if convertido_sidecar is None:
@@ -2541,8 +2977,9 @@ def aplicar_derivados_letra(
                 ttml_atualizado = True
             except OSError:
                 ttml_atualizado = False
-        elif not ttml_presente and embutido_copiavel:
-            # Reaproveita o TTML embutido sincronizado; com word-sync
+        elif not ttml_presente and embutido_copiavel and not ttml_embutido_upgrade_classe:
+            # Reaproveita o TTML embutido sincronizado (salvo classe
+            # local melhor, que renderiza a escolhida); com word-sync
             # desligado, convertido para linha (tradução no mesmo
             # timestamp da linha).
             conteudo_embutido = ttml_embutido_existente
@@ -2574,57 +3011,94 @@ def aplicar_derivados_letra(
     # monolíngue/plano vira bilíngue intercalada de timestamps iguais
     # (ou sincronizado) a partir da melhor fonte local, sem rebaixar
     # o que já está intercalado. Fora do destino, fica intacto.
+    sidecar_lrc_protegida_classe = bool(
+        sidecar_texto
+        and _tem_verso_sincronizado(sidecar_texto)
+        and classe_sidecar_lrc[0] < classe_escolhida[1]
+    )
     quer_subir_lrc = bool(
         quer_lrc_arquivo
         and lrc_presente
         and estruturada.sincronizada
         and (
-            not _tem_verso_sincronizado(sidecar_texto)
-            or (estruturada.bilingue and not _intercalada_timestamps_iguais(sidecar_texto))
+            (
+                not sidecar_lrc_protegida_classe
+                and (
+                    not _tem_verso_sincronizado(sidecar_texto)
+                    or sidecar_lrc_upgrade_classe
+                    or (estruturada.bilingue and not _intercalada_timestamps_iguais(sidecar_texto))
+                )
+            )
             or (not lyrics_word_sync and _TAG_PALAVRA_RE.search(sidecar_texto))
         )
     )
     if quer_lrc_arquivo and (not lrc_presente or quer_subir_lrc):
         from ultra_core.auxiliares.arquivos import atomic_write_text
 
-        cabecalho = []
-        fonte_lrc = fonte_estruturada or fonte_tags or sidecar_fonte
-        if fonte_lrc:
-            cabecalho.append(f"[by:{fonte_lrc}]")
-        idioma_lrc = idioma
-        if estruturada.bilingue and estruturada.idioma_original and estruturada.idioma_traducao:
-            idioma_lrc = f"{estruturada.idioma_original}+{estruturada.idioma_traducao}"
-        elif not idioma_lrc:
-            idioma_lrc = sidecar_idioma
-        if idioma_lrc:
-            cabecalho.append(f"[la:{idioma_lrc}]")
-        if estruturada.tipo_traducao == "automatica":
-            cabecalho.append("[tr:automatica]")
+        # Sidecar protegido por classe só perde word-sync: cabeçalho
+        # e corpo continuam os dele, não os da escolhida pior.
+        so_palavra_sidecar = bool(quer_subir_lrc and sidecar_lrc_protegida_classe)
         # Campo separado confirmado: intercala no exportado; principal
         # já intercalada fica bruta (sintaxe de tempos preservada).
         # Subindo sidecar existente, o corpo é o intercalado de
         # timestamps iguais preservando word tags/pausas do sidecar.
-        if quer_subir_lrc:
+        # O cabeçalho segue a origem do corpo: LRC criado de TTML
+        # mono PT sai [la:pt] + fonte do TTML + corpo PT, sem herdar
+        # idioma/fonte da principal preservada fora do destino --
+        # dela, quando o corpo é o dela, só o corpo preservado entra.
+        if so_palavra_sidecar:
+            corpo = remover_sincronizacao_palavra_lrc(sidecar_texto)
+            fonte_lrc, idioma_lrc, tipo_lrc = sidecar_fonte, sidecar_idioma, tipo_sidecar_efetivo
+        elif quer_subir_lrc:
             corpo = _intercalar_preservando(sidecar_texto)
+            fonte_lrc = fonte_estruturada or sidecar_fonte
+            idioma_lrc = (
+                f"{estruturada.idioma_original}+{estruturada.idioma_traducao}"
+                if estruturada.bilingue and estruturada.idioma_original and estruturada.idioma_traducao
+                else estruturada.idioma_original or sidecar_idioma
+            )
+            tipo_lrc = estruturada.tipo_traducao
         elif not principal or not estruturada_da_principal:
-            corpo = texto_principal_lrc(estruturada)
-        elif campo_existente and "+" not in idioma:
-            # Intercala preservando as linhas da principal (word tags
-            # só com escolha explícita; padrão é linha por linha).
-            corpo = _intercalar_preservando(principal)
-        elif _intercalada_timestamps_iguais(principal):
-            # Já intercalada alinhada: exporta como está, removendo
-            # word-sync no padrão Neutron.
-            corpo = principal if lyrics_word_sync else remover_sincronizacao_palavra_lrc(principal)
-        elif not estruturada.bilingue:
-            # Monolíngue: exporta a principal como está (word-sync só
-            # com escolha explícita; padrão remove).
-            corpo = principal if lyrics_word_sync else remover_sincronizacao_palavra_lrc(principal)
+            corpo = texto_principal_lrc(estruturada, com_palavras=lyrics_word_sync)
+            fonte_lrc = fonte_estruturada
+            idioma_lrc = (
+                f"{estruturada.idioma_original}+{estruturada.idioma_traducao}"
+                if estruturada.bilingue and estruturada.idioma_original and estruturada.idioma_traducao
+                else estruturada.idioma_original
+            )
+            tipo_lrc = estruturada.tipo_traducao
         else:
-            # Intercalada com timestamps diferentes (--force) ou outra
-            # forma: exporta alinhada de timestamps iguais, nunca o
-            # texto antigo desalinhado.
-            corpo = _intercalar_preservando(principal)
+            if campo_existente and "+" not in idioma:
+                # Intercala preservando as linhas da principal (word tags
+                # só com escolha explícita; padrão é linha por linha).
+                corpo = _intercalar_preservando(principal)
+            elif _intercalada_timestamps_iguais(principal):
+                # Já intercalada alinhada: exporta como está, removendo
+                # word-sync no padrão Neutron.
+                corpo = principal if lyrics_word_sync else remover_sincronizacao_palavra_lrc(principal)
+            elif not estruturada.bilingue:
+                # Monolíngue: exporta a principal como está (word-sync só
+                # com escolha explícita; padrão remove).
+                corpo = principal if lyrics_word_sync else remover_sincronizacao_palavra_lrc(principal)
+            else:
+                # Intercalada com timestamps diferentes (--force) ou outra
+                # forma: exporta alinhada de timestamps iguais, nunca o
+                # texto antigo desalinhado.
+                corpo = _intercalar_preservando(principal)
+            fonte_lrc = fonte_estruturada or fonte_tags
+            idioma_lrc = (
+                f"{estruturada.idioma_original}+{estruturada.idioma_traducao}"
+                if estruturada.bilingue and estruturada.idioma_original and estruturada.idioma_traducao
+                else estruturada.idioma_original or idioma
+            )
+            tipo_lrc = estruturada.tipo_traducao
+        cabecalho = []
+        if fonte_lrc:
+            cabecalho.append(f"[by:{fonte_lrc}]")
+        if idioma_lrc:
+            cabecalho.append(f"[la:{idioma_lrc}]")
+        if tipo_lrc == "automatica":
+            cabecalho.append("[tr:automatica]")
         if not estruturada.sincronizada:
             corpo = ""
         try:
@@ -2660,9 +3134,15 @@ def aplicar_derivados_letra(
         and principal_final_pre
         and (destinos is None or destinos.lrc_embutida)
     ):
-        plano_exato = plano_remocao_campo_exato(
-            campos_valores_existentes, principal_final_pre, idioma_final_pre
-        )
+        # Campo alternativo que acabou de promover a principal é
+        # preservado nesta operação, mesmo virando a tradução dela:
+        # a remoção exata do --force não apaga a fonte da subida.
+        campos_para_plano = {
+            chave: valores
+            for chave, valores in campos_valores_existentes.items()
+            if chave != campo_origem_escolhida
+        }
+        plano_exato = plano_remocao_campo_exato(campos_para_plano, principal_final_pre, idioma_final_pre)
         if plano_exato:
             campo_removido = True
             restantes_todos = {
@@ -2677,7 +3157,11 @@ def aplicar_derivados_letra(
     # Sufixo do slot 07 só nomeia o que existe de fato ao fim; sem linha
     # de letra no COMMENT não se inventa fonte.
     comentario_atualizado = False
-    fonte = letra_comentario.source_from_comment(comentario) or fonte_tags or fonte_estruturada
+    fonte = (
+        fonte_estruturada
+        if principal_atualizada and principal_upgrade_classe and fonte_estruturada
+        else letra_comentario.source_from_comment(comentario) or fonte_tags or fonte_estruturada
+    )
     if fonte and (
         campo
         or campo_removido
@@ -2688,17 +3172,28 @@ def aplicar_derivados_letra(
     ):
         bilingue = bool(
             estruturada.bilingue
-            or next((v for v in tags.get("LYRICS_BILINGUAL", []) if v.strip()), "") == "1"
-            or "+" in idioma
+            or (
+                not (principal_atualizada and principal_upgrade_classe)
+                and (
+                    next((v for v in tags.get("LYRICS_BILINGUAL", []) if v.strip()), "") == "1"
+                    or "+" in idioma
+                )
+            )
         )
         idioma_linha = idioma
         if estruturada.bilingue and estruturada.idioma_original and estruturada.idioma_traducao:
             idioma_linha = f"{estruturada.idioma_original}+{estruturada.idioma_traducao}"
+        elif principal_atualizada and principal_upgrade_classe and estruturada.idioma_original:
+            idioma_linha = estruturada.idioma_original
         linha = letra_comentario.build_line(
             fonte,
             bilingual=bilingue,
             language=idioma_linha or None,
-            translation_kind=tipo or estruturada.tipo_traducao,
+            translation_kind=(
+                estruturada.tipo_traducao
+                if principal_atualizada and principal_upgrade_classe
+                else tipo or estruturada.tipo_traducao
+            ),
             campo_traducao=campo,
             ttml_embutido=ttml_embutido,
             ttml_arquivo=ttml_presente,
@@ -2782,6 +3277,12 @@ def aplicar_derivados_letra(
         bilingue=estruturada.bilingue,
         sincronizada=estruturada.sincronizada,
         fonte=fonte_estruturada or fonte_tags,
+        idioma=(
+            f"{estruturada.idioma_original}+{estruturada.idioma_traducao}"
+            if estruturada.bilingue and estruturada.idioma_original and estruturada.idioma_traducao
+            else estruturada.idioma_original
+        ),
+        tipo_traducao=estruturada.tipo_traducao,
         campo_atualizado=campo_atualizado,
         campo_removido=campo_removido,
         ttml_atualizado=ttml_atualizado,

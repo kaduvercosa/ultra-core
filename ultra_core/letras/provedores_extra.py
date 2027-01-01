@@ -196,8 +196,17 @@ class ExtraLyricsProviders:
         original = binilyrics.to_word_lrc(doc) if use_words else binilyrics.to_line_lrc(doc)
         if not original:
             return None
-        target = getattr(self.settings, "lyrics_translation_lang", "pt") or ""
-        trans_lang = binilyrics.pick_translation_lang(doc, target)
+        # Ausente = pt-BR padrão; "" explícito = sem tradução (nem
+        # reserva fora do alvo). Humana fora do alvo entra como
+        # reserva quando não há PT; automática PT só promove com
+        # opt-in (sem ele, humana fora do alvo vence no documento).
+        target = getattr(self.settings, "lyrics_translation_lang", "pt-BR")
+        target = "pt-BR" if target is None else str(target).strip()
+        trans_lang = binilyrics.pick_translation_lang(
+            doc,
+            target,
+            automatica_optin=bool(getattr(self.settings, "lyrics_auto_translation", False)),
+        )
         bilingual = False
         if trans_lang:
             translation = binilyrics.translation_lrc(doc, trans_lang)
@@ -214,7 +223,10 @@ class ExtraLyricsProviders:
             return None
         estruturada = letra_de_ttml(
             doc,
-            idioma_traducao=trans_lang if bilingual else "",
+            # "zxx" = nenhuma tradução escolhida: sem ele, tradução
+            # única do documento entraria na estruturada mesmo com a
+            # candidata monolíngue (alvo vazio/original no alvo).
+            idioma_traducao=trans_lang if bilingual else "zxx",
             tipo_traducao="automatica" if automatica else "humana" if bilingual else "",
         )
         if estruturada is None or not estruturada.sincronizada:

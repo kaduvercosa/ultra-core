@@ -44,7 +44,7 @@ def test_settings_padrao_e_opcoes_letra():
     assert eng.settings == OpcoesLetra()
     assert eng.settings.lyrics_providers == ()
     assert eng.settings.lyrics_word_sync is False
-    assert eng.settings.lyrics_translation_lang == "pt"
+    assert eng.settings.lyrics_translation_lang == "pt-BR"
 
 
 def test_settings_duck_typed_qualquer_objeto_serve():
