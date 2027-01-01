@@ -1511,3 +1511,31 @@ def test_reconciliar_raiz_errada_verso_en_explicito_traducao_parcial():
     assert doc.language == "en"
     assert [linha.idioma for linha in doc.lines] == ["en", "en"]
     assert binilyrics.pick_translation_lang(doc, "pt-BR") == "pt-BR"
+
+
+def test_reconciliar_preserva_verso_pt_explicito_igual_raiz():
+    from ultra_core.letras import binilyrics
+    from ultra_core.letras.ttml import reconciliar_idiomas_ttml
+
+    # Raiz e 1º verso declaram pt-BR, demais en, texto predominante
+    # EN: o verso pt explícito não vira en e a legenda pt que só o
+    # repete não entra como tradução.
+    ttml = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xml:lang="pt-BR">'
+        "<head><metadata><iTunesMetadata><translations>"
+        '<translation type="subtitle" xml:lang="pt-BR">'
+        '<text for="L1">Eu amo você e quero você comigo</text></translation>'
+        "</translations></iTunesMetadata></metadata></head>"
+        "<body><div>"
+        '<p begin="1.000" end="4.000" itunes:key="L1" xml:lang="pt-BR">'
+        "Eu amo você e quero você comigo</p>"
+        '<p begin="5.000" end="8.000" itunes:key="L2" xml:lang="en">'
+        "I love you and I want you with me</p>"
+        '<p begin="9.000" end="12.000" itunes:key="L3" xml:lang="en">'
+        "You are the one I waited for so long</p>"
+        "</div></body></tt>"
+    )
+    doc = reconciliar_idiomas_ttml(binilyrics.parse_ttml(ttml))
+    assert [linha.idioma for linha in doc.lines] == ["pt-BR", "en", "en"]
+    assert binilyrics.pick_translation_lang(doc, "pt-BR") is None

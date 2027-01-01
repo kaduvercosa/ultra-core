@@ -60,6 +60,7 @@ class TTMLLine:
     section: str | None = None
     spans: list[TTMLSpan] = field(default_factory=list)
     idioma: str | None = None  # xml:lang efetivo por herança
+    idioma_da_raiz: bool = False  # herdou da raiz, sem declaração próxima
 
 
 @dataclass
@@ -72,7 +73,6 @@ class TTMLDocument:
     raw: str  # TTML original, intacto (fonte de verdade)
     # idioma -> {"automatic": True se o TTML marca a tradução como automática}
     translation_meta: dict[str, dict[str, bool]] = field(default_factory=dict)
-    idioma_raiz: str | None = None  # xml:lang da raiz, origem do herdado
 
     @property
     def timing(self) -> str:
@@ -551,7 +551,7 @@ def parse_ttml(data) -> TTMLDocument:
 
     lines: list[TTMLLine] = []
 
-    def walk(node, section, idioma_herdado):
+    def walk(node, section, idioma_herdado, da_raiz):
         for child in node:
             kind = _local(child)
             if kind == "div":
@@ -559,6 +559,7 @@ def parse_ttml(data) -> TTMLDocument:
                     child,
                     _attr(child, "song-part", "songPart") or section,
                     child.get(xml_lang) or idioma_herdado,
+                    da_raiz and not child.get(xml_lang),
                 )
             elif kind == "p":
                 line_id = _attr(child, "key") or child.get(xml_id) or f"L{len(lines) + 1}"
@@ -578,6 +579,7 @@ def parse_ttml(data) -> TTMLDocument:
                         section=section,
                         spans=_collect_spans(child),
                         idioma=child.get(xml_lang) or idioma_herdado,
+                        idioma_da_raiz=da_raiz and not child.get(xml_lang),
                     )
                 )
 
@@ -587,7 +589,12 @@ def parse_ttml(data) -> TTMLDocument:
     # isolada ou versos divergentes não viram idioma global. Sem ele,
     # o seletor trataria romanização do original como tradução.
     for body in (el for el in root if _local(el) == "body"):
-        walk(body, None, body.get(xml_lang) or root.get(xml_lang))
+        walk(
+            body,
+            None,
+            body.get(xml_lang) or root.get(xml_lang),
+            not body.get(xml_lang) and bool(root.get(xml_lang)),
+        )
     idiomas_texto = [linha.idioma for linha in lines if linha.text]
 
     def _normalizar(idioma: str | None) -> str:
@@ -617,7 +624,6 @@ def parse_ttml(data) -> TTMLDocument:
         translations=translations,
         raw=raw,
         translation_meta=meta,
-        idioma_raiz=root.get(xml_lang),
     )
 
 
