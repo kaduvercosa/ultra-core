@@ -233,6 +233,21 @@ class TestAdvisoryTags:
         assert lidas["TITLE"] == ["X 🅴"]
         assert lidas["GENRE"] == ["Rock"]
 
+    def test_codigo_advisory_desconhecido_preservado(self, arquivo):
+        # rtng=4 de outro programa não vira 1 (devin #122).
+        gravar_tags(arquivo, {"TITLE": "X", "ITUNESADVISORY": "4"})
+        assert ler_tags(arquivo)["ITUNESADVISORY"] == ["4"]
+        if arquivo.endswith(".m4a"):
+            assert MP4(arquivo)["rtng"] == [4]
+
+    def test_lista_advisory_nao_perde_valores(self, arquivo):
+        # Sequência entregue é a lista exata (devin #122): canonicaliza
+        # valor a valor, sem descartar os demais.
+        gravar_tags(arquivo, {"RATING": ["true", "5"], "EXPLICIT": ["sim", "0"]})
+        lidas = ler_tags(arquivo)
+        assert lidas["RATING"] == ["Explicit", "5"]
+        assert lidas["EXPLICIT"] == ["1", "0"]
+
     def test_sessao_mesma_regra(self, arquivo):
         sessao = SessaoArquivo(arquivo)
         sessao.gravar({"TITLE": "X 🅴 🅴", "ITUNESADVISORY": "0"})

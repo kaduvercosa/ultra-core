@@ -175,12 +175,23 @@ def advisory_canonico(chave: str, valor: Any) -> str | None:
     ``"Explicit"``/``"Clean"``/``"Not Explicit"``. Valor fora do
     vocabulário conhecido de ``EXPLICIT``/``RATING`` devolve
     ``None`` (fica como entregue -- pode ser de outro programa);
+    código numérico de ``ITUNESADVISORY`` fora de 0/1/2 também fica
+    como está (``rtng=4`` de outro programa não vira ``1``);
     vazio/``None`` também (vazio nunca apaga nem inventa).
     """
     chave = str(chave).strip().upper()
     if chave == "ITUNESADVISORY":
-        advisory = advisory_itunes(valor)
-        return None if advisory is None else str(advisory)
+        estado = _estado_conhecido(valor)
+        if estado is not None:
+            return str({"explicito": 1, "limpo": 2, "nenhum": 0}[estado])
+        # Código numérico desconhecido preserva o número; rótulo
+        # legado desconhecido segue explícito, como sempre foi.
+        try:
+            numero = float(str(valor).strip())
+        except (TypeError, ValueError):
+            advisory = advisory_itunes(valor)
+            return None if advisory is None else str(advisory)
+        return str(int(numero)) if numero.is_integer() else None
     estado = _estado_conhecido(valor)
     if estado is None:
         return None

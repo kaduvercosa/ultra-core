@@ -725,9 +725,14 @@ def _gravar_m4a(
             audio[atomo] = [_inteiro(valores[0])]
         elif atomo == "rtng":
             # Advisory canônico: 1 explícito, 2 limpo, 0 nenhum.
-            # Limpo/0 nunca vira 1 (o antigo ``or 1`` fazia isso).
-            advisory = advisory_itunes(valores[0])
-            audio[atomo] = [advisory if advisory is not None else 0]
+            # Limpo/0 nunca vira 1 (o antigo ``or 1`` fazia isso) e
+            # código numérico desconhecido (rtng=4) fica como está.
+            canonico = advisory_canonico("ITUNESADVISORY", valores[0])
+            if canonico is not None and canonico.lstrip("-").isdigit():
+                audio[atomo] = [int(canonico)]
+            else:
+                advisory = advisory_itunes(valores[0])
+                audio[atomo] = [advisory if advisory is not None else 0]
         elif atomo == "cpil":
             audio[atomo] = [valores[0] not in ("0", "false", "False", "")]
         elif atomo.startswith("----:"):
@@ -808,9 +813,8 @@ def _canonicalizar_advisory_e_titulo(novas: dict[str, list[str]]) -> None:
     """
     for chave in CHAVES_ADVISORY:
         if novas.get(chave):
-            canonico = advisory_canonico(chave, novas[chave][0])
-            if canonico is not None:
-                novas[chave] = [canonico]
+            # Valor a valor: lista entregue não perde item nenhum.
+            novas[chave] = [advisory_canonico(chave, valor) or valor for valor in novas[chave]]
     for chave in ("TITLE", "TITLESORT"):
         if novas.get(chave):
             novas[chave] = [titulo_com_marcador_explicito(valor) for valor in novas[chave]]
@@ -888,9 +892,10 @@ def _advisory_canonico(tags: dict[str, list[str]]) -> dict[str, list[str]]:
     for chave in CHAVES_ADVISORY:
         valores = resultado.get(chave)
         if valores:
-            canonico = advisory_canonico(chave, valores[0])
-            if canonico is not None and canonico != valores[0]:
-                resultado = {**resultado, chave: [canonico]}
+            # Valor a valor: lista lida não perde item nenhum.
+            canonicos = [advisory_canonico(chave, valor) or valor for valor in valores]
+            if canonicos != valores:
+                resultado = {**resultado, chave: canonicos}
     return resultado
 
 
