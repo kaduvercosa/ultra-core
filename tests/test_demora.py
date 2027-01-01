@@ -939,3 +939,34 @@ def test_bloco_da_faixa_sem_branco_interno_capa_salva_na_mesma_linha(monkeypatch
         "[02/02] Baixando: Outro",
         "[02/02] └─ Concluído: Outro",
     ]
+
+
+def test_stdout_redirecionado_sem_ansi_e_aviso_some_do_terminal(monkeypatch):
+    # Devin #120: stdout em arquivo e demora viva no terminal
+    # (stderr) -- a permanente não manda ANSI p/ o arquivo nem
+    # libera o slot sem apagar o aviso da tela.
+    import io
+
+    from ultra_core.ui import TerminalUI
+    from ultra_core.ui import terminal as terminal_mod
+
+    tela = _Tela()
+    arquivo = io.StringIO()
+    monkeypatch.setattr(terminal_mod.sys, "stdout", arquivo)
+    relogio = Relogio()
+    configurar_demora(escrever=tela.write, tty=True, cor=False, unicode=True, largura=60, relogio=relogio)
+    ui = TerminalUI(cor=False, unicode=True, largura=60)
+    espera = vigia_padrao().iniciar("buscando capa", servico="Apple")
+    relogio.avancar(5)
+    vigia_padrao().tick()
+    assert tela.visivel() == ["", "[*] Capa: Apple · 5s"]
+
+    ui.ok("Capa salva")
+    assert arquivo.getvalue() == "[+] Capa salva\n"  # sem \r/ANSI no arquivo
+    assert tela.visivel() == []  # aviso apagado na superfície dele
+
+    relogio.avancar(1)
+    vigia_padrao().tick()  # espera segue: redesenha no mesmo slot
+    assert tela.visivel() == ["", "[*] Capa: Apple · 6s"]
+    espera.concluir()
+    assert tela.visivel() == []

@@ -436,19 +436,32 @@ class TerminalUI:
         limpeza só, na superfície da UI, apague quem estiver no slot.
         """
         try:
-            from ultra_core.demora import limpar_slot_vivo
+            stdout_tty = bool(sys.stdout.isatty())
+        except Exception:
+            stdout_tty = False
+        try:
+            from ultra_core.demora import estado_linha_viva, limpar_linha_viva, limpar_slot_vivo
 
+            if estado_linha_viva() == "viva" and not stdout_tty:
+                # Superfícies distintas: a viva está no terminal
+                # (stderr) e a permanente vai p/ arquivo/pipe. Apaga
+                # o aviso na superfície dele, sem mandar ANSI p/ o
+                # arquivo nem liberar o slot sem apagar (devin #120);
+                # a permanente não ocupa slot de tela nenhum.
+                limpar_linha_viva()
+                self._pending_status = False
+                return False
             anterior = limpar_slot_vivo()
         except Exception:
             anterior = "viva" if self._pending_status else ""
-        if anterior == "viva":
+        if anterior == "viva" and stdout_tty:
             try:
                 sys.stdout.write("\r\033[2K")
                 sys.stdout.flush()
             except Exception:
                 pass
         self._pending_status = False
-        return anterior in ("viva", "slot_limpo")
+        return stdout_tty and anterior in ("viva", "slot_limpo")
 
     def _registrar(self, texto: Any, fim: str) -> None:
         self._ultima_linha_vazia = fim == "\n" and (str(texto) == "" or str(texto).endswith("\n"))
@@ -495,13 +508,17 @@ class TerminalUI:
             self._saida(texto_saida, end)
             self._registrar(texto_saida, end)
             try:
-                from ultra_core.demora import registrar_saida_permanente
+                # Só registra estado de tela se a permanente foi p/ a
+                # tela: saída redirecionada não ocupa slot nem muda o
+                # respiro do aviso que vive no terminal (stderr).
+                if sys.stdout.isatty():
+                    from ultra_core.demora import registrar_saida_permanente
 
-                registrar_saida_permanente(
-                    ultima_vazia=self._ultima_linha_vazia,
-                    parcial=end != "\n" and bool(texto_saida),
-                    em_bloco=self._em_bloco_aberto(),
-                )
+                    registrar_saida_permanente(
+                        ultima_vazia=self._ultima_linha_vazia,
+                        parcial=end != "\n" and bool(texto_saida),
+                        em_bloco=self._em_bloco_aberto(),
+                    )
             except Exception:
                 pass
 
@@ -646,7 +663,11 @@ class TerminalUI:
             try:
                 from ultra_core.demora import estado_linha_viva, registrar_saida_permanente
 
-                if estado_linha_viva() in ("conteudo", "branco", "demora_permanente"):
+                if sys.stdout.isatty() and estado_linha_viva() in (
+                    "conteudo",
+                    "branco",
+                    "demora_permanente",
+                ):
                     registrar_saida_permanente(ultima_vazia=self._ultima_linha_vazia, em_bloco=False)
             except Exception:
                 pass
