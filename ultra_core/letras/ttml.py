@@ -1448,8 +1448,15 @@ def aplicar_derivados_letra(
         if eh_campo_traducao(chave) and any(v.strip() for v in valores)
     }
     campo_existente = next(iter(campos_existentes), None)
-    traducao_existente = campos_existentes.get(campo_existente or "", "") or None
     valores_campo_existente = [v for v in tags.get(campo_existente or "", []) if v.strip()]
+    # Multivalor plano+sincronizado (ex.: TXXX plano + USLT
+    # sincronizado no MP3): o sincronizado representa o campo no
+    # pareamento; o plano não torna a derivação ambígua.
+    traducao_existente = (
+        next((v for v in valores_campo_existente if texto_lrc_sincronizado_valido(v)), None)
+        or campos_existentes.get(campo_existente or "", "")
+        or None
+    )
     fonte_tags = next((v for v in tags.get("LYRICS_SOURCE", []) if v.strip()), "") or (
         letra_comentario.source_from_comment(comentario) or ""
     )
@@ -1914,7 +1921,19 @@ def aplicar_derivados_letra(
     # word-sync desligado vira linha, timestamps intactos. Campo
     # sincronizado existente nunca é substituído.
     if quer_campo and campo is not None and traducao_existente:
-        if not texto_lrc_sincronizado_valido(traducao_existente):
+        sincronizados_campo = [
+            v if lyrics_word_sync else remover_sincronizacao_palavra_lrc(v)
+            for v in valores_campo_existente
+            if texto_lrc_sincronizado_valido(v)
+        ]
+        if sincronizados_campo and len(sincronizados_campo) != len(valores_campo_existente):
+            # Plano ao lado de sincronizado no mesmo campo sai; o
+            # sincronizado entra no campo canônico (TXXX no MP3).
+            novas_tags[campo] = (
+                sincronizados_campo[0] if len(sincronizados_campo) == 1 else sincronizados_campo
+            )
+            campo_atualizado = True
+        elif not texto_lrc_sincronizado_valido(traducao_existente):
             texto_campo_novo = estruturada.texto_traducao()
             if texto_campo_novo and estruturada.campo_traducao == campo:
                 novas_tags[campo] = texto_campo_novo

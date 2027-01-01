@@ -374,7 +374,7 @@ def _ler_id3(audio: id3.ID3, vocabulario: VocabularioServico | None) -> dict[str
         if fid == "APIC":
             continue
         if fid == "TXXX":
-            chave = _MB_TXXX_INVERSO.get(frame.desc, frame.desc.upper())
+            chave = _MB_TXXX_INVERSO.get(frame.desc, str(frame.desc or "").strip().upper())
             if eh_campo_traducao(chave):
                 # Campo pode viver em TXXX e USLT ao mesmo tempo:
                 # acumula os dois (TXXX canônico primeiro), nunca um
@@ -485,7 +485,9 @@ def _remover_chave_id3(audio: id3.ID3, chave: str, vocabulario: VocabularioServi
                 del audio[frame.HashKey]
 
 
-def _filtrar_campo_id3(audio: id3.ID3, chave: str, valores: list[str]) -> None:
+def _filtrar_campo_id3(
+    audio: id3.ID3, chave: str, valores: list[str], *, garantir_txxx: bool = False
+) -> None:
     """Deixa no campo MP3 só os valores pedidos, frame a frame.
 
     USLT de tradução com valor restante fica como frame original;
@@ -503,7 +505,12 @@ def _filtrar_campo_id3(audio: id3.ID3, chave: str, valores: list[str]) -> None:
         if campo_frame != chave:
             continue
         texto = str(frame.text or "")
-        if texto in pendentes:
+        if garantir_txxx and valores and texto == valores[0]:
+            # Escrita explícita do campo (opt-in): o valor escolhido
+            # vai no TXXX canônico; USLT com o mesmo texto é a
+            # duplicata dele e sai para não duplicar na leitura.
+            del audio[frame.HashKey]
+        elif texto in pendentes:
             pendentes.remove(texto)
         else:
             del audio[frame.HashKey]
@@ -552,7 +559,12 @@ def _gravar_id3(
                 f for f in audio.getall("USLT") if f.desc != "UNSYNCEDLYRICS" and f is not principal_antigo
             ]
         if eh_campo_traducao(chave):
-            _filtrar_campo_id3(audio, chave.upper(), list(valores))
+            _filtrar_campo_id3(
+                audio,
+                chave.upper(),
+                list(valores),
+                garantir_txxx=bool(opcoes.lyrics_separate_translation),
+            )
             continue
         _remover_chave_id3(audio, chave, vocabulario)
         if not valores:

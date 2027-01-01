@@ -733,3 +733,36 @@ class TestDevin123Rodada2:
             ),
         )
         assert ler_tags(arquivo)["LYRICS-PT"] == [TRADUCAO, ALTERNATIVA]
+
+
+class TestDevin123Rodada3:
+    def test_mp3_descricao_com_espaco_alternativa_preservada(self, tmp_path):
+        arquivo = mp3_minimo(tmp_path / "faixa.mp3")
+        gravar_tags_e_letra(
+            arquivo,
+            letra=LetraEmbutida(
+                texto=PRINCIPAL, fonte="Qobuz", idioma="en+pt", bilingue=True, tipo_traducao="humana"
+            ),
+        )
+        tag = id3.ID3(arquivo)
+        tag.add(id3.TXXX(encoding=3, desc="LYRICS-PT", text=[TRADUCAO]))
+        tag.add(id3.TXXX(encoding=3, desc="LYRICS-PT ", text=[ALTERNATIVA]))
+        tag.save(arquivo, v2_version=4)
+        gravar_tags(arquivo, {}, opcoes=OpcoesTags(forcar_letra=True))
+        assert ler_tags(arquivo)["LYRICS-PT"] == [ALTERNATIVA]
+
+    def test_retroativo_opt_in_txxx_mesmo_com_uslt_igual(self, tmp_path):
+        arquivo = mp3_minimo(tmp_path / "faixa.mp3")
+        gravar_tags_e_letra(
+            arquivo,
+            letra=LetraEmbutida(
+                texto=PRINCIPAL, fonte="Qobuz", idioma="en+pt", bilingue=True, tipo_traducao="humana"
+            ),
+        )
+        tag = id3.ID3(arquivo)
+        tag.add(id3.TXXX(encoding=3, desc="LYRICS-PT", text=["Olá mundo"]))
+        tag.add(id3.USLT(encoding=3, lang="por", desc="", text=TRADUCAO))
+        tag.save(arquivo, v2_version=4)
+        aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", lyrics_separate_translation=True)
+        frames = [f for f in id3.ID3(arquivo).getall("TXXX") if str(f.desc).strip().upper() == "LYRICS-PT"]
+        assert frames and [str(v) for v in frames[0].text] == [TRADUCAO]
