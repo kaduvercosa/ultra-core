@@ -49,26 +49,48 @@ def test_caixa_header_snapshot():
         "│ QUALIDADE  FLAC (24bit/88.2kHz)              │\n"
         "│ MODO       Paralelo (4 workers)              │\n"
         "╰──────────────────────────────────────────────╯\n"
+        "\n"
     )
 
 
 def test_caixa_um_espaco_antes_e_depois():
-    # Um "\n" antes (lead) e um só depois: a caixa não nasce com linha
-    # em branco final, então o respiro do bloco seguinte soma uma só.
+    # Respiro exato: exatamente UMA linha em branco antes e UMA
+    # depois do painel. A informação da capa logo após o painel do
+    # álbum não sai agarrada na borda, e separator/blank/lead do
+    # bloco seguinte não soma o segundo branco.
     ui, saida = terminal()
+    ui.emit("antes")
     ui.header("ÁLBUM", [("Título", "X")])
+    ui.ok("Capa salva")
     texto = "".join(saida)
-    assert texto.startswith("\n╭")
-    assert not texto.startswith("\n\n")
-    assert texto.endswith("╯\n")
-    assert not texto.endswith("╯\n\n")
+    assert "antes\n\n╭" in texto
+    assert "╯\n\n[+] Capa salva\n" in texto
+    assert "\n\n\n" not in texto
+
+    for respiro in ("separator", "blank", "emit_vazio"):
+        ui, saida = terminal()
+        ui.header("ÁLBUM", [("Título", "X")])
+        getattr(ui, respiro, lambda ui=ui: ui.emit(""))()
+        ui.emit("seguinte")
+        assert "".join(saida).endswith("╯\n\nseguinte\n"), respiro
+
+    # Branco já impresso antes não duplica com o lead do painel, e
+    # painel após painel/resumo fica com um branco só entre eles.
+    ui, saida = terminal()
+    ui.emit("antes")
     ui.separator()
-    ui.emit("seguinte")
-    assert "".join(saida).endswith("╯\n\nseguinte\n")
+    ui.header("ÁLBUM", [("Título", "X")])
+    ui.header("FAIXA", [("Título", "Y")])
+    ui.summary_downloads("DO ÁLBUM", "X", 1, 1)
+    ui.emit("fim")
+    texto = "".join(saida)
+    assert texto.count("\n\n\n") == 0
+    assert texto.endswith("╯\n\nfim\n")
 
     ui, saida = terminal()
     ui.header("ÁLBUM", [("Título", "X")], lead=False)
     assert "".join(saida).startswith("╭")
+    assert "".join(saida).endswith("╯\n\n")
 
 
 def test_step_inline_isola_primeira_linha_viva_e_nao_abre_novas_atualizacoes(monkeypatch):

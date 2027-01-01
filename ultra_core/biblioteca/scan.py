@@ -53,6 +53,7 @@ from typing import Any
 
 from ultra_core.biblioteca.catalogo import STATUS_INCOMPLETE, LibraryDB
 from ultra_core.biblioteca.modelo import VocabularioBiblioteca
+from ultra_core.biblioteca.nomes import estado_marcador_pasta, nome_sem_marcador_estado
 from ultra_core.biblioteca.sentinela import (
     AUDIO_EXTENSIONS,
     _eh_dir_sem_seguir,
@@ -136,8 +137,6 @@ logger = logging.getLogger(__name__)
 _PAREN_SUFFIX_RE = re.compile(r"\s*[\(\[][^\)\]]*[\)\]]\s*$")
 _LEADING_THE_RE = re.compile(r"^the\s+", re.IGNORECASE)
 _WHITESPACE_RE = re.compile(r"\s+")
-# Marcadores de estado que o downloader coloca no NOME da pasta.
-_STATE_PREFIX_RE = re.compile(r"^\s*\[(IN PROGRESS|INCOMPLETE)\]\s*", re.IGNORECASE)
 # "CD 01", "Disc 2", "Disco 3", "Disk 1", "DVD 1"
 _DISC_DIR_RE = re.compile(r"^(?:cd|dis[ck]o?|dvd)[\s._-]*\d+\b", re.IGNORECASE)
 
@@ -156,7 +155,7 @@ def normalize(value: str | None) -> str:
     """
     if not value:
         return ""
-    s = _STATE_PREFIX_RE.sub("", value).casefold()
+    s = nome_sem_marcador_estado(value).casefold()
     while True:
         stripped = _PAREN_SUFFIX_RE.sub("", s)
         if stripped == s:
@@ -170,10 +169,7 @@ def normalize(value: str | None) -> str:
 
 def folder_state(name: str) -> str:
     """``"in_progress"`` | ``"incomplete"`` | ``"ok"`` a partir do nome da pasta."""
-    m = _STATE_PREFIX_RE.match(name or "")
-    if not m:
-        return "ok"
-    return "in_progress" if m.group(1).upper() == "IN PROGRESS" else "incomplete"
+    return estado_marcador_pasta(name)
 
 
 def is_disc_folder(name: str) -> bool:
@@ -318,7 +314,7 @@ def _read_tags(path: Path, chaves_id_album: tuple[str, ...] = CHAVES_ID_ALBUM_PA
 
 def _parse_folder_name(name: str) -> tuple[str | None, str]:
     """``"Artista - Álbum (2019) [FLAC 24]"`` → ``("Artista", "Álbum (2019) [FLAC 24]")``."""
-    name = _STATE_PREFIX_RE.sub("", name).strip()
+    name = nome_sem_marcador_estado(name).strip()
     if " - " in name:
         artist, album = name.split(" - ", 1)
         return artist.strip(), album.strip()

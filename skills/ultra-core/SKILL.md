@@ -123,6 +123,24 @@ como lançado o que só está na `master`.
   marcador colado entre palavras não cola o título. Organize
   retroativo usa `nome_com_marcador_explicito` sobre o nome já
   montado; busca/terminal/inspect dos programas usam os helpers.
+- **Hook de letras é contrato com clone antigo**: parâmetro novo em
+  hook que irmão sobrescreve (`classe_atual` em
+  `_provedor_pode_melhorar`/`_candidata_melhor`/
+  `_candidata_final_melhor`, `lyrics_separate_translation`/`forcar`
+  em `_deliver`) não pode derrubar clone editável antigo com
+  TypeError. Override legado é adaptado na definição da subclasse
+  (assinatura nova exposta, classe PT decidindo antes dele sem
+  rebaixar nem ressuscitar plana, legado recebendo só o que
+  declara); override novo que declara o parâmetro recebe e decide
+  sozinho. Chamadas internas aos hooks vão por palavra-chave nos
+  parâmetros novos. Painel/caixa e resumo do núcleo: exatamente um
+  branco antes e um depois, capa após o painel sem agarrar na
+  borda e sem branco duplicado do respiro seguinte. Retomada:
+  pasta `[INCOMPLETE]` é o mesmo álbum incompleto (helpers em
+  `biblioteca/nomes.py`, scan na mesma regra); existente incompleto
+  completa letra/capa/tags sem rebaixar áudio, renomeia sem o
+  marcador uma vez só sem mesclar destino com conteúdo, retry só
+  falha/parcial e force sobrescreve no mesmo lugar sem duplicar.
 
 ## Validar uma mudança no núcleo
 

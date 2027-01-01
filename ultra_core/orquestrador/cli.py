@@ -546,6 +546,7 @@ def _perguntar_plataforma_busca(config: Config, termo: str) -> list[str]:
             )
         )
     )
+    print()  # um branco depois do painel, prompt não agarrado na borda
     while True:
         try:
             escolha = input("- ").strip().lower()
@@ -1232,7 +1233,8 @@ def _fila(config: Config, args: list[str]) -> int:
             )
         )
         if ultimo_erro():
-            print(f"Sem o nome: {ultimo_erro()}")
+            # Um branco depois do painel, aviso não agarrado na borda.
+            print(f"\nSem o nome: {ultimo_erro()}")
         return 0
     if acao == "nome":
         if not resto:

@@ -54,6 +54,80 @@ PLAYLIST_FOLDER = "Playlist"
 MARK_IN_PROGRESS = "[IN PROGRESS] "
 MARK_INCOMPLETE = "[INCOMPLETE] "
 
+_MARCADOR_ESTADO_RE = re.compile(r"^\s*\[(IN PROGRESS|INCOMPLETE)\]\s*", re.IGNORECASE)
+
+
+def estado_marcador_pasta(nome: str) -> str:
+    """``"in_progress"`` | ``"incomplete"`` | ``"ok"`` pelo nome da pasta.
+
+    Contrato de retomada: baixar de novo o mesmo álbum reconhece a
+    pasta ``[INCOMPLETE]``/``[IN PROGRESS]`` (com ou sem espaço após
+    o marcador, qualquer caixa) como o MESMO álbum incompleto --
+    nunca como pasta nova para duplicar o áudio já entregue.
+    """
+    achado = _MARCADOR_ESTADO_RE.match(str(nome or ""))
+    if not achado:
+        return "ok"
+    return "in_progress" if achado.group(1).upper() == "IN PROGRESS" else "incomplete"
+
+
+def nome_sem_marcador_estado(nome: str) -> str:
+    """Nome final da pasta, sem ``[INCOMPLETE]``/``[IN PROGRESS]``."""
+    return _MARCADOR_ESTADO_RE.sub("", str(nome or ""), count=1)
+
+
+def variantes_pasta_estado(base: str, nome: str) -> list[str]:
+    """Caminhos candidatos do mesmo álbum: final, incompleta, em curso.
+
+    Quem chama confere identidade (sentinela/tag) antes de adotar;
+    a ordem é a de preferência quando mais de uma variante existe.
+    """
+    limpo = nome_sem_marcador_estado(nome)
+    variantes = [
+        os.path.join(base, limpo),
+        os.path.join(base, f"{MARK_INCOMPLETE}{limpo}"),
+        os.path.join(base, f"{MARK_IN_PROGRESS}{limpo}"),
+    ]
+    return list(dict.fromkeys(variantes))
+
+
+def pasta_existente_estado(base: str, nome: str) -> str | None:
+    """Variante que já existe em disco (final/incompleta/em curso)."""
+    for variante in variantes_pasta_estado(base, nome):
+        if os.path.isdir(variante):
+            return variante
+    return None
+
+
+def renomear_pasta_sem_marcador(pasta: str) -> str:
+    """Remove o marcador de estado renomeando, sem duplicar nem perder.
+
+    Álbum completado na retomada: ``[INCOMPLETE] X`` vira ``X`` uma
+    vez só. Destino já existente vazio é removido; destino com
+    conteúdo NÃO é mesclado nem sobrescrito -- mantém a origem e
+    devolve ela (quem chama avisa), para retry/force nunca gerar
+    cópia nem apagar a pasta que já estava lá.
+    """
+    if not pasta or estado_marcador_pasta(os.path.basename(pasta)) == "ok":
+        return pasta
+    destino = os.path.join(os.path.dirname(pasta), nome_sem_marcador_estado(os.path.basename(pasta)))
+    if os.path.abspath(destino) == os.path.abspath(pasta) or not os.path.isdir(pasta):
+        return pasta
+    if os.path.exists(destino):
+        try:
+            if os.path.isdir(destino) and not os.listdir(destino):
+                os.rmdir(destino)
+            else:
+                return pasta
+        except OSError:
+            return pasta
+    try:
+        os.rename(pasta, destino)
+    except OSError:
+        return pasta
+    return destino
+
+
 # Limites do qobuz: componente de pasta e nome de faixa (sem extensão).
 LIMITE_COMPONENTE_PASTA = 120
 LIMITE_NOME_FAIXA = 180
