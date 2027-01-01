@@ -1340,3 +1340,31 @@ def test_local_ttml_escritas_distintas_ida_e_volta_lrc(tmp_path):
     assert "[la:zh-hant+zh-hans]" in conteudo
     assert "我愛你我想和你在一起" in conteudo
     assert "我爱你我想和你在一起" in conteudo
+
+
+def test_pick_escrita_pedida_exige_declaracao_e_sem_romanizacao():
+    from ultra_core.letras import binilyrics
+
+    def doc_zh(traducoes):
+        blocos = "".join(
+            '<translation type="subtitle"{} xml:lang="{}"><text for="L1">{}</text></translation>'.format(
+                ' automaticallyCreated="true"' if automatica else "", lang, texto
+            )
+            for lang, texto, automatica in traducoes
+        )
+        return binilyrics.parse_ttml(
+            '<tt xmlns="http://www.w3.org/ns/ttml" '
+            'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xml:lang="zh-Hant">'
+            f"<head><metadata><iTunesMetadata><translations>{blocos}</translations>"
+            "</iTunesMetadata></metadata></head>"
+            '<body><div><p begin="1.000" end="4.000" itunes:key="L1">'
+            "我愛你我想和你在一起</p></div></body></tt>"
+        )
+
+    # Legenda genérica zh (humana) não substitui a escrita pedida:
+    # com opt-in, a automática zh-Hans declarada vence.
+    doc = doc_zh([("zh", "我愛你我想和你在一起", False), ("zh-Hans", "我爱你我想和你在一起", True)])
+    assert binilyrics.pick_translation_lang(doc, "zh-Hans", automatica_optin=True) == "zh-Hans"
+    # Romanização não entra nem quando é o alvo pedido.
+    doc_latn = doc_zh([("zh-Latn", "Wǒ ài nǐ", False)])
+    assert binilyrics.pick_translation_lang(doc_latn, "zh-Latn", automatica_optin=True) is None
