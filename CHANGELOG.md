@@ -11,8 +11,10 @@
   só; faixa limpa não tem marcador em posição nenhuma. Advisory
   entregue manda no título na gravação (explícito põe o 🅴 no fim
   mesmo se o título veio sem, limpo/nenhum tira; remover o
-  advisory continua apagando só ele) e o Tracklist mostra `[E]`
-  no fim com a mesma regra. Sem tag/release/PyPI/wiki; validação
+  advisory continua apagando só ele) e o Tracklist mostra `🅴`
+  no fim com a mesma regra -- a saída é sempre o símbolo, nunca
+  `[E]`, que só entra como marcador legado para dedup/mover/
+  remover. Sem tag/release/PyPI/wiki; validação
   no aparelho pendente.
 
 - **Tradução juntas ou separadas, sem duplicar (sem publicar):**

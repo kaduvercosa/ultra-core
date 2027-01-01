@@ -27,8 +27,10 @@ e de onde o ``{explicit}`` estiver no template):
 Marcador existente em qualquer posição (``"X 🅴 (Remix)"``,
 ``"X [E] - Live"``, repetido, dos dois lados do sufixo) é dedup e
 **mover para o fim**; em faixa limpa, sai de qualquer posição.
-Terminal, COMMENT, pasta e Atalho não passam por aqui -- esta
-fatia é arquivo/TITLE/advisory/Tracklist.
+A saída é sempre o símbolo ``🅴``, nunca ``[E]``: ``[E]`` só é
+reconhecido como marcador legado de entrada, para dedup/mover/
+remover. Terminal, COMMENT, pasta e Atalho não passam por aqui
+-- esta fatia é arquivo/TITLE/advisory/Tracklist.
 """
 
 from __future__ import annotations
@@ -83,11 +85,16 @@ _MARCADOR_RE = re.compile(
     r"\U0001f174|\[\s*e\s*\]|［\s*ｅ\s*］",
     re.IGNORECASE,
 )
-_ESPACOS_RE = re.compile(r"\s+")
-_VAZIOS_RE = re.compile(r"\(\s*\)|\[\s*\]|\{\s*\}|（\s*）|［\s*］")
-_ESPACO_ANTES_RE = re.compile(r"\s+([,.;:!?%)\]}）］])")
-_ESPACO_DEPOIS_RE = re.compile(r"([(\[{（［])\s+")
-_TRACOS_RE = re.compile(r"\s*-\s*-+\s*")
+_MARCADOR = r"(?:\U0001f174|\[\s*e\s*\]|［\s*ｅ\s*］)"
+# Delimitador que só continha o marcador: "(🅴)"/"[ 🅴 ]" some junto.
+_DELIMITADOR_SO_MARCADOR_RE = re.compile(
+    r"\s*(?:\(\s*" + _MARCADOR + r"\s*\)|\[\s*" + _MARCADOR + r"\s*\]"
+    r"|\{\s*" + _MARCADOR + r"\s*\}|（\s*" + _MARCADOR + r"\s*）"
+    r"|［\s*" + _MARCADOR + r"\s*］)\s*",
+    re.IGNORECASE,
+)
+# Marcador entre traços: "X - 🅴 - Y" vira "X - Y" (um traço só).
+_ENTRE_TRACOS_RE = re.compile(r"\s+-\s*" + _MARCADOR + r"\s*-\s+", re.IGNORECASE)
 
 
 def _sem_acentos(texto: str) -> str:
@@ -247,26 +254,39 @@ def titulo_sem_marcador_explicito(titulo: Any) -> str:
     """Título sem nenhum marcador ``🅴``/``[E]``, em qualquer posição.
 
     ``"X 🅴 (Remix)"``/``"X [E] - Live"``/repetidos viram
-    ``"X (Remix)"``/``"X - Live"``: o resíduo da remoção (espaço
-    dobrado, ``()`` vazio, traço órfão) é limpo sem mexer no resto
-    do título. Título que é só marcador vira vazio -- quem chama
-    decide o que fazer com ele. Sem marcador, o título volta como
-    entregue (só aparado nas pontas).
+    ``"X (Remix)"``/``"X - Live"``. A limpeza é só no entorno do
+    marcador removido (espaço dobrado ali, delimitador que só o
+    continha, traço órfão encostado nele): pontuação independente
+    do marcador fica intacta -- ``"X -- Y 🅴"`` vira ``"X -- Y"``
+    e ``"X() 🅴"`` vira ``"X()"`` (devin #129). Título que é só
+    marcador vira vazio -- quem chama decide o que fazer com ele.
+    Sem marcador, o título volta como entregue (só aparado nas
+    pontas).
     """
     texto = str(titulo or "")
     if not _MARCADOR_RE.search(texto):
         return texto.strip()
-    texto = _MARCADOR_RE.sub(" ", texto)
     while True:
-        limpo = _VAZIOS_RE.sub(" ", texto)
+        limpo = _DELIMITADOR_SO_MARCADOR_RE.sub(" ", texto)
+        limpo = _ENTRE_TRACOS_RE.sub(" - ", limpo)
         if limpo == texto:
             break
         texto = limpo
-    texto = _TRACOS_RE.sub(" - ", texto)
-    texto = _ESPACOS_RE.sub(" ", texto)
-    texto = _ESPACO_ANTES_RE.sub(r"\1", texto)
-    texto = _ESPACO_DEPOIS_RE.sub(r"\1", texto)
-    return texto.strip(" -–—")
+    while True:
+        encontrado = _MARCADOR_RE.search(texto)
+        if not encontrado:
+            break
+        antes, depois = texto[: encontrado.start()], texto[encontrado.end() :]
+        if depois[:1].isspace() and (antes[-1:].isspace() or antes[-1:] in "([{（［"):
+            depois = depois.lstrip()
+        elif antes[-1:].isspace() and depois[:1] in ",.;:!?%)]}）］":
+            antes = antes.rstrip()
+        texto = antes + depois
+        if not antes.strip():
+            texto = texto.lstrip(" -–—")
+        if not depois.strip():
+            texto = texto.rstrip(" -–—")
+    return texto.strip()
 
 
 def titulo_com_marcador_explicito(titulo: Any, explicito: Any = None) -> str:

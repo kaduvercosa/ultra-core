@@ -135,6 +135,10 @@ class TestTituloCanonico:
         assert tem_marcador_explicito("X 🅴 (Remix)") is True
         assert tem_marcador_explicito("X") is False
         assert tem_marcador_explicito("X [Encore]") is False
+        # Pontuação independente do marcador fica intacta (devin #129).
+        assert titulo_sem_marcador_explicito("X -- Y 🅴") == "X -- Y"
+        assert titulo_sem_marcador_explicito("X() 🅴") == "X()"
+        assert titulo_com_marcador_explicito("X -- Y", True) == "X -- Y 🅴"
 
 
 class TestNomeArquivo:
@@ -386,6 +390,16 @@ class TestMarcadorSempreNoFinal:
         assert nome_com_marcador_explicito("01. X 🅴 [ABC123]", False) == "01. X [ABC123]"
         assert nome_com_marcador_explicito("01. X [ABC123]", True) == "01. X [ABC123] 🅴"
 
+    def test_legado_nao_recria_marcador_em_faixa_limpa(self):
+        # Sanitização legada transforma <E> em [E] literal: não é
+        # marcador, faixa limpa não ganha 🅴 (devin #129).
+        valores = {"track_number": 1, "track_title": "E", "explicit": False}
+        nome = nome_faixa(valores, "<{track_title}>", legacy_charmap=True)
+        assert nome == "[E]"
+        valores["explicit"] = True
+        nome = nome_faixa(valores, "<{track_title}>", legacy_charmap=True)
+        assert nome.endswith(" 🅴")
+
     def test_truncamento_preserva_marcador_final(self):
         longo = "01. " + "X" * 300 + " 🅴"
         truncado = truncar_nome_faixa(longo, extensao=".flac")
@@ -542,10 +556,10 @@ class TestTracklist:
         caminho = gerar_tracklist(str(tmp_path), album)
         texto = pathlib.Path(caminho).read_text(encoding="utf-8")
         assert "ÁLBUM : Álbum\n" in texto
-        assert "X [E]" in texto
-        assert "X 🅴" not in texto
+        assert "X 🅴" in texto
+        assert "[E]" not in texto  # saída é 🅴, nunca [E]
         assert "Y [E]" not in texto
-        assert "Z [E]" in texto
-        assert "W (Remix) [E]" in texto
+        assert "Z 🅴" in texto
+        assert "W (Remix) 🅴" in texto
         assert "V (Remix)" in texto
         assert "V [E]" not in texto

@@ -462,15 +462,27 @@ def truncar_componente_pasta(nome: str, limite: int = LIMITE_COMPONENTE_PASTA) -
     return truncar_componente_bytes(truncar_meio(nome, limite, 60, 50))
 
 
-def truncar_nome_faixa(nome: str, limite: int = LIMITE_NOME_FAIXA, extensao: str = "") -> str:
+def truncar_nome_faixa(
+    nome: str,
+    limite: int = LIMITE_NOME_FAIXA,
+    extensao: str = "",
+    *,
+    _canonicalizar_marcador: bool = True,
+) -> str:
     """Nome de faixa >180 vira ``110...60`` (regra do qobuz).
 
     ``extensao`` (com ou sem ponto) conta no limite quando informada.
     Marcador ``🅴``/``[E]`` em qualquer posição do nome já montado
     (organize retroativo) move para o fim do nome -- último token
     antes da extensão -- e o truncamento preserva esse fim.
+    ``_canonicalizar_marcador=False`` é o caminho interno de
+    :func:`nome_faixa`/:func:`nome_faixa_playlist`, que já
+    canonicalizaram antes de sanitizar: a sanitização legada pode
+    criar um ``[E]`` literal (``<E>`` -> ``[E]``) que não é
+    marcador e não pode virar 🅴 em faixa limpa (devin #129).
     """
-    nome = nome_com_marcador_explicito(nome)
+    if _canonicalizar_marcador:
+        nome = nome_com_marcador_explicito(nome)
     ext = extensao if extensao.startswith(".") or not extensao else f".{extensao}"
     truncado = truncar_meio(nome, max(8, limite - len(ext)), 110, 60)
     # 180 caracteres com emoji/fullwidth passam de 255 bytes: o teto
@@ -727,7 +739,7 @@ def nome_faixa(
     fallback = "{track_number}. {track_title_base}"
     bruto = _renderizar_faixa(valores, template, fallback)
     nome = sanitizar_componente(bruto, legacy_charmap=legacy_charmap)
-    return truncar_nome_faixa(nome, extensao=extensao)
+    return truncar_nome_faixa(nome, extensao=extensao, _canonicalizar_marcador=False)
 
 
 def pasta_disco(numero: Any, prefixo: str = "CD") -> str:
@@ -765,7 +777,7 @@ def nome_faixa_playlist(
     """Nome da faixa na playlist: ``artista - título``, SEM índice."""
     bruto = _renderizar_faixa(valores, template, "{artist} - {track_title}", playlist=True)
     nome = sanitizar_componente(bruto, legacy_charmap=legacy_charmap)
-    return truncar_nome_faixa(nome, extensao=extensao)
+    return truncar_nome_faixa(nome, extensao=extensao, _canonicalizar_marcador=False)
 
 
 def caminho_final(

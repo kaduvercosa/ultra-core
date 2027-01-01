@@ -175,12 +175,12 @@ def test_gerar_tracklist_completo(tmp_path):
     caminho = gerar_tracklist(str(tmp_path), album)
     assert caminho is not None and os.path.isfile(caminho)
     texto = pathlib.Path(caminho).read_text(encoding="utf-8")
-    assert "ÁLBUM : Álbum: Teste [E]" in texto
+    assert "ÁLBUM : Álbum: Teste 🅴" in texto
     assert "COMPOSITOR : Compositora" in texto
     assert "--- DISC 1 ---" in texto and "--- DISC 2 ---" in texto
     assert "[01.01] Abertura" in texto and "[01:05]" in texto
     assert "  * Voz: Artista" in texto
-    assert "[02.01] Fecho [E]" in texto
+    assert "[02.01] Fecho 🅴" in texto
     assert "ÁLBUM REVIEW / NOTES" in texto and "<p>" not in texto
     # Já existe: não sobrescreve (segunda chamada devolve None).
     assert gerar_tracklist(str(tmp_path), album) is None

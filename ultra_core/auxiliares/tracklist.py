@@ -19,16 +19,24 @@ from typing import Any
 
 from ultra_core.auxiliares.arquivos import anexar_texto, atomic_writer
 from ultra_core.biblioteca.nomes import sanitizar_componente
-from ultra_core.explicito import eh_explicito, tem_marcador_explicito, titulo_sem_marcador_explicito
+from ultra_core.explicito import (
+    MARCADOR_EXPLICITO,
+    eh_explicito,
+    tem_marcador_explicito,
+    titulo_sem_marcador_explicito,
+)
 
 Sanitizar = Callable[[str], str]
 
 
 def _titulo_com_e(titulo: Any, dados: dict[str, Any]) -> str:
-    """Título do Tracklist com ``[E]`` único e sempre no fim.
+    """Título do Tracklist com ``🅴`` único e sempre no fim.
 
+    A saída é sempre o símbolo ``🅴``, nunca ``[E]`` (decisão do
+    dono: player que não aceita, ignora); ``[E]`` só entra como
+    marcador legado de entrada, para dedup/mover/remover.
     ``explicito`` passa pelo parsing robusto (``"false"``/``"0"``
-    não ganha ``[E]`` e tira o marcador de qualquer posição do
+    não ganha ``🅴`` e tira o marcador de qualquer posição do
     título); sem ``explicito`` informado, o marcador do próprio
     título (qualquer posição) manda e move para o fim.
     """
@@ -36,7 +44,7 @@ def _titulo_com_e(titulo: Any, dados: dict[str, Any]) -> str:
     informado = dados.get("explicito")
     explicito = eh_explicito(informado) if informado is not None else tem_marcador_explicito(texto)
     base = titulo_sem_marcador_explicito(texto)
-    return f"{base} [E]" if explicito and base else base
+    return f"{base} {MARCADOR_EXPLICITO}" if explicito and base else base
 
 
 def caminho_tracklist(dirn: str, titulo_album: str, sanitizar: Sanitizar = sanitizar_componente) -> str:
