@@ -947,8 +947,8 @@ def reconciliar_idiomas_ttml(doc: binilyrics.TTMLDocument) -> binilyrics.TTMLDoc
     rotulada PT com versos EN não bloqueia a tradução, e tradução EN
     rotulada PT não ganha a prioridade do alvo. Mesma base detectada
     preserva o rótulo (região); colisão de duas traduções no mesmo
-    idioma reconciliado fica com a de maior cobertura (empate: a que
-    já estava rotulada certa), sem misturar versos das duas.
+    idioma reconciliado fica com a humana (antes de cobertura/rótulo),
+    sem misturar versos das duas.
     """
     detectado_raiz = mxm_traducao.detectar_idioma_confiante([linha.text for linha in doc.lines if linha.text])
     language = doc.language
@@ -956,20 +956,22 @@ def reconciliar_idiomas_ttml(doc: binilyrics.TTMLDocument) -> binilyrics.TTMLDoc
         language = detectado_raiz
     translations: dict[str, dict[str, str]] = {}
     translation_meta: dict[str, dict[str, bool]] = {}
-    rotulo_certo: dict[str, bool] = {}
+    # Colisão no mesmo idioma reconciliado: humana vence automática
+    # antes de cobertura/rótulo (como o parser já faz com rótulos
+    # iguais); depois maior cobertura, empate o rótulo certo.
+    forca_escolhida: dict[str, tuple[bool, int, bool]] = {}
     for idioma_rotulo, textos in doc.translations.items():
         detectado = mxm_traducao.detectar_idioma_confiante(list(textos.values()))
         idioma_final = idioma_rotulo
         if detectado and mxm_traducao.lang_base(idioma_rotulo) != detectado:
             idioma_final = detectado
         certo = mxm_traducao.lang_base(idioma_rotulo) == mxm_traducao.lang_base(idioma_final)
-        existente = translations.get(idioma_final)
-        if existente is not None and (
-            len(existente) > len(textos) or (len(existente) == len(textos) and rotulo_certo[idioma_final])
-        ):
+        automatica = binilyrics.translation_is_automatic(doc, idioma_rotulo)
+        forca = (not automatica, len(textos), certo)
+        if idioma_final in translations and forca_escolhida[idioma_final] >= forca:
             continue
         translations[idioma_final] = textos
-        rotulo_certo[idioma_final] = certo
+        forca_escolhida[idioma_final] = forca
         meta = doc.translation_meta.get(idioma_rotulo)
         if meta is not None:
             translation_meta[idioma_final] = meta
@@ -1291,6 +1293,20 @@ def derivar_de_principal(
         # declarado (classe incerta protegida); sem pares, monolíngue.
         intercalada = _derivar_intercalada(linhas, original_idioma, traducao_idioma, tipo_traducao)
         if intercalada is not None:
+            if original_idioma and not traducao_idioma:
+                # Dueto/versos simultâneos no idioma declarado único:
+                # evidência confiante dos dois conjuntos nesse idioma
+                # descarta os pares como tradução (monolíngue); sem
+                # evidência, classe incerta protegida continua.
+                base_declarada = mxm_traducao.lang_base(original_idioma)
+                detectado_original = mxm_traducao.detectar_idioma_confiante(
+                    [linha.texto for linha in intercalada.linhas if linha.texto]
+                )
+                detectado_segundo = mxm_traducao.detectar_idioma_confiante(
+                    [linha.traducao for linha in intercalada.linhas if linha.traducao]
+                )
+                if detectado_original == base_declarada and detectado_segundo == base_declarada:
+                    return letra_de_lrcs(principal, idioma_original=original_idioma)
             return intercalada
         if not traducao_idioma and "+" not in str(idioma or ""):
             return letra_de_lrcs(principal, idioma_original=original_idioma)
@@ -2424,7 +2440,6 @@ def aplicar_derivados_letra(
         traducao_separada
         and principal_intercalada
         and campo_existente
-        and campo_origem_escolhida != campo_existente
         and traducao_existente
         and texto_lrc_sincronizado_valido(traducao_existente)
         and not campo_eh_traducao_exata_da_principal(principal, campo_existente, traducao_existente, idioma)
@@ -2494,6 +2509,12 @@ def aplicar_derivados_letra(
         and estruturada.sincronizada
         and classe_escolhida[1] < classe_principal[0]
     )
+    # Alternativa vencedora só libera a migração separadas sem
+    # preservar a intercalada antiga com classe comprovadamente
+    # superior (PT sobre EN); mesma classe mais completa divergente
+    # mantém o bloqueio e nada some.
+    if campo_origem_escolhida == campo_existente and principal_upgrade_classe:
+        alternativa_bloqueia_migracao = False
     _orig_sidecar, _, _trad_sidecar = sidecar_idioma.partition("+")
     # Pares sincronizados sem [la:] (ou só com o original): bilíngue
     # de classe incerta protegida, nunca monolíngue sobrescrevível.
@@ -2625,10 +2646,14 @@ def aplicar_derivados_letra(
             quer_ttml_arquivo = False
     # Bilíngue de classe incerta (tradução sem idioma conhecido) não
     # vira TTML derivado: sem xml:lang da tradução, o TTML sairia só
-    # com o original e a tradução sumiria desse destino. Copiar o
+    # com o original e a tradução sumiria desse destino. Idioma
+    # detectável pelo texto (mesma resolução do renderizador) libera
+    # a exportação sem promover a classe p/ outros destinos. Copiar o
     # TTML embutido já gravado continua valendo.
     ttml_sem_idioma_bloqueado = bool(
-        estruturada.bilingue and not estruturada.idioma_traducao and (quer_ttml_arquivo or quer_ttml_embutido)
+        estruturada.bilingue
+        and not reconciliar_idioma_estruturada(estruturada).idioma_traducao
+        and (quer_ttml_arquivo or quer_ttml_embutido)
     )
     if ttml_sem_idioma_bloqueado:
         quer_ttml_embutido = False
