@@ -2168,7 +2168,7 @@ def aplicar_derivados_letra(
                 # Principal já é o original (word tags/tempos dela):
                 # separadas preserva byte a byte; campo acompanha.
                 texto_principal = principal.lstrip("\ufeff")
-            elif principal_intercalada and campo_existente:
+            elif principal_intercalada and campo_existente and principal_cabe:
                 # Separação falhou com campo existente: não trocar só
                 # o original por outra fonte (desalinharia do campo);
                 # juntas preservada, convertida por linha se for o caso.
