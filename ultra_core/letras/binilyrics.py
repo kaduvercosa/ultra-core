@@ -59,6 +59,8 @@ class TTMLLine:
     agent: str | None = None
     section: str | None = None
     spans: list[TTMLSpan] = field(default_factory=list)
+    idioma: str | None = None  # xml:lang efetivo por herança
+    idioma_origem: str = ""  # raiz/body/div:N/verso: quem declarou o idioma
 
 
 @dataclass
@@ -449,25 +451,52 @@ def _verdadeiro(valor) -> bool:
 
 def _collect_spans(parent, inherited_space: bool = False) -> list[TTMLSpan]:
     """Spans-folha de um <p>, na ordem do documento. Spans que so agrupam
-    outros (ex.: vocais de apoio) nao viram fragmento proprio."""
+    outros (ex.: vocais de apoio) nao viram fragmento proprio. Texto
+    visivel fora dos spans (antes, entre ou depois deles) entra como
+    fragmento sem tempo na posicao original: reconstruir o verso so
+    pelos spans omitia esse trecho na exportacao por palavra."""
+    if not any(_local(c) == "span" and not _fora_da_letra(c) for c in parent):
+        return []
     spans: list[TTMLSpan] = []
-    children = [c for c in parent if _local(c) == "span" and not _fora_da_letra(c)]
-    for index, child in enumerate(children):
-        space = bool(child.tail) and child.tail[0].isspace()
-        if not child.tail and index == len(children) - 1:
-            space = inherited_space
-        inner = [c for c in child if _local(c) == "span" and not _fora_da_letra(c)]
-        if inner:
-            spans.extend(_collect_spans(child, space))
-        else:
-            spans.append(
-                TTMLSpan(
-                    text=_collapse(_texto_visivel(child)),
-                    begin=parse_time(child.get("begin")),
-                    end=parse_time(child.get("end")),
-                    space_after=space,
+
+    def acrescentar_texto(texto: str | None) -> None:
+        if not texto:
+            return
+        if texto[0].isspace() and spans:
+            spans[-1].space_after = True
+        colapsado = _collapse(texto)
+        if colapsado:
+            spans.append(TTMLSpan(text=colapsado, space_after=texto[-1].isspace()))
+
+    acrescentar_texto(parent.text)
+    filhos = list(parent)
+    for index, child in enumerate(filhos):
+        if _local(child) == "span" and not _fora_da_letra(child):
+            space = bool(child.tail) and child.tail[0].isspace()
+            if not child.tail and index == len(filhos) - 1:
+                space = inherited_space
+            inner = [c for c in child if _local(c) == "span" and not _fora_da_letra(c)]
+            if inner:
+                spans.extend(_collect_spans(child, space))
+            else:
+                bruto = _texto_visivel(child)
+                # Espaço dentro da borda do span separa do vizinho:
+                # o inicial pertence ao fragmento anterior e o final
+                # a este, senão a reconstrução diverge do verso e a
+                # exportação por palavra cai para sincronia de linha.
+                if bruto[:1].isspace() and spans:
+                    spans[-1].space_after = True
+                spans.append(
+                    TTMLSpan(
+                        text=_collapse(bruto),
+                        begin=parse_time(child.get("begin")),
+                        end=parse_time(child.get("end")),
+                        space_after=space or bruto[-1:].isspace(),
+                    )
                 )
-            )
+        elif not _fora_da_letra(child):
+            acrescentar_texto(_texto_visivel(child))
+        acrescentar_texto(child.tail)
     return spans
 
 
@@ -522,11 +551,20 @@ def parse_ttml(data) -> TTMLDocument:
 
     lines: list[TTMLLine] = []
 
-    def walk(node, section):
+    contador_div = 0
+
+    def walk(node, section, idioma_herdado, origem):
+        nonlocal contador_div
         for child in node:
             kind = _local(child)
             if kind == "div":
-                walk(child, _attr(child, "song-part", "songPart") or section)
+                contador_div += 1
+                walk(
+                    child,
+                    _attr(child, "song-part", "songPart") or section,
+                    child.get(xml_lang) or idioma_herdado,
+                    f"div:{contador_div}" if child.get(xml_lang) else origem,
+                )
             elif kind == "p":
                 line_id = _attr(child, "key") or child.get(xml_id) or f"L{len(lines) + 1}"
                 for span in child.iter():
@@ -544,11 +582,36 @@ def parse_ttml(data) -> TTMLDocument:
                         agent=_attr(child, "agent"),
                         section=section,
                         spans=_collect_spans(child),
+                        idioma=child.get(xml_lang) or idioma_herdado,
+                        idioma_origem="verso" if child.get(xml_lang) else origem,
                     )
                 )
 
+    # Idioma efetivo dos versos por herança xml:lang (raiz -> body ->
+    # div -> p, declaração mais próxima vence): só vira idioma do
+    # documento se todos os versos com texto concordam; declaração
+    # isolada ou versos divergentes não viram idioma global. Sem ele,
+    # o seletor trataria romanização do original como tradução.
     for body in (el for el in root if _local(el) == "body"):
-        walk(body, None)
+        walk(
+            body,
+            None,
+            body.get(xml_lang) or root.get(xml_lang),
+            "body" if body.get(xml_lang) else ("raiz" if root.get(xml_lang) else ""),
+        )
+    idiomas_texto = [linha.idioma for linha in lines if linha.text]
+
+    def _normalizar(idioma: str | None) -> str:
+        return (idioma or "").strip().lower().replace("_", "-")
+
+    idioma_documento = (
+        idiomas_texto[0]
+        if idiomas_texto
+        and all(_normalizar(idioma) == _normalizar(idiomas_texto[0]) for idioma in idiomas_texto)
+        else None
+    )
+    if not idiomas_texto:
+        idioma_documento = root.get(xml_lang)
 
     # Tradução embutida na linha: o <head> manda; só entram idiomas que ele
     # não trouxe (misturar as duas formas poderia casar linhas erradas).
@@ -558,7 +621,7 @@ def parse_ttml(data) -> TTMLDocument:
             meta[idioma] = {"automatic": False}
 
     return TTMLDocument(
-        language=root.get(xml_lang),
+        language=idioma_documento,
         declared_timing=_attr(root, "timing"),
         lines=lines,
         agents=agents,
@@ -592,7 +655,14 @@ def to_word_lrc(doc: TTMLDocument) -> str:
     out = []
     for ln in _timed_lines(doc):
         timed = [s for s in ln.spans if s.begin is not None]
-        if not timed:
+        reconstruido = "".join(
+            span.text + (" " if span.space_after and posicao < len(ln.spans) - 1 else "")
+            for posicao, span in enumerate(ln.spans)
+            if span.text
+        )
+        if not timed or " ".join(reconstruido.split()) != " ".join(ln.text.split()):
+            # Span parcial sem reconstruir o verso inteiro: o verso
+            # sai inteiro no tempo da linha, sem omitir trecho.
             out.append(f"{format_timestamp(ln.begin or 0)}{ln.text}")
             continue
         pieces = []
@@ -603,32 +673,126 @@ def to_word_lrc(doc: TTMLDocument) -> str:
     return "\n".join(out)
 
 
-def pick_translation_lang(doc: TTMLDocument, target: str = "pt-br"):
+def pick_translation_lang(doc: TTMLDocument, target: str = "pt-br", *, automatica_optin: bool = False):
     """Idioma da traducao embutida a usar (ou None).
 
-    pt-BR tem prioridade; depois pt generico e outras variantes pt-*. Uma
-    traducao em outro idioma (ex.: en-US) nunca substitui a pedida, e musica
-    que ja esta no idioma-alvo nao precisa de traducao.
+    Hierarquia do alvo (padrão pt-BR): tradução humana no alvo >
+    automática no alvo com opt-in > humana fora do alvo (reserva: a
+    cascata segue procurando o alvo, mas ela vence a monolíngue) >
+    automática no alvo sem opt-in (último recurso, nunca promovida
+    sobre humana). pt-BR tem prioridade sobre pt genérico e outras
+    variantes pt-* dentro do mesmo tipo; humana vence automática
+    mesmo de variante menos específica. Sem alvo pedido (``""``
+    explícito) ou música já no alvo, nenhuma tradução entra -- fora
+    do alvo só é reserva quando há alvo. Automática fora do alvo
+    nunca entra.
     """
-    target = (target or "").strip().lower()
+    target = (target or "").strip().lower().replace("_", "-")
     if not target:
         return None
     base = target.split("-")[0]
-    if (doc.language or "").lower().split("-")[0] == base:
+    original_completo = (doc.language or "").strip().lower().replace("_", "-")
+    original = original_completo.split("-")[0]
+
+    def _escrita(idioma: str) -> str:
+        return next(
+            (parte for parte in idioma.split("-")[1:] if len(parte) == 4 and parte.isalpha()),
+            "",
+        )
+
+    def _escritas_distintas(a: str, b: str) -> bool:
+        # zh-Hant x zh-Hans: mesma base, escritas distintas declaradas
+        # são tradução de verdade, não dueto nem idioma do original.
+        return bool(_escrita(a) and _escrita(b) and _escrita(a) != _escrita(b))
+
+    if original == base and not _escritas_distintas(original_completo, target):
         return None
 
-    available = {lang.lower(): lang for lang in doc.translations}
+    def _so_variante_dos_versos(lang: str) -> bool:
+        # Bloco que só cobre versos já no idioma dele (legenda ja só
+        # sobre versos ja, numa faixa ja+en) não traduz nada: fora.
+        # Cobrindo verso de outro idioma, é tradução de verdade;
+        # escrita distinta declarada (zh-Hans sobre zh-Hant) também.
+        low = lang.strip().lower().replace("_", "-")
+        cobertos = [linha for linha in doc.lines if linha.text and doc.translations[lang].get(linha.id)]
+        return bool(cobertos) and all(
+            linha.idioma
+            and linha.idioma.strip().lower().replace("_", "-").split("-")[0] == low.split("-")[0]
+            and not _escritas_distintas(linha.idioma.strip().lower().replace("_", "-"), low)
+            for linha in cobertos
+        )
+
+    available = {
+        lang.lower(): lang
+        for lang in doc.translations
+        if doc.translations[lang] and not _so_variante_dos_versos(lang)
+    }
     order = ["pt-br", "pt"] if base == "pt" else [target, base]
-    # Tradução não automática vence a automática, mesmo de uma variante menos
-    # específica (pt humana antes de pt-BR automática).
-    for aceita_automatica in (False, True):
-        candidatas = [w for w in order if w in available]
-        candidatas += [low for low in sorted(available) if low.startswith(base + "-")]
-        for low in candidatas:
+
+    def _romanizacao(low: str) -> bool:
+        # Latn na mesma base do original é transliteração dele
+        # (zh-Hant -> zh-Latn), nunca tradução; Latn de outro idioma
+        # (pt-Latn-BR sobre original EN) é o alfabeto normal dele.
+        return _escrita(low) == "latn" and low.split("-")[0] == original
+
+    def _candidata_alvo(low: str) -> bool:
+        if _romanizacao(low):
+            return False
+        # Original e alvo na mesma base (zh-Hant -> zh-Hans): só conta
+        # legenda que declara a escrita pedida; genérica (zh) pode ser
+        # a escrita do original e não substitui a pedida.
+        if original == base:
+            return _escrita(low) == _escrita(target)
+        return not _escritas_distintas(low, target)
+
+    candidatas_alvo = [w for w in order if w in available and _candidata_alvo(w)]
+    candidatas_alvo += [
+        low
+        for low in sorted(available)
+        if low.startswith(base + "-") and low not in candidatas_alvo and _candidata_alvo(low)
+    ]
+
+    def _do_alvo(automatica: bool):
+        for low in candidatas_alvo:
             lang = available[low]
-            if aceita_automatica or not translation_is_automatic(doc, lang):
+            if translation_is_automatic(doc, lang) == automatica:
                 return lang
-    return None
+        return None
+
+    humana_alvo = _do_alvo(False)
+    if humana_alvo:
+        return humana_alvo
+    automatica_alvo = _do_alvo(True)
+    if automatica_alvo and automatica_optin:
+        return automatica_alvo
+    # Humana fora do alvo como reserva (EN primeiro, depois ordem
+    # determinística): sem PT, ela ainda é classe melhor que a
+    # monolíngue e a cascata continua procurando PT nas próximas
+    # fontes. Romanização (Latn), idioma do original e desconhecido
+    # não são tradução utilizável.
+    fora = []
+    for low, lang in available.items():
+        partes = low.replace("_", "-").split("-")
+        # Mesma base do original só entra com escrita distinta
+        # declarada (zh-Hans sobre zh-Hant); mesma escrita continua
+        # sendo segunda voz/legenda do próprio idioma, fora.
+        mesma_base_original = partes[0] == original and not _escritas_distintas(
+            original_completo, low.replace("_", "-")
+        )
+        if (
+            partes[0] in (base, "", "unknown", "translated", "und", "unk", "zxx")
+            or mesma_base_original
+            or _romanizacao(low.replace("_", "-"))
+            # Original desconhecido: legenda Latn fora do alvo pode
+            # ser romanização dele; como reserva, não entra.
+            or (not original and _escrita(low.replace("_", "-")) == "latn")
+            or translation_is_automatic(doc, lang)
+        ):
+            continue
+        fora.append(lang)
+    if fora:
+        return min(fora, key=lambda lang: (lang.lower().split("-")[0] != "en", lang.lower()))
+    return automatica_alvo
 
 
 def translation_is_automatic(doc: TTMLDocument, lang: str) -> bool:

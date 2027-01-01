@@ -98,9 +98,10 @@ class ChaveConfig:
 # Tabela das chaves comuns (auditoria §5). Defaults únicos escolhidos:
 # max_workers=3 (tabela do qobuz; o tidal usava 1 e o próprio qobuz tinha
 # fallback 1 -- inconsistência interna apontada na auditoria),
-# lyrics_translation_lang="pt" (tidal; qobuz traduzia por padrão com o
-# idioma da conta), capas separadas embedded/saved="org" (qobuz, mais
-# rico; cover_size do tidal migra para as duas).
+# lyrics_translation_lang="pt-BR" quando ausente (explícita, inclusive
+# vazia ou outro idioma, é preservada), capas separadas
+# embedded/saved="org" (qobuz, mais rico; cover_size do tidal migra
+# para as duas).
 CHAVES_COMUNS: tuple[ChaveConfig, ...] = (
     # Identidade/visual
     ChaveConfig(
@@ -316,8 +317,8 @@ CHAVES_COMUNS: tuple[ChaveConfig, ...] = (
     ChaveConfig(
         "lyrics_translation_lang",
         "texto",
-        "pt",
-        descricao="idioma alvo da tradução da letra",
+        "pt-BR",
+        descricao="idioma alvo da tradução da letra (ausente = pt-BR; explícito preservado)",
     ),
     # Tradução automática é opt-in e vem desligada: ligada, quando nenhuma
     # fonte traz tradução humana, as linhas da letra são enviadas ao Google

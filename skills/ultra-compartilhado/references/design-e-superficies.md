@@ -165,14 +165,27 @@ está na skill de cada programa.
   substituto válido; destrutivo exige flag própria
   (`remover_chaves`, limpeza total, `doctor --fix`/`cleanup`);
   dry-run não grava, JSON/quiet/Atalho limpos, idempotente.
-  Tradução humana/de provedor primeiro, Google só por último após a
-  cascata humana completa; ISRC/UPC provam a gravação (divergente
+  Hierarquia do idioma alvo (padrão `pt-BR` ausente, explícito
+  preservado): PT humana > PT automática opt-in > EN/outra humana >
+  monolíngue, classe antes do rank na cascata/retroativo/`--force`;
+  bilíngue fora do alvo é reserva sem encerrar (TTML EN rotulado PT
+  idem; adaptadores TTML devolvem humana fora do alvo como reserva
+  sem PT, exceto Qobuz/alvo vazio), Qobuz só alvo, existente es+en
+  sobe p/ PT, PT gravada nunca rebaixa, sidecar PT humana local
+  vence principal EN sem rede/`--force` nos destinos pedidos,
+  `en+unknown` não comprovada não cai p/ automática opt-in/humana
+  fora, automática TTML sem opt-in não promove sobre humana (a
+  gravada fica protegida), LRCLIB sem tradução não é pulado
+  (original PT vence reserva) e fora do alvo provado sinaliza
+  pendência p/ `tags`
+  (`translation_pending`/`pendencia_traducao_letra`). ISRC/UPC provam a gravação (divergente
   rejeita, certo aceita, sem inventar parâmetro que a API não tem).
 - Tradução automática é opt-in via Google web (padrão desligado no
   núcleo, aviso de que linhas vão ao Google, original e tradução no
   mesmo timestamp, COMMENT marcando "tradução automática"); tradução
-  humana de qualquer provedor vence, e o Google só traduz a candidata
-  vencedora sem humana. Teto total do Google de 15 s (ou
+  humana NO ALVO vence; sem ela, a automática opt-in no alvo vence
+  humana fora do alvo e monolíngue, traduzindo a candidata vencedora
+  (inclusive o original de uma bilíngue fora do alvo). Teto total do Google de 15 s (ou
   `network_budget` menor) compartilhado entre semáforo e lotes, mesmo
   sem `total_budget`; com prazo total da cascata vale o menor restante,
   prazo vencido entrega a original sem tradução e a etapa anuncia
