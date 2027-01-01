@@ -646,3 +646,13 @@ class TestAlbumTags:
         assert nome_pasta_album(valores, "{album_artist} - [E] {album_title}") == "A - Favoritas"
         nome = caminho_playlist("Mix", "Playlist/{{[E]}}/{playlist_title}")
         assert nome.replace("\\", "/") == "Playlist/Mix 🅴"
+
+        # Campo vazio depois do literal não deixa hífen órfão;
+        # preenchido mantém o separador (devin #129).
+        valores = {"album_artist": "A", "album_title": "Favoritas", "explicit": True}
+        nome = nome_pasta_album(valores, "{album_artist} - {album_title} - [E] {explicit}")
+        assert nome == "A - Favoritas 🅴"
+        nome = caminho_playlist("Mix", "Playlist/{playlist_title} - [E] {creator}")
+        assert nome.replace("\\", "/") == "Playlist/Mix 🅴"
+        nome = caminho_playlist("Mix", "Playlist/{playlist_title} - [E] {creator}", creator="Eu")
+        assert nome.replace("\\", "/") == "Playlist/Mix - Eu 🅴"

@@ -542,9 +542,9 @@ def renderizar_caminho(
     # texto literal e quem recoloca um 🅴 só, no fim, é a regra do
     # estado (nome_pasta_album/caminho_playlist). Placeholder
     # {explicit} não é marcador literal e fica.
-    template = _template_sem_marcador_literal(template)
+    template = _template_sem_marcador_literal(template, limpos)
     if fallback and "{" in fallback:
-        fallback = _template_sem_marcador_literal(fallback)
+        fallback = _template_sem_marcador_literal(fallback, limpos)
     bruto = renderizar_template(template, limpos, fallback)
     partes = []
     for parte in bruto.replace("\\", "/").split("/"):
@@ -571,15 +571,20 @@ def _literal_template(template: str | None) -> str:
         return re.sub(r"\{[^{}]*\}", "", template or "")
 
 
-def _template_sem_marcador_literal(template: str) -> str:
+def _template_sem_marcador_literal(template: str, valores: dict | None = None) -> str:
     """Template sem marcador explícito no texto literal.
 
     Campos viram sentinelas durante a limpeza para o contexto dos
     vizinhos não se perder (``{artist} - [E] {album}`` mantém o
     `` - ``, ``{artist} [E] {album}`` mantém um espaço) e voltam
     com conversão/especificador originais; chaves literais são
-    reescapadas para o ``format_map``. Sem marcador literal, o
-    template volta como entregue.
+    reescapadas para o ``format_map``. Campo presente mas vazio
+    (``{explicit}`` esvaziado, ``{creator}`` ausente no valor) não
+    ocupa espaço: sai sem sentinela para o separador órfão cair
+    junto (``{album} - [E] {explicit}`` não deixa ``-`` sobrando).
+    Campo ausente mantém a sentinela e a expressão, para o erro
+    de campo continuar acionando o template de reserva. Sem
+    marcador literal, o template volta como entregue.
     """
     if not tem_marcador_explicito(_literal_template(template)):
         return template
@@ -597,7 +602,15 @@ def _template_sem_marcador_literal(template: str) -> str:
                 expressao += f"!{conversao}"
             if especificador:
                 expressao += f":{especificador}"
-            campos.append(expressao + "}")
+            expressao += "}"
+            if valores is not None:
+                try:
+                    formatado = expressao.format_map(_DictSeguro(valores))
+                except (KeyError, IndexError, ValueError, AttributeError, TypeError):
+                    formatado = None
+                if formatado is not None and not formatado.strip():
+                    continue
+            campos.append(expressao)
             texto += f"\x00{len(campos) - 1}\x00"
     limpo = titulo_sem_marcador_explicito(texto)
     # Reescapa chaves literais antes de restaurar os campos.
