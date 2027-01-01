@@ -764,6 +764,22 @@ def _preparar_valores(
     )
     estado_conhecido = chave_estado is not None
     explicito = eh_explicito(preparados[chave_estado]) if chave_estado else False
+    # Campos derivados normalizados ANTES de inferir marcador do
+    # template: [{quality_tag}E] com quality_tag vazio mas formato
+    # conhecido renderiza [FLAC 24E], não [E] (devin #130).
+    for chave in ("track_number", "disc_number"):
+        valor = preparados.get(chave)
+        if isinstance(valor, int):
+            preparados[chave] = f"{valor:02d}"
+    if not preparados.get("quality_tag"):
+        preparados["quality_tag"] = sufixo_qualidade(
+            preparados.get("format"),
+            preparados.get("bit_depth"),
+            atmos=bool(preparados.get("atmos")),
+        )
+    tipo = preparados.get("release_type")
+    if isinstance(tipo, str) and tipo and tipo == tipo.lower():
+        preparados["release_type"] = "EP" if tipo == "ep" else tipo.title()
     if faixa:
         if not estado_conhecido:
             # Sem estado entregue, marcador em qualquer posição de
@@ -825,19 +841,6 @@ def _preparar_valores(
         for chave in ("explicit", "ExplicitFlag"):
             if chave in preparados or (usa_placeholder and estado_conhecido):
                 preparados[chave] = ""
-    for chave in ("track_number", "disc_number"):
-        valor = preparados.get(chave)
-        if isinstance(valor, int):
-            preparados[chave] = f"{valor:02d}"
-    if not preparados.get("quality_tag"):
-        preparados["quality_tag"] = sufixo_qualidade(
-            preparados.get("format"),
-            preparados.get("bit_depth"),
-            atmos=bool(preparados.get("atmos")),
-        )
-    tipo = preparados.get("release_type")
-    if isinstance(tipo, str) and tipo and tipo == tipo.lower():
-        preparados["release_type"] = "EP" if tipo == "ep" else tipo.title()
     if not faixa and not preparados.get("track_title_base") and preparados.get("track_title"):
         preparados["track_title_base"] = titulo_sem_versao(
             preparados["track_title"], preparados.get("version")
@@ -864,7 +867,7 @@ def nome_pasta_album(
     # {explicit} e sem marcador de entrada não ganha 🅴 inventado.
     ativado = (
         bool(_campos_template(template) & {"explicit", "ExplicitFlag"})
-        or tem_marcador_explicito(_literal_template(template, valores))
+        or tem_marcador_explicito(_literal_template(template, preparados))
         or any(
             tem_marcador_explicito(valor)
             for chave, valor in valores.items()

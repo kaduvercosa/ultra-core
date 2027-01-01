@@ -697,3 +697,18 @@ class TestAlbumTags:
         # Sequência de traços isolada é separador órfão.
         valores = {"album_artist": "A", "album_title": "Álbum", "explicit": False}
         assert nome_pasta_album(valores, "Album/{album_title} -- [E]").replace("\\", "/") == ("Album/Álbum")
+
+        # quality_tag derivado preenche antes da inferência:
+        # [{quality_tag}E] calculado não é [E]; vazio de verdade é.
+        valores = {
+            "album_artist": "A",
+            "album_title": "Álbum",
+            "quality_tag": "",
+            "format": "FLAC",
+            "bit_depth": 24,
+        }
+        nome = nome_pasta_album(valores, "Album/{album_title} [{quality_tag}E]")
+        assert nome.replace("\\", "/") == "Album/Álbum [FLAC 24E]"
+        del valores["format"], valores["bit_depth"]
+        nome = nome_pasta_album(valores, "Album/{album_title} [{quality_tag}E]")
+        assert nome.replace("\\", "/") == "Album/Álbum 🅴"
