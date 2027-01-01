@@ -609,9 +609,20 @@ def _preparar_valores(
     usa_placeholder = bool(campos & {"explicit", "ExplicitFlag"})
     # O estado que manda no título: o do placeholder que o template
     # usa; sem placeholder, ``explicit`` e depois ``ExplicitFlag``.
+    # Alias presente mas vazio não apaga a informação do outro
+    # (``explicit=True`` com ``ExplicitFlag=""`` continua explícito);
+    # os dois vazios entregues continuam limpo, como sempre.
+    candidatos = [chave for chave in ("explicit", "ExplicitFlag") if chave in campos and chave in preparados]
+    candidatos += [
+        chave for chave in ("explicit", "ExplicitFlag") if chave in preparados and chave not in candidatos
+    ]
     chave_estado = next(
-        (chave for chave in ("explicit", "ExplicitFlag") if chave in campos and chave in preparados),
-        next((chave for chave in ("explicit", "ExplicitFlag") if chave in preparados), None),
+        (
+            chave
+            for chave in candidatos
+            if preparados[chave] is not None and str(preparados[chave]).strip() != ""
+        ),
+        candidatos[0] if candidatos else None,
     )
     estado_conhecido = chave_estado is not None
     explicito = eh_explicito(preparados[chave_estado]) if chave_estado else False
@@ -669,12 +680,15 @@ def _preparar_valores(
         marcador = MARCADOR_EXPLICITO if explicito else ""
         preparados.setdefault("explicit", marcador)
         preparados.setdefault("ExplicitFlag", marcador)
-    if faixa:
-        # Os dois aliases no mesmo template: só o primeiro marca,
-        # o outro sai vazio (um 🅴 por nome, devin #125).
+    if faixa and usa_placeholder:
+        # Alias que o template usa reflete o estado escolhido: o
+        # primeiro marca (mesmo se chegou vazio e a informação veio
+        # do outro alias) e o segundo sai vazio -- um 🅴 por nome,
+        # sem perder o marcador (devin #125).
         aliases = [
             campo for campo in _ordem_campos_template(template) if campo in ("explicit", "ExplicitFlag")
         ]
+        preparados[aliases[0]] = MARCADOR_EXPLICITO if explicito else ""
         for alias in dict.fromkeys(aliases[1:]):
             if alias != aliases[0]:
                 preparados[alias] = ""

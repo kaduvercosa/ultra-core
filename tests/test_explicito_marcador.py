@@ -215,6 +215,24 @@ class TestNomeArquivo:
         template = "{track_number}. {track_title_base} {ExplicitFlag} {explicit}"
         assert nome_faixa(valores, template) == "01. X 🅴"
 
+    def test_alias_vazio_nao_apaga_marcador_do_outro(self):
+        # Primeiro alias vazio com a informação no outro: o
+        # marcador do estado escolhido entra no primeiro e não
+        # some (devin #125), nas duas ordens e com um alias só.
+        valores = {"track_number": 1, "track_title_base": "X", "explicit": True, "ExplicitFlag": ""}
+        template = "{track_number}. {track_title_base} {ExplicitFlag} {explicit}"
+        assert nome_faixa(valores, template) == "01. X 🅴"
+        valores = {"track_number": 1, "track_title_base": "X", "explicit": "", "ExplicitFlag": True}
+        template = "{track_number}. {track_title_base} {explicit} {ExplicitFlag}"
+        assert nome_faixa(valores, template) == "01. X 🅴"
+        valores = {"track_number": 1, "track_title_base": "X", "explicit": True, "ExplicitFlag": ""}
+        assert nome_faixa(valores, "{track_number}. {track_title_base} {ExplicitFlag}") == "01. X 🅴"
+        # Divergente com informação nos dois: explicit manda, como
+        # sempre, e o primeiro alias reflete esse estado.
+        valores = {"track_number": 1, "track_title_base": "X", "explicit": False, "ExplicitFlag": True}
+        template = "{track_number}. {track_title_base} {ExplicitFlag} {explicit}"
+        assert nome_faixa(valores, template) == "01. X"
+
     def test_marcador_antes_da_versao_repetido_largura_cheia_e_dois_lados(self):
         # Playlist: repetido, largura cheia e dos dois lados da
         # versão colapsam num 🅴 só no fim; limpo tira todos
