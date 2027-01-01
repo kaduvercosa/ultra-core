@@ -609,6 +609,9 @@ def _template_sem_marcador_literal(template: str, valores: dict | None = None) -
                 except (KeyError, IndexError, ValueError, AttributeError, TypeError):
                     formatado = None
                 if formatado is not None and not formatado.strip():
+                    # Espaços da largura formatada continuam
+                    # separando palavras, sem contar como conteúdo.
+                    texto += formatado
                     continue
             campos.append(expressao)
             texto += f"\x00{len(campos) - 1}\x00"

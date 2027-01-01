@@ -656,3 +656,6 @@ class TestAlbumTags:
         assert nome.replace("\\", "/") == "Playlist/Mix 🅴"
         nome = caminho_playlist("Mix", "Playlist/{playlist_title} - [E] {creator}", creator="Eu")
         assert nome.replace("\\", "/") == "Playlist/Mix - Eu 🅴"
+
+        nome = caminho_playlist("Mix", "Playlist/{playlist_title}{creator:^10}Arquivo [E]")
+        assert nome.replace("\\", "/") == "Playlist/Mix Arquivo 🅴"
