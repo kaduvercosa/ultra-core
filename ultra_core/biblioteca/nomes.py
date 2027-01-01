@@ -542,15 +542,9 @@ def renderizar_caminho(
     # texto literal e quem recoloca um 🅴 só, no fim, é a regra do
     # estado (nome_pasta_album/caminho_playlist). Placeholder
     # {explicit} não é marcador literal e fica.
-    template = re.sub(
-        r"\{[^{}]*\}|[^\{\}]+",
-        lambda m: (
-            m.group(0)
-            if m.group(0).startswith("{") or not tem_marcador_explicito(m.group(0))
-            else titulo_sem_marcador_explicito(m.group(0))
-        ),
-        template,
-    )
+    template = _template_sem_marcador_literal(template)
+    if fallback and "{" in fallback:
+        fallback = _template_sem_marcador_literal(fallback)
     bruto = renderizar_template(template, limpos, fallback)
     partes = []
     for parte in bruto.replace("\\", "/").split("/"):
@@ -565,8 +559,52 @@ render_path = renderizar_caminho
 
 
 def _literal_template(template: str | None) -> str:
-    """Texto literal do template, sem os placeholders ``{campo}``."""
-    return re.sub(r"\{[^{}]*\}", "", template or "")
+    """Texto literal do template, sem os placeholders ``{campo}``.
+
+    Via ``string.Formatter().parse``: ``{{``/``}}`` são chaves
+    literais (``{{[E]}}`` é texto ``{[E]}``, marcador literal
+    detectável), não campo.
+    """
+    try:
+        return "".join(literal for literal, *_ in string.Formatter().parse(template or ""))
+    except ValueError:
+        return re.sub(r"\{[^{}]*\}", "", template or "")
+
+
+def _template_sem_marcador_literal(template: str) -> str:
+    """Template sem marcador explícito no texto literal.
+
+    Campos viram sentinelas durante a limpeza para o contexto dos
+    vizinhos não se perder (``{artist} - [E] {album}`` mantém o
+    `` - ``, ``{artist} [E] {album}`` mantém um espaço) e voltam
+    com conversão/especificador originais; chaves literais são
+    reescapadas para o ``format_map``. Sem marcador literal, o
+    template volta como entregue.
+    """
+    if not tem_marcador_explicito(_literal_template(template)):
+        return template
+    try:
+        partes = list(string.Formatter().parse(template))
+    except ValueError:
+        return template
+    campos: list[str] = []
+    texto = ""
+    for literal, campo, especificador, conversao in partes:
+        texto += literal
+        if campo is not None:
+            expressao = "{" + campo
+            if conversao:
+                expressao += f"!{conversao}"
+            if especificador:
+                expressao += f":{especificador}"
+            campos.append(expressao + "}")
+            texto += f"\x00{len(campos) - 1}\x00"
+    limpo = titulo_sem_marcador_explicito(texto)
+    # Reescapa chaves literais antes de restaurar os campos.
+    limpo = limpo.replace("{", "{{").replace("}", "}}")
+    for indice, expressao in enumerate(campos):
+        limpo = limpo.replace(f"\x00{indice}\x00", expressao)
+    return limpo
 
 
 def _ordem_campos_template(template: str | None) -> list[str]:

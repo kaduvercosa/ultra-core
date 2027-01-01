@@ -636,3 +636,13 @@ class TestAlbumTags:
         nome = pathlib.Path(caminho_tracklist(str(tmp_path), titulo_longo)).name
         assert len(nome.encode("utf-8")) <= 255
         assert nome.endswith(" 🅴 - Tracklist.txt")
+
+        # Literal entre campos não cola artista e título, e chave
+        # escapada {{[E]}} é marcador literal (devin #129).
+        valores = {"album_artist": "A", "album_title": "Favoritas", "explicit": True}
+        assert nome_pasta_album(valores, "{album_artist} - [E] {album_title}") == "A - Favoritas 🅴"
+        assert nome_pasta_album(valores, "{album_artist} [E] {album_title}") == "A Favoritas 🅴"
+        valores["explicit"] = False
+        assert nome_pasta_album(valores, "{album_artist} - [E] {album_title}") == "A - Favoritas"
+        nome = caminho_playlist("Mix", "Playlist/{{[E]}}/{playlist_title}")
+        assert nome.replace("\\", "/") == "Playlist/Mix 🅴"
