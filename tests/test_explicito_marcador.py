@@ -20,7 +20,7 @@ import pytest
 from mutagen.mp4 import MP4
 
 from tests.test_tags_escrita import CRIADORES
-from ultra_core.auxiliares.tracklist import caminho_tracklist, gerar_tracklist
+from ultra_core.auxiliares.tracklist import anexar_letras, caminho_tracklist, gerar_tracklist
 from ultra_core.biblioteca import (
     caminho_playlist,
     nome_com_marcador_explicito,
@@ -603,3 +603,36 @@ class TestAlbumTags:
         # Advisory explícito da faixa não inventa marcador no álbum.
         gravar_tags(arquivo, {"TITLE": "X", "ALBUM": "Álbum", "ITUNESADVISORY": "1"})
         assert ler_tags(arquivo)["ALBUM"] == ["Álbum"]
+
+    def test_marcador_literal_no_template_de_pasta(self):
+        # Marcador escrito no template não posiciona: sai do literal
+        # e um 🅴 só volta no fim; limpo não mantém [E] (devin #129).
+        valores = {"album_artist": "A", "album_title": "Favoritas", "explicit": True}
+        nome = nome_pasta_album(valores, "{album_artist}/[E]/{album_title} {explicit}")
+        assert nome.replace("\\", "/") == "A/Favoritas 🅴"
+        valores["explicit"] = False
+        nome = nome_pasta_album(valores, "{album_artist}/[E]/{album_title} {explicit}")
+        assert nome.replace("\\", "/") == "A/Favoritas"
+        # Sem estado, o marcador literal manda e move para o fim.
+        del valores["explicit"]
+        nome = nome_pasta_album(valores, "{album_artist}/[E]/{album_title}")
+        assert nome.replace("\\", "/") == "A/Favoritas 🅴"
+        assert caminho_playlist("Mix", "Playlist/[E] {playlist_title}").replace("\\", "/") == "Playlist/Mix 🅴"
+
+    def test_tracklist_legado_reconhecido_e_teto_bytes(self, tmp_path):
+        # Arquivo antigo com [E] continua sendo o Tracklist: gerar
+        # não cria outro e anexar letras usa o existente.
+        legado = tmp_path / "Álbum [E] (Deluxe) - Tracklist.txt"
+        legado.write_text("conteúdo antigo\n", encoding="utf-8")
+        (tmp_path / "01. X.flac").write_bytes(b"")
+        (tmp_path / "01. X.lrc").write_text("[00:01.00] letra\n", encoding="utf-8")
+        album = {"titulo": "Álbum [E] (Deluxe)", "faixas": []}
+        assert gerar_tracklist(str(tmp_path), album) is None
+        assert anexar_letras(str(tmp_path), "Álbum [E] (Deluxe)") is True
+        assert "letra" in legado.read_text(encoding="utf-8")
+        assert not (tmp_path / "Álbum (Deluxe) 🅴 - Tracklist.txt").exists()
+        # Nome no teto de 255 bytes: [E] -> 🅴 não estoura o nome.
+        titulo_longo = "漢" * 78 + "A [E]"
+        nome = pathlib.Path(caminho_tracklist(str(tmp_path), titulo_longo)).name
+        assert len(nome.encode("utf-8")) <= 255
+        assert nome.endswith(" 🅴 - Tracklist.txt")

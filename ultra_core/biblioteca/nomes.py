@@ -537,6 +537,20 @@ def renderizar_caminho(
         chave: (limpar_nome(valor, legacy_charmap=legacy_charmap) if isinstance(valor, str) else valor)
         for chave, valor in valores.items()
     }
+    # Marcador literal escrito no template ("[E]/{album_title}",
+    # "{album_title} 🅴 ({year})") não posiciona o símbolo: sai do
+    # texto literal e quem recoloca um 🅴 só, no fim, é a regra do
+    # estado (nome_pasta_album/caminho_playlist). Placeholder
+    # {explicit} não é marcador literal e fica.
+    template = re.sub(
+        r"\{[^{}]*\}|[^\{\}]+",
+        lambda m: (
+            m.group(0)
+            if m.group(0).startswith("{") or not tem_marcador_explicito(m.group(0))
+            else titulo_sem_marcador_explicito(m.group(0))
+        ),
+        template,
+    )
     bruto = renderizar_template(template, limpos, fallback)
     partes = []
     for parte in bruto.replace("\\", "/").split("/"):
@@ -548,6 +562,11 @@ def renderizar_caminho(
 
 # Alias com o nome que o tidal já usa.
 render_path = renderizar_caminho
+
+
+def _literal_template(template: str | None) -> str:
+    """Texto literal do template, sem os placeholders ``{campo}``."""
+    return re.sub(r"\{[^{}]*\}", "", template or "")
 
 
 def _ordem_campos_template(template: str | None) -> list[str]:
@@ -648,7 +667,7 @@ def _preparar_valores(
         # texto manda; todos os campos saem sem marcador (limpo
         # inclusive) e o 🅴 volta uma vez só no fim do caminho.
         if not estado_conhecido:
-            explicito = any(
+            explicito = tem_marcador_explicito(_literal_template(template)) or any(
                 tem_marcador_explicito(valor)
                 for chave, valor in preparados.items()
                 if chave not in ("explicit", "ExplicitFlag") and isinstance(valor, str)
@@ -711,10 +730,14 @@ def nome_pasta_album(
     # Só recoloca onde o marcador estava ativado: placeholder no
     # template ou marcador vindo num campo. Template de pasta sem
     # {explicit} e sem marcador de entrada não ganha 🅴 inventado.
-    ativado = bool(_campos_template(template) & {"explicit", "ExplicitFlag"}) or any(
-        tem_marcador_explicito(valor)
-        for chave, valor in valores.items()
-        if chave not in ("explicit", "ExplicitFlag") and isinstance(valor, str)
+    ativado = (
+        bool(_campos_template(template) & {"explicit", "ExplicitFlag"})
+        or tem_marcador_explicito(_literal_template(template))
+        or any(
+            tem_marcador_explicito(valor)
+            for chave, valor in valores.items()
+            if chave not in ("explicit", "ExplicitFlag") and isinstance(valor, str)
+        )
     )
     if estado and ativado:
         # 🅴 último token do último componente, depois de
@@ -793,7 +816,9 @@ def caminho_playlist(
     # Título da playlist com marcador legado/existente: sai de
     # qualquer posição e volta um 🅴 só no fim do último
     # componente; a saída nunca é ``[E]``.
-    explicito = any(tem_marcador_explicito(valor) for valor in (playlist_title, creator))
+    explicito = tem_marcador_explicito(_literal_template(template)) or any(
+        tem_marcador_explicito(valor) for valor in (playlist_title, creator)
+    )
     valores = {
         "playlist_title": titulo_sem_marcador_explicito(playlist_title),
         "playlist_id": playlist_id,
