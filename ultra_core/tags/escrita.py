@@ -375,7 +375,13 @@ def _ler_id3(audio: id3.ID3, vocabulario: VocabularioServico | None) -> dict[str
             continue
         if fid == "TXXX":
             chave = _MB_TXXX_INVERSO.get(frame.desc, frame.desc.upper())
-            resultado[chave] = [str(v) for v in frame.text]
+            if eh_campo_traducao(chave):
+                # Campo pode viver em TXXX e USLT ao mesmo tempo:
+                # acumula os dois (TXXX canônico primeiro), nunca um
+                # apaga o outro na leitura.
+                resultado[chave] = [str(v) for v in frame.text] + resultado.get(chave, [])
+            else:
+                resultado[chave] = [str(v) for v in frame.text]
         elif fid == "WXXX":
             chave = descricoes_link.get(frame.desc, frame.desc.upper())
             resultado[chave] = [str(frame.url)]
@@ -479,6 +485,35 @@ def _remover_chave_id3(audio: id3.ID3, chave: str, vocabulario: VocabularioServi
                 del audio[frame.HashKey]
 
 
+def _filtrar_campo_id3(audio: id3.ID3, chave: str, valores: list[str]) -> None:
+    """Deixa no campo MP3 só os valores pedidos, frame a frame.
+
+    USLT de tradução com valor restante fica como frame original;
+    TXXX recebe os valores restantes que não estão num USLT mantido,
+    na ordem pedida (tradução escolhida primeiro na leitura).
+    """
+    pendentes = list(valores)
+    principal = _principal_uslt(audio)
+    for frame in list(audio.getall("USLT")):
+        if frame.desc == "UNSYNCEDLYRICS" or frame is principal:
+            continue
+        desc = str(frame.desc or "").strip().upper()
+        base = base_do_uslt(getattr(frame, "lang", ""))
+        campo_frame = desc if eh_campo_traducao(desc) else (f"LYRICS-{base.upper()}" if base else None)
+        if campo_frame != chave:
+            continue
+        texto = str(frame.text or "")
+        if texto in pendentes:
+            pendentes.remove(texto)
+        else:
+            del audio[frame.HashKey]
+    for frame in list(audio.getall("TXXX")):
+        if str(frame.desc or "").strip().upper() == chave:
+            del audio[frame.HashKey]
+    if pendentes:
+        audio.add(id3.TXXX(encoding=3, desc=chave, text=pendentes))
+
+
 def _gravar_id3(
     caminho: str,
     novas: dict[str, list[str]],
@@ -516,6 +551,9 @@ def _gravar_id3(
             outros_uslt = [
                 f for f in audio.getall("USLT") if f.desc != "UNSYNCEDLYRICS" and f is not principal_antigo
             ]
+        if eh_campo_traducao(chave):
+            _filtrar_campo_id3(audio, chave.upper(), list(valores))
+            continue
         _remover_chave_id3(audio, chave, vocabulario)
         if not valores:
             continue
@@ -655,34 +693,29 @@ def _texto_freeform_m4a(valor: object) -> str:
 
 
 def _filtrar_campo_m4a(audio: MP4, chave: str, restantes: list[str]) -> None:
-    """Deixa no campo só os objetos originais dos valores restantes.
+    """Deixa no campo só os valores restantes, na ordem pedida.
 
-    Remoção por átomo/objeto: alternativa em UTF-16 ou noutro
-    namespace fica byte a byte como estava, nunca reconstruída a
-    partir de texto decodificado. Valor restante sem objeto original
-    correspondente entra como freeform UTF-8 no namespace iTunes.
+    Objeto original de cada valor é reaproveitado (codificação
+    UTF-16 continua byte a byte); valor sem objeto correspondente
+    entra como freeform UTF-8. O campo é remontado no namespace
+    iTunes para a ordem pedida valer na leitura (tradução escolhida
+    primeiro, alternativa depois).
     """
-    pendentes = list(restantes)
+    objetos_por_texto: dict[str, list[Any]] = {}
     tags_audio: Any = audio.tags or {}
     for atomo in list(tags_audio.keys()):
         if not (atomo.startswith("----:") and atomo.rsplit(":", 1)[-1].upper() == chave):
             continue
         bruto: Any = tags_audio.get(atomo) or []
-        objetos = bruto if isinstance(bruto, list) else [bruto]
-        mantidos = []
-        for objeto in objetos:
-            texto = _texto_freeform_m4a(objeto)
-            if texto in pendentes:
-                pendentes.remove(texto)
-                mantidos.append(objeto)
-        if mantidos:
-            audio[atomo] = mantidos
-        else:
-            del audio[atomo]
-    if pendentes:
-        atomo = f"{_M4A_FREEFORM_PREFIXO}{chave}"
-        atuais = list(tags_audio.get(atomo) or [])
-        audio[atomo] = [MP4FreeForm(v.encode("utf-8")) for v in pendentes] + atuais
+        for objeto in bruto if isinstance(bruto, list) else [bruto]:
+            objetos_por_texto.setdefault(_texto_freeform_m4a(objeto), []).append(objeto)
+        del audio[atomo]
+    if restantes:
+        objetos = []
+        for valor in restantes:
+            fila = objetos_por_texto.get(valor) or []
+            objetos.append(fila.pop(0) if fila else MP4FreeForm(valor.encode("utf-8")))
+        audio[f"{_M4A_FREEFORM_PREFIXO}{chave}"] = objetos
 
 
 def _ler_m4a(audio: MP4) -> dict[str, list[str]]:
@@ -708,7 +741,10 @@ def _ler_m4a(audio: MP4) -> dict[str, list[str]]:
             resultado["COMPILATION"] = ["1" if v else "0" for v in valores]
         elif atomo.startswith("----:"):
             chave = atomo.rsplit(":", 1)[-1].upper()
-            resultado[chave] = [_texto_freeform_m4a(v) for v in valores]
+            if eh_campo_traducao(chave):
+                resultado.setdefault(chave, []).extend(_texto_freeform_m4a(v) for v in valores)
+            else:
+                resultado[chave] = [_texto_freeform_m4a(v) for v in valores]
         elif atomo in _M4A_TEXTO_INVERSO:
             resultado[_M4A_TEXTO_INVERSO[atomo]] = [str(v) for v in valores]
         else:

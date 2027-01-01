@@ -2991,7 +2991,7 @@ class LyricsEngine:
                 and file_path
                 and os.path.isfile(file_path)
                 and "lrc_embutida" not in permitidos
-                and (destinos is None or destinos.lrc_embutida)
+                and (destinos.lrc_embutida if destinos is not None else embed_lyrics)
             ):
                 # Entrega parcial (só TTML/sidecar) não reescreve a
                 # principal protegida, mas o --force ainda limpa a

@@ -687,3 +687,49 @@ class TestDevin123:
         assert lidas["LYRICS"] == [PRINCIPAL]  # principal protegida intacta
         assert "LYRICS_TTML" in lidas  # destino parcial preenchido
         assert "LYRICS-PT" not in lidas  # duplicata exata limpa no force
+
+
+class TestDevin123Rodada2:
+    def test_mp3_uslt_alternativa_e_txxx_exato_force(self, tmp_path):
+        arquivo = mp3_minimo(tmp_path / "faixa.mp3")
+        gravar_tags_e_letra(
+            arquivo,
+            letra=LetraEmbutida(
+                texto=PRINCIPAL, fonte="Qobuz", idioma="en+pt", bilingue=True, tipo_traducao="humana"
+            ),
+        )
+        tag = id3.ID3(arquivo)
+        tag.add(id3.USLT(encoding=3, lang="por", desc="", text=ALTERNATIVA))
+        tag.add(id3.TXXX(encoding=3, desc="LYRICS-PT", text=[TRADUCAO]))
+        tag.save(arquivo, v2_version=4)
+        assert set(ler_tags(arquivo)["LYRICS-PT"]) == {TRADUCAO, ALTERNATIVA}
+        gravar_tags(arquivo, {}, opcoes=OpcoesTags(forcar_letra=True))
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [PRINCIPAL]
+        assert lidas["LYRICS-PT"] == [ALTERNATIVA]
+
+    def test_m4a_traducao_escolhida_primeiro(self, tmp_path):
+        from mutagen.mp4 import MP4, MP4FreeForm
+
+        arquivo = m4a_minimo(tmp_path / "faixa.m4a")
+        audio = MP4(arquivo)
+        audio.add_tags()
+        audio["----:com.apple.iTunes:LYRICS-PT"] = [
+            MP4FreeForm(ALTERNATIVA.encode("utf-8")),
+            MP4FreeForm(TRADUCAO.encode("utf-8")),
+        ]
+        audio.save()
+        gravar_tags_e_letra(
+            arquivo,
+            letra=LetraEmbutida(
+                texto=PRINCIPAL,
+                fonte="Qobuz",
+                idioma="en+pt",
+                bilingue=True,
+                tipo_traducao="humana",
+                campo_traducao="LYRICS-PT",
+                texto_traducao=TRADUCAO,
+                lyrics_separate_translation=True,
+            ),
+        )
+        assert ler_tags(arquivo)["LYRICS-PT"] == [TRADUCAO, ALTERNATIVA]
