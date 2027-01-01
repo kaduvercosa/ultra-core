@@ -765,4 +765,37 @@ class TestDevin123Rodada3:
         tag.save(arquivo, v2_version=4)
         aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", lyrics_separate_translation=True)
         frames = [f for f in id3.ID3(arquivo).getall("TXXX") if str(f.desc).strip().upper() == "LYRICS-PT"]
-        assert frames and [str(v) for v in frames[0].text] == [TRADUCAO]
+        assert frames and [str(v) for v in frames[0].text] == [TRADUCAO, "Olá mundo"]
+
+
+class TestDevin123Rodada4:
+    def test_plana_alternativa_diferente_preservada_opt_in(self, tmp_path):
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        gravar_tags(
+            arquivo,
+            {
+                "LYRICS": PRINCIPAL,
+                "LYRICS-PT": [TRADUCAO, "Saudações\nMundo"],
+                "LYRICS_LANG": "en+pt",
+                "LYRICS_SOURCE": "Qobuz",
+            },
+            opcoes=OpcoesTags(lyrics_preserve_field_values=True),
+        )
+        aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", lyrics_separate_translation=True)
+        assert ler_tags(arquivo)["LYRICS-PT"] == [TRADUCAO, "Saudações\nMundo"]
+
+    def test_ttml_campo_plano_que_confirma_vence_sync_divergente(self, tmp_path):
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        gravar_tags(
+            arquivo,
+            {
+                "LYRICS": PRINCIPAL,
+                "LYRICS-PT": ["Olá mundo\nDe novo", "[00:01.000]Salve\n[00:03.000]Planeta"],
+                "LYRICS_LANG": "en+pt",
+                "LYRICS_SOURCE": "Qobuz",
+            },
+            opcoes=OpcoesTags(lyrics_preserve_field_values=True),
+        )
+        resultado = aplicar_derivados_letra(arquivo, formato="ttml", local="embutida")
+        assert resultado.ttml_embutido_acrescentado is True
+        assert "LYRICS_TTML" in ler_tags(arquivo)

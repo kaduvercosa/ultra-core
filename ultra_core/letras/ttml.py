@@ -1449,14 +1449,29 @@ def aplicar_derivados_letra(
     }
     campo_existente = next(iter(campos_existentes), None)
     valores_campo_existente = [v for v in tags.get(campo_existente or "", []) if v.strip()]
-    # Multivalor plano+sincronizado (ex.: TXXX plano + USLT
-    # sincronizado no MP3): o sincronizado representa o campo no
-    # pareamento; o plano não torna a derivação ambígua.
-    traducao_existente = (
-        next((v for v in valores_campo_existente if texto_lrc_sincronizado_valido(v)), None)
-        or campos_existentes.get(campo_existente or "", "")
-        or None
-    )
+    # Multivalor (ex.: TXXX plano + USLT sincronizado no MP3): quem
+    # representa o campo no pareamento é o valor que a derivação
+    # confirma contra a principal -- sincronizado divergente não
+    # bloqueia o plano que confirma, e vice-versa.
+    traducao_existente = None
+    for valor_campo in valores_campo_existente:
+        confirmada = derivar_de_principal(
+            principal,
+            idioma=idioma,
+            tipo_traducao=tipo,
+            traducao=valor_campo,
+            idioma_traducao=idioma_do_campo(campo_existente or ""),
+            parear_por_posicao=forcar,
+        )
+        if confirmada is not None and confirmada.bilingue:
+            traducao_existente = valor_campo
+            break
+    if traducao_existente is None:
+        traducao_existente = (
+            next((v for v in valores_campo_existente if texto_lrc_sincronizado_valido(v)), None)
+            or campos_existentes.get(campo_existente or "", "")
+            or None
+        )
     fonte_tags = next((v for v in tags.get("LYRICS_SOURCE", []) if v.strip()), "") or (
         letra_comentario.source_from_comment(comentario) or ""
     )
@@ -1927,12 +1942,50 @@ def aplicar_derivados_letra(
             if texto_lrc_sincronizado_valido(v)
         ]
         if sincronizados_campo and len(sincronizados_campo) != len(valores_campo_existente):
-            # Plano ao lado de sincronizado no mesmo campo sai; o
-            # sincronizado entra no campo canônico (TXXX no MP3).
-            novas_tags[campo] = (
-                sincronizados_campo[0] if len(sincronizados_campo) == 1 else sincronizados_campo
-            )
-            campo_atualizado = True
+            # Plano ao lado de sincronizado: só sai o plano que é
+            # duplicata confirmada (mesmos versos) do sincronizado;
+            # alternativa plana diferente fica preservada. O
+            # sincronizado entra no campo canônico (TXXX no MP3) e
+            # realinha se a principal foi corrigida na operação.
+            versos_sync = [
+                [linha.texto for linha in _analisar_lrc(v)[0] if linha.texto] for v in sincronizados_campo
+            ]
+            planas_alternativas = [
+                v
+                for v in valores_campo_existente
+                if not texto_lrc_sincronizado_valido(v)
+                and [linha.texto for linha in _analisar_lrc(v)[0] if linha.texto] not in versos_sync
+            ]
+            finais_campo = list(sincronizados_campo)
+            texto_campo_novo = estruturada.texto_traducao()
+            if (
+                principal_tempos_corrigidos
+                and duracao_s > 0
+                and texto_campo_novo
+                and estruturada.bilingue
+                and estruturada.campo_traducao == campo
+            ):
+                corrigido = (
+                    texto_campo_novo
+                    if lyrics_word_sync
+                    else remover_sincronizacao_palavra_lrc(texto_campo_novo)
+                )
+                versos_novos = [linha.texto for linha in _analisar_lrc(corrigido)[0] if linha.texto]
+                finais_campo = [
+                    corrigido
+                    if [linha.texto for linha in _analisar_lrc(v)[0] if linha.texto] == versos_novos
+                    and max(
+                        (linha.inicio_ms or 0 for linha in _analisar_lrc(v)[0] if linha.texto),
+                        default=0,
+                    )
+                    > (duracao_s + 5) * 1000
+                    else v
+                    for v in finais_campo
+                ]
+            finais_campo.extend(planas_alternativas)
+            if finais_campo != valores_campo_existente:
+                novas_tags[campo] = finais_campo[0] if len(finais_campo) == 1 else finais_campo
+                campo_atualizado = True
         elif not texto_lrc_sincronizado_valido(traducao_existente):
             texto_campo_novo = estruturada.texto_traducao()
             if texto_campo_novo and estruturada.campo_traducao == campo:
@@ -2257,7 +2310,7 @@ def aplicar_derivados_letra(
                 remover_chaves=remover_final,
                 lyrics_word_sync=bool(lyrics_word_sync),
                 lyrics_separate_translation=bool(traducao_separada),
-                lyrics_preserve_field_values=bool(campo_removido),
+                lyrics_preserve_field_values=bool(campo_removido or campo_atualizado),
             ),
         )
     motivos = []
