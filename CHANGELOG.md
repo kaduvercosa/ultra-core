@@ -76,6 +76,29 @@
   partida; `--em` sem valor/vazio/inválido, `programa_padrao`
   inválido gravado à mão e link no lugar da pasta do `tags` são
   erro nomeado sem delegar. Sem tag/release/PyPI/wiki.
+- **Prioridade PT da tradução de letras (sem publicar):** alvo padrão
+  `pt-BR` quando `lyrics_translation_lang` está ausente (explícito,
+  inclusive vazio/outro idioma, preservado) e hierarquia por classe de
+  idioma antes do rank da fonte -- PT humana > PT automática opt-in >
+  EN/outra humana > monolíngue -- na cascata, no retroativo e no
+  `--force`. Bilíngue fora do alvo vira reserva e não encerra a busca
+  (TTML EN rotulado PT idem, reconciliado pelo texto), o provedor
+  Qobuz só entrega tradução no alvo, existente es+en sobe p/ PT
+  humana/automática em qualquer rank e PT gravada nunca é rebaixada.
+  Resultado ganha `translation_pending`/`translation_pending_reason` e
+  `pendencia_traducao_letra()` p/ o modo `tags` sinalizar sem rede;
+  `fetch_and_inject(current_language=...)` e `classe_traducao()`
+  exportados. Correções do review: sidecar/TTML/campo PT humana local
+  vence principal EN sem rede/`--force` nos destinos pedidos
+  (`aplicar_derivados_letra(idioma_alvo=, traducao_automatica=)`);
+  bilíngue `en+unknown` tem classe não comprovada e não é apagada por
+  automática opt-in nem humana fora do alvo (`decidir_substituicao_letra`
+  conservadora por intervalo); automática PT de TTML sem opt-in não
+  promove sobre humana fora do alvo (avaliada pelo original, último
+  recurso) e a já gravada fica protegida; cascata não pula
+  LRCLIB/fontes sem tradução (original PT classe 0 vence a reserva);
+  adaptadores TTML devolvem humana fora do alvo como reserva quando
+  não há PT, exceto Qobuz e alvo vazio.
 
 - **Respiro entre blocos de faixa:** a saída sequencial/paralela insere
   uma única linha em branco entre grupos concluídos sem criar uma linha

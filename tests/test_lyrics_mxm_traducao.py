@@ -229,7 +229,10 @@ def _cascata(settings_lang="pt", bini=None, mxm=None, lrclib=None):
 
 
 def _cand(source, bilingual=False):
-    return LyricsCandidate("[00:01.00]x", source, True, bilingual=bilingual)
+    # Bilíngue real declara idioma (en+pt = humana no alvo, classe 0).
+    return LyricsCandidate(
+        "[00:01.00]x", source, True, bilingual=bilingual, language="en+pt" if bilingual else "en"
+    )
 
 
 def _rodar(eng, **kw):
@@ -247,7 +250,9 @@ def test_musixmatch_sem_traducao_nao_derruba_o_binilyrics():
     eng = _cascata(bini=_cand("BiniLyrics"), mxm=_cand("Musixmatch"))
     r = _rodar(eng)
     assert r["source"] == "BiniLyrics" and r["bilingual"] is False
-    assert not eng._provider_lrclib.called  # LRCLIB nao traduz: nem e' consultada
+    # LRCLIB não traduz, mas é consultada: original PT (classe 0)
+    # venceria a reserva monolíngue; sem ele, a reserva entrega.
+    assert eng._provider_lrclib.called
 
 
 def test_musixmatch_sem_nada_entrega_o_binilyrics():

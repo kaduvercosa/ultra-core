@@ -52,7 +52,7 @@ def test_leitura_defaults_unificados(tmp_path):
     assert valores["lyrics_format"] == "lrc"
     assert valores["lyrics_location"] == "embutida"
     assert valores["lyrics_word_sync"] is False
-    assert valores["lyrics_translation_lang"] == "pt"
+    assert valores["lyrics_translation_lang"] == "pt-BR"
     # Tradução automática é opt-in: desligada por padrão.
     assert valores["lyrics_auto_translation"] is False
     assert valores["embedded_art_size"] == "org"

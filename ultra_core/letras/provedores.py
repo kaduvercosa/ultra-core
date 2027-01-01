@@ -223,8 +223,9 @@ class OpcoesLetra:
     # kw_only: não desloca os argumentos posicionais já publicados
     # (o terceiro continua sendo lyrics_translation_lang).
     only_synced_lyrics: bool = field(default=True, kw_only=True)
-    # Idioma da tradução pedida ("pt", "en"...); "" = sem tradução.
-    lyrics_translation_lang: str = "pt"
+    # Idioma da tradução pedida ("pt-BR", "en"...); "" explícito = sem
+    # tradução. Ausente (default daqui/config) = pt-BR.
+    lyrics_translation_lang: str = "pt-BR"
     # Tradução automática opt-in (padrão desligado): sem tradução humana de
     # nenhuma fonte, traduzir a melhor letra pelo Google Tradutor web não
     # oficial, enviando as linhas da letra ao Google. Ver

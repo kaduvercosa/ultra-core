@@ -325,7 +325,9 @@ def test_force_ttml_externo_sem_fonte_continua_conservador(tmp_path):
     engine = _engine_destinos(candidata(texto=OUTRA), lyrics_format="ttml", lyrics_location="arquivo")
     resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True, forcar=True)
     assert resultado["kept_existing"] is True
-    engine._provider_lrclib.assert_not_called()
+    # LRCLIB é consultado (original PT classe 0 venceria o mono EN),
+    # mas candidata EN de rank pior não sobrescreve o desconhecido.
+    engine._provider_lrclib.assert_called()
 
 
 def test_ttml_embutido_antigo_preserva_fonte_ao_preencher_lrc(tmp_path):
