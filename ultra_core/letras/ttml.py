@@ -522,7 +522,12 @@ def ttml_sem_sincronizacao_palavra(texto: object, fonte: str = "") -> str | None
         import io
 
         for _evento, (prefixo, uri) in ET.iterparse(io.StringIO(bruto), events=("start-ns",)):
-            ET.register_namespace(prefixo, uri)
+            if re.fullmatch(r"ns\d+", prefixo or ""):
+                continue  # prefixo reservado do ElementTree: ele atribui
+            try:
+                ET.register_namespace(prefixo, uri)
+            except ValueError:
+                continue
         raiz = ET.fromstring(bruto, parser=ET.XMLParser(target=ET.TreeBuilder(insert_comments=True)))
     except Exception:
         return None
@@ -536,14 +541,29 @@ def ttml_sem_sincronizacao_palavra(texto: object, fonte: str = "") -> str | None
                 elemento.attrib[chave] = "Line"
         if _local(elemento.tag) != "p":
             continue
-        partes = [elemento.text or ""]
+        anterior = None
         for filho in list(elemento):
-            if _local(filho.tag) == "span":
-                partes.append("".join(filho.itertext()))
-                partes.append(filho.tail or "")
-                elemento.remove(filho)
-        if len(elemento) == 0:
-            elemento.text = "".join(partes)
+            if _local(filho.tag) != "span":
+                anterior = filho
+                continue
+            papel = next(
+                (valor for chave, valor in filho.attrib.items() if chave.rsplit("}", 1)[-1] == "role"),
+                "",
+            )
+            if papel in {"x-translation", "x-roman"}:
+                # Tradução/romanização inline: elemento fica, só a
+                # temporização de palavra sai.
+                for chave in list(filho.attrib):
+                    if chave.rsplit("}", 1)[-1] in {"begin", "end", "dur"}:
+                        del filho.attrib[chave]
+                anterior = filho
+                continue
+            texto_filho = "".join(filho.itertext()) + (filho.tail or "")
+            elemento.remove(filho)
+            if anterior is None:
+                elemento.text = (elemento.text or "") + texto_filho
+            else:
+                anterior.tail = (anterior.tail or "") + texto_filho
     convertido = ET.tostring(raiz, encoding="unicode", xml_declaration=True)
     if not marca and fonte:
         convertido = re.sub(
@@ -1249,9 +1269,29 @@ def aplicar_derivados_letra(
     ttml_embutido_valores = [v for v in tags.get("LYRICS_TTML", []) if v.strip()]
     # Multivalor: o sincronizado manda (plano na frente não esconde
     # nem é exportado); sem sincronizado, o primeiro é o existente.
+    try:
+        _duracao_s = float(duracao) if duracao is not None else 0.0  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        _duracao_s = 0.0
+
+    def _ttml_cabe_duracao(valor: str) -> bool:
+        if _duracao_s <= 0:
+            return True
+        try:
+            estruturada_valor = letra_de_ttml(valor)
+        except Exception:
+            return False
+        if estruturada_valor is None:
+            return False
+        ultimo = max((linha.inicio_ms or 0) for linha in estruturada_valor.linhas if linha.texto)
+        return ultimo <= (_duracao_s + 5) * 1000
+
     ttml_embutido_existente = next(
-        (v for v in ttml_embutido_valores if ttml_sincronizado_valido(v)),
-        ttml_embutido_valores[0] if ttml_embutido_valores else "",
+        (v for v in ttml_embutido_valores if ttml_sincronizado_valido(v) and _ttml_cabe_duracao(v)),
+        next(
+            (v for v in ttml_embutido_valores if ttml_sincronizado_valido(v)),
+            ttml_embutido_valores[0] if ttml_embutido_valores else "",
+        ),
     )
 
     def _ler_sidecar(destino: Path) -> str:
@@ -1372,7 +1412,10 @@ def aplicar_derivados_letra(
 
     def _chave_candidata(item: tuple[LetraEstruturada, str, bool]) -> tuple:
         estruturada_c = item[0]
+        ultimo_c = max((linha.inicio_ms or 0) for linha in estruturada_c.linhas if linha.texto)
+        cabe = _duracao_s <= 0 or ultimo_c <= (_duracao_s + 5) * 1000
         return (
+            cabe,
             estruturada_c.sincronizada,
             estruturada_c.bilingue,
             estruturada_c.traducao_completa,
@@ -1406,13 +1449,10 @@ def aplicar_derivados_letra(
         return _resultado_sem_tocar("tradução humana existente preservada (automática não substitui)")
     # Verso além do fim da faixa (+ folga de 5 s, mesma da cascata) é
     # versão errada: conversão local não importa alinhamento inválido.
-    try:
-        duracao_s = float(duracao) if duracao is not None else 0.0  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        duracao_s = 0.0
+    duracao_s = _duracao_s
     if duracao_s > 0 and estruturada.linhas:
         ultimo_ms = max((linha.inicio_ms or 0) for linha in estruturada.linhas if linha.texto)
-        if ultimo_ms > (duracao_s + 5) * 1000:
+        if ultimo_ms > (duracao_s + 5) * 1000 and (fonte_estruturada or fonte_tags).lower() != "lrcred":
             return _resultado_sem_tocar("letra local além da duração da faixa (versão errada)")
 
     def _intercalada_timestamps_iguais(texto: str) -> bool:
@@ -1521,7 +1561,7 @@ def aplicar_derivados_letra(
     campo = campo_existente
     campo_acrescentado = False
     campo_atualizado = False
-    novas_tags: dict[str, str] = {}
+    novas_tags: dict[str, str | list[str]] = {}
     principal_acrescentada = False
     principal_atualizada = False
     if quer_principal:
@@ -1551,17 +1591,24 @@ def aplicar_derivados_letra(
             novas_tags["LYRICS_TTML"] = renderizar_ttml(estruturada_ttml)
             ttml_embutido_atualizado = True
         elif len(ttml_embutido_valores) > 1 or not lyrics_word_sync:
-            # Multivalor com plano/inválido ao lado do sincronizado:
-            # fica só o sincronizado (linha, se word desligado).
-            convertido = (
-                ttml_sem_sincronizacao_palavra(ttml_embutido_existente)
-                if not lyrics_word_sync
-                else ttml_embutido_existente
-            )
-            if convertido is not None and (
-                len(ttml_embutido_valores) > 1 or convertido != ttml_embutido_existente
+            # Multivalor: todos os sincronizados ficam (convertidos
+            # p/ linha se word desligado); só plano/inválido sai.
+            sincronizados = [v for v in ttml_embutido_valores if ttml_sincronizado_valido(v)]
+            convertidos: list[str] = []
+            for valor_sincronizado in sincronizados:
+                convertido_valor = (
+                    ttml_sem_sincronizacao_palavra(valor_sincronizado)
+                    if not lyrics_word_sync
+                    else valor_sincronizado
+                )
+                if convertido_valor:
+                    convertidos.append(convertido_valor)
+            if (
+                len(convertidos) == len(sincronizados)
+                and convertidos
+                and convertidos != ttml_embutido_valores
             ):
-                novas_tags["LYRICS_TTML"] = convertido
+                novas_tags["LYRICS_TTML"] = convertidos[0] if len(convertidos) == 1 else convertidos
                 ttml_embutido_atualizado = True
     # Campo existente plano não completa: sobe para a tradução
     # sincronizada derivada (mesmo campo); campo por palavra com
@@ -1772,7 +1819,8 @@ def aplicar_derivados_letra(
     # UNSYNCEDLYRICS ao lado de principal sincronizada válida sai no
     # upgrade (player não pode escolher a plana); sem sincronizada,
     # o existente fica intacto -- nada novo plano é gravado.
-    principal_final = novas_tags.get("LYRICS") or principal
+    principal_nova = novas_tags.get("LYRICS")
+    principal_final = principal_nova if isinstance(principal_nova, str) and principal_nova else principal
     unsynced_removido = bool(
         any(v.strip() for v in tags.get("UNSYNCEDLYRICS", []))
         and texto_lrc_sincronizado_valido(principal_final)

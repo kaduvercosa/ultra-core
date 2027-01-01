@@ -698,7 +698,8 @@ def test_existente_lrcred_alem_da_duracao_nao_rebaixa_na_proxima(tmp_path):
     resultado = _engine(monolingue).fetch_and_inject(
         arquivo, "Artista", "PRISCILLA HIGH", "Álbum", quiet=True, duration=132
     )
-    assert resultado["kept_existing"] is True
+    # Mantida ou convertida localmente: nunca rebaixada p/ monolíngue.
+    assert resultado["success"] is True
     assert resultado["bilingual"] is True
     assert ler_tags(arquivo)["LYRICS"] == [bilingue]
 
@@ -760,3 +761,90 @@ def test_export_ttml_multivalor_exporta_o_sincronizado(tmp_path):
     assert resultado.ttml_embutido_atualizado is True
     valores = ler_tags(arquivo)["LYRICS_TTML"]
     assert len(valores) == 1 and 'timing="Line"' in valores[0]
+
+
+def test_ttml_inline_br_e_ns0_na_conversao_para_linha(tmp_path):
+    from ultra_core.letras import binilyrics
+    from ultra_core.letras.ttml import letra_de_ttml, ttml_sem_sincronizacao_palavra
+
+    inline = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" '
+        'xmlns:ttm="http://www.w3.org/ns/ttml#metadata" '
+        'itunes:timing="Word" xml:lang="en"><body><div>'
+        '<p begin="1.000" end="2.000" itunes:key="L1">'
+        '<span begin="1.000" end="1.300">Hello </span><br/>'
+        '<span begin="1.300" end="2.000">world</span>'
+        '<span ttm:role="x-translation" xml:lang="pt">Olá mundo</span>'
+        '<span ttm:role="x-roman">helo wârld</span>'
+        "</p></div></body></tt>"
+    )
+    convertido = ttml_sem_sincronizacao_palavra(inline)
+    assert convertido is not None
+    assert "<br" in convertido
+    doc = binilyrics.parse_ttml(convertido)
+    assert doc.lines[0].text.replace("\n", " ").split() == ["Hello", "world"]
+    assert "Olá mundo" not in doc.lines[0].text
+    assert doc.translations.get("pt", {}).get("L1") == "Olá mundo"
+    estruturada = letra_de_ttml(convertido, idioma_traducao="pt")
+    assert estruturada is not None and estruturada.linhas[0].traducao == "Olá mundo"
+
+    ns0 = (
+        '<ns0:tt xmlns:ns0="http://www.w3.org/ns/ttml" '
+        'xmlns:ns1="http://music.apple.com/lyric-ttml-internal" '
+        'ns1:timing="Word" xml:lang="en"><ns0:body><ns0:div>'
+        '<ns0:p begin="1.000" end="2.000" ns1:key="L1">'
+        '<ns0:span begin="1.000" end="1.300">Hello </ns0:span>'
+        '<ns0:span begin="1.300" end="2.000">world</ns0:span>'
+        "</ns0:p></ns0:div></ns0:body></ns0:tt>"
+    )
+    convertido_ns0 = ttml_sem_sincronizacao_palavra(ns0)
+    assert convertido_ns0 is not None
+    assert "Hello world" in convertido_ns0
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    gravar_existente(arquivo, "flac", {"LYRICS": SINCRONIZADA, "LYRICS_LANG": "en", "LYRICS_TTML": ns0})
+    resultado = aplicar_derivados_letra(arquivo, formato="ttml", local="arquivo")
+    assert resultado.ttml_acrescentado is True
+    assert "Hello world" in (tmp_path / "faixa.ttml").read_text(encoding="utf-8")
+
+
+def test_ttml_multivalor_preserva_sincronizados_e_exporta_valido_na_duracao(tmp_path):
+    monolingue = renderizar_ttml(
+        LetraEstruturada(linhas=(LinhaLetra(texto="Hello world", inicio_ms=1000),), idioma_original="en")
+    )
+    bilingue_longo = renderizar_ttml(
+        LetraEstruturada(
+            linhas=(
+                LinhaLetra(texto="Hello world", inicio_ms=1000, traducao="Olá mundo"),
+                LinhaLetra(texto="Again", inicio_ms=210000, traducao="De novo"),
+            ),
+            idioma_original="en",
+            idioma_traducao="pt",
+            tipo_traducao="humana",
+        )
+    )
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    gravar_existente(
+        arquivo,
+        "flac",
+        {
+            "LYRICS": SINCRONIZADA,
+            "LYRICS_LANG": "en",
+            "LYRICS_TTML": [monolingue, bilingue_longo],
+        },
+    )
+    # Exportação escolhe o válido na duração, não o bilíngue longo.
+    resultado = aplicar_derivados_letra(arquivo, formato="ttml", local="arquivo", duracao=120)
+    assert resultado.ttml_acrescentado is True
+    assert "210" not in (tmp_path / "faixa.ttml").read_text(encoding="utf-8")
+    # Destino embutida sem word: os dois sincronizados ficam.
+    resultado = aplicar_derivados_letra(arquivo, formato="ttml", local="embutida", lyrics_word_sync=True)
+    assert resultado.ttml_embutido_atualizado is False
+    assert len(ler_tags(arquivo)["LYRICS_TTML"]) == 2
+    # Com plano ao lado, só o plano sai; sincronizados preservados.
+    gravar_existente(arquivo, "flac", {"LYRICS_TTML": [ttml_plano(), monolingue, bilingue_longo]})
+    resultado = aplicar_derivados_letra(arquivo, formato="ttml", local="embutida", lyrics_word_sync=True)
+    assert resultado.ttml_embutido_atualizado is True
+    valores = ler_tags(arquivo)["LYRICS_TTML"]
+    assert len(valores) == 2
+    assert any("Olá mundo" in valor for valor in valores)
