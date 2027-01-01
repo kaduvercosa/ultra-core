@@ -1,0 +1,506 @@
+"""``lyrics_separate_translation=false`` padrão (opt-in do campo separado).
+
+Principal bilíngue intercalada intacta p/ Neutron; campo
+``LYRICS-PT``/``LYRICS-EN`` só com ``true`` e LRC embutida na matriz
+``lyrics_format`` x ``lyrics_location``. ``--force`` sem opt-in remove
+campo antigo só se exatamente igual à tradução já na principal,
+preservando alternativa diferente (download/lyrics/tags/existente/
+sidecar/TTML, FLAC/MP3/M4A).
+"""
+
+import struct
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import mutagen.id3 as id3
+import pytest
+
+from ultra_core.configuracao import CHAVES_COMUNS, completar, definir, ler_config, ler_valores, obter
+from ultra_core.letras import destinos_letra
+from ultra_core.letras.engine import LyricsCandidate, LyricsEngine
+from ultra_core.letras.provedores import OpcoesLetra
+from ultra_core.letras.ttml import (
+    aplicar_derivados_letra,
+    campo_eh_traducao_exata_da_principal,
+    letra_de_lrcs,
+    plano_remocao_campo_exato,
+    renderizar_ttml,
+)
+from ultra_core.tags import LetraEmbutida, OpcoesTags, gravar_tags, gravar_tags_e_letra, ler_tags
+
+pytestmark = pytest.mark.unit
+
+PRINCIPAL = "[00:01.000]Hello world\n[00:01.000]Olá mundo\n[00:03.000]Again\n[00:03.000]De novo"
+ORIGINAL = "[00:01.000]Hello world\n[00:03.000]Again"
+TRADUCAO = "[00:01.000]Olá mundo\n[00:03.000]De novo"
+ALTERNATIVA = "[00:01.000]Oi mundo\n[00:03.000]Outra vez"
+COMENTARIO_CAMPO = "Letra: Qobuz (sincronizada, bilíngue EN+PT, campo LYRICS-PT)"
+
+
+def flac_minimo(caminho):
+    info = (
+        struct.pack(">HH", 4096, 4096)
+        + (0).to_bytes(3, "big")
+        + (0).to_bytes(3, "big")
+        + ((44100 << 44) | (1 << 41) | (15 << 36)).to_bytes(8, "big")
+        + bytes(16)
+    )
+    caminho.write_bytes(b"fLaC" + bytes([0x80, 0, 0, 34]) + info)
+    return str(caminho)
+
+
+def mp3_minimo(caminho):
+    id3.ID3().save(str(caminho))
+    return str(caminho)
+
+
+def _box(tipo, payload):
+    return struct.pack(">I", 8 + len(payload)) + tipo + payload
+
+
+def m4a_minimo(caminho):
+    caminho.write_bytes(_box(b"ftyp", b"M4A \x00\x00\x00\x00M4A mp42") + _box(b"moov", b""))
+    return str(caminho)
+
+
+CRIADORES = {"flac": flac_minimo, "mp3": mp3_minimo, "m4a": m4a_minimo}
+
+
+@pytest.fixture(params=["flac", "mp3", "m4a"])
+def arquivo(request, tmp_path):
+    return CRIADORES[request.param](tmp_path / f"faixa.{request.param}")
+
+
+def estruturada():
+    return letra_de_lrcs(
+        ORIGINAL, TRADUCAO, idioma_original="en", idioma_traducao="pt", tipo_traducao="humana"
+    )
+
+
+def candidata():
+    return LyricsCandidate(
+        PRINCIPAL,
+        "Qobuz",
+        True,
+        language="en+pt",
+        bilingual=True,
+        translation_kind="humana",
+        estruturada=estruturada(),
+    )
+
+
+def engine_com(candidata_ou_none, **settings):
+    base = {"lyrics_translation_lang": "pt", "lyrics_providers": ("qobuz",)}
+    base.update(settings)
+    engine = LyricsEngine(session=MagicMock(), settings=SimpleNamespace(**base))
+    for provider in engine.PROVIDERS:
+        setattr(engine, provider, MagicMock(return_value=None))
+    engine._provider_qobuz = MagicMock(return_value=candidata_ou_none)
+    return engine
+
+
+# ------------------------------------------------------------------ config
+class TestConfig:
+    def test_padrao_desligado_na_tabela_e_nas_opcoes(self):
+        chave = next(c for c in CHAVES_COMUNS if c.nome == "lyrics_separate_translation")
+        assert (chave.tipo, chave.padrao) == ("bool", "false")
+        assert "LYRICS-<LANG>" in chave.descricao
+        assert OpcoesLetra().lyrics_separate_translation is False
+        assert OpcoesLetra().destinos.campo_traducao_embutido is False
+        assert destinos_letra("lrc", "embutida").campo_traducao_embutido is False
+        assert (
+            destinos_letra("lrc", "embutida", lyrics_separate_translation=True).campo_traducao_embutido
+            is True
+        )
+        # Opt-in não cria destino fora da matriz.
+        assert (
+            destinos_letra("ttml", "embutida", lyrics_separate_translation=True).campo_traducao_embutido
+            is False
+        )
+        assert (
+            destinos_letra("lrc", "arquivo", lyrics_separate_translation=True).campo_traducao_embutido
+            is False
+        )
+
+    def test_completar_definir_e_ler(self, tmp_path):
+        caminho = tmp_path / "config.ini"
+        caminho.write_text("[qobuz]\n", encoding="utf-8")
+        assert ler_valores(ler_config(str(caminho)), "qobuz")["lyrics_separate_translation"] is False
+        acrescentadas = completar(str(caminho), "qobuz")
+        assert "lyrics_separate_translation" in acrescentadas
+        texto = caminho.read_text(encoding="utf-8")
+        assert "lyrics_separate_translation = false" in texto
+        assert "# lyrics_separate_translation:" in texto  # ajuda no próprio config
+        definir(str(caminho), "qobuz", "lyrics_separate_translation", True)
+        assert obter(str(caminho), "qobuz", "lyrics_separate_translation") == "true"
+        assert ler_valores(ler_config(str(caminho)), "qobuz")["lyrics_separate_translation"] is True
+
+
+# ------------------------------------------------------------------ exato
+class TestExato:
+    def test_exato_e_alternativa(self):
+        assert campo_eh_traducao_exata_da_principal(PRINCIPAL, "LYRICS-PT", TRADUCAO, "en+pt")
+        assert not campo_eh_traducao_exata_da_principal(PRINCIPAL, "LYRICS-PT", ALTERNATIVA, "en+pt")
+        # Outro idioma declarado: campo PT não é a tradução EN da principal.
+        assert not campo_eh_traducao_exata_da_principal(PRINCIPAL, "LYRICS-PT", TRADUCAO, "en+en")
+        # Timestamp diferente, metadado, pausa a mais e principal ambígua: fica.
+        assert not campo_eh_traducao_exata_da_principal(
+            PRINCIPAL, "LYRICS-PT", "[00:02.000]Olá mundo\n[00:03.000]De novo", "en+pt"
+        )
+        assert not campo_eh_traducao_exata_da_principal(
+            PRINCIPAL, "LYRICS-PT", f"[by:Qobuz]\n{TRADUCAO}", "en+pt"
+        )
+        assert not campo_eh_traducao_exata_da_principal(
+            PRINCIPAL + "\n[00:01.000]terceira", "LYRICS-PT", TRADUCAO, "en+pt"
+        )
+
+    def test_word_tags_fazem_parte_do_exato(self):
+        principal_word = (
+            "[00:01.000]Hello world\n[00:01.000]<00:01.000>Olá <00:01.300>mundo\n"
+            "[00:03.000]Again\n[00:03.000]De novo"
+        )
+        campo_word = "[00:01.000]<00:01.000>Olá <00:01.300>mundo\n[00:03.000]De novo"
+        assert campo_eh_traducao_exata_da_principal(principal_word, "LYRICS-PT", campo_word, "en+pt")
+        # Campo por palavra com principal só por linha guarda informação
+        # que a principal não tem: não é duplicata exata, preserva.
+        assert not campo_eh_traducao_exata_da_principal(PRINCIPAL, "LYRICS-PT", campo_word, "en+pt")
+
+    def test_plano_preserva_alternativa_multivalor_e_outro_idioma(self):
+        plano = plano_remocao_campo_exato(
+            {"LYRICS-PT": [TRADUCAO, ALTERNATIVA], "LYRICS-EN": [ORIGINAL]},
+            PRINCIPAL,
+            "en+pt",
+        )
+        assert plano == {"LYRICS-PT": [ALTERNATIVA]}
+
+
+# ------------------------------------------------------------------ matriz
+class TestMatrizRetroativo:
+    @pytest.mark.parametrize("formato", ["lrc", "ttml", "ambos"])
+    @pytest.mark.parametrize("local", ["embutida", "arquivo", "ambos"])
+    @pytest.mark.parametrize("separada", [False, True])
+    def test_matriz_formato_local_x_opt_in(self, tmp_path, formato, local, separada):
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        gravar_tags(
+            arquivo,
+            {
+                "LYRICS": PRINCIPAL,
+                "LYRICS_LANG": "en+pt",
+                "LYRICS_BILINGUAL": "1",
+                "LYRICS_SOURCE": "Qobuz",
+            },
+        )
+        resultado = aplicar_derivados_letra(
+            arquivo, formato=formato, local=local, lyrics_separate_translation=separada
+        )
+        tags = ler_tags(arquivo)
+        assert tags["LYRICS"] == [PRINCIPAL]  # principal intacta em toda a matriz
+        quer_campo = separada and formato in ("lrc", "ambos") and local in ("embutida", "ambos")
+        assert ("LYRICS-PT" in tags) is quer_campo
+        if quer_campo:
+            assert tags["LYRICS-PT"] == [TRADUCAO]
+            assert resultado.campo_acrescentado is True
+        assert ("LYRICS_TTML" in tags) is (formato in ("ttml", "ambos") and local in ("embutida", "ambos"))
+        assert (tmp_path / "faixa.lrc").exists() is (
+            formato in ("lrc", "ambos") and local in ("arquivo", "ambos")
+        )
+        assert (tmp_path / "faixa.ttml").exists() is (
+            formato in ("ttml", "ambos") and local in ("arquivo", "ambos")
+        )
+        if (tmp_path / "faixa.lrc").exists():
+            assert PRINCIPAL in (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
+
+    @pytest.mark.parametrize("formato", ["lrc", "ttml", "ambos"])
+    @pytest.mark.parametrize("local", ["embutida", "arquivo", "ambos"])
+    def test_matriz_entrega_padrao_sem_campo(self, tmp_path, formato, local):
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        engine = LyricsEngine(
+            session=MagicMock(),
+            settings=OpcoesLetra(lyrics_format=formato, lyrics_location=local),
+        )
+        result = {"success": False, "embedded": False, "saved_external": False, "saved_ttml": False}
+        assert engine._deliver(arquivo, candidata(), result, destinos=destinos_letra(formato, local))
+        tags = ler_tags(arquivo)
+        assert "LYRICS-PT" not in tags
+        assert result["translation_field"] is None
+        assert result["lyrics_separate_translation"] is False
+        if formato in ("lrc", "ambos") and local in ("embutida", "ambos"):
+            assert tags["LYRICS"] == [PRINCIPAL]
+
+
+# ------------------------------------------------------------------ retroativo force
+class TestRetroativoForce:
+    def _com_campo(self, arquivo, campo_valores, comentario=COMENTARIO_CAMPO):
+        tags = {
+            "LYRICS": PRINCIPAL,
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_BILINGUAL": "1",
+            "LYRICS_SOURCE": "Qobuz",
+            "COMMENT": comentario,
+        }
+        tags.update(campo_valores)
+        gravar_tags(arquivo, tags)
+        return arquivo
+
+    def test_force_remove_exato_nos_tres_formatos(self, arquivo):
+        self._com_campo(arquivo, {"LYRICS-PT": TRADUCAO})
+        resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", forcar=True)
+        assert resultado.campo_removido is True
+        assert resultado.campo_traducao is None
+        assert resultado.alterou is True
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [PRINCIPAL]
+        assert "LYRICS-PT" not in lidas
+        assert "campo LYRICS-PT" not in lidas["COMMENT"][0]
+        # Idempotente: segunda vez não altera nada.
+        de_novo = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", forcar=True)
+        assert de_novo.alterou is False
+        assert ler_tags(arquivo) == lidas
+
+    def test_sem_force_e_com_opt_in_preservam_exato(self, arquivo):
+        self._com_campo(arquivo, {"LYRICS-PT": TRADUCAO})
+        sem_force = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida")
+        assert sem_force.campo_removido is False
+        assert ler_tags(arquivo)["LYRICS-PT"] == [TRADUCAO]
+        com_opt_in = aplicar_derivados_letra(
+            arquivo, formato="lrc", local="embutida", forcar=True, lyrics_separate_translation=True
+        )
+        assert com_opt_in.campo_removido is False
+        assert ler_tags(arquivo)["LYRICS-PT"] == [TRADUCAO]
+
+    def test_force_preserva_alternativa_e_outro_idioma(self, arquivo):
+        self._com_campo(arquivo, {"LYRICS-PT": ALTERNATIVA, "LYRICS-EN": ORIGINAL})
+        resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", forcar=True)
+        assert resultado.campo_removido is False
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS-PT"] == [ALTERNATIVA]
+        assert lidas["LYRICS-EN"] == [ORIGINAL]
+
+    def test_force_multivalor_tira_so_o_exato(self, tmp_path):
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        self._com_campo(arquivo, {"LYRICS-PT": [TRADUCAO, ALTERNATIVA]})
+        resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", forcar=True)
+        assert resultado.campo_removido is True
+        assert resultado.campo_traducao == "LYRICS-PT"  # alternativa resta
+        assert ler_tags(arquivo)["LYRICS-PT"] == [ALTERNATIVA]
+
+    @pytest.mark.parametrize(
+        ("formato", "local"),
+        [("lrc", "arquivo"), ("ttml", "embutida"), ("ttml", "arquivo"), ("ambos", "arquivo")],
+    )
+    def test_force_fora_da_matriz_lrc_embutida_preserva(self, tmp_path, formato, local):
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        self._com_campo(arquivo, {"LYRICS-PT": TRADUCAO})
+        resultado = aplicar_derivados_letra(arquivo, formato=formato, local=local, forcar=True)
+        assert resultado.campo_removido is False
+        assert ler_tags(arquivo)["LYRICS-PT"] == [TRADUCAO]
+
+    def test_monolingue_mais_campo_force_intercala_e_remove_exato(self, arquivo):
+        gravar_tags(
+            arquivo,
+            {
+                "LYRICS": ORIGINAL,
+                "LYRICS-PT": TRADUCAO,
+                "LYRICS_LANG": "en",
+                "LYRICS_SOURCE": "Qobuz",
+                "COMMENT": COMENTARIO_CAMPO,
+            },
+        )
+        resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", forcar=True)
+        assert resultado.principal_atualizada is True
+        assert resultado.campo_removido is True
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [PRINCIPAL]
+        assert "LYRICS-PT" not in lidas
+
+    def test_monolingue_mais_campo_sem_force_intercala_e_preserva(self, arquivo):
+        gravar_tags(
+            arquivo,
+            {"LYRICS": ORIGINAL, "LYRICS-PT": TRADUCAO, "LYRICS_LANG": "en", "LYRICS_SOURCE": "Qobuz"},
+        )
+        resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida")
+        assert resultado.principal_atualizada is True
+        assert resultado.campo_removido is False
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [PRINCIPAL]
+        assert lidas["LYRICS-PT"] == [TRADUCAO]
+
+    def test_ttml_embutido_gera_principal_sem_campo_padrao(self, tmp_path):
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        gravar_tags(
+            arquivo,
+            {"LYRICS_TTML": renderizar_ttml(estruturada()), "LYRICS_LANG": "en+pt", "LYRICS_SOURCE": "Qobuz"},
+        )
+        resultado = aplicar_derivados_letra(arquivo, formato="ambos", local="ambos")
+        assert resultado.principal_acrescentada is True
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [PRINCIPAL]
+        assert "LYRICS-PT" not in lidas
+        assert 'xml:lang="pt-BR"' in lidas["LYRICS_TTML"][0]
+        assert (tmp_path / "faixa.ttml").exists()
+
+    def test_sidecar_completa_principal_sem_campo_padrao(self, tmp_path):
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        sidecar = tmp_path / "faixa.lrc"
+        conteudo = f"[by:Qobuz]\n[la:en+pt]\n{PRINCIPAL}\n"
+        sidecar.write_text(conteudo, encoding="utf-8")
+        resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida")
+        assert resultado.principal_acrescentada is True
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [PRINCIPAL]
+        assert "LYRICS-PT" not in lidas
+        assert sidecar.read_text(encoding="utf-8") == conteudo
+
+
+# ------------------------------------------------------------------ motor/download/lyrics
+class TestMotor:
+    def test_download_padrao_so_principal(self, arquivo):
+        engine = engine_com(candidata())
+        resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True)
+        assert resultado["success"] is True
+        assert resultado["translation_field"] is None
+        assert resultado["lyrics_separate_translation"] is False
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [PRINCIPAL]
+        assert "LYRICS-PT" not in lidas
+        assert "campo LYRICS-PT" not in lidas["COMMENT"][0]
+
+    def test_download_opt_in_grava_campo(self, arquivo):
+        engine = engine_com(candidata(), lyrics_separate_translation=True)
+        resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True)
+        assert resultado["translation_field"] == "LYRICS-PT"
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [PRINCIPAL]
+        assert lidas["LYRICS-PT"] == [TRADUCAO]
+        assert "campo LYRICS-PT" in lidas["COMMENT"][0]
+
+    def test_chamada_vence_settings(self, tmp_path):
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        engine = engine_com(candidata(), lyrics_separate_translation=True)
+        resultado = engine.fetch_and_inject(
+            arquivo, "Artista", "Faixa", "Álbum", quiet=True, lyrics_separate_translation=False
+        )
+        assert resultado["translation_field"] is None
+        assert "LYRICS-PT" not in ler_tags(arquivo)
+
+    def test_dry_run_sem_campo_padrao(self, tmp_path):
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        resultado = engine_com(candidata()).fetch_and_inject(
+            arquivo, "Artista", "Faixa", "Álbum", quiet=True, dry_run=True
+        )
+        assert resultado["translation_field"] is None
+        assert "LYRICS" not in ler_tags(arquivo)
+
+    def test_lyrics_force_sem_candidata_remove_exato(self, arquivo):
+        gravar_tags(
+            arquivo,
+            {
+                "LYRICS": PRINCIPAL,
+                "LYRICS-PT": TRADUCAO,
+                "LYRICS_LANG": "en+pt",
+                "LYRICS_SOURCE": "Qobuz",
+                "COMMENT": COMENTARIO_CAMPO,
+            },
+        )
+        resultado = engine_com(None).fetch_and_inject(
+            arquivo, "Artista", "Faixa", "Álbum", quiet=True, forcar=True
+        )
+        assert resultado["success"] is True
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [PRINCIPAL]
+        assert "LYRICS-PT" not in lidas
+        assert "campo LYRICS-PT" not in lidas["COMMENT"][0]
+
+    def test_download_force_preserva_alternativa_existente(self, arquivo):
+        gravar_tags(arquivo, {"LYRICS-PT": ALTERNATIVA})
+        resultado = engine_com(candidata()).fetch_and_inject(
+            arquivo, "Artista", "Faixa", "Álbum", quiet=True, forcar=True
+        )
+        assert resultado["success"] is True
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [PRINCIPAL]
+        assert lidas["LYRICS-PT"] == [ALTERNATIVA]
+
+    def test_download_sem_force_preserva_exato_existente(self, arquivo):
+        gravar_tags(arquivo, {"LYRICS-PT": TRADUCAO})
+        engine_com(candidata()).fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True)
+        assert ler_tags(arquivo)["LYRICS-PT"] == [TRADUCAO]
+
+
+# ------------------------------------------------------------------ tags/sessão
+class TestTagsSessao:
+    def _letra(self, **extra):
+        base = {
+            "texto": PRINCIPAL,
+            "fonte": "Qobuz",
+            "idioma": "en+pt",
+            "bilingue": True,
+            "tipo_traducao": "humana",
+            "campo_traducao": "LYRICS-PT",
+            "texto_traducao": TRADUCAO,
+        }
+        base.update(extra)
+        return LetraEmbutida(**base)
+
+    def test_sessao_padrao_ignora_campo_explicito_e_derivado(self, arquivo):
+        gravar_tags_e_letra(arquivo, letra=self._letra())
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [PRINCIPAL]
+        assert "LYRICS-PT" not in lidas
+        assert "campo LYRICS-PT" not in lidas["COMMENT"][0]
+
+    def test_sessao_opt_in_grava_campo(self, arquivo):
+        gravar_tags_e_letra(arquivo, letra=self._letra(lyrics_separate_translation=True))
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [PRINCIPAL]
+        assert lidas["LYRICS-PT"] == [TRADUCAO]
+
+    def test_sessao_opt_in_pelas_opcoes(self, arquivo):
+        gravar_tags_e_letra(arquivo, letra=self._letra(), opcoes=OpcoesTags(lyrics_separate_translation=True))
+        assert ler_tags(arquivo)["LYRICS-PT"] == [TRADUCAO]
+
+    def test_sessao_force_remove_exato_preserva_alternativa(self, arquivo):
+        gravar_tags(arquivo, {"LYRICS-PT": TRADUCAO, "LYRICS-EN": ALTERNATIVA})
+        gravar_tags_e_letra(arquivo, letra=self._letra(forcar=True))
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [PRINCIPAL]
+        assert "LYRICS-PT" not in lidas
+        assert lidas["LYRICS-EN"] == [ALTERNATIVA]
+
+    def test_gravar_tags_force_remove_exato(self, arquivo):
+        gravar_tags(
+            arquivo,
+            {"LYRICS": PRINCIPAL, "LYRICS-PT": TRADUCAO, "LYRICS_LANG": "en+pt", "COMMENT": COMENTARIO_CAMPO},
+        )
+        gravar_tags(arquivo, {"TITLE": "X"}, opcoes=OpcoesTags(forcar_letra=True))
+        lidas = ler_tags(arquivo)
+        assert "LYRICS-PT" not in lidas
+        assert "campo LYRICS-PT" not in lidas["COMMENT"][0]
+        assert lidas["TITLE"] == ["X"]
+
+    def test_gravar_tags_campo_explicito_e_pedido_explicito(self, arquivo):
+        # Dicionário explícito continua valendo; derivação automática é
+        # que só entra com opt-in.
+        gravar_tags(arquivo, {"LYRICS": PRINCIPAL, "LYRICS-PT": TRADUCAO})
+        assert ler_tags(arquivo)["LYRICS-PT"] == [TRADUCAO]
+
+    def test_mp3_uslt_alternativa_preservada_e_exata_removida_no_force(self, tmp_path):
+        arquivo = mp3_minimo(tmp_path / "faixa.mp3")
+        tag = id3.ID3(arquivo)
+        tag.add(id3.USLT(encoding=3, lang="eng", desc="Qobuz", text=ORIGINAL))
+        tag.add(id3.USLT(encoding=3, lang="por", desc="", text=ALTERNATIVA))
+        tag.save(arquivo, v2_version=4)
+        gravar_tags_e_letra(arquivo, letra=self._letra(forcar=True))
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [PRINCIPAL]
+        assert lidas["LYRICS-PT"] == [ALTERNATIVA]
+
+        arquivo2 = mp3_minimo(tmp_path / "faixa2.mp3")
+        tag = id3.ID3(arquivo2)
+        tag.add(id3.USLT(encoding=3, lang="eng", desc="Qobuz", text=ORIGINAL))
+        tag.add(id3.USLT(encoding=3, lang="por", desc="", text=TRADUCAO))
+        tag.save(arquivo2, v2_version=4)
+        gravar_tags_e_letra(arquivo2, letra=self._letra(forcar=True))
+        lidas2 = ler_tags(arquivo2)
+        assert lidas2["LYRICS"] == [PRINCIPAL]
+        assert "LYRICS-PT" not in lidas2

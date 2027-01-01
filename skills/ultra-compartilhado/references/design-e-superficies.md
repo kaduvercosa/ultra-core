@@ -185,7 +185,11 @@ está na skill de cada programa.
   `true` preservado). Original e
   tradução intercalados no mesmo timestamp é o que o player do dono
   (Neutron) mostra certo; sidecar/campo separado não substitui a principal
-  embutida. `save_lrc` é legado: fora do completar, valor lido derivado
+  embutida. Campo separado `LYRICS-<LANG>` é opt-in
+  (`lyrics_separate_translation=false` padrão = só principal;
+  `true` = campo além dela, só com LRC embutida na matriz);
+  `--force` com `false` remove campo antigo só se exatamente igual
+  à tradução já na principal, preservando alternativa diferente. `save_lrc` é legado: fora do completar, valor lido derivado
   de `lyrics_location` (embutida = false, sem vazar arquivo); explícito
   antigo sem local migra o local. Monolíngue + tradução sincronizada sobe
   para intercalada de timestamps iguais sem rebaixar; no `--force`, TTML/

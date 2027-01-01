@@ -137,10 +137,17 @@ def normalizar_local_letra(valor: object) -> str:
 
 @dataclass(frozen=True)
 class DestinosLetra:
-    """Matriz formato x local resolvida (quatro destinos independentes)."""
+    """Matriz formato x local resolvida (quatro destinos independentes).
+
+    ``traducao_separada`` é o opt-in ``lyrics_separate_translation``
+    (padrão ``False``): o campo ``LYRICS-<LANG>`` só acompanha a LRC
+    embutida quando ele está ligado; desligado, vale só a principal
+    intercalada (Neutron), em qualquer formato/local.
+    """
 
     formato: str = "lrc"
     local: str = "embutida"
+    traducao_separada: bool = False
 
     @property
     def lrc_embutida(self) -> bool:
@@ -159,6 +166,11 @@ class DestinosLetra:
         return self.formato in ("ttml", "ambos") and self.local in ("arquivo", "ambos")
 
     @property
+    def campo_traducao_embutido(self) -> bool:
+        """Campo separado só com opt-in e LRC embutida na matriz."""
+        return bool(self.traducao_separada and self.lrc_embutida)
+
+    @property
     def algum(self) -> bool:
         return self.lrc_embutida or self.lrc_arquivo or self.ttml_embutida or self.ttml_arquivo
 
@@ -168,14 +180,21 @@ def destinos_letra(
     local: object = None,
     *,
     lyrics_ttml_legado: bool = False,
+    lyrics_separate_translation: bool = False,
 ) -> DestinosLetra:
-    """Resolve formato/local; legado ``lyrics_ttml=true`` vira ambos/ambos."""
+    """Resolve formato/local; legado ``lyrics_ttml=true`` vira ambos/ambos.
+
+    ``lyrics_separate_translation`` (padrão ``False``) é o opt-in do
+    campo separado; ele não muda formato/local nem cria destino novo
+    fora da matriz.
+    """
     if lyrics_ttml_legado:
         formato = "ambos" if formato is None else formato
         local = "ambos" if local is None else local
     return DestinosLetra(
         formato=normalizar_formato_letra(formato),
         local=normalizar_local_letra(local),
+        traducao_separada=bool(lyrics_separate_translation),
     )
 
 
@@ -219,6 +238,10 @@ class OpcoesLetra:
     # Legada: True migra para formato=ambos/local=ambos quando os dois
     # estão no padrão (superset do sidecar antigo, sem apagar nada).
     lyrics_ttml: bool = False
+    # Campo separado LYRICS-<LANG> só da tradução, além da principal
+    # intercalada: opt-in, padrão desligado (só a principal, Neutron).
+    # kw_only para não deslocar posicionais já publicados.
+    lyrics_separate_translation: bool = field(default=False, kw_only=True)
     # Diário de erros que aprende (ultra_core.diario_erros): instância
     # pronta, ou caminho/pasta de config do programa onde mora
     # diario_erros.json. Sem nenhum, vale o aprendizado de sessão do
@@ -244,4 +267,8 @@ class OpcoesLetra:
 
     @property
     def destinos(self) -> DestinosLetra:
-        return DestinosLetra(formato=self.lyrics_format, local=self.lyrics_location)
+        return DestinosLetra(
+            formato=self.lyrics_format,
+            local=self.lyrics_location,
+            traducao_separada=bool(self.lyrics_separate_translation),
+        )

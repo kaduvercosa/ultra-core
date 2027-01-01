@@ -44,6 +44,14 @@ Detalhes de ida-e-volta:
   word-by-word só fica com ``lyrics_word_sync=True`` explícito
   (``OpcoesTags``/``LetraEmbutida``; ausência = ``false``), senão
   vira linha por linha.
+- Campo separado ``LYRICS-<LANG>`` é opt-in
+  (``lyrics_separate_translation=false`` por padrão): sessão/retroativo
+  não derivam nem gravam campo novo sem ``True`` explícito, a principal
+  intercalada fica intacta e campo existente é preservado;
+  ``forcar_letra=True`` com o opt-in desligado remove só o valor
+  exatamente igual à tradução já na principal final, preservando
+  alternativa diferente. Chave de campo no dicionário de
+  ``gravar_tags`` é pedido explícito de quem chama.
 - ``LYRICS`` no MP3 substitui só o USLT principal (o primeiro que não
   é ``UNSYNCEDLYRICS``; o motor grava a origem na descrição dele). Os
   demais USLT são tradução de outro programa e não colapsam na leitura:
@@ -85,7 +93,9 @@ from ultra_core.comentario import ordenar_comentario
 from ultra_core.letras import comentario as _letra_comentario
 from ultra_core.letras.idiomas import base_do_uslt, uslt_lang
 from ultra_core.letras.ttml import (
+    campo_eh_traducao_exata_da_principal,
     eh_campo_traducao,
+    plano_remocao_campo_exato,
     remover_sincronizacao_palavra_lrc,
     texto_lrc_sincronizado_valido,
     ttml_sem_sincronizacao_palavra,
@@ -828,7 +838,12 @@ def _filtrar_letras_novas(
             continue
         validos: list[str] = []
         for valor in valores:
-            if efetiva == "LYRICS_TTML":
+            if eh_campo_traducao(efetiva) and opcoes.lyrics_preserve_field_values:
+                # Restantes já existentes após remover a duplicata
+                # exata: voltam como estão (plano/word inclusive),
+                # senão a remoção perderia a alternativa.
+                validos.append(valor)
+            elif efetiva == "LYRICS_TTML":
                 if not ttml_sincronizado_valido(valor):
                     continue
                 if opcoes.lyrics_word_sync:
@@ -852,6 +867,57 @@ def _filtrar_letras_novas(
     return resultado, bloqueadas
 
 
+def _aplicar_plano_campo_exato(
+    novas: dict[str, list[str]],
+    existentes: dict[str, list[str]],
+    entregues: dict[str, list[str]],
+    opcoes: OpcoesTags,
+) -> bool:
+    """--force sem campo separado: duplicata exata sai, alternativa fica.
+
+    Muta ``novas``: campo com duplicata vira os valores restantes
+    (lista vazia apaga o campo nos escritores) e o COMMENT deixa de
+    nomear campo removido quando nenhum campo resta. Devolve True se
+    algum valor exato saiu. Principal/idioma/campo entregues no
+    dicionário vencem os existentes (são o estado final).
+    """
+    if not opcoes.forcar_letra or opcoes.lyrics_separate_translation:
+        return False
+
+    def _primeiro_valor(chave: str) -> str:
+        for fonte in (entregues, novas, existentes):
+            valores = [v for v in fonte.get(chave, []) if str(v).strip()]
+            if valores:
+                return str(valores[0])
+        return ""
+
+    principal = _primeiro_valor("LYRICS")
+    if not principal:
+        return False
+    idioma = _primeiro_valor("LYRICS_LANG")
+    campos_final: dict[str, list[str]] = {}
+    for fonte in (existentes, entregues):
+        for chave, valores in fonte.items():
+            if eh_campo_traducao(chave):
+                campos_final[chave.upper()] = [str(v) for v in valores if str(v).strip()]
+    plano = plano_remocao_campo_exato(campos_final, principal, idioma)
+    if not plano:
+        return False
+    for chave, restantes in plano.items():
+        novas[chave] = restantes
+    restantes_todos = {chave: plano.get(chave, valores) for chave, valores in campos_final.items()}
+    if not any(restantes_todos.values()):
+        comentario_final = novas.get("COMMENT") or existentes.get("COMMENT") or []
+        if comentario_final:
+            texto = "\n".join(comentario_final)
+            sem_campo = texto
+            for chave in plano:
+                sem_campo = _letra_comentario.remover_campo_da_linha(sem_campo, chave)
+            if sem_campo != texto:
+                novas["COMMENT"] = [sem_campo]
+    return True
+
+
 def gravar_tags(
     caminho: str | os.PathLike[str],
     tags: Mapping[str, str | Sequence[str]],
@@ -870,6 +936,10 @@ def gravar_tags(
     descartados sem apagar o existente; principal sincronizada
     aposenta o ``UNSYNCEDLYRICS`` ao lado dela; word-by-word só com
     ``opcoes.lyrics_word_sync=True`` explícito (ausência = false).
+    ``opcoes.forcar_letra=True`` com
+    ``lyrics_separate_translation=False`` (padrão) remove só campo
+    exatamente igual à tradução já na principal final, preservando
+    alternativa diferente; sem force, campo existente fica.
     ``capa`` são os bytes da imagem (JPEG/PNG); ``None`` mantém a capa
     existente (ou a apaga, na limpeza total). Levanta ``ValueError``
     para extensão sem suporte e propaga erros do mutagen.
@@ -893,6 +963,13 @@ def gravar_tags(
             novas.setdefault(chave, [])
     destino = str(caminho)
     formato = _formato(destino)
+    if opcoes.forcar_letra and not opcoes.lyrics_separate_translation:
+        try:
+            existentes_force = ler_tags(destino, vocabulario)
+        except Exception:
+            existentes_force = {}
+        if _aplicar_plano_campo_exato(novas, existentes_force, brutas, opcoes):
+            explicitas.update(chave for chave in novas if eh_campo_traducao(chave))
     if capa is None and not novas and explicitas and all(_chave_letra_efetiva(chave) for chave in explicitas):
         return  # só letra plana recusada: nada novo grava, arquivo intacto
     if formato == "flac":
@@ -968,13 +1045,15 @@ class LetraEmbutida:
     apaga): a sessão simplesmente não aplica letra nenhuma.
 
     ``campo_traducao``/``texto_traducao`` são o campo só da tradução
-    (``LYRICS-PT``) que acompanha a principal duplicada sem deslocá-la;
-    sem eles, a sessão deriva do ``texto`` intercalado + ``idioma``
-    quando inequívoco. ``ttml_gravado`` só nomeia o sidecar no
+    (``LYRICS-PT``) que acompanha a principal duplicada sem deslocá-la,
+    mas só com ``lyrics_separate_translation=True`` explícito (opt-in;
+    padrão ``False`` grava só a principal intercalada e ignora/deriva
+    campo nenhum). ``ttml_gravado`` só nomeia o sidecar no
     COMMENT (slot 07) quando ele foi gravado de fato por quem chama.
-    Trocar a principal limpa campo de tradução obsoleto de letra
-    anterior (outro idioma/sem tradução nova): campo velho ao lado de
-    principal nova seria tradução errada, não preservação.
+    Campo existente é preservado ao trocar a principal; com
+    ``forcar=True`` e o opt-in desligado, só sai o valor exatamente
+    igual à tradução já intercalada na principal nova -- alternativa
+    diferente fica.
     """
 
     texto: str
@@ -994,6 +1073,8 @@ class LetraEmbutida:
     # converte LRC estendido/TTML por palavra p/ linha; só True
     # explícito mantém palavra.
     lyrics_word_sync: bool = False
+    lyrics_separate_translation: bool = False
+    forcar: bool = False
 
 
 @dataclass(frozen=True)
@@ -1039,6 +1120,10 @@ def _letra_de(letra: LetraEmbutida | Mapping[str, Any] | str | None) -> LetraEmb
             texto_ttml=letra.get("texto_ttml") or letra.get("ttml_text"),
             ttml_arquivo_gravado=bool(letra.get("ttml_arquivo_gravado") or letra.get("ttml_file_saved")),
             lyrics_word_sync=bool(letra.get("lyrics_word_sync") or letra.get("word_sync")),
+            lyrics_separate_translation=bool(
+                letra.get("lyrics_separate_translation") or letra.get("separate_translation")
+            ),
+            forcar=bool(letra.get("forcar") or letra.get("force")),
         )
     return _sanitizar_letra(pronta)
 
@@ -1073,13 +1158,20 @@ def _sanitizar_letra(letra: LetraEmbutida) -> LetraEmbutida | None:
     )
 
 
-def _campo_traducao_efetivo(letra: LetraEmbutida) -> tuple[str | None, str | None]:
+def _campo_traducao_efetivo(
+    letra: LetraEmbutida, *, traducao_separada: bool | None = None
+) -> tuple[str | None, str | None]:
     """(campo, texto) só da tradução: explícito ou derivado inequívoco.
 
-    Sem principal LRC (só TTML embutido), campo não entra: a tradução
+    Só com opt-in (``lyrics_separate_translation=True`` na letra ou
+    nas opções da sessão): padrão desligado não grava campo nenhum,
+    nem o explícito, e a principal intercalada fica intacta. Sem
+    principal LRC (só TTML embutido), campo não entra: a tradução
     já vai dentro do TTML (xml:lang) e o campo existente fica.
     """
-    if not letra.texto.strip():
+    if traducao_separada is None:
+        traducao_separada = bool(letra.lyrics_separate_translation)
+    if not traducao_separada or not letra.texto.strip():
         return None, None
     if (
         letra.campo_traducao
@@ -1226,6 +1318,11 @@ class SessaoArquivo:
         opcoes = opcoes or OpcoesTags()
         vocabulario = vocabulario if vocabulario is not None else self.vocabulario
         letra_pronta = _letra_de(letra)
+        traducao_separada = bool(opcoes.lyrics_separate_translation) or bool(
+            letra_pronta and letra_pronta.lyrics_separate_translation
+        )
+        forcar_letra = bool(opcoes.forcar_letra) or bool(letra_pronta and letra_pronta.forcar)
+        plano_campo_aplicado = False
         if tags is None and capa is None and letra_pronta is None:
             return
         novas: dict[str, list[str]] = {}
@@ -1242,12 +1339,34 @@ class SessaoArquivo:
             for chave in opcoes.remover_chaves:
                 if chave not in explicitas and chave not in bloqueadas:
                     novas.setdefault(chave, [])
+            if not (letra_pronta and letra_pronta.texto.strip()):
+                # Sem principal nova da letra, o --force das tags
+                # remove a duplicata exata sobre o estado final do
+                # dicionário; com letra, quem aplica é _aplicar_letra_*.
+                opcoes_force = replace(
+                    opcoes,
+                    lyrics_separate_translation=traducao_separada,
+                    forcar_letra=forcar_letra,
+                )
+                plano_campo_aplicado = _aplicar_plano_campo_exato(
+                    novas, self._tags_atuais(), brutas, opcoes_force
+                )
+                if plano_campo_aplicado:
+                    explicitas.update(chave for chave in novas if eh_campo_traducao(chave))
         # Só letra (sem tags nem capa, ou tags só com letra plana
         # recusada): não passa pelo caminho de tags -- link tags e
         # preservação ficam intocados, só a letra entra, num save.
-        so_letra = capa is None and (
-            tags is None
-            or (not novas and bool(explicitas) and all(_chave_letra_efetiva(chave) for chave in explicitas))
+        so_letra = (
+            capa is None
+            and not plano_campo_aplicado
+            and (
+                tags is None
+                or (
+                    not novas
+                    and bool(explicitas)
+                    and all(_chave_letra_efetiva(chave) for chave in explicitas)
+                )
+            )
         )
         if so_letra and letra_pronta is None:
             return  # nada sincronizado p/ gravar: arquivo intacto
@@ -1269,7 +1388,9 @@ class SessaoArquivo:
                     salvar=False,
                 )
             if letra_pronta is not None:
-                self._aplicar_letra_flac(letra_pronta)
+                self._aplicar_letra_flac(
+                    letra_pronta, traducao_separada=traducao_separada, forcar=forcar_letra
+                )
             self._audio.save()
         elif self.formato == "m4a":
             if not so_letra:
@@ -1284,7 +1405,9 @@ class SessaoArquivo:
                     salvar=False,
                 )
             if letra_pronta is not None:
-                self._aplicar_letra_m4a(letra_pronta)
+                self._aplicar_letra_m4a(
+                    letra_pronta, traducao_separada=traducao_separada, forcar=forcar_letra
+                )
             self._audio.save()
         else:
             assert self._id3 is not None
@@ -1300,7 +1423,9 @@ class SessaoArquivo:
                     salvar=False,
                 )
             if letra_pronta is not None:
-                self._aplicar_letra_id3(letra_pronta)
+                self._aplicar_letra_id3(
+                    letra_pronta, traducao_separada=traducao_separada, forcar=forcar_letra
+                )
             if self._audio is not None:
                 self._audio.save(self.caminho, v2_version=versao_id3)
             else:
@@ -1308,16 +1433,55 @@ class SessaoArquivo:
 
     # Letra no contrato do motor (engine._inject_metadata), sobre o
     # objeto já aberto e já com as tags aplicadas.
-    def _aplicar_letra_flac(self, letra: LetraEmbutida) -> None:
+    def _plano_campo_sessao(
+        self, letra: LetraEmbutida, *, traducao_separada: bool, forcar: bool
+    ) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+        """(campos existentes, plano de remoção exata) da sessão."""
+        existentes = {
+            chave: [v for v in valores if v.strip()]
+            for chave, valores in self._tags_atuais().items()
+            if eh_campo_traducao(chave) and any(v.strip() for v in valores)
+        }
+        plano: dict[str, list[str]] = {}
+        if forcar and not traducao_separada and letra.texto.strip():
+            plano = plano_remocao_campo_exato(existentes, letra.texto, letra.idioma or "")
+        return existentes, plano
+
+    @staticmethod
+    def _campo_comentario(
+        campo_novo: str | None,
+        existentes: dict[str, list[str]],
+        plano: dict[str, list[str]],
+    ) -> str | None:
+        if campo_novo:
+            return campo_novo
+        restantes = {chave: plano.get(chave, valores) for chave, valores in existentes.items()}
+        return next((chave for chave, valores in restantes.items() if valores), None)
+
+    def _aplicar_letra_flac(
+        self, letra: LetraEmbutida, *, traducao_separada: bool = False, forcar: bool = False
+    ) -> None:
         audio = self._audio
-        campo, texto_traducao = _campo_traducao_efetivo(letra)
+        campo, texto_traducao = _campo_traducao_efetivo(letra, traducao_separada=traducao_separada)
+        existentes, plano = self._plano_campo_sessao(
+            letra, traducao_separada=traducao_separada, forcar=forcar
+        )
+        campo_comentario = self._campo_comentario(campo, existentes, plano)
         if letra.texto.strip():
             audio["LYRICS"] = letra.texto
             for chave in list(audio.keys()):
-                if chave.upper() == "UNSYNCEDLYRICS" or (eh_campo_traducao(chave) and chave.upper() != campo):
+                if chave.upper() == "UNSYNCEDLYRICS":
+                    del audio[chave]
+            # Campo existente fica; --force sem opt-in só tira a
+            # duplicata exata, alternativa diferente é preservada.
+            for chave, restantes in plano.items():
+                if restantes:
+                    audio[chave] = restantes
+                elif chave in audio:
                     del audio[chave]
             if campo and texto_traducao:
-                audio[campo] = texto_traducao
+                restantes = plano.get(campo, existentes.get(campo, []))
+                audio[campo] = [texto_traducao, *[v for v in restantes if v != texto_traducao]]
         if (letra.texto_ttml or "").strip():
             audio["LYRICS_TTML"] = letra.texto_ttml
         preservar_meta = not letra.texto.strip() and bool(audio.get("LYRICS"))
@@ -1335,30 +1499,116 @@ class SessaoArquivo:
                     bilingual=letra.bilingue,
                     language=letra.idioma,
                     translation_kind=letra.tipo_traducao,
-                    campo_traducao=campo if texto_traducao else None,
+                    campo_traducao=campo_comentario,
                     ttml_embutido=bool((letra.texto_ttml or "").strip()),
                     ttml_arquivo=letra.ttml_gravado or letra.ttml_arquivo_gravado,
                 ),
             )
+        elif plano and campo_comentario is None and audio.get("COMMENT"):
+            texto = "\n".join(str(v) for v in audio.get("COMMENT") or [])
+            sem_campo = texto
+            for chave in plano:
+                sem_campo = _letra_comentario.remover_campo_da_linha(sem_campo, chave)
+            if sem_campo != texto:
+                audio["COMMENT"] = sem_campo
 
-    def _aplicar_letra_id3(self, letra: LetraEmbutida) -> None:
+    def _aplicar_letra_id3(
+        self, letra: LetraEmbutida, *, traducao_separada: bool = False, forcar: bool = False
+    ) -> None:
         audio = self._id3
         assert audio is not None
-        campo, texto_traducao = _campo_traducao_efetivo(letra)
+        campo, texto_traducao = _campo_traducao_efetivo(letra, traducao_separada=traducao_separada)
+        existentes, plano = self._plano_campo_sessao(
+            letra, traducao_separada=traducao_separada, forcar=forcar
+        )
+        campo_comentario = self._campo_comentario(campo, existentes, plano)
         if letra.texto.strip():
-            # Principal sincronizada aposenta também o UNSYNCEDLYRICS.
+            # Principal sincronizada aposenta também o UNSYNCEDLYRICS;
+            # tradução em USLT/TXXX existente fica, salvo duplicata
+            # exata no --force sem opt-in (alternativa preservada).
+            principal_antigo = _principal_uslt(audio)
+            outros_uslt: list[Any] = []
             for frame in list(audio.getall("USLT")):
-                del audio[frame.HashKey]
-            for frame in list(audio.getall("TXXX")):
-                if eh_campo_traducao(frame.desc):
+                if frame.desc == "UNSYNCEDLYRICS" or frame is principal_antigo:
                     del audio[frame.HashKey]
-            lang = uslt_lang(letra.idioma, letra.bilingue)
-            # Principal é o único USLT e entra primeiro: o campo só da
-            # tradução vai em TXXX LYRICS-<LANG>, sem risco de player
-            # (Neutron) escolher um segundo USLT no lugar da principal.
-            audio.add(id3.USLT(encoding=3, lang=lang, desc=letra.fonte or "", text=letra.texto))
-            if campo and texto_traducao:
+                    continue
+                desc = str(frame.desc or "").strip().upper()
+                base = base_do_uslt(getattr(frame, "lang", ""))
+                campo_frame = (
+                    desc if eh_campo_traducao(desc) else (f"LYRICS-{base.upper()}" if base else None)
+                )
+                if (
+                    campo_frame
+                    and forcar
+                    and not traducao_separada
+                    and campo_eh_traducao_exata_da_principal(
+                        letra.texto, campo_frame, str(frame.text or ""), letra.idioma or ""
+                    )
+                ):
+                    del audio[frame.HashKey]
+                    continue
+                if campo and campo_frame == campo and str(frame.text or "") == texto_traducao:
+                    del audio[frame.HashKey]  # duplicata do campo novo em TXXX
+                    continue
+                outros_uslt.append(frame)
+            for frame in list(audio.getall("TXXX")):
+                if not eh_campo_traducao(frame.desc):
+                    continue
+                chave = str(frame.desc).strip().upper()
+                valores = [str(v) for v in frame.text]
+                if campo and chave == campo:
+                    del audio[frame.HashKey]
+                    restantes = [v for v in valores if v != texto_traducao]
+                    audio.add(
+                        id3.TXXX(
+                            encoding=3,
+                            desc=campo,
+                            text=[texto_traducao, *restantes],
+                        )
+                    )
+                elif chave in plano:
+                    restantes_txxx = [
+                        v
+                        for v in valores
+                        if not campo_eh_traducao_exata_da_principal(letra.texto, chave, v, letra.idioma or "")
+                    ]
+                    if restantes_txxx != valores:
+                        del audio[frame.HashKey]
+                        if restantes_txxx:
+                            audio.add(id3.TXXX(encoding=3, desc=chave, text=restantes_txxx))
+            if (
+                campo
+                and texto_traducao
+                and not any(
+                    eh_campo_traducao(f.desc) and str(f.desc).strip().upper() == campo
+                    for f in audio.getall("TXXX")
+                )
+            ):
+                # Campo só da tradução em TXXX, sem segundo USLT p/
+                # player nenhum trocar pela principal do Neutron.
                 audio.add(id3.TXXX(encoding=3, desc=campo, text=texto_traducao))
+            lang = uslt_lang(letra.idioma, letra.bilingue)
+            desc = letra.fonte or ""
+            if outros_uslt:
+                # USLT preservado: principal se identifica por
+                # LYRICS-MAIN[-n] livre (maior n = mais nova), sem
+                # colidir/sobrescrever a tradução preservada.
+                numero = max((_numero_lyrics_main(f.desc) or 0 for f in outros_uslt), default=0) + 1
+                chaves_outros = {(str(f.desc or ""), str(getattr(f, "lang", ""))) for f in outros_uslt}
+                while True:
+                    base_desc = "LYRICS-MAIN" if numero == 1 else f"LYRICS-MAIN-{numero}"
+                    livre = next(
+                        (c for c in [(base_desc, lang), (base_desc, "xxx")] if c not in chaves_outros),
+                        None,
+                    )
+                    if livre is not None:
+                        desc, lang = livre
+                        break
+                    numero += 1
+            audio.add(id3.USLT(encoding=3, lang=lang, desc=desc, text=letra.texto))
+            for frame in outros_uslt:
+                del audio[frame.HashKey]
+                audio.add(frame)
         if (letra.texto_ttml or "").strip():
             audio.delall("TXXX:LYRICS_TTML")
             audio.add(id3.TXXX(encoding=3, desc="LYRICS_TTML", text=letra.texto_ttml))
@@ -1373,7 +1623,7 @@ class SessaoArquivo:
                 bilingual=letra.bilingue,
                 language=letra.idioma,
                 translation_kind=letra.tipo_traducao,
-                campo_traducao=campo if texto_traducao else None,
+                campo_traducao=campo_comentario,
                 ttml_embutido=bool((letra.texto_ttml or "").strip()),
                 ttml_arquivo=letra.ttml_gravado or letra.ttml_arquivo_gravado,
             )
@@ -1386,25 +1636,52 @@ class SessaoArquivo:
                 comm.text = [_letra_comentario.merge_mp3(atual, linha)]
             else:
                 audio.add(id3.COMM(encoding=3, lang="eng", desc="", text=[linha]))
+        elif plano and campo_comentario is None:
+            comm = next(
+                (f for f in audio.getall("COMM") if any(str(t).strip() for t in (f.text or []))),
+                None,
+            )
+            if comm is not None:
+                atual = next((str(t) for t in comm.text if str(t).strip()), "")
+                sem_campo = atual
+                for chave in plano:
+                    sem_campo = _letra_comentario.remover_campo_da_linha(sem_campo, chave)
+                if sem_campo != atual:
+                    comm.text = [sem_campo]
 
-    def _aplicar_letra_m4a(self, letra: LetraEmbutida) -> None:
+    def _aplicar_letra_m4a(
+        self, letra: LetraEmbutida, *, traducao_separada: bool = False, forcar: bool = False
+    ) -> None:
         audio = self._audio
 
         def _freeform(chave: str, valor: Any) -> None:
-            audio[f"{_M4A_FREEFORM_PREFIXO}{chave}"] = [MP4FreeForm(str(valor).encode("utf-8"))]
+            valores = valor if isinstance(valor, list) else [valor]
+            audio[f"{_M4A_FREEFORM_PREFIXO}{chave}"] = [MP4FreeForm(str(v).encode("utf-8")) for v in valores]
 
-        campo, texto_traducao = _campo_traducao_efetivo(letra)
+        campo, texto_traducao = _campo_traducao_efetivo(letra, traducao_separada=traducao_separada)
+        existentes, plano = self._plano_campo_sessao(
+            letra, traducao_separada=traducao_separada, forcar=forcar
+        )
+        campo_comentario = self._campo_comentario(campo, existentes, plano)
         if letra.texto.strip():
             audio["©lyr"] = [letra.texto]
             for atomo in list((audio.tags or {}).keys()):
-                if atomo.startswith(_M4A_FREEFORM_PREFIXO):
-                    chave = atomo[len(_M4A_FREEFORM_PREFIXO) :]
-                    if chave.upper() == "UNSYNCEDLYRICS" or (
-                        eh_campo_traducao(chave) and chave.upper() != campo
-                    ):
+                if atomo.startswith("----:") and atomo.rsplit(":", 1)[-1].upper() == "UNSYNCEDLYRICS":
+                    del audio[atomo]
+            # Campo existente fica; --force sem opt-in só tira a
+            # duplicata exata (qualquer namespace freeform).
+            for chave, restantes in plano.items():
+                for atomo in list((audio.tags or {}).keys()):
+                    if atomo.startswith("----:") and atomo.rsplit(":", 1)[-1].upper() == chave:
                         del audio[atomo]
+                if restantes:
+                    _freeform(chave, restantes)
             if campo and texto_traducao:
-                _freeform(campo, texto_traducao)
+                restantes = plano.get(campo, existentes.get(campo, []))
+                for atomo in list((audio.tags or {}).keys()):
+                    if atomo.startswith("----:") and atomo.rsplit(":", 1)[-1].upper() == campo:
+                        del audio[atomo]
+                _freeform(campo, [texto_traducao, *[v for v in restantes if v != texto_traducao]])
         if (letra.texto_ttml or "").strip():
             _freeform("LYRICS_TTML", letra.texto_ttml)
         if letra.fonte:
@@ -1421,12 +1698,19 @@ class SessaoArquivo:
                         bilingual=letra.bilingue,
                         language=letra.idioma,
                         translation_kind=letra.tipo_traducao,
-                        campo_traducao=campo if texto_traducao else None,
+                        campo_traducao=campo_comentario,
                         ttml_embutido=bool((letra.texto_ttml or "").strip()),
                         ttml_arquivo=letra.ttml_gravado or letra.ttml_arquivo_gravado,
                     ),
                 )
             ]
+        elif plano and campo_comentario is None and audio.get("©cmt"):
+            texto = "\n".join(str(v) for v in audio.get("©cmt") or [])
+            sem_campo = texto
+            for chave in plano:
+                sem_campo = _letra_comentario.remover_campo_da_linha(sem_campo, chave)
+            if sem_campo != texto:
+                audio["©cmt"] = [sem_campo]
 
 
 def ler_arquivo(

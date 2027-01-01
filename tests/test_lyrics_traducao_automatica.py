@@ -715,6 +715,7 @@ def test_comment_automatica_exato_flac_e_mp3(tmp_path, monkeypatch):
         language="en+pt",
         bilingual=True,
         translation_kind="automatica",
+        lyrics_separate_translation=True,
     )
     assert fake_flac["COMMENT"] == esperado
 
@@ -729,6 +730,7 @@ def test_comment_automatica_exato_flac_e_mp3(tmp_path, monkeypatch):
         language="en+pt",
         bilingual=True,
         translation_kind="automatica",
+        lyrics_separate_translation=True,
     )
     comentarios = ID3(str(mp3)).getall("COMM")
     assert [str(c.text[0]) for c in comentarios] == [esperado]

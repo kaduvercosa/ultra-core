@@ -12,8 +12,9 @@ linhas (original/tradução/tempos/palavras):
   linha tem ``xml:id`` e a tradução aponta para ela com ``for``; ``end``
   só aparece quando a fonte o conhece ou quando a próxima linha/palavra
   o delimita -- nenhum tempo é inventado;
-- o campo ``LYRICS-<LANG>`` só com a tradução (padrão quando há tradução
-  estruturada inequívoca), gravado pelas tags sem deslocar a principal;
+- o campo ``LYRICS-<LANG>`` só com a tradução, apenas com
+  ``lyrics_separate_translation=true`` (opt-in; padrão ``false`` é só a
+  principal intercalada), gravado pelas tags sem deslocar a principal;
 - a derivação retroativa a partir do que já está gravado, sem rede e sem
   Google: só acrescenta o que deriva de forma inequívoca, nunca apaga
   nem substitui campo/arquivo existente (tradução humana existente vence
@@ -1126,6 +1127,102 @@ def idioma_do_campo(campo: str) -> str:
     return casamento.group(1).lower() if casamento else ""
 
 
+def campo_eh_traducao_exata_da_principal(
+    principal: object,
+    campo: object,
+    texto_campo: object,
+    idioma: object = "",
+) -> bool:
+    """True só se o campo é exatamente a tradução já intercalada.
+
+    Exato é verso a verso: mesmos timestamps, mesmos textos visíveis e
+    mesmas tags de palavra da segunda linha de cada par da principal
+    bilíngue inequívoca, no idioma do campo (``LYRICS-PT`` só casa com
+    tradução declarada PT quando ``idioma`` traz o par ``en+pt``).
+    Campo com metadado/offset/linha plana/pausa a mais, principal
+    ambígua (três linhas no mesmo tempo, par de textos iguais) ou
+    qualquer divergência devolve ``False``: é alternativa e fica.
+    """
+    nome = str(campo or "").strip().upper()
+    if not eh_campo_traducao(nome):
+        return False
+    _original, idioma_traducao = _idiomas_da_principal(idioma)
+    if idioma_traducao and campo_traducao(idioma_traducao) != nome:
+        return False
+    texto = str(texto_campo or "")
+    if not texto.strip():
+        return False
+    if any(
+        _OFFSET_RE.match(linha.strip()) or _METADADO_LRC_RE.match(linha.strip())
+        for linha in texto.splitlines()
+    ):
+        return False
+    linhas_campo, offset_campo = _analisar_lrc(texto)
+    if offset_campo or not linhas_campo:
+        return False
+    if any(linha.inicio_ms is None or not linha.texto for linha in linhas_campo):
+        return False
+    linhas_principal, offset_principal = _analisar_lrc(str(principal or ""))
+    if offset_principal or not linhas_principal:
+        return False
+    grupos: dict[int, list[_LinhaLrc]] = {}
+    ordem: list[int] = []
+    for linha in linhas_principal:
+        if linha.inicio_ms is None:
+            return False
+        if linha.inicio_ms not in grupos:
+            grupos[linha.inicio_ms] = []
+            ordem.append(linha.inicio_ms)
+        grupos[linha.inicio_ms].append(linha)
+    esperadas: list[tuple[int, str, tuple[PalavraLetra, ...]]] = []
+    for tempo in ordem:
+        grupo = grupos[tempo]
+        if len(grupo) == 1:
+            continue
+        if len(grupo) != 2:
+            return False
+        original, traducao = grupo
+        if not original.texto or not traducao.texto or original.texto == traducao.texto:
+            return False
+        if original.texto == _PAUSA or traducao.texto == _PAUSA:
+            return False
+        esperadas.append((tempo, traducao.texto, traducao.palavras))
+    if not esperadas:
+        return False
+    recebidas = [(linha.inicio_ms, linha.texto, linha.palavras) for linha in linhas_campo]
+    return recebidas == esperadas
+
+
+def plano_remocao_campo_exato(
+    campos: object,
+    principal: object,
+    idioma: object = "",
+) -> dict[str, list[str]]:
+    """``{campo: valores_restantes}`` só dos campos com duplicata exata.
+
+    Valor exatamente igual à tradução já na principal sai do plano;
+    alternativa diferente no mesmo campo (multivalor) ou em outro
+    campo fica na lista de restantes. Campo sem duplicata exata não
+    entra no plano (nada a remover nele).
+    """
+    plano: dict[str, list[str]] = {}
+    if not isinstance(campos, dict):
+        return plano
+    for campo, valores in campos.items():
+        nome = str(campo or "").strip().upper()
+        if not eh_campo_traducao(nome):
+            continue
+        lista = [str(v) for v in valores] if isinstance(valores, (list, tuple)) else [str(valores)]
+        restantes = [
+            valor
+            for valor in lista
+            if not campo_eh_traducao_exata_da_principal(principal, nome, valor, idioma)
+        ]
+        if len(restantes) != len(lista):
+            plano[nome] = restantes
+    return plano
+
+
 def lang_uslt_traducao(idioma: object) -> str:
     """ISO 639-2 do idioma da tradução (leitura de USLT múltiplo)."""
     return uslt_lang(normalizar_idioma(idioma) or None)
@@ -1157,6 +1254,10 @@ class ResultadoDerivadosLetra:
     # Destino plano (ou por palavra com word-sync desligado) subido
     # para sincronizado/linha a partir de fonte local sincronizada.
     campo_atualizado: bool = False
+    # --force com lyrics_separate_translation=false removeu campo
+    # antigo exatamente igual à tradução já na principal (alternativa
+    # diferente nunca sai por aqui).
+    campo_removido: bool = False
     ttml_atualizado: bool = False
     ttml_embutido_atualizado: bool = False
     # UNSYNCEDLYRICS removido só ao lado de principal sincronizada
@@ -1168,6 +1269,7 @@ class ResultadoDerivadosLetra:
         return bool(
             self.campo_acrescentado
             or self.campo_atualizado
+            or self.campo_removido
             or self.ttml_acrescentado
             or self.ttml_atualizado
             or self.ttml_embutido_acrescentado
@@ -1185,7 +1287,8 @@ def aplicar_derivados_letra(
     caminho_audio: str | os.PathLike[str],
     *,
     gravar_ttml: bool = False,
-    campo_traducao_padrao: bool = True,
+    campo_traducao_padrao: bool | None = None,
+    lyrics_separate_translation: bool | None = None,
     formato: object = None,
     local: object = None,
     only_synced_lyrics: bool = True,
@@ -1198,10 +1301,11 @@ def aplicar_derivados_letra(
 
     Com ``formato``/``local`` (lyrics_format/lyrics_location), só
     acrescenta o que a matriz pede e ainda não existe: campo
-    LYRICS-<LANG> (LRC embutida), LYRICS_TTML (TTML embutido),
+    LYRICS-<LANG> (só com ``lyrics_separate_translation=True`` e LRC
+    embutida na matriz), LYRICS_TTML (TTML embutido),
     ``.lrc``/``.ttml`` sidecars e a principal LRC intercalada derivada
     de TTML/campo/sidecar já gravados. Sem formato/local, legado
-    exato: campo padrão + sidecar se ``gravar_ttml``.
+    exato de destinos, mas o campo continua opt-in (padrão desligado).
     ``destinos_exatos`` (objeto com os quatro destinos booleanos) vence
     formato/local, para o legado exato do motor.
 
@@ -1222,11 +1326,16 @@ def aplicar_derivados_letra(
 
     Regras de preservação:
 
-    - campo ``LYRICS-<LANG>`` sincronizado existente nunca é
-      substituído nem apagado (humana existente vence derivação
-      automática; na dúvida, fica); campo plano, ou por palavra com
-      ``lyrics_word_sync=False``, sobe para o sincronizado/linha
-      derivado quando o destino está na matriz;
+    - campo ``LYRICS-<LANG>`` só nasce/sobe com
+      ``lyrics_separate_translation=True`` e LRC embutida na matriz;
+      desligado (padrão), campo existente fica intacto, salvo
+      ``forcar=True`` removendo só o valor exatamente igual à
+      tradução já intercalada na principal final -- alternativa
+      diferente (mesmo campo multivalor ou outro idioma) é preservada;
+      ligado, campo sincronizado existente nunca é substituído
+      (humana existente vence derivação automática; na dúvida, fica)
+      e campo plano, ou por palavra com ``lyrics_word_sync=False``,
+      sobe para o sincronizado/linha derivado;
     - ``.ttml``/``LYRICS_TTML`` sincronizado existente nunca é
       sobrescrito nem apagado; o plano (ou por palavra com word-sync
       desligado) sobe do mesmo jeito, só no destino pedido;
@@ -1236,9 +1345,13 @@ def aplicar_derivados_letra(
       (idempotência), inclusive o COMMENT.
 
     ``gravar_ttml`` segue o opt-in ``lyrics_ttml`` de quem chama; o
-    campo de tradução é o padrão aprovado e só sai com
-    ``campo_traducao_padrao=False`` explícito. Sem principal ou com
-    derivação ambígua, devolve o motivo e não toca no arquivo.
+    campo de tradução segue ``lyrics_separate_translation`` (padrão
+    ``False``: só a principal intercalada, Neutron intacta).
+    ``campo_traducao_padrao=True`` explícito é o nome legado do mesmo
+    opt-in; ``lyrics_separate_translation`` vence quando os dois vêm.
+    Sem principal ou com derivação ambígua, devolve o motivo e não
+    toca no arquivo -- exceto a remoção exata do ``--force`` acima,
+    que só depende da principal já gravada.
     Só sincronizada, em qualquer hipótese: principal/TTML existente
     sem tempos não gera derivado novo e nada existente é apagado sem
     substituto sincronizado; ``only_synced_lyrics=False`` antigo é
@@ -1259,6 +1372,12 @@ def aplicar_derivados_letra(
     destinos = destinos_exatos
     if destinos is None and (formato is not None or local is not None):
         destinos = destinos_letra(formato, local)
+    if lyrics_separate_translation is not None:
+        traducao_separada = bool(lyrics_separate_translation)
+    elif campo_traducao_padrao is not None:
+        traducao_separada = bool(campo_traducao_padrao)
+    else:
+        traducao_separada = bool(getattr(destinos, "traducao_separada", False))
     try:
         tags = ler_tags(caminho)
     except Exception as erro:  # arquivo ilegível: retroativo não derruba o lote
@@ -1319,6 +1438,11 @@ def aplicar_derivados_letra(
         for chave, valores in tags.items()
         if eh_campo_traducao(chave) and any(v.strip() for v in valores)
     }
+    campos_valores_existentes = {
+        chave: [v for v in valores if v.strip()]
+        for chave, valores in tags.items()
+        if eh_campo_traducao(chave) and any(v.strip() for v in valores)
+    }
     campo_existente = next(iter(campos_existentes), None)
     traducao_existente = campos_existentes.get(campo_existente or "", "") or None
     valores_campo_existente = [v for v in tags.get(campo_existente or "", []) if v.strip()]
@@ -1326,6 +1450,59 @@ def aplicar_derivados_letra(
         letra_comentario.source_from_comment(comentario) or ""
     )
     destino_idioma = idioma.split("+")[-1] if "+" in idioma else idioma_do_campo(campo_existente or "")
+
+    def _remover_campo_exato_cedo(motivo: str) -> ResultadoDerivadosLetra | None:
+        """--force sem campo separado: só a duplicata exata sai.
+
+        Vale mesmo quando nenhuma derivação nova entra (ambígua,
+        humana preservada, duração): a prova é a principal já
+        gravada. Fora da matriz LRC embutida, campo existente é
+        destino fora da matriz e fica intacto.
+        """
+        if traducao_separada or not forcar or not principal:
+            return None
+        if destinos is not None and not destinos.lrc_embutida:
+            return None
+        plano = plano_remocao_campo_exato(campos_valores_existentes, principal, idioma)
+        if not plano:
+            return None
+        restantes_todos = {
+            chave: plano.get(chave, valores) for chave, valores in campos_valores_existentes.items()
+        }
+        campo_restante = next((chave for chave, valores in restantes_todos.items() if valores), None)
+        novas: dict[str, str | list[str]] = {chave: valores for chave, valores in plano.items() if valores}
+        remover = {chave for chave, valores in plano.items() if not valores}
+        comentario_atualizado = False
+        if comentario and campo_restante is None:
+            texto_comentario = "\n".join(comentario)
+            sem_campo = texto_comentario
+            for chave in plano:
+                sem_campo = letra_comentario.remover_campo_da_linha(sem_campo, chave)
+            if sem_campo != texto_comentario:
+                novas["COMMENT"] = sem_campo
+                comentario_atualizado = True
+        gravar_tags(
+            caminho,
+            novas,
+            opcoes=OpcoesTags(
+                remover_chaves=remover,
+                lyrics_word_sync=bool(lyrics_word_sync),
+                lyrics_separate_translation=True,
+                lyrics_preserve_field_values=True,
+            ),
+        )
+        return ResultadoDerivadosLetra(
+            campo_traducao=campo_restante,
+            campo_removido=True,
+            ttml=ttml_existente,
+            ttml_embutido=bool(ttml_embutido_existente),
+            lrc=lrc_existente,
+            motivo=motivo,
+            bilingue="+" in idioma,
+            sincronizada=texto_lrc_sincronizado_valido(principal),
+            fonte=fonte_tags,
+            comentario_atualizado=comentario_atualizado,
+        )
 
     # Candidatas locais: (estruturada, fonte, veio_da_principal).
     candidatas: list[tuple[LetraEstruturada, str, bool]] = []
@@ -1403,12 +1580,16 @@ def aplicar_derivados_letra(
                 False,
             )
     if not candidatas:
+        motivo_ambiguo = "derivação ambígua: principal/campo não casam de forma inequívoca"
+        removido_cedo = _remover_campo_exato_cedo(motivo_ambiguo)
+        if removido_cedo is not None:
+            return removido_cedo
         return ResultadoDerivadosLetra(
             campo_traducao=campo_existente,
             ttml=ttml_existente,
             ttml_embutido=bool(ttml_embutido_existente),
             lrc=lrc_existente,
-            motivo="derivação ambígua: principal/campo não casam de forma inequívoca",
+            motivo=motivo_ambiguo,
         )
 
     def _chave_candidata(item: tuple[LetraEstruturada, str, bool]) -> tuple:
@@ -1428,6 +1609,9 @@ def aplicar_derivados_letra(
     estruturada, fonte_estruturada, estruturada_da_principal = max(candidatas, key=_chave_candidata)
 
     def _resultado_sem_tocar(motivo: str) -> ResultadoDerivadosLetra:
+        removido_cedo = _remover_campo_exato_cedo(motivo)
+        if removido_cedo is not None:
+            return removido_cedo
         return ResultadoDerivadosLetra(
             campo_traducao=campo_existente,
             ttml=ttml_existente,
@@ -1582,7 +1766,7 @@ def aplicar_derivados_letra(
         else:
             principal_traducao_sem_par = True
 
-    quer_campo = campo_traducao_padrao and (destinos is None or destinos.lrc_embutida)
+    quer_campo = traducao_separada and (destinos is None or destinos.lrc_embutida)
     quer_ttml_arquivo = gravar_ttml if destinos is None else destinos.ttml_arquivo
     quer_ttml_embutido = bool(destinos and destinos.ttml_embutida)
     quer_lrc_arquivo = bool(destinos and destinos.lrc_arquivo)
@@ -1944,11 +2128,55 @@ def aplicar_derivados_letra(
         except OSError:
             lrc_presente = destino_lrc.is_file()
 
+    # --force sem campo separado: duplicata exata da tradução já na
+    # principal final sai (inclusive quando a principal acabou de
+    # subir de monolíngue+campo p/ intercalada); alternativa fica.
+    # Fora da matriz LRC embutida, campo é destino fora e não sai.
+    principal_nova_pre = novas_tags.get("LYRICS")
+    principal_final_pre = (
+        principal_nova_pre if isinstance(principal_nova_pre, str) and principal_nova_pre else principal
+    )
+    idioma_final_pre = novas_tags.get("LYRICS_LANG")
+    if not isinstance(idioma_final_pre, str) or not idioma_final_pre:
+        idioma_final_pre = (
+            f"{estruturada.idioma_original}+{estruturada.idioma_traducao}"
+            if estruturada.bilingue and estruturada.idioma_original and estruturada.idioma_traducao
+            else idioma
+        )
+    campo_removido = False
+    remover_campo_exato: set[str] = set()
+    if (
+        forcar
+        and not traducao_separada
+        and principal_final_pre
+        and (destinos is None or destinos.lrc_embutida)
+    ):
+        plano_exato = plano_remocao_campo_exato(
+            campos_valores_existentes, principal_final_pre, idioma_final_pre
+        )
+        if plano_exato:
+            campo_removido = True
+            restantes_todos = {
+                chave: plano_exato.get(chave, valores) for chave, valores in campos_valores_existentes.items()
+            }
+            for chave, restantes in plano_exato.items():
+                if restantes:
+                    novas_tags[chave] = restantes
+                else:
+                    remover_campo_exato.add(chave)
+            campo = next((chave for chave, valores in restantes_todos.items() if valores), None)
     # Sufixo do slot 07 só nomeia o que existe de fato ao fim; sem linha
     # de letra no COMMENT não se inventa fonte.
     comentario_atualizado = False
     fonte = letra_comentario.source_from_comment(comentario) or fonte_tags or fonte_estruturada
-    if fonte and (campo or ttml_presente or ttml_embutido or principal_atualizada or principal_acrescentada):
+    if fonte and (
+        campo
+        or campo_removido
+        or ttml_presente
+        or ttml_embutido
+        or principal_atualizada
+        or principal_acrescentada
+    ):
         bilingue = bool(
             estruturada.bilingue
             or next((v for v in tags.get("LYRICS_BILINGUAL", []) if v.strip()), "") == "1"
@@ -1977,6 +2205,14 @@ def aplicar_derivados_letra(
         if linha not in letra_comentario.extract_flac_lines(comentario) and mesclado != atual:
             novas_tags["COMMENT"] = mesclado
             comentario_atualizado = True
+    if campo_removido and campo is None and "COMMENT" not in novas_tags and comentario:
+        texto_comentario = "\n".join(comentario)
+        sem_campo = texto_comentario
+        for chave_removida in remover_campo_exato:
+            sem_campo = letra_comentario.remover_campo_da_linha(sem_campo, chave_removida)
+        if sem_campo != texto_comentario:
+            novas_tags["COMMENT"] = sem_campo
+            comentario_atualizado = True
     # UNSYNCEDLYRICS ao lado de principal sincronizada válida sai no
     # upgrade (player não pode escolher a plana); sem sincronizada,
     # o existente fica intacto -- nada novo plano é gravado.
@@ -1987,13 +2223,18 @@ def aplicar_derivados_letra(
         and texto_lrc_sincronizado_valido(principal_final)
         and (destinos is None or destinos.lrc_embutida)
     )
-    if novas_tags or unsynced_removido:
+    remover_final = set(remover_campo_exato)
+    if unsynced_removido:
+        remover_final.add("UNSYNCEDLYRICS")
+    if novas_tags or remover_final:
         gravar_tags(
             caminho,
             novas_tags,
             opcoes=OpcoesTags(
-                remover_chaves={"UNSYNCEDLYRICS"} if unsynced_removido else frozenset(),
+                remover_chaves=remover_final,
                 lyrics_word_sync=bool(lyrics_word_sync),
+                lyrics_separate_translation=bool(traducao_separada),
+                lyrics_preserve_field_values=bool(campo_removido),
             ),
         )
     motivos = []
@@ -2029,6 +2270,7 @@ def aplicar_derivados_letra(
         sincronizada=estruturada.sincronizada,
         fonte=fonte_estruturada or fonte_tags,
         campo_atualizado=campo_atualizado,
+        campo_removido=campo_removido,
         ttml_atualizado=ttml_atualizado,
         ttml_embutido_atualizado=ttml_embutido_atualizado,
         unsynced_removido=unsynced_removido,

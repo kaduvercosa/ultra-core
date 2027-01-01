@@ -303,6 +303,7 @@ def test_motor_word_padrao_linha_traducao_mesmo_timestamp_e_true_preserva(tmp_pa
             lyrics_format="ambos",
             lyrics_location="ambos",
             lyrics_word_sync=word,
+            lyrics_separate_translation=True,
         )
         resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True)
         assert resultado["success"] is True
@@ -407,7 +408,9 @@ def test_campo_plano_sobe_e_campo_sincronizado_preservado(tmp_path):
             "LYRICS_SOURCE": "Qobuz",
         },
     )
-    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida")
+    resultado = aplicar_derivados_letra(
+        arquivo, formato="lrc", local="embutida", lyrics_separate_translation=True
+    )
     assert resultado.campo_atualizado is True
     assert ler_tags(arquivo)["LYRICS-PT"] == [TRADUCAO]
     # Já sincronizado: retroativo não mexe nem rebaixa.
@@ -633,7 +636,9 @@ def test_retroativo_ttml_campo_e_sidecar_planos_ou_word_sobem_por_destino(tmp_pa
             "LYRICS_LANG": "en+pt",
         },
     )
-    resultado = aplicar_derivados_letra(campo, formato="lrc", local="embutida")
+    resultado = aplicar_derivados_letra(
+        campo, formato="lrc", local="embutida", lyrics_separate_translation=True
+    )
     assert resultado.campo_atualizado is True
     assert ler_tags(campo)["LYRICS-PT"] == [TRADUCAO]
 
@@ -698,9 +703,11 @@ def test_existente_lrcred_alem_da_duracao_nao_rebaixa_na_proxima(tmp_path):
     resultado = _engine(monolingue).fetch_and_inject(
         arquivo, "Artista", "PRISCILLA HIGH", "Álbum", quiet=True, duration=132
     )
-    # Mantida ou convertida localmente: nunca rebaixada p/ monolíngue.
-    assert resultado["success"] is True
+    # Mantida: nunca rebaixada p/ monolíngue e campo separado não
+    # nasce por padrão (sem opt-in, nada novo a gravar).
+    assert resultado["kept_existing"] is True
     assert resultado["bilingual"] is True
+    assert "LYRICS-PT" not in ler_tags(arquivo)
     assert ler_tags(arquivo)["LYRICS"] == [bilingue]
 
 
@@ -1022,7 +1029,9 @@ def test_retroativo_bom_word_true_intercala_traducao_na_ordem(tmp_path):
             "LYRICS_TTML": ttml_bilingue,
         },
     )
-    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", lyrics_word_sync=True)
+    resultado = aplicar_derivados_letra(
+        arquivo, formato="lrc", local="embutida", lyrics_word_sync=True, lyrics_separate_translation=True
+    )
     assert resultado.principal_atualizada is True
     principal = ler_tags(arquivo)["LYRICS"][0]
     assert principal.index("Hello") < principal.index("Olá mundo") < principal.index("Again")
@@ -1052,7 +1061,9 @@ def test_retroativo_bilingue_linha_fora_da_duracao_corrige_principal_e_campo(tmp
             "LYRICS_TTML": ttml_valido,
         },
     )
-    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", duracao=120)
+    resultado = aplicar_derivados_letra(
+        arquivo, formato="lrc", local="embutida", duracao=120, lyrics_separate_translation=True
+    )
     assert resultado.principal_atualizada is True
     principal = ler_tags(arquivo)["LYRICS"][0]
     assert "[01:50.000]Again" in principal
@@ -1118,7 +1129,9 @@ def test_retroativo_corrige_principal_e_campo_nos_mesmos_tempos(tmp_path):
             "LYRICS_TTML": ttml_bilingue,
         },
     )
-    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", duracao=120)
+    resultado = aplicar_derivados_letra(
+        arquivo, formato="lrc", local="embutida", duracao=120, lyrics_separate_translation=True
+    )
     assert resultado.principal_atualizada is True
     assert resultado.campo_atualizado is True
     assert "[01:50.000]De novo" in ler_tags(arquivo)["LYRICS"][0]
@@ -1154,7 +1167,9 @@ def test_campo_realinhado_preserva_traducao_alternativa_flac(tmp_path):
             "LYRICS_TTML": _ttml_bilingue_valido(),
         },
     )
-    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", duracao=120)
+    resultado = aplicar_derivados_letra(
+        arquivo, formato="lrc", local="embutida", duracao=120, lyrics_separate_translation=True
+    )
     assert resultado.campo_atualizado is True
     assert ler_tags(arquivo)["LYRICS-PT"] == [
         "[00:01.000]Olá mundo\n[01:50.000]De novo",
