@@ -19,8 +19,23 @@ from typing import Any
 
 from ultra_core.auxiliares.arquivos import anexar_texto, atomic_writer
 from ultra_core.biblioteca.nomes import sanitizar_componente
+from ultra_core.explicito import eh_explicito, tem_marcador_explicito, titulo_sem_marcador_explicito
 
 Sanitizar = Callable[[str], str]
+
+
+def _titulo_com_e(titulo: Any, dados: dict[str, Any]) -> str:
+    """Título do Tracklist com ``[E]`` único, sem duplicar marcador.
+
+    ``explicito`` passa pelo parsing robusto (``"false"``/``"0"``
+    não ganha ``[E]`` e tira o marcador que veio no título); sem
+    ``explicito`` informado, o marcador do próprio título manda.
+    """
+    texto = str(titulo or "")
+    informado = dados.get("explicito")
+    explicito = eh_explicito(informado) if informado is not None else tem_marcador_explicito(texto)
+    base = titulo_sem_marcador_explicito(texto)
+    return f"{base} [E]" if explicito and base else base
 
 
 def caminho_tracklist(dirn: str, titulo_album: str, sanitizar: Sanitizar = sanitizar_componente) -> str:
@@ -77,9 +92,8 @@ def gerar_tracklist(
     )
 
     with atomic_writer(tracklist_path, "w") as f:
-        explicit_tag = " [E]" if album.get("explicito") else ""
         f.write("=" * 70 + "\n")
-        f.write(f"ÁLBUM : {titulo}{explicit_tag}\n")
+        f.write(f"ÁLBUM : {_titulo_com_e(titulo, album)}\n")
         if compositor != "N/A":
             f.write(f"COMPOSITOR : {compositor}\n")
         f.write(f"MAIN ART. : {artista}\n")
@@ -99,8 +113,7 @@ def gerar_tracklist(
                 current_disc = disc_num
 
             t_num = _rotulo_faixa(faixa.get("numero"), disc_num, total_discos)
-            explicit_flag = " [E]" if faixa.get("explicito") else ""
-            t_title = f"{faixa.get('titulo') or 'Unknown Title'}{explicit_flag}"
+            t_title = _titulo_com_e(faixa.get("titulo") or "Unknown Title", faixa)
             duration = int(faixa.get("duracao") or 0)
             mins, secs = divmod(duration, 60)
             dur_str = f"[{mins:02}:{secs:02}]"
