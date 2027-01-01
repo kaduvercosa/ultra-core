@@ -651,19 +651,34 @@ def pick_translation_lang(doc: TTMLDocument, target: str = "pt-br", *, automatic
     do alvo só é reserva quando há alvo. Automática fora do alvo
     nunca entra.
     """
-    target = (target or "").strip().lower()
+    target = (target or "").strip().lower().replace("_", "-")
     if not target:
         return None
     base = target.split("-")[0]
-    original = (doc.language or "").lower().split("-")[0]
-    if original == base:
+    original_completo = (doc.language or "").strip().lower().replace("_", "-")
+    original = original_completo.split("-")[0]
+
+    def _escrita(idioma: str) -> str:
+        return next(
+            (parte for parte in idioma.split("-")[1:] if len(parte) == 4 and parte.isalpha()),
+            "",
+        )
+
+    def _escritas_distintas(a: str, b: str) -> bool:
+        # zh-Hant x zh-Hans: mesma base, escritas distintas declaradas
+        # são tradução de verdade, não dueto nem idioma do original.
+        return bool(_escrita(a) and _escrita(b) and _escrita(a) != _escrita(b))
+
+    if original == base and not _escritas_distintas(original_completo, target):
         return None
 
     available = {lang.lower(): lang for lang in doc.translations if doc.translations[lang]}
     order = ["pt-br", "pt"] if base == "pt" else [target, base]
     candidatas_alvo = [w for w in order if w in available]
     candidatas_alvo += [
-        low for low in sorted(available) if low.startswith(base + "-") and low not in candidatas_alvo
+        low
+        for low in sorted(available)
+        if low.startswith(base + "-") and low not in candidatas_alvo and not _escritas_distintas(low, target)
     ]
 
     def _do_alvo(automatica: bool):
@@ -687,8 +702,15 @@ def pick_translation_lang(doc: TTMLDocument, target: str = "pt-br", *, automatic
     fora = []
     for low, lang in available.items():
         partes = low.replace("_", "-").split("-")
+        # Mesma base do original só entra com escrita distinta
+        # declarada (zh-Hans sobre zh-Hant); mesma escrita continua
+        # sendo segunda voz/legenda do próprio idioma, fora.
+        mesma_base_original = partes[0] == original and not _escritas_distintas(
+            original_completo, low.replace("_", "-")
+        )
         if (
-            partes[0] in (base, original, "", "unknown", "translated", "und", "unk", "zxx")
+            partes[0] in (base, "", "unknown", "translated", "und", "unk", "zxx")
+            or mesma_base_original
             or "latn" in partes[1:]
             or translation_is_automatic(doc, lang)
         ):

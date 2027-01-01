@@ -1313,3 +1313,30 @@ def test_local_ttml_escritas_distintas_nao_e_dueto(tmp_path):
     assert 'xml:lang="zh-Hans"' in conteudo
     assert "我愛你我想和你在一起" in conteudo
     assert "我爱你我想和你在一起" in conteudo
+
+
+def test_local_ttml_escritas_distintas_ida_e_volta_lrc(tmp_path):
+    from ultra_core.letras.ttml import aplicar_derivados_letra
+
+    # Ida e volta: LRC zh-Hant+zh-Hans -> TTML -> LRC com alvo padrão
+    # mantém a segunda escrita como reserva humana fora do alvo.
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    (tmp_path / "faixa.lrc").write_text(
+        "[la:zh-Hant+zh-Hans]\n"
+        "[00:01.000]我愛你我想和你在一起\n"
+        "[00:01.000]我爱你我想和你在一起\n"
+        "[00:05.000]你是我等待了很久的人\n"
+        "[00:05.000]你是我等待了很久的人啊\n",
+        encoding="utf-8",
+    )
+    ida = aplicar_derivados_letra(arquivo, formato="ttml", local="arquivo", idioma_alvo="pt-BR")
+    assert ida.ttml_acrescentado is True
+    (tmp_path / "faixa.lrc").unlink()
+    volta = aplicar_derivados_letra(arquivo, formato="lrc", local="arquivo", idioma_alvo="pt-BR")
+    assert volta.lrc_acrescentado is True
+    assert volta.bilingue is True
+    assert volta.idioma == "zh-hant+zh-hans"
+    conteudo = (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
+    assert "[la:zh-hant+zh-hans]" in conteudo
+    assert "我愛你我想和你在一起" in conteudo
+    assert "我爱你我想和你在一起" in conteudo
