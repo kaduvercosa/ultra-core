@@ -238,7 +238,13 @@ def _rodar(config: Config, programa: str, args: list[str], *, simular: bool = Fa
     else:
         comando = resolucao.comando
         ambiente = resolucao.ambiente()
-    completo = [*comando, *args, *config.flags(programa)]
+    # Flags salvas são opções do dono: entram ANTES do `--`, nunca
+    # como posicionais depois dele (pasta começando com `-`).
+    if "--" in args:
+        corte = args.index("--")
+        completo = [*comando, *args[:corte], *config.flags(programa), *args[corte:]]
+    else:
+        completo = [*comando, *args, *config.flags(programa)]
     if not simular and "--atalho" in completo and _partida.repasse_baixa(args, programa):
         # Repasse direto que baixa no Atalho (`udl deezer dl
         # --atalho LINK`): o banner é do pai (primeira thread); o
@@ -685,8 +691,12 @@ def _buscar(config: Config, args: list[str], *, comparar: bool) -> int:
 
 def _compartilhado(config: Config, comando: str, args: list[str]) -> int:
     em, simular, resto = _extrair_orquestrador(args, preservar_separador=True)
-    # Antes do `--` é flag; depois é posicional do dono (pasta).
+    # Antes do `--` é flag; depois é posicional do dono (pasta/link).
+    # Opção só se detecta antes; posicional (URL/pasta) vale dos dois
+    # lados p/ destino e validação de tags.
     antes = resto[: resto.index("--")] if "--" in resto else resto
+    depois = resto[resto.index("--") + 1 :] if "--" in resto else []
+    posicionais = [arg for arg in antes if not arg.startswith("-")] + depois
     ajuda = _pediu_ajuda_flags(resto)
 
     def args_do_dono(programa: str) -> list[str]:
@@ -736,10 +746,8 @@ def _compartilhado(config: Config, comando: str, args: list[str]) -> int:
         alvos = (em,)
     else:
         alvos = ()
-        # URL entre os argumentos decide sozinha.
-        for arg in antes:
-            if arg.startswith("-"):
-                continue
+        # URL entre os posicionais decide sozinha (inclusive após `--`).
+        for arg in posicionais:
             try:
                 referencia = rotear(arg)
             except ErroUso:
@@ -772,9 +780,7 @@ def _compartilhado(config: Config, comando: str, args: list[str]) -> int:
         # Tags corrige pasta já baixada: URL não é pasta, e
         # repassá-la como posicional só virava erro confuso do
         # dono (ou destino chutado pela URL). Recusa nomeada.
-        for arg in antes:
-            if arg.startswith("-"):
-                continue
+        for arg in posicionais:
             try:
                 referencia = rotear(arg)
             except ErroUso:
@@ -785,6 +791,21 @@ def _compartilhado(config: Config, comando: str, args: list[str]) -> int:
                     "passe a pasta local e o programa, ex.: "
                     "udl tags <pasta> --em tidal"
                 )
+    if (
+        not ajuda
+        and comando not in _COMPARTILHADOS_BAIXA
+        and comando != "atalho"
+        and any(arg in ("--atalho", "--atalho-json") for programa in alvos for arg in config.flags(programa))
+    ):
+        # --atalho salvo nas flags do dono contornaria a recusa acima:
+        # a chamada efetiva é a mesma, a recusa também.
+        raise ErroUso(
+            f"`udl {comando}` não roda no Atalho: é modo de terminal "
+            f"(pode perguntar e não emite progresso de download); "
+            f"rode no terminal, ex.: udl {comando} --em tidal "
+            "(--atalho vale p/ dl, fila baixar e retry; "
+            "remova --atalho das flags salvas do programa)"
+        )
     if comando == "cleanup" and not simular and not _pediu_ajuda_flags(resto):
         # cleanup é força explícita da lixeira (ignora o throttle de
         # 24h); --dry-run digitado ou do perfil nunca apaga.

@@ -1261,3 +1261,25 @@ def test_partida_tags_nao_abre_banner_e_perfil_igual():
     assert _partida.repasse_baixa(["dl", "https://tidal.com/album/1", "--atalho"], "tidal")
     assert _partida.comando_baixa(["--perfil=casa", "dl", "https://tidal.com/album/1", "--atalho"])
     assert not _partida.comando_baixa(["--perfil=", "dl", "https://tidal.com/album/1", "--atalho"])
+
+
+def test_devin119_separador_flags_salvas_e_atalho_salvo(ambiente, capsys):
+    # Link após `--` continua definindo o dono da playlist.
+    assert main(["sync-playlist", "--", "https://tidal.com/playlist/x"]) == 0
+    assert chamadas(ambiente)[-1] == ["tdl", "sync-playlist", "--", "https://tidal.com/playlist/x"]
+    # URL de tags após `--` também é recusada, mesmo com --em.
+    assert main(["tags", "--em", "tidal", "--", "https://tidal.com/album/1"]) == 2
+    assert "pasta já baixada" in capsys.readouterr().err
+    # Flags salvas são opções: entram antes do `--`, não posicionais.
+    assert main(["config", "set", "--perfil", "casa", "programa_padrao", "tidal"]) == 0
+    assert main(["config", "set", "flags_tidal", "--perfil viagem"]) == 0
+    capsys.readouterr()
+    assert main(["--perfil", "casa", "tags", "--em", "tidal", "--", "-pasta"]) == 0
+    assert chamadas(ambiente)[-1] == ["tdl", "tags", "--perfil", "viagem", "--", "-pasta"]
+    # --atalho salvo nas flags não contorna a recusa de tags.
+    assert main(["config", "set", "flags_tidal", "--atalho"]) == 0
+    capsys.readouterr()
+    total = len(chamadas(ambiente))
+    assert main(["tags", "pasta", "--em", "tidal"]) == 2
+    assert "não roda no Atalho" in capsys.readouterr().err
+    assert len(chamadas(ambiente)) == total
