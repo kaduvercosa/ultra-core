@@ -527,3 +527,333 @@ def test_adaptadores_ttml_humana_fora_do_alvo_reserva():
         assert candidata.language == idioma
         if bilingue:
             assert candidata.translation_kind == "humana"
+
+
+# ------------------------------------- Devin #126: cinco achados
+ES_EN2 = (
+    "[00:01.000]Yo te quiero conmigo siempre\n"
+    "[00:01.000]I love you and I want you with me\n"
+    "[00:05.000]Eres la persona que esperé\n"
+    "[00:05.000]You are the one I waited for"
+)
+ES_PT2 = (
+    "[00:01.000]Yo te quiero conmigo siempre\n"
+    "[00:01.000]Eu amo você e quero você comigo\n"
+    "[00:05.000]Eres la persona que esperé\n"
+    "[00:05.000]Você é quem eu esperei"
+)
+PT2 = "[00:01.000]Eu amo você e quero você comigo\n[00:05.000]Você é quem eu esperei"
+EN2 = "[00:01.000]I love you and I want you with me\n[00:05.000]You are the one I waited for"
+
+
+def test_bilingue_fora_do_alvo_empate_elegivel_automatica_nao_descarta(tmp_path, monkeypatch):
+    # Existente es+en e candidata es+en da mesma fonte (empate de
+    # classe/rank/tipo): com opt-in, a seleção presume a classe da
+    # entrega automática (1) e traduz o original em vez de descartar.
+    import ultra_core.letras.engine as modulo
+    from ultra_core.letras import classe_traducao as _classe
+    from ultra_core.letras.traducao_automatica import TraducaoAutomatica
+
+    assert _classe("es+en", True, "humana", traducao_automatica=True, assumida=True) == 1
+    assert _classe("es+en", True, "humana", traducao_automatica=True) == 2
+    assert _classe("en+unknown", True, "humana", traducao_automatica=True, assumida=True) == 2
+    es_en = _cand("LrcRed", "es+en", True, "humana", ES_EN2)
+    assert not decidir_substituicao_letra(es_en, _cand("LrcRed", "es+en", True, "humana", ES_EN2))
+    assert decidir_substituicao_letra(
+        es_en, _cand("LrcRed", "es+en", True, "humana", ES_EN2), traducao_automatica=True
+    )
+    # PT automática gravada não cai p/ a presumida em empate.
+    pt_auto = _cand("LrcRed", "en+pt", True, "automatica")
+    assert not decidir_substituicao_letra(
+        pt_auto, _cand("LrcRed", "es+en", True, "humana", ES_EN2), traducao_automatica=True
+    )
+    monkeypatch.setattr(
+        modulo,
+        "traduzir_lrc_automatico",
+        lambda *a, **k: TraducaoAutomatica(lrc=PT2, idioma_origem="es", idioma_destino="pt-BR"),
+    )
+    arquivo = _arquivo_com_letra(tmp_path, "es+en", texto=ES_EN2)
+    engine = _engine(
+        {"lrcred": _cand("LrcRed", "es+en", True, "humana", ES_EN2)},
+        lyrics_auto_translation=True,
+    )
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True)
+    assert resultado["success"] is True
+    assert resultado["translation_kind"] == "automatica"
+    assert resultado["language"] == "es+pt-BR"
+    assert ler_tags(arquivo)["LYRICS"] == [ES_PT2]
+    assert ler_tags(arquivo)["LYRICS_LANG"] == ["es+pt-BR"]
+
+
+def test_bilingue_fora_do_alvo_falha_automatica_nao_piora(tmp_path, monkeypatch):
+    # Google falha: a candidata empatada volta à classe real e a
+    # existente es+en fica byte a byte (kept_existing, pendência).
+    import ultra_core.letras.engine as modulo
+
+    monkeypatch.setattr(modulo, "traduzir_lrc_automatico", lambda *a, **k: None)
+    arquivo = _arquivo_com_letra(tmp_path, "es+en", texto=ES_EN2)
+    engine = _engine(
+        {"lrcred": _cand("LrcRed", "es+en", True, "humana", ES_EN2)},
+        lyrics_auto_translation=True,
+    )
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True)
+    assert resultado["kept_existing"] is True
+    assert resultado["translation_pending"] is True
+    assert ler_tags(arquivo)["LYRICS"] == [ES_EN2]
+    assert ler_tags(arquivo)["LYRICS_LANG"] == ["es+en"]
+
+
+def _candidata_ttml_bilingue():
+    from ultra_core.letras.ttml import LetraEstruturada, LinhaLetra, PalavraLetra
+
+    estruturada = LetraEstruturada(
+        linhas=(
+            LinhaLetra(
+                texto="I love you and I want you with me",
+                inicio_ms=1000,
+                fim_ms=4000,
+                traducao="Yo te quiero conmigo siempre",
+                palavras=(
+                    PalavraLetra(texto="I", inicio_ms=1000, fim_ms=1400, espaco_apos=True),
+                    PalavraLetra(texto="love", inicio_ms=1400, fim_ms=2000, espaco_apos=True),
+                    PalavraLetra(texto="you", inicio_ms=2000, fim_ms=4000),
+                ),
+                agente="v1",
+                secao="Verse",
+            ),
+            LinhaLetra(
+                texto="You are the one I waited for",
+                inicio_ms=5000,
+                fim_ms=8000,
+                traducao="Eres la persona que esperé",
+                palavras=(
+                    PalavraLetra(texto="You", inicio_ms=5000, fim_ms=5600, espaco_apos=True),
+                    PalavraLetra(texto="are", inicio_ms=5600, fim_ms=8000),
+                ),
+                agente="v1",
+                secao="Verse",
+            ),
+        ),
+        idioma_original="en",
+        idioma_traducao="es",
+        tipo_traducao="humana",
+        agentes={"v1": "person"},
+    )
+    candidata = _cand(
+        "LrcRed",
+        "en+es",
+        True,
+        "humana",
+        "[00:01.000]I love you and I want you with me\n"
+        "[00:01.000]Yo te quiero conmigo siempre\n"
+        "[00:05.000]You are the one I waited for\n"
+        "[00:05.000]Eres la persona que esperé",
+    )
+    candidata.estruturada = estruturada
+    return candidata
+
+
+def test_automatica_sobre_ttml_bilingue_preserva_estrutura_word_sync(tmp_path, monkeypatch):
+    # Automática sobre TTML bilíngue: palavras/fins/agentes/seções
+    # sobrevivem no TTML e o LRC sai no nível da configuração.
+    import ultra_core.letras.engine as modulo
+    from ultra_core.letras.traducao_automatica import TraducaoAutomatica
+
+    monkeypatch.setattr(
+        modulo,
+        "traduzir_lrc_automatico",
+        lambda *a, **k: TraducaoAutomatica(lrc=PT2, idioma_origem="en", idioma_destino="pt-BR"),
+    )
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    engine = _engine(
+        {"lrcred": _candidata_ttml_bilingue()},
+        lyrics_auto_translation=True,
+        lyrics_word_sync=True,
+        lyrics_format="ambos",
+        lyrics_location="ambos",
+        lyrics_separate_translation=True,
+    )
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True)
+    assert resultado["success"] is True
+    assert resultado["translation_kind"] == "automatica"
+    tags = ler_tags(arquivo)
+    assert "<00:01.000>I <00:01.400>love <00:02.000>you" in tags["LYRICS"][0]
+    assert "[00:01.000]Eu amo você e quero você comigo" in tags["LYRICS"][0]
+    assert tags["LYRICS-PT"] == [PT2]
+    ttml = (tmp_path / "faixa.ttml").read_text(encoding="utf-8")
+    assert 'itunes:timing="Word"' in ttml
+    assert '<span begin="00:00:01.000" end="00:00:01.400">I</span>' in ttml
+    assert '<span begin="00:00:02.000" end="00:00:04.000">you</span>' in ttml
+    assert 'ttm:agent="v1"' in ttml
+    assert 'itunes:song-part="Verse"' in ttml
+    assert 'xml:lang="pt-BR"' in ttml
+    assert "Eu amo você e quero você comigo" in ttml
+    assert tags["LYRICS_TTML"][0] == ttml or "Eu amo você" in tags["LYRICS_TTML"][0]
+
+    # word-sync desligado (padrão): LRC e TTML por linha, PT fica.
+    arquivo2 = flac_minimo(tmp_path / "outra.flac")
+    engine2 = _engine(
+        {"lrcred": _candidata_ttml_bilingue()},
+        lyrics_auto_translation=True,
+        lyrics_format="ambos",
+        lyrics_location="ambos",
+    )
+    resultado2 = engine2.fetch_and_inject(arquivo2, "Artista", "Faixa", "Álbum", quiet=True)
+    assert resultado2["success"] is True
+    assert "<00:" not in ler_tags(arquivo2)["LYRICS"][0]
+    assert "[00:01.000]Eu amo você e quero você comigo" in ler_tags(arquivo2)["LYRICS"][0]
+    ttml2 = (tmp_path / "outra.ttml").read_text(encoding="utf-8")
+    assert 'itunes:timing="Line"' in ttml2
+    assert "<span" not in ttml2
+    assert "Eu amo você e quero você comigo" in ttml2
+    assert "LYRICS-PT" not in ler_tags(arquivo2)  # separate=false padrão
+
+
+def test_pendencia_compara_quatro_destinos(tmp_path):
+    from ultra_core.letras.ttml import LetraEstruturada, LinhaLetra, renderizar_ttml
+
+    estruturada_pt = LetraEstruturada(
+        linhas=(
+            LinhaLetra(
+                texto="I love you and I want you with me",
+                inicio_ms=1000,
+                traducao="Eu amo você e quero você comigo",
+            ),
+            LinhaLetra(
+                texto="You are the one I waited for", inicio_ms=5000, traducao="Você é quem eu esperei"
+            ),
+        ),
+        idioma_original="en",
+        idioma_traducao="pt-BR",
+        tipo_traducao="humana",
+    )
+    # Principal es+en + TTML arquivo en+pt: sem pendência.
+    arquivo = _arquivo_com_letra(tmp_path, "es+en", texto=ES_EN2)
+    (tmp_path / "faixa.ttml").write_text(renderizar_ttml(estruturada_pt, fonte="LrcRed"), encoding="utf-8")
+    pendencia = pendencia_traducao_letra(arquivo)
+    assert pendencia["pendente"] is False
+    assert pendencia["classe"] == 0
+    assert pendencia["destino"] == "ttml_arquivo"
+    # Restringindo ao destino pedido, a principal es+en é pendência
+    # e o TTML PT pedido não é ausência.
+    assert pendencia_traducao_letra(arquivo, destinos={"lrc_embutida"})["pendente"] is True
+    assert pendencia_traducao_letra(arquivo, destinos={"ttml_arquivo"})["pendente"] is False
+    # TTML embutido PT e sidecar .lrc PT também contam.
+    (tmp_path / "faixa.ttml").unlink()
+    arquivo2 = _arquivo_com_letra(tmp_path, "es+en", texto=ES_EN2)
+    gravar_tags(arquivo2, {"LYRICS_TTML": renderizar_ttml(estruturada_pt, fonte="LrcRed")})
+    pendencia2 = pendencia_traducao_letra(arquivo2)
+    assert pendencia2["pendente"] is False
+    assert pendencia2["destino"] == "ttml_embutida"
+    (tmp_path / "faixa.lrc").write_text(f"[by:Musixmatch]\n[la:en+pt]\n{EN_PT}\n", encoding="utf-8")
+    pendencia3 = pendencia_traducao_letra(arquivo2)
+    assert pendencia3["pendente"] is False
+    assert pendencia3["destino"] in {"lrc_arquivo", "ttml_embutida"}
+    assert pendencia_traducao_letra(arquivo2, destinos={"lrc_arquivo"})["destino"] == "lrc_arquivo"
+
+
+def test_fetch_kept_existing_destino_ttml_pt_nao_ausente(tmp_path):
+    from ultra_core.letras.ttml import LetraEstruturada, LinhaLetra, renderizar_ttml
+
+    # Principal es+en fora do destino + TTML arquivo PT no destino
+    # pedido, COMMENT já certo: nada muda, kept_existing classifica
+    # o TTML PT (não é ausência nem pendência).
+    arquivo = _arquivo_com_letra(tmp_path, "es+en", texto=ES_EN2)
+    gravar_tags(arquivo, {"COMMENT": ["Letra: LrcRed (sincronizada, bilíngue EN+PT-BR, TTML arquivo)"]})
+    estruturada_pt = LetraEstruturada(
+        linhas=(
+            LinhaLetra(
+                texto="I love you and I want you with me",
+                inicio_ms=1000,
+                traducao="Eu amo você e quero você comigo",
+            ),
+        ),
+        idioma_original="en",
+        idioma_traducao="pt-BR",
+        tipo_traducao="humana",
+    )
+    (tmp_path / "faixa.ttml").write_text(renderizar_ttml(estruturada_pt, fonte="LrcRed"), encoding="utf-8")
+    engine = _engine({}, lyrics_format="ttml", lyrics_location="arquivo")
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True)
+    assert resultado["kept_existing"] is True
+    assert resultado["translation_pending"] is False
+    assert resultado["language"] == "en+pt-br"
+
+
+def test_criar_lrc_de_ttml_mono_pt_cabecalho_fonte_corpo(tmp_path):
+    from ultra_core.letras.ttml import LetraEstruturada, LinhaLetra, aplicar_derivados_letra, renderizar_ttml
+
+    mono_pt = LetraEstruturada(
+        linhas=(
+            LinhaLetra(texto="Eu amo você e quero você comigo", inicio_ms=1000),
+            LinhaLetra(texto="Você é quem eu esperei", inicio_ms=5000),
+        ),
+        idioma_original="pt",
+    )
+    # Destino só arquivo: principal es+en preservada fora do destino,
+    # .lrc nasce do TTML mono PT com cabeçalho/idioma/fonte/corpo dele.
+    arquivo = _arquivo_com_letra(tmp_path, "es+en", texto=ES_EN2)
+    (tmp_path / "faixa.ttml").write_text(renderizar_ttml(mono_pt, fonte="Musixmatch"), encoding="utf-8")
+    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="arquivo", idioma_alvo="pt-BR")
+    assert resultado.lrc_acrescentado is True
+    assert (tmp_path / "faixa.lrc").read_text(encoding="utf-8") == f"[by:Musixmatch]\n[la:pt-br]\n{PT2}\n"
+    assert ler_tags(arquivo)["LYRICS"] == [ES_EN2]
+    assert ler_tags(arquivo)["LYRICS_LANG"] == ["es+en"]
+    # TTML sem marca de fonte: não herda a fonte da principal.
+    (tmp_path / "faixa.lrc").unlink()
+    (tmp_path / "faixa.ttml").write_text(renderizar_ttml(mono_pt), encoding="utf-8")
+    aplicar_derivados_letra(arquivo, formato="lrc", local="arquivo", idioma_alvo="pt-BR")
+    conteudo = (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
+    assert conteudo == f"[la:pt-br]\n{PT2}\n"
+
+
+def test_campo_pt_alternativo_sobre_es_en_retroativo_local(tmp_path):
+    from ultra_core.letras.ttml import aplicar_derivados_letra
+
+    # Principal es+en + LYRICS-PT alternativo pareado: classe decide
+    # a principal (es+pt), campo preservado mesmo com --force e
+    # separate=false.
+    arquivo = _arquivo_com_letra(tmp_path, "es+en", texto=ES_EN2)
+    gravar_tags(arquivo, {"LYRICS-PT": PT2})
+    assert pendencia_traducao_letra(arquivo)["pendente"] is False
+    resultado = aplicar_derivados_letra(
+        arquivo, formato="lrc", local="embutida", idioma_alvo="pt-BR", forcar=True
+    )
+    assert resultado.principal_atualizada is True
+    tags = ler_tags(arquivo)
+    assert tags["LYRICS"] == [ES_PT2]
+    assert tags["LYRICS_LANG"] == ["es+pt"]
+    assert tags["LYRICS-PT"] == [PT2]
+    # Idempotência: segunda vez não altera nem apaga o campo.
+    assert aplicar_derivados_letra(arquivo, formato="lrc", local="embutida").alterou is False
+    assert ler_tags(arquivo)["LYRICS-PT"] == [PT2]
+
+    # Fetch antecipa o retroativo local sem rede.
+    arquivo2 = _arquivo_com_letra(tmp_path, "es+en", texto=ES_EN2)
+    gravar_tags(arquivo2, {"LYRICS-PT": PT2})
+    engine = _engine({"lrcred": _cand("LrcRed", "es+en", True, "humana", ES_EN2)})
+    resultado2 = engine.fetch_and_inject(arquivo2, "Artista", "Faixa", "Álbum", quiet=True)
+    assert resultado2["success"] is True
+    assert resultado2["language"] == "es+pt"
+    assert ler_tags(arquivo2)["LYRICS"] == [ES_PT2]
+    assert ler_tags(arquivo2)["LYRICS-PT"] == [PT2]
+    for provider in engine.PROVIDERS:
+        getattr(engine, provider).assert_not_called()
+
+
+def test_campo_alternativo_ambiguo_ou_pior_nao_mexe_principal(tmp_path):
+    from ultra_core.letras.ttml import aplicar_derivados_letra
+
+    # Pareamento incompleto (só um timestamp): não é candidata.
+    arquivo = _arquivo_com_letra(tmp_path, "es+en", texto=ES_EN2)
+    gravar_tags(arquivo, {"LYRICS-PT": "[00:01.000]Eu amo você e quero você comigo"})
+    aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", idioma_alvo="pt-BR")
+    assert ler_tags(arquivo)["LYRICS"] == [ES_EN2]
+    assert ler_tags(arquivo)["LYRICS-PT"] == ["[00:01.000]Eu amo você e quero você comigo"]
+    assert pendencia_traducao_letra(arquivo)["pendente"] is True
+    # Campo de classe pior (EN sobre es+pt): principal fica, campo fica.
+    arquivo2 = _arquivo_com_letra(tmp_path, "es+pt", texto=ES_PT2)
+    gravar_tags(arquivo2, {"LYRICS-EN": EN2})
+    aplicar_derivados_letra(arquivo2, formato="ambos", local="ambos", idioma_alvo="pt-BR")
+    assert ler_tags(arquivo2)["LYRICS"] == [ES_PT2]
+    assert ler_tags(arquivo2)["LYRICS-EN"] == [EN2]

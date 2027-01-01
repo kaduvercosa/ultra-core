@@ -98,7 +98,19 @@
   recurso) e a já gravada fica protegida; cascata não pula
   LRCLIB/fontes sem tradução (original PT classe 0 vence a reserva);
   adaptadores TTML devolvem humana fora do alvo como reserva quando
-  não há PT, exceto Qobuz e alvo vazio.
+  não há PT, exceto Qobuz e alvo vazio. Correções do review seguinte:
+  bilíngue fora do alvo empatada com a existente e elegível p/
+  automática opt-in não é descartada antes de traduzir (seleção presume
+  classe/tipo/rank da entrega; falha do Google não piora a gravada nem
+  a reserva); automática sobre TTML bilíngue preserva
+  palavras/fins/agentes/seções com `lyrics_word_sync=true` e o LRC sai
+  no nível da configuração; `pendencia_traducao_letra()` lê e compara
+  os quatro destinos (campo alternativo inclusive, `destinos=` p/ o
+  destino pedido do `fetch`/`kept_existing`); `.lrc` criado de TTML
+  mono PT sai com cabeçalho/idioma/fonte/corpo do TTML, sem herdar da
+  principal preservada; campo separado alternativo (`LYRICS-PT` sobre
+  principal es+en) é candidata independente com pareamento inequívoco
+  de timestamps, a classe decide a principal e o campo é preservado.
 
 - **Respiro entre blocos de faixa:** a saída sequencial/paralela insere
   uma única linha em branco entre grupos concluídos sem criar uma linha
