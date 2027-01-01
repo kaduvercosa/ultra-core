@@ -2,21 +2,20 @@
 
 ## Em desenvolvimento
 
-- **Campo separado de tradução opt-in (sem publicar):**
-  `lyrics_separate_translation=false` é o padrão na tabela comum/
-  completar/ajuda, `OpcoesLetra`, destinos, motor, retroativo e
-  tags/sessão: só a principal bilíngue intercalada é gravada
-  (Neutron intacta), em toda a matriz `lyrics_format` x
-  `lyrics_location`. `true` explícito acrescenta o campo
-  `LYRICS-<LANG>` só da tradução além da principal, só com LRC
-  embutida (FLAC Vorbis, MP3 TXXX/USLT preservado, M4A freeform);
-  TTML/sidecar seguem a matriz nos dois valores. Campo existente é
-  preservado sem force; `--force`/`forcar` com `false` remove só o
-  valor exatamente igual à tradução já intercalada na principal
-  final (download/lyrics/tags/existente/sidecar/TTML), preservando
-  alternativa diferente, multivalor e outro idioma, e o COMMENT
-  deixa de nomear campo removido. Sem tag/release/PyPI/wiki;
-  validação no aparelho pendente.
+- **Tradução juntas ou separadas, sem duplicar (sem publicar):**
+  `lyrics_separate_translation=false` (padrão, juntas) grava
+  original+tradução intercalados em `LYRICS` com timestamps iguais
+  (formato que Neutron/Poweramp/OpenLyrics leem), sem campo;
+  `true` (separadas, opt-in de arquivo; nenhum player comum lê
+  `LYRICS-<LANG>`, aviso na config) grava original só em
+  `LYRICS` e tradução só em `LYRICS-<LANG>`, sem duplicar, só com
+  LRC embutida na matriz `lyrics_format` x `lyrics_location`
+  (FLAC Vorbis, MP3 TXXX/USLT preservado, M4A freeform); sidecar
+  `.lrc` segue juntas e TTML segue estruturado. Migração de
+  representação existente é só com `--force`/`forcar` nos dois
+  sentidos, preservando alternativa diferente, multivalor e outro
+  idioma; sem force, juntas fica juntas e separadas fica separada.
+  Sem tag/release/PyPI/wiki; validação no aparelho pendente.
 
 - **Letras somente sincronizadas, sem exceção (sem publicar):**
   plana nunca é aceita em download/fila/retry/Atalho/delegado via

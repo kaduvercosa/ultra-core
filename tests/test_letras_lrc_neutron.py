@@ -132,7 +132,7 @@ def test_sidecar_bilingue_completa_embutida_e_fica_intacto(tmp_path):
     )
     assert resultado.principal_acrescentada is True
     lidas = ler_tags(arquivo)
-    assert lidas["LYRICS"] == [INTERCALADA]
+    assert lidas["LYRICS"] == [ORIGINAL]  # separadas; sidecar segue juntas
     assert lidas["LYRICS-PT"] == [TRADUCAO]
     assert sidecar.read_text(encoding="utf-8") == conteudo
 
@@ -568,15 +568,19 @@ def test_campo_nos_tempos_da_principal(tmp_path):
         lyrics_word_sync=True,
         lyrics_separate_translation=True,
     )
-    assert resultado.principal_atualizada is True
+    # Separadas: principal já é o original word; fica byte a byte e
+    # o campo nasce nos tempos dela.
+    assert resultado.principal_atualizada is False
+    assert resultado.campo_acrescentado is True
     lidas = ler_tags(arquivo)
-    assert "[00:01.000]Olá mundo" in lidas["LYRICS"][0]
+    assert "Olá mundo" not in lidas["LYRICS"][0]  # separadas, sem duplicar
+    assert lidas["LYRICS"] == [ORIGINAL]
     assert lidas["LYRICS-PT"] == [TRADUCAO]
 
 
 def test_campo_nos_tempos_da_principal_no_padrao(tmp_path):
-    # Padrão sem word-sync: principal usa os tempos da fonte bilíngue
-    # e o campo acompanha esses tempos efetivos, não os antigos.
+    # Padrão sem word-sync nas separadas: principal original vira
+    # linha nos tempos dela e o campo acompanha esses tempos.
     arquivo = flac_minimo(tmp_path / "faixa.flac")
     gravar_tags(
         arquivo,
@@ -594,9 +598,9 @@ def test_campo_nos_tempos_da_principal_no_padrao(tmp_path):
     )
     aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", lyrics_separate_translation=True)
     lidas = ler_tags(arquivo)
-    assert "[00:02.000]Hello world" in lidas["LYRICS"][0]
+    assert "[00:01.000]Hello world" in lidas["LYRICS"][0]
     assert "<00:01.000>" not in lidas["LYRICS"][0]
-    assert lidas["LYRICS-PT"] == ["[00:02.000]Olá mundo\n[00:04.000]De novo"]
+    assert lidas["LYRICS-PT"] == [TRADUCAO]
 
 
 def test_campo_nao_confunde_versos_simultaneos_sem_traducao(tmp_path):

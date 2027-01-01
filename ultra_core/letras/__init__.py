@@ -41,7 +41,10 @@ from ultra_core.letras.ttml import (
     remover_sincronizacao_palavra_lrc,
     renderizar_ttml,
     sem_sincronizacao_palavra,
+    separar_principal_intercalada,
     texto_lrc_sincronizado_valido,
+    texto_original_lrc,
+    texto_principal_lrc,
     ttml_sem_sincronizacao_palavra,
     ttml_sincronizado_valido,
 )
@@ -83,7 +86,10 @@ __all__ = [
     "remover_sincronizacao_palavra_lrc",
     "renderizar_ttml",
     "sem_sincronizacao_palavra",
+    "separar_principal_intercalada",
     "texto_lrc_sincronizado_valido",
+    "texto_original_lrc",
+    "texto_principal_lrc",
     "ttml_sem_sincronizacao_palavra",
     "ttml_sincronizado_valido",
 ]

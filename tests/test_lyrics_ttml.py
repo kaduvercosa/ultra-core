@@ -248,7 +248,7 @@ class TestComentario:
 
 # ------------------------------------------------------------------ tags
 class TestTags:
-    def test_campo_nos_tres_formatos_principal_intacta(self, arquivo):
+    def test_separadas_nos_tres_formatos_original_e_campo(self, arquivo):
         gravar_tags_e_letra(
             arquivo,
             letra=LetraEmbutida(
@@ -264,12 +264,12 @@ class TestTags:
             ),
         )
         lidas = ler_tags(arquivo)
-        assert lidas["LYRICS"] == [PRINCIPAL]
+        assert lidas["LYRICS"] == [ORIGINAL]  # separadas: sem duplicar
         assert lidas["LYRICS-PT"] == [TRADUCAO]
         assert "campo LYRICS-PT, TTML arquivo" in lidas["COMMENT"][0]
         if arquivo.endswith(".mp3"):
             frames = id3.ID3(arquivo).getall("USLT")
-            assert len(frames) == 1 and str(frames[0].text) == PRINCIPAL
+            assert len(frames) == 1 and str(frames[0].text) == ORIGINAL
             txxx = {f.desc: str(f.text[0]) for f in id3.ID3(arquivo).getall("TXXX")}
             assert txxx["LYRICS-PT"] == TRADUCAO
         if arquivo.endswith(".flac"):
@@ -289,7 +289,9 @@ class TestTags:
                 lyrics_separate_translation=True,
             ),
         )
-        assert ler_tags(arquivo)["LYRICS-PT"] == [TRADUCAO]
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [ORIGINAL]
+        assert lidas["LYRICS-PT"] == [TRADUCAO]
 
     def test_troca_sem_traducao_preserva_campo_alternativo(self, arquivo):
         # Campo existente é alternativa: trocar a principal sem
@@ -362,7 +364,7 @@ class TestMotor:
             estruturada=estruturada(),
         )
 
-    def test_entrega_padrao_sem_ttml_com_campo(self, tmp_path):
+    def test_entrega_separadas_sem_ttml_original_e_campo(self, tmp_path):
         arquivo = flac_minimo(tmp_path / "faixa.flac")
         engine = self._engine(tmp_path)
         result = {"embedded": False, "saved_external": False, "saved_ttml": False}
@@ -371,8 +373,9 @@ class TestMotor:
         assert result["translation_field"] == "LYRICS-PT"
         assert not (tmp_path / "faixa.ttml").exists()
         assert (tmp_path / "faixa.lrc").is_file()
+        assert PRINCIPAL in (tmp_path / "faixa.lrc").read_text(encoding="utf-8")  # sidecar juntas
         lidas = ler_tags(arquivo)
-        assert lidas["LYRICS"] == [PRINCIPAL] and lidas["LYRICS-PT"] == [TRADUCAO]
+        assert lidas["LYRICS"] == [ORIGINAL] and lidas["LYRICS-PT"] == [TRADUCAO]
         assert "campo LYRICS-PT" in lidas["COMMENT"][0]
         assert "TTML" not in lidas["COMMENT"][0]
 
@@ -434,7 +437,7 @@ class TestRetroativo:
         )
         return arquivo
 
-    def test_acrescenta_campo_e_ttml_idempotente(self, arquivo):
+    def test_force_separa_e_ttml_idempotente(self, arquivo):
         gravar_tags(
             arquivo,
             {
@@ -444,21 +447,28 @@ class TestRetroativo:
                 "COMMENT": "Letra: Qobuz (sincronizada, bilíngue EN+PT)",
             },
         )
-        resultado = aplicar_derivados_letra(arquivo, gravar_ttml=True, lyrics_separate_translation=True)
+        resultado = aplicar_derivados_letra(
+            arquivo, gravar_ttml=True, forcar=True, lyrics_separate_translation=True
+        )
         assert resultado.campo_acrescentado and resultado.ttml_acrescentado
         assert resultado.campo_traducao == "LYRICS-PT"
         lidas = ler_tags(arquivo)
-        assert lidas["LYRICS"] == [PRINCIPAL] and lidas["LYRICS-PT"] == [TRADUCAO]
+        assert lidas["LYRICS"] == [ORIGINAL] and lidas["LYRICS-PT"] == [TRADUCAO]
         assert "campo LYRICS-PT, TTML arquivo" in lidas["COMMENT"][0]
         assert caminho_sidecar(arquivo).is_file()
-        segunda = aplicar_derivados_letra(arquivo, gravar_ttml=True, lyrics_separate_translation=True)
+        segunda = aplicar_derivados_letra(
+            arquivo, gravar_ttml=True, forcar=True, lyrics_separate_translation=True
+        )
         assert segunda.alterou is False
         assert ler_tags(arquivo) == lidas
 
     def test_sem_ttml_quando_desligado(self, tmp_path):
         arquivo = self._arquivo_com_principal(tmp_path)
-        resultado = aplicar_derivados_letra(arquivo, gravar_ttml=False, lyrics_separate_translation=True)
+        resultado = aplicar_derivados_letra(
+            arquivo, gravar_ttml=False, forcar=True, lyrics_separate_translation=True
+        )
         assert resultado.campo_acrescentado and resultado.ttml is None
+        assert ler_tags(arquivo)["LYRICS"] == [ORIGINAL]
         assert not (tmp_path / "faixa.ttml").exists()
 
     def test_existente_nunca_substitui_nem_apaga(self, tmp_path):
@@ -821,10 +831,11 @@ class TestDevin80:
                 "LYRICS_BILINGUAL": "1",
             },
         )
-        resultado = aplicar_derivados_letra(audio, lyrics_separate_translation=True)
+        resultado = aplicar_derivados_letra(audio, forcar=True, lyrics_separate_translation=True)
         assert resultado.campo_acrescentado is True
         tags = ler_tags(audio)
         assert tags["ARTIST"] == ["Ana", "Bia"]
+        assert tags["LYRICS"] == [ORIGINAL]
         assert tags["LYRICS-PT"] == [TRADUCAO]
 
     def test_mp3_principal_estavel_com_traducao_descrita(self, tmp_path):
@@ -1005,7 +1016,10 @@ class TestFormatoLocal:
             assert 'xml:lang="pt-BR"' in tags["LYRICS_TTML"][0]
             assert result["embedded_ttml"] is True
         if "LYRICS" in esperado:
-            assert tags["LYRICS"] == [PRINCIPAL]  # timestamps iguais, Neutron
+            assert tags["LYRICS"] == [ORIGINAL]  # separadas opt-in, sem duplicar
+            assert tags["LYRICS-PT"] == [TRADUCAO]
+        if "arquivo.lrc" in esperado:
+            assert PRINCIPAL in (tmp_path / "arquivo.lrc").read_text(encoding="utf-8")  # sidecar juntas
 
     def test_ttml_embutido_nao_apaga_principal_existente(self, tmp_path):
         from ultra_core.letras import destinos_letra
@@ -1038,19 +1052,21 @@ class TestFormatoLocal:
             },
         )
         resultado = aplicar_derivados_letra(
-            arquivo, formato="ambos", local="ambos", lyrics_separate_translation=True
+            arquivo, formato="ambos", local="ambos", forcar=True, lyrics_separate_translation=True
         )
         assert resultado.campo_acrescentado is True
         assert resultado.ttml_embutido_acrescentado is True
         assert resultado.ttml_acrescentado is True
         assert resultado.lrc_acrescentado is True
         tags = ler_tags(arquivo)
+        assert tags["LYRICS"] == [ORIGINAL]
         assert tags["LYRICS-PT"] == [TRADUCAO]
+        assert PRINCIPAL in (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
         assert 'xml:lang="pt-BR"' in tags["LYRICS_TTML"][0]
         assert "TTML embutido, TTML arquivo" in tags["COMMENT"][0]
         assert (tmp_path / "faixa.lrc").exists() and (tmp_path / "faixa.ttml").exists()
         de_novo = aplicar_derivados_letra(
-            arquivo, formato="ambos", local="ambos", lyrics_separate_translation=True
+            arquivo, formato="ambos", local="ambos", forcar=True, lyrics_separate_translation=True
         )
         assert de_novo.alterou is False
 
@@ -1072,7 +1088,7 @@ class TestFormatoLocal:
         assert resultado.principal_acrescentada is True
         assert resultado.campo_acrescentado is True
         tags = ler_tags(arquivo)
-        assert tags["LYRICS"] == [PRINCIPAL]
+        assert tags["LYRICS"] == [ORIGINAL]
         assert tags["LYRICS-PT"] == [TRADUCAO]
 
 
@@ -1136,9 +1152,10 @@ class TestDevinFormato:
         assert tags["LYRICS_SOURCE"] == ["Qobuz"]
         # Retroativo do campo usa o idioma da LRC, não o do TTML novo.
         resultado = aplicar_derivados_letra(
-            arquivo, formato="lrc", local="embutida", lyrics_separate_translation=True
+            arquivo, formato="lrc", local="embutida", forcar=True, lyrics_separate_translation=True
         )
         assert resultado.campo_traducao == "LYRICS-PT"
+        assert ler_tags(arquivo)["LYRICS"] == [ORIGINAL]
 
     def test_retroativo_sidecar_reaproveita_ttml_embutido(self, tmp_path):
         from ultra_core.tags.escrita import gravar_tags
@@ -1181,7 +1198,7 @@ class TestDevinFormato:
             arquivo, formato="lrc", local="embutida", lyrics_separate_translation=True
         )
         assert resultado.campo_traducao == "LYRICS-PT"
-        assert ler_tags(arquivo)["LYRICS"] == [PRINCIPAL]
+        assert ler_tags(arquivo)["LYRICS"] == [ORIGINAL]
 
         plana = flac_minimo(tmp_path / "plana.flac")
         sem_tempo = LetraEstruturada(linhas=(LinhaLetra(texto="one"),), idioma_original="en")

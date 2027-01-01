@@ -139,10 +139,11 @@ def normalizar_local_letra(valor: object) -> str:
 class DestinosLetra:
     """Matriz formato x local resolvida (quatro destinos independentes).
 
-    ``traducao_separada`` é o opt-in ``lyrics_separate_translation``
-    (padrão ``False``): o campo ``LYRICS-<LANG>`` só acompanha a LRC
-    embutida quando ele está ligado; desligado, vale só a principal
-    intercalada (Neutron), em qualquer formato/local.
+    ``traducao_separada`` é a representação ``lyrics_separate_translation``:
+    ``False`` (padrão, juntas) original+tradução intercalados em
+    ``LYRICS`` com timestamps iguais, sem campo; ``True`` (separadas)
+    original só em ``LYRICS`` e tradução só em ``LYRICS-<LANG>``, sem
+    duplicar, só com LRC embutida na matriz.
     """
 
     formato: str = "lrc"
@@ -167,7 +168,7 @@ class DestinosLetra:
 
     @property
     def campo_traducao_embutido(self) -> bool:
-        """Campo separado só com opt-in e LRC embutida na matriz."""
+        """Campo da tradução só nas separadas com LRC embutida."""
         return bool(self.traducao_separada and self.lrc_embutida)
 
     @property
@@ -184,9 +185,9 @@ def destinos_letra(
 ) -> DestinosLetra:
     """Resolve formato/local; legado ``lyrics_ttml=true`` vira ambos/ambos.
 
-    ``lyrics_separate_translation`` (padrão ``False``) é o opt-in do
-    campo separado; ele não muda formato/local nem cria destino novo
-    fora da matriz.
+    ``lyrics_separate_translation`` (padrão ``False`` juntas; ``True``
+    separadas) não muda formato/local nem cria destino novo fora da
+    matriz: separadas só se representam com LRC embutida.
     """
     if lyrics_ttml_legado:
         formato = "ambos" if formato is None else formato
@@ -238,8 +239,9 @@ class OpcoesLetra:
     # Legada: True migra para formato=ambos/local=ambos quando os dois
     # estão no padrão (superset do sidecar antigo, sem apagar nada).
     lyrics_ttml: bool = False
-    # Campo separado LYRICS-<LANG> só da tradução, além da principal
-    # intercalada: opt-in, padrão desligado (só a principal, Neutron).
+    # Representação da tradução: False (padrão, juntas) intercalada
+    # em LYRICS com timestamps iguais; True (separadas) original em
+    # LYRICS e tradução em LYRICS-<LANG>, sem duplicar.
     # kw_only para não deslocar posicionais já publicados.
     lyrics_separate_translation: bool = field(default=False, kw_only=True)
     # Diário de erros que aprende (ultra_core.diario_erros): instância

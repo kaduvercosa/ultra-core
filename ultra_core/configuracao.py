@@ -351,19 +351,25 @@ CHAVES_COMUNS: tuple[ChaveConfig, ...] = (
         opcoes=("embutida", "arquivo", "ambos"),
         descricao="local da letra: embutida, arquivo ou ambos",
     ),
-    # Campo separado só da tradução é opt-in: padrão false grava só a
-    # principal bilíngue intercalada (Neutron); true acrescenta o
-    # campo LYRICS-<LANG> além dela, só quando há LRC embutida na
-    # matriz lyrics_format x lyrics_location. --force com false
-    # remove campo antigo só se exatamente igual à tradução já na
-    # principal; alternativa diferente é preservada.
+    # Representação da tradução: false (padrão, juntas) grava
+    # original+tradução intercalados em LYRICS com timestamps iguais
+    # (Neutron), sem campo; true (separadas) grava original só em
+    # LYRICS e tradução só em LYRICS-<LANG>, sem duplicar, só quando
+    # há LRC embutida na matriz lyrics_format x lyrics_location.
+    # Migração de representação existente é só com --force;
+    # alternativa diferente é preservada. Juntas é o formato que
+    # Neutron/Poweramp/OpenLyrics leem; separadas é opt-in de
+    # arquivo -- nenhum player comum lê LYRICS-<LANG>.
     ChaveConfig(
         "lyrics_separate_translation",
         "bool",
         "false",
         descricao=(
-            "campo separado LYRICS-<LANG> só da tradução além da principal "
-            "intercalada (false = só principal; true = campo, só com LRC embutida)"
+            "tradução juntas ou separadas (false = juntas em LYRICS com "
+            "timestamps iguais; true = original em LYRICS e tradução em "
+            "LYRICS-<LANG>, sem duplicar, só com LRC embutida; aviso: "
+            "nenhum player comum lê LYRICS-<LANG>, a tradução pode "
+            "não aparecer)"
         ),
     ),
     # Legada: lyrics_ttml=true migra para formato=ambos e local=ambos

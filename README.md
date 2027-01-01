@@ -42,14 +42,17 @@ dependência deles, junto com o comando `udl`/`ultra-dl`.
 > `lyrics_word_sync=false` por padrão (ausência, config
 > exemplo/completar e docs); só `true` explícito preserva palavra,
 > senão LRC estendido/TTML vira linha preservando timestamp da
-> linha e tradução no mesmo timestamp. Campo separado só da tradução
-> é opt-in na `master` sem publicar:
-> `lyrics_separate_translation=false` por padrão grava só a principal
-> bilíngue intercalada intacta (Neutron); `true` acrescenta o campo
-> `LYRICS-<LANG>` além dela, só com LRC embutida na matriz
-> formato x local. `--force` com `false` remove campo antigo só se
-> exatamente igual à tradução já na principal, preservando
-> alternativa diferente. A **0.10.7 está publicada** (2026-12-29,
+> linha e tradução no mesmo timestamp. Representação da tradução
+> na `master` sem publicar: `lyrics_separate_translation=false`
+> (padrão, juntas) grava original+tradução intercalados em `LYRICS`
+> com timestamps iguais (formato que Neutron, Poweramp e
+> OpenLyrics leem), sem campo; `true` (separadas, opt-in de
+> arquivo) grava original só em `LYRICS` e tradução só em
+> `LYRICS-<LANG>`, sem duplicar, só com LRC embutida na matriz
+> formato x local. **Aviso:** nenhum player comum lê
+> `LYRICS-<LANG>`; nas separadas a tradução pode não aparecer.
+> Migração de representação existente é só com `--force`,
+> preservando alternativa diferente. A **0.10.7 está publicada** (2026-12-29,
 > release `v0.10.7` com notas integrais do changelog
 > automático). A 0.10.6 trouxe o
 > **formato/local das letras** no papel do núcleo: a
@@ -526,19 +529,23 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
 - Gravação no metadata (FLAC/MP3/M4A, idioma correto no frame USLT,
   `UNSYNCEDLYRICS` novo nunca gravado e o existente só sai ao
   lado de principal sincronizada válida) e em
-  arquivo `.lrc`, com pausas instrumentais `♪ ♪ ♪`. A principal é
-  sempre o LRC intercalado; o campo `LYRICS-<LANG>` (ex.:
-  `LYRICS-PT`) só da tradução é opt-in
-  (`lyrics_separate_translation=false` por padrão = só a principal;
-  `true` = campo além dela, só com LRC embutida) e o COMMENT
+  arquivo `.lrc`, com pausas instrumentais `♪ ♪ ♪`. Representação
+  da tradução: `lyrics_separate_translation=false` (padrão, juntas)
+  intercala original+tradução em `LYRICS` com timestamps iguais, sem
+  campo; `true` (separadas) grava original só em `LYRICS` e tradução
+  só em `LYRICS-<LANG>` (ex.: `LYRICS-PT`), sem duplicar, só com LRC
+  embutida. Juntas (mesmo timestamp) é o padrão compatível com
+  Neutron/Poweramp/OpenLyrics; separadas é opt-in de arquivo e
+  nenhum player comum lê `LYRICS-<LANG>`, então a tradução pode não
+  aparecer no player. O COMMENT
   (slot 07) nomeia `campo LYRICS-PT` só quando ele existe de fato.
 - **Formato x local independentes** (`lyrics_format=lrc|ttml|ambos`,
   `lyrics_location=embutida|arquivo|ambos`, padrão `lrc`+`embutida`;
   `lyrics_word_sync=false` por padrão e independente (ausência,
   config exemplo/completar e docs; explícito `true` preservado);
   `lyrics_ttml=true` legado migra
-  para ambos/ambos sem apagar nada): LRC embutida é a principal
-  intercalada (campo `LYRICS-<LANG>` só com
+  para ambos/ambos sem apagar nada): LRC embutida segue juntas
+  (intercalada, padrão) ou separadas (original + `LYRICS-<LANG>`,
   `lyrics_separate_translation=true`), TTML embutido vai no campo
   `LYRICS_TTML` (FLAC Vorbis, MP3 TXXX, M4A freeform), arquivo é
   sidecar `.lrc`/`.ttml`; destino fora da matriz nunca apaga o
@@ -834,8 +841,9 @@ engine = LyricsEngine(
     # Só sincronizada, sempre: only_synced_lyrics=False antigo é
     # normalizado para True e não libera plana nenhuma.
     # lyrics_word_sync=False é o padrão; True explícito mantém palavra.
-    # lyrics_separate_translation=False é o padrão (só principal
-    # intercalada); True explícito acrescenta o campo LYRICS-<LANG>.
+    # lyrics_separate_translation=False é o padrão (juntas em LYRICS,
+    # timestamps iguais); True = separadas (original em LYRICS,
+    # tradução em LYRICS-<LANG>, sem duplicar).
     settings=OpcoesLetra(lyrics_translation_lang="pt"),
     # fetch_and_inject(..., total_budget=45) põe um prazo total opcional
     # na cascata (provedores + tradução automática): timeout de cada

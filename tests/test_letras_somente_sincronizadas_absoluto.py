@@ -309,7 +309,7 @@ def test_motor_word_padrao_linha_traducao_mesmo_timestamp_e_true_preserva(tmp_pa
         assert resultado["success"] is True
         lidas = ler_tags(arquivo)
         assert ("<00:01.300>" in lidas["LYRICS"][0]) is esperado_word
-        assert "[00:01.000]Olá mundo" in lidas["LYRICS"][0]  # mesmo timestamp
+        assert "Olá mundo" not in lidas["LYRICS"][0]  # separadas opt-in
         assert lidas["LYRICS-PT"] == [TRADUCAO]
         assert ("00:00:01.300" in lidas["LYRICS_TTML"][0]) is esperado_word
         sidecar_ttml = (tmp_path / f"faixa-{word}.ttml").read_text(encoding="utf-8")
@@ -1017,7 +1017,7 @@ def test_retroativo_bom_na_principal_recupera_do_ttml(tmp_path):
     assert ler_tags(arquivo)["LYRICS"] == ["[00:01.000]Hello\n[00:05.000]"]
 
 
-def test_retroativo_bom_word_true_intercala_traducao_na_ordem(tmp_path):
+def test_retroativo_bom_word_true_separadas_original_e_campo(tmp_path):
     arquivo = flac_minimo(tmp_path / "faixa.flac")
     ttml_bilingue = renderizar_ttml(estruturada_word(), fonte="Teste")
     gravar_existente(
@@ -1034,8 +1034,8 @@ def test_retroativo_bom_word_true_intercala_traducao_na_ordem(tmp_path):
     )
     assert resultado.principal_atualizada is True
     principal = ler_tags(arquivo)["LYRICS"][0]
-    assert principal.index("Hello") < principal.index("Olá mundo") < principal.index("Again")
-    assert principal.index("Again") < principal.index("De novo")
+    assert "Olá mundo" not in principal and "De novo" not in principal
+    assert principal.index("Hello") < principal.index("Again")
     assert ler_tags(arquivo)["LYRICS-PT"] == [TRADUCAO]
 
 
@@ -1067,7 +1067,7 @@ def test_retroativo_bilingue_linha_fora_da_duracao_corrige_principal_e_campo(tmp
     assert resultado.principal_atualizada is True
     principal = ler_tags(arquivo)["LYRICS"][0]
     assert "[01:50.000]Again" in principal
-    assert "[01:50.000]De novo" in principal
+    assert "De novo" not in principal  # separadas: tradução só no campo
     assert "02:07" not in principal
     assert ler_tags(arquivo)["LYRICS-PT"] == ["[00:01.000]Olá mundo\n[01:50.000]De novo"]
 
@@ -1134,7 +1134,8 @@ def test_retroativo_corrige_principal_e_campo_nos_mesmos_tempos(tmp_path):
     )
     assert resultado.principal_atualizada is True
     assert resultado.campo_atualizado is True
-    assert "[01:50.000]De novo" in ler_tags(arquivo)["LYRICS"][0]
+    assert "De novo" not in ler_tags(arquivo)["LYRICS"][0]
+    assert "[01:50.000]Again" in ler_tags(arquivo)["LYRICS"][0]
     assert ler_tags(arquivo)["LYRICS-PT"] == ["[00:01.000]Olá mundo\n[01:50.000]De novo"]
 
 

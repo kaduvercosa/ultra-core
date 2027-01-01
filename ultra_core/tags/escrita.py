@@ -44,11 +44,12 @@ Detalhes de ida-e-volta:
   word-by-word só fica com ``lyrics_word_sync=True`` explícito
   (``OpcoesTags``/``LetraEmbutida``; ausência = ``false``), senão
   vira linha por linha.
-- Campo separado ``LYRICS-<LANG>`` é opt-in
-  (``lyrics_separate_translation=false`` por padrão): sessão/retroativo
-  não derivam nem gravam campo novo sem ``True`` explícito, a principal
-  intercalada fica intacta e campo existente é preservado;
-  ``forcar_letra=True`` com o opt-in desligado remove só o valor
+- Representação da tradução pela opção
+  ``lyrics_separate_translation``: ``false`` (padrão, juntas) grava
+  original+tradução intercalados em ``LYRICS`` com timestamps iguais,
+  sem campo novo; ``true`` (separadas) grava original só em ``LYRICS``
+  e tradução só em ``LYRICS-<LANG>``, sem duplicar. Campo existente é
+  preservado; ``forcar_letra=True`` com juntas remove só o valor
   exatamente igual à tradução já na principal final, preservando
   alternativa diferente. Chave de campo no dicionário de
   ``gravar_tags`` é pedido explícito de quem chama.
@@ -60,7 +61,7 @@ Detalhes de ida-e-volta:
   dicionário/remover. O campo só da tradução que o núcleo grava é
   ``LYRICS-<LANG>`` (FLAC: campo Vorbis; MP3: TXXX com essa descrição,
   para nenhum player trocar a principal pelo segundo USLT; M4A:
-  freeform) e nunca desloca a principal intercalada.
+  freeform); nas separadas, a principal é só o original.
 - Link derivado do COMMENT: se o COMMENT não estiver no dicionário, as
   tags de link são sincronizadas a partir do COMMENT já existente no
   arquivo; campo de link entregue explicitamente no dicionário vence a
@@ -97,6 +98,7 @@ from ultra_core.letras.ttml import (
     eh_campo_traducao,
     plano_remocao_campo_exato,
     remover_sincronizacao_palavra_lrc,
+    separar_principal_intercalada,
     texto_lrc_sincronizado_valido,
     ttml_sem_sincronizacao_palavra,
     ttml_sincronizado_valido,
@@ -1168,11 +1170,12 @@ class LetraEmbutida:
     ``texto`` vazio nunca apaga a letra existente (vazio nunca
     apaga): a sessão simplesmente não aplica letra nenhuma.
 
-    ``campo_traducao``/``texto_traducao`` são o campo só da tradução
-    (``LYRICS-PT``) que acompanha a principal duplicada sem deslocá-la,
-    mas só com ``lyrics_separate_translation=True`` explícito (opt-in;
-    padrão ``False`` grava só a principal intercalada e ignora/deriva
-    campo nenhum). ``ttml_gravado`` só nomeia o sidecar no
+    Representação da tradução: ``lyrics_separate_translation=False``
+    (padrão, juntas) grava ``texto`` intercalado em ``LYRICS`` com
+    timestamps iguais e ignora/deriva campo nenhum; ``True``
+    (separadas) grava original só em ``LYRICS`` e tradução só em
+    ``campo_traducao``/``texto_traducao`` (``LYRICS-PT``), separando
+    ``texto`` juntas inequívoco sem duplicar. ``ttml_gravado`` só nomeia o sidecar no
     COMMENT (slot 07) quando ele foi gravado de fato por quem chama.
     Campo existente é preservado ao trocar a principal; com
     ``forcar=True`` e o opt-in desligado, só sai o valor exatamente
@@ -1287,9 +1290,9 @@ def _campo_traducao_efetivo(
 ) -> tuple[str | None, str | None]:
     """(campo, texto) só da tradução: explícito ou derivado inequívoco.
 
-    Só com opt-in (``lyrics_separate_translation=True`` na letra ou
-    nas opções da sessão): padrão desligado não grava campo nenhum,
-    nem o explícito, e a principal intercalada fica intacta. Sem
+    Só nas separadas (``lyrics_separate_translation=True`` na letra ou
+    nas opções da sessão): juntas (padrão) não grava campo nenhum, nem
+    o explícito, e a principal intercalada fica intacta. Sem
     principal LRC (só TTML embutido), campo não entra: a tradução
     já vai dentro do TTML (xml:lang) e o campo existente fica.
     """
@@ -1445,6 +1448,27 @@ class SessaoArquivo:
         traducao_separada = bool(opcoes.lyrics_separate_translation) or bool(
             letra_pronta and letra_pronta.lyrics_separate_translation
         )
+        if traducao_separada and letra_pronta is not None and letra_pronta.texto.strip():
+            # Separadas: tradução sai da principal e fica só no campo
+            # (sem duplicar). Alternativa diferente/ambígua preserva
+            # as duas como vieram.
+            separada = separar_principal_intercalada(
+                letra_pronta.texto,
+                idioma=letra_pronta.idioma or "",
+                tipo_traducao=letra_pronta.tipo_traducao,
+                campo_explicito=letra_pronta.campo_traducao,
+                texto_traducao_explicito=letra_pronta.texto_traducao,
+            )
+            if separada is not None:
+                original, campo_sep, traducao_sep = separada
+                letra_pronta = replace(
+                    letra_pronta,
+                    texto=original,
+                    campo_traducao=campo_sep,
+                    texto_traducao=traducao_sep,
+                    bilingue=True,
+                    lyrics_separate_translation=True,
+                )
         forcar_letra = bool(opcoes.forcar_letra) or bool(letra_pronta and letra_pronta.forcar)
         plano_campo_aplicado = False
         if tags is None and capa is None and letra_pronta is None:

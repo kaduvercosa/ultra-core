@@ -64,6 +64,7 @@ from ultra_core.letras.ttml import (
     remover_sincronizacao_palavra_lrc,
     renderizar_ttml,
     sem_sincronizacao_palavra,
+    separar_principal_intercalada,
     ttml_sem_sincronizacao_palavra,
 )
 
@@ -604,12 +605,13 @@ class LyricsEngine:
         return bool(getattr(getattr(self, "settings", None), "lyrics_word_sync", False))
 
     def _separate_translation_ligado(self) -> bool:
-        """`lyrics_separate_translation` opt-in, padrão desligado.
+        """Representação da tradução: juntas (padrão) ou separadas.
 
-        Desligado, só a principal bilíngue intercalada é gravada
-        (Neutron intacta); ligado, o campo ``LYRICS-<LANG>`` só da
-        tradução acompanha a LRC embutida. Settings antigo sem o
-        atributo cai no padrão desligado, mesmo sem instância completa.
+        ``false``: original e tradução juntas em ``LYRICS``,
+        intercalados com timestamps iguais (Neutron), sem campo.
+        ``true``: separadas -- original só em ``LYRICS``, tradução só
+        em ``LYRICS-<LANG>``, sem duplicar (só com LRC embutida).
+        Settings antigo sem o atributo cai em juntas.
         """
         return bool(getattr(getattr(self, "settings", None), "lyrics_separate_translation", False))
 
@@ -1634,12 +1636,13 @@ class LyricsEngine:
 
         Sem ``destinos``, vale o legado: ``embed_lyrics``=LRC embutida,
         ``save_lrc``=.lrc arquivo, ``save_ttml``=.ttml arquivo. Com
-        destinos, os quatro são independentes: LRC embutida é a
-        principal intercalada de sempre, TTML embutido vai no campo
-        LYRICS_TTML, arquivos são sidecars. O campo separado
-        LYRICS-<LANG> só acompanha a LRC embutida com
-        ``lyrics_separate_translation=True`` (da chamada, dos destinos
-        ou das configurações; padrão desligado = só a principal).
+        destinos, os quatro são independentes: TTML embutido vai no
+        campo LYRICS_TTML, arquivos são sidecars (``.lrc`` sempre
+        juntas, timestamps iguais -- arquivo único não separa tags).
+        Na LRC embutida, ``lyrics_separate_translation=False`` (padrão,
+        juntas) grava original+tradução intercalados em ``LYRICS``;
+        ``True`` (separadas) grava original só em ``LYRICS`` e tradução
+        só em ``LYRICS-<LANG>``, sem duplicar.
         Destino fora da matriz nunca apaga o que já existe no arquivo;
         ``forcar`` sem opt-in só remove campo antigo exatamente igual
         à tradução já na principal nova, preservando alternativa.
@@ -1817,12 +1820,12 @@ class LyricsEngine:
         vencem os das configurações (`lyrics_format=lrc`,
         `lyrics_location=embutida` por padrão); settings sem esses
         atributos caem no legado `embed_lyrics`/`save_lrc`/`save_ttml`
-        (None segue `lyrics_ttml` legado). O campo separado
-        LYRICS-<LANG> só da tradução acompanha a LRC embutida com
-        `lyrics_separate_translation=True` (da chamada ou das
-        configurações; padrão desligado = só a principal intercalada
-        intacta p/ Neutron); TTML embutido vai em LYRICS_TTML com a
-        tradução em xml:lang, em qualquer valor do opt-in.
+        (None segue `lyrics_ttml` legado). Representação da tradução:
+        `lyrics_separate_translation=False` (padrão, juntas) intercala
+        original+tradução em LYRICS com timestamps iguais; `True`
+        (separadas) grava original só em LYRICS e tradução só em
+        LYRICS-<LANG>, sem duplicar, só com LRC embutida. TTML
+        embutido vai em LYRICS_TTML com a tradução em xml:lang.
         `quiet=True` omite as linhas de progresso/sucesso/aviso (quem chama,
         como o comando `lyrics`, monta a propria saida a partir do retorno).
         Linhas de ERRO continuam sendo impressas.
@@ -3904,11 +3907,13 @@ class LyricsEngine:
         FLAC usa campos Vorbis; MP3 usa USLT e TXXX para idioma/bilinguismo;
         M4A usa (c)lyr, freeform para fonte/idioma/bilinguismo e (c)cmt no
         mesmo contrato de slot do COMMENT (07.1, nota em 08).
-        ``campo_traducao``/``texto_traducao`` gravam o campo só da
-        tradução (``LYRICS-PT``; MP3 em TXXX, principal continua o
-        USLT principal) só com ``lyrics_separate_translation=True``
-        (da chamada ou das configurações; padrão desligado = só a
-        principal intercalada, sem derivar campo). Campo existente é
+        Representação da tradução: ``lyrics_separate_translation``
+        ``False`` (padrão, juntas) grava original+tradução intercalados
+        em ``LYRICS`` com timestamps iguais, sem campo; ``True``
+        (separadas) grava original só em ``LYRICS`` (MP3: USLT
+        principal) e tradução só em ``LYRICS-<LANG>`` (MP3: TXXX),
+        sem duplicar -- principal juntas inequívoca é separada aqui.
+        Campo existente é
         preservado; ``forcar`` sem opt-in só remove o valor exatamente
         igual à tradução já na principal nova, alternativa fica.
         ``ttml_gravado`` só nomeia o sidecar no COMMENT; ``texto_ttml``
@@ -3978,6 +3983,19 @@ class LyricsEngine:
                 texto_traducao = derivada.texto_traducao()
                 if not texto_traducao:
                     campo = None
+        if lyrics_separate_translation and tem_lrc and campo and texto_traducao:
+            # Separadas: a tradução sai da principal e fica só no
+            # campo. Alternativa diferente/ambígua não separa (as
+            # duas ficam preservadas, sem descartar nenhuma).
+            separada = separar_principal_intercalada(
+                lyrics,
+                idioma=language or "",
+                tipo_traducao=translation_kind or "",
+                campo_explicito=campo,
+                texto_traducao_explicito=texto_traducao,
+            )
+            if separada is not None:
+                lyrics, campo, texto_traducao = separada
         ext = os.path.splitext(file_path)[1].lower()
         try:
             if ext == ".flac":

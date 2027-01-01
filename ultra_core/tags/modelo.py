@@ -92,15 +92,15 @@ class OpcoesTags:
       converte LRC estendido/TTML por palavra para linha por linha;
       só ``True`` explícito mantém os spans de palavra. Letra plana
       nunca é gravada, com qualquer valor.
-    - ``lyrics_separate_translation``: campo separado
-      ``LYRICS-<LANG>`` só da tradução, além da principal intercalada.
-      ``False`` (padrão, o ``lyrics_separate_translation=false`` da
-      configuração) não deriva nem grava campo novo pela sessão/
-      retroativo; ``True`` explícito é o opt-in. Chave de campo
+    - ``lyrics_separate_translation``: representação da tradução.
+      ``False`` (padrão, juntas) grava original+tradução intercalados
+      em ``LYRICS`` com timestamps iguais, sem campo novo; ``True``
+      (separadas) grava original só em ``LYRICS`` e tradução só em
+      ``LYRICS-<LANG>``, sem duplicar. Chave de campo
       entregue explicitamente no dicionário de ``gravar_tags`` é
       pedido explícito de quem chama e continua valendo.
-    - ``forcar_letra``: ``--force`` da letra nas tags. Com
-      ``lyrics_separate_translation=False``, remove só o valor de
+    - ``forcar_letra``: ``--force`` da letra nas tags. Nas juntas
+      (``lyrics_separate_translation=False``), remove só o valor de
       campo exatamente igual à tradução já intercalada na principal
       final; alternativa diferente é preservada. Sem force, campo
       existente fica intacto.

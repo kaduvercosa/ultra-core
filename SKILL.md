@@ -308,18 +308,21 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   `ttm:translation type="subtitle"` com `automaticallyCreated` só na
   automática (humana vence), `xml:id`/`for`, `end` só conhecido ou da
   próxima linha/palavra, spans de palavra só com
-  `lyrics_word_sync=true` explícito. A principal continua o LRC intercalado duplicado
-  (Neutron intocável); o campo `LYRICS-<LANG>` só da tradução é
-  opt-in (`lyrics_separate_translation=false` padrão na tabela/
-  completar/ajuda, `OpcoesLetra`, destinos, motor, retroativo e
-  tags/sessão = só principal; `true` = campo além dela, só com LRC
-  embutida na matriz formato x local; FLAC Vorbis, MP3 TXXX com
-  principal USLT e tradução USLT preservada, M4A freeform; vários
-  USLT de outro programa leem sem colapsar; vazio nunca apaga).
-  Campo existente fica sem force; `--force` com `false` remove só
-  valor exatamente igual à tradução já na principal final
-  (download/lyrics/tags/existente/sidecar/TTML), preservando
-  alternativa diferente/multivalor/outro idioma. COMMENT slot 07
+  `lyrics_word_sync=true` explícito. Representação da tradução: `lyrics_separate_translation=false`
+  (padrão, juntas) intercala original+tradução em `LYRICS` com
+  timestamps iguais (Neutron), sem campo; `true` (separadas) grava
+  original só em `LYRICS` e tradução só em `LYRICS-<LANG>`, sem
+  duplicar, só com LRC embutida na matriz formato x local (FLAC
+  Vorbis, MP3 TXXX com principal USLT e tradução USLT preservada,
+  M4A freeform; vários USLT de outro programa leem sem colapsar;
+  vazio nunca apaga). Juntas (mesmo timestamp) é o padrão que
+  Neutron/Poweramp/OpenLyrics leem; separadas é opt-in de arquivo
+  e nenhum player comum lê `LYRICS-<LANG>` (tradução pode não
+  aparecer) -- aviso na descrição da chave. Migração de
+  representação existente é só com
+  `--force` nos dois sentidos, preservando alternativa
+  diferente/multivalor/outro idioma; sem force, juntas fica juntas
+  e separadas fica separada. COMMENT slot 07
   nomeia só o que existe (`campo LYRICS-PT, TTML embutido, TTML
   arquivo`). Retroativo `aplicar_derivados_letra` sem rede/Google
   completa derivável inequívoco conforme matriz/opt-in, sem

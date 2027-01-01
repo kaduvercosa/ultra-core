@@ -183,13 +183,13 @@ está na skill de cada programa.
   `lyrics_word_sync=false` independente e desligado por padrão em
   todos (ausência, config exemplo/completar e docs; explícito
   `true` preservado). Original e
-  tradução intercalados no mesmo timestamp é o que o player do dono
-  (Neutron) mostra certo; sidecar/campo separado não substitui a principal
-  embutida. Campo separado `LYRICS-<LANG>` é opt-in
-  (`lyrics_separate_translation=false` padrão = só principal;
-  `true` = campo além dela, só com LRC embutida na matriz);
-  `--force` com `false` remove campo antigo só se exatamente igual
-  à tradução já na principal, preservando alternativa diferente. `save_lrc` é legado: fora do completar, valor lido derivado
+  tradução juntas intercalados no mesmo timestamp é o padrão que o
+  player do dono (Neutron) mostra certo
+  (`lyrics_separate_translation=false`, sem campo); separadas
+  (`true`) grava original só em `LYRICS` e tradução só em
+  `LYRICS-<LANG>`, sem duplicar, só com LRC embutida na matriz.
+  Migração de representação existente é só com `--force` nos dois
+  sentidos, preservando alternativa diferente. `save_lrc` é legado: fora do completar, valor lido derivado
   de `lyrics_location` (embutida = false, sem vazar arquivo); explícito
   antigo sem local migra o local. Monolíngue + tradução sincronizada sobe
   para intercalada de timestamps iguais sem rebaixar; no `--force`, TTML/

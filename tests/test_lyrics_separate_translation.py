@@ -1,11 +1,13 @@
-"""``lyrics_separate_translation=false`` padrão (opt-in do campo separado).
+"""Tradução juntas ou separadas, sem duplicar.
 
-Principal bilíngue intercalada intacta p/ Neutron; campo
-``LYRICS-PT``/``LYRICS-EN`` só com ``true`` e LRC embutida na matriz
-``lyrics_format`` x ``lyrics_location``. ``--force`` sem opt-in remove
-campo antigo só se exatamente igual à tradução já na principal,
-preservando alternativa diferente (download/lyrics/tags/existente/
-sidecar/TTML, FLAC/MP3/M4A).
+``lyrics_separate_translation=false`` (padrão, juntas): original e
+tradução intercalados em ``LYRICS`` com timestamps iguais (Neutron),
+sem campo. ``true`` (separadas): original só em ``LYRICS`` e tradução
+só em ``LYRICS-PT``/``LYRICS-EN``, só com LRC embutida na matriz
+``lyrics_format`` x ``lyrics_location``. Migração de representação
+existente é só com ``--force`` nos dois sentidos, preservando
+alternativa diferente (download/lyrics/tags/existente/sidecar/TTML,
+FLAC/MP3/M4A).
 """
 
 import struct
@@ -25,6 +27,7 @@ from ultra_core.letras.ttml import (
     letra_de_lrcs,
     plano_remocao_campo_exato,
     renderizar_ttml,
+    separar_principal_intercalada,
 )
 from ultra_core.tags import LetraEmbutida, OpcoesTags, gravar_tags, gravar_tags_e_letra, ler_tags
 
@@ -105,6 +108,9 @@ class TestConfig:
         chave = next(c for c in CHAVES_COMUNS if c.nome == "lyrics_separate_translation")
         assert (chave.tipo, chave.padrao) == ("bool", "false")
         assert "LYRICS-<LANG>" in chave.descricao
+        assert "juntas" in chave.descricao and "separadas" in chave.descricao
+        assert "sem duplicar" in chave.descricao
+        assert "nenhum player comum lê" in chave.descricao
         assert OpcoesLetra().lyrics_separate_translation is False
         assert OpcoesLetra().destinos.campo_traducao_embutido is False
         assert destinos_letra("lrc", "embutida").campo_traducao_embutido is False
@@ -179,7 +185,7 @@ class TestMatrizRetroativo:
     @pytest.mark.parametrize("formato", ["lrc", "ttml", "ambos"])
     @pytest.mark.parametrize("local", ["embutida", "arquivo", "ambos"])
     @pytest.mark.parametrize("separada", [False, True])
-    def test_matriz_formato_local_x_opt_in(self, tmp_path, formato, local, separada):
+    def test_matriz_formato_local_x_representacao(self, tmp_path, formato, local, separada):
         arquivo = flac_minimo(tmp_path / "faixa.flac")
         gravar_tags(
             arquivo,
@@ -195,11 +201,10 @@ class TestMatrizRetroativo:
         )
         tags = ler_tags(arquivo)
         assert tags["LYRICS"] == [PRINCIPAL]  # principal intacta em toda a matriz
-        quer_campo = separada and formato in ("lrc", "ambos") and local in ("embutida", "ambos")
-        assert ("LYRICS-PT" in tags) is quer_campo
-        if quer_campo:
-            assert tags["LYRICS-PT"] == [TRADUCAO]
-            assert resultado.campo_acrescentado is True
+        # Juntas já gravada sem --force fica juntas nos dois valores:
+        # campo novo duplicaria a tradução da principal.
+        assert "LYRICS-PT" not in tags
+        assert resultado.campo_acrescentado is False
         assert ("LYRICS_TTML" in tags) is (formato in ("ttml", "ambos") and local in ("embutida", "ambos"))
         assert (tmp_path / "faixa.lrc").exists() is (
             formato in ("lrc", "ambos") and local in ("arquivo", "ambos")
@@ -212,7 +217,7 @@ class TestMatrizRetroativo:
 
     @pytest.mark.parametrize("formato", ["lrc", "ttml", "ambos"])
     @pytest.mark.parametrize("local", ["embutida", "arquivo", "ambos"])
-    def test_matriz_entrega_padrao_sem_campo(self, tmp_path, formato, local):
+    def test_matriz_entrega_juntas_sem_campo(self, tmp_path, formato, local):
         arquivo = flac_minimo(tmp_path / "faixa.flac")
         engine = LyricsEngine(
             session=MagicMock(),
@@ -257,7 +262,7 @@ class TestRetroativoForce:
         assert de_novo.alterou is False
         assert ler_tags(arquivo) == lidas
 
-    def test_sem_force_e_com_opt_in_preservam_exato(self, arquivo):
+    def test_sem_force_preserva_e_force_separadas_migra(self, arquivo):
         self._com_campo(arquivo, {"LYRICS-PT": TRADUCAO})
         sem_force = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida")
         assert sem_force.campo_removido is False
@@ -266,7 +271,10 @@ class TestRetroativoForce:
             arquivo, formato="lrc", local="embutida", forcar=True, lyrics_separate_translation=True
         )
         assert com_opt_in.campo_removido is False
-        assert ler_tags(arquivo)["LYRICS-PT"] == [TRADUCAO]
+        assert com_opt_in.principal_atualizada is True
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [ORIGINAL]  # separadas: sem duplicar
+        assert lidas["LYRICS-PT"] == [TRADUCAO]
 
     def test_force_preserva_alternativa_e_outro_idioma(self, arquivo):
         self._com_campo(arquivo, {"LYRICS-PT": ALTERNATIVA, "LYRICS-EN": ORIGINAL})
@@ -365,12 +373,12 @@ class TestMotor:
         assert "LYRICS-PT" not in lidas
         assert "campo LYRICS-PT" not in lidas["COMMENT"][0]
 
-    def test_download_opt_in_grava_campo(self, arquivo):
+    def test_download_separadas_original_e_campo_sem_duplicar(self, arquivo):
         engine = engine_com(candidata(), lyrics_separate_translation=True)
         resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True)
         assert resultado["translation_field"] == "LYRICS-PT"
         lidas = ler_tags(arquivo)
-        assert lidas["LYRICS"] == [PRINCIPAL]
+        assert lidas["LYRICS"] == [ORIGINAL]
         assert lidas["LYRICS-PT"] == [TRADUCAO]
         assert "campo LYRICS-PT" in lidas["COMMENT"][0]
 
@@ -449,15 +457,17 @@ class TestTagsSessao:
         assert "LYRICS-PT" not in lidas
         assert "campo LYRICS-PT" not in lidas["COMMENT"][0]
 
-    def test_sessao_opt_in_grava_campo(self, arquivo):
+    def test_sessao_separadas_original_e_campo_sem_duplicar(self, arquivo):
         gravar_tags_e_letra(arquivo, letra=self._letra(lyrics_separate_translation=True))
         lidas = ler_tags(arquivo)
-        assert lidas["LYRICS"] == [PRINCIPAL]
+        assert lidas["LYRICS"] == [ORIGINAL]
         assert lidas["LYRICS-PT"] == [TRADUCAO]
 
-    def test_sessao_opt_in_pelas_opcoes(self, arquivo):
+    def test_sessao_separadas_pelas_opcoes(self, arquivo):
         gravar_tags_e_letra(arquivo, letra=self._letra(), opcoes=OpcoesTags(lyrics_separate_translation=True))
-        assert ler_tags(arquivo)["LYRICS-PT"] == [TRADUCAO]
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [ORIGINAL]
+        assert lidas["LYRICS-PT"] == [TRADUCAO]
 
     def test_sessao_force_remove_exato_preserva_alternativa(self, arquivo):
         gravar_tags(arquivo, {"LYRICS-PT": TRADUCAO, "LYRICS-EN": ALTERNATIVA})
@@ -550,9 +560,16 @@ class TestCaminhosAdicionais:
             arquivo,
             {"LYRICS": PRINCIPAL, "LYRICS_LANG": "en+pt", "LYRICS_SOURCE": "Qobuz"},
         )
-        # Nome legado explícito continua sendo opt-in.
+        # Nome legado explícito continua sendo separadas; juntas
+        # existente só migra com --force, sem duplicar.
         aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", campo_traducao_padrao=True)
-        assert ler_tags(arquivo)["LYRICS-PT"] == [TRADUCAO]
+        assert "LYRICS-PT" not in ler_tags(arquivo)
+        aplicar_derivados_letra(
+            arquivo, formato="lrc", local="embutida", campo_traducao_padrao=True, forcar=True
+        )
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [ORIGINAL]
+        assert lidas["LYRICS-PT"] == [TRADUCAO]
         # Nome novo vence o legado nos dois sentidos.
         arquivo2 = flac_minimo(tmp_path / "faixa2.flac")
         gravar_tags(
@@ -568,7 +585,7 @@ class TestCaminhosAdicionais:
         )
         assert "LYRICS-PT" not in ler_tags(arquivo2)
 
-    def test_sessao_opt_in_mescla_alternativa_existente(self, arquivo):
+    def test_sessao_separadas_mescla_alternativa_existente(self, arquivo):
         gravar_tags(arquivo, {"LYRICS-PT": ALTERNATIVA})
         letra = LetraEmbutida(
             texto=PRINCIPAL,
@@ -582,7 +599,7 @@ class TestCaminhosAdicionais:
         )
         gravar_tags_e_letra(arquivo, letra=letra)
         lidas = ler_tags(arquivo)
-        assert lidas["LYRICS"] == [PRINCIPAL]
+        assert lidas["LYRICS"] == [ORIGINAL]
         assert TRADUCAO in lidas["LYRICS-PT"]
         assert ALTERNATIVA in lidas["LYRICS-PT"]
 
@@ -895,3 +912,149 @@ class TestDevin123Rodada7:
         assert txxx and [str(v) for v in txxx[0].text] == [ALTERNATIVA]
         assert any(str(f.text) == ALTERNATIVA for f in frames.getall("USLT"))
         assert ler_tags(arquivo)["LYRICS-PT"] == [ALTERNATIVA]
+
+
+# ------------------------------------------------------------------ juntas x separadas
+class TestJuntasSeparadas:
+    def _juntas(self, arquivo, **extra):
+        tags = {
+            "LYRICS": PRINCIPAL,
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_BILINGUAL": "1",
+            "LYRICS_SOURCE": "Qobuz",
+            "COMMENT": COMENTARIO_CAMPO,
+        }
+        tags.update(extra)
+        gravar_tags(arquivo, tags)
+        return arquivo
+
+    def test_helper_separa_preservando_word_e_alternativa_nao(self):
+        principal_word = (
+            "[00:01.000]<00:01.000>Hello <00:01.300>world\n"
+            "[00:01.000]<00:01.000>Olá <00:01.300>mundo\n"
+            "[00:03.000]Again\n[00:03.000]De novo"
+        )
+        separada = separar_principal_intercalada(principal_word, idioma="en+pt")
+        assert separada is not None
+        original, campo, traducao = separada
+        assert original == "[00:01.000]<00:01.000>Hello <00:01.300>world\n[00:03.000]Again"
+        assert campo == "LYRICS-PT"
+        assert traducao == "[00:01.000]<00:01.000>Olá <00:01.300>mundo\n[00:03.000]De novo"
+        # Alternativa diferente não separa (preserva as duas).
+        assert (
+            separar_principal_intercalada(
+                PRINCIPAL,
+                idioma="en+pt",
+                campo_explicito="LYRICS-PT",
+                texto_traducao_explicito=ALTERNATIVA,
+            )
+            is None
+        )
+        # Já separada volta como está; sem idioma/campo não adivinha.
+        assert separar_principal_intercalada(
+            ORIGINAL, campo_explicito="LYRICS-PT", texto_traducao_explicito=TRADUCAO
+        ) == (ORIGINAL, "LYRICS-PT", TRADUCAO)
+        assert separar_principal_intercalada(PRINCIPAL) is None
+
+    def test_retroativo_force_juntas_para_separadas_idempotente(self, arquivo):
+        self._juntas(arquivo)
+        resultado = aplicar_derivados_letra(
+            arquivo, formato="lrc", local="embutida", forcar=True, lyrics_separate_translation=True
+        )
+        assert resultado.principal_atualizada is True
+        assert resultado.campo_acrescentado is True
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [ORIGINAL]
+        assert lidas["LYRICS-PT"] == [TRADUCAO]
+        assert lidas["LYRICS_LANG"] == ["en+pt"]
+        assert lidas["LYRICS_BILINGUAL"] == ["1"]
+        de_novo = aplicar_derivados_letra(
+            arquivo, formato="lrc", local="embutida", forcar=True, lyrics_separate_translation=True
+        )
+        assert de_novo.alterou is False
+        assert ler_tags(arquivo) == lidas
+
+    def test_retroativo_sem_force_juntas_fica_juntas(self, arquivo):
+        self._juntas(arquivo)
+        resultado = aplicar_derivados_letra(
+            arquivo, formato="lrc", local="embutida", lyrics_separate_translation=True
+        )
+        assert resultado.campo_acrescentado is False
+        assert "migra" in resultado.motivo
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [PRINCIPAL]
+        assert "LYRICS-PT" not in lidas
+
+    def test_retroativo_separadas_sem_force_fica_separada(self, arquivo):
+        gravar_tags(
+            arquivo,
+            {
+                "LYRICS": ORIGINAL,
+                "LYRICS-PT": TRADUCAO,
+                "LYRICS_LANG": "en+pt",
+                "LYRICS_BILINGUAL": "1",
+                "LYRICS_SOURCE": "Qobuz",
+                "COMMENT": COMENTARIO_CAMPO,
+            },
+        )
+        resultado = aplicar_derivados_letra(
+            arquivo, formato="lrc", local="embutida", lyrics_separate_translation=True
+        )
+        assert resultado.alterou is False
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [ORIGINAL]
+        assert lidas["LYRICS-PT"] == [TRADUCAO]
+
+    def test_retroativo_force_separadas_para_juntas(self, arquivo):
+        gravar_tags(
+            arquivo,
+            {
+                "LYRICS": ORIGINAL,
+                "LYRICS-PT": TRADUCAO,
+                "LYRICS_LANG": "en+pt",
+                "LYRICS_BILINGUAL": "1",
+                "LYRICS_SOURCE": "Qobuz",
+                "COMMENT": COMENTARIO_CAMPO,
+            },
+        )
+        resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", forcar=True)
+        assert resultado.principal_atualizada is True
+        assert resultado.campo_removido is True
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [PRINCIPAL]
+        assert "LYRICS-PT" not in lidas
+
+    def test_retroativo_force_alternativa_bloqueia_migracao(self, arquivo):
+        self._juntas(arquivo, **{"LYRICS-PT": ALTERNATIVA})
+        resultado = aplicar_derivados_letra(
+            arquivo, formato="lrc", local="embutida", forcar=True, lyrics_separate_translation=True
+        )
+        assert resultado.principal_atualizada is False
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [PRINCIPAL]
+        assert lidas["LYRICS-PT"] == [ALTERNATIVA]
+
+    @pytest.mark.parametrize("formato", ["lrc", "ambos"])
+    @pytest.mark.parametrize("local", ["embutida", "ambos"])
+    def test_entrega_separadas_matriz_sidecar_juntas(self, tmp_path, formato, local):
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        engine = LyricsEngine(
+            session=MagicMock(),
+            settings=OpcoesLetra(
+                lyrics_format=formato, lyrics_location=local, lyrics_separate_translation=True
+            ),
+        )
+        result = {"success": False, "embedded": False, "saved_external": False, "saved_ttml": False}
+        assert engine._deliver(
+            arquivo,
+            candidata(),
+            result,
+            destinos=destinos_letra(formato, local, lyrics_separate_translation=True),
+        )
+        tags = ler_tags(arquivo)
+        assert tags["LYRICS"] == [ORIGINAL]
+        assert tags["LYRICS-PT"] == [TRADUCAO]
+        assert result["translation_field"] == "LYRICS-PT"
+        if local == "ambos":
+            # Sidecar .lrc é arquivo único: segue juntas.
+            assert PRINCIPAL in (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
