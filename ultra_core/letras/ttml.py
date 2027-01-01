@@ -1402,6 +1402,18 @@ def _derivar_intercalada(
     )
 
 
+def pares_sincronizados_lrc(texto: str) -> bool:
+    """True se o LRC tem pares de versos distintos no mesmo timestamp.
+
+    É a evidência bruta de dueto/bilíngue intercalado, sem decidir o
+    idioma dos conjuntos: quem classifica como monolíngue (dueto nos
+    dois conjuntos no mesmo idioma) usa isto p/ proteger o destino,
+    pois sobrescrever apagaria os versos exclusivos da segunda voz.
+    """
+    linhas, offset = _analisar_lrc(str(texto or ""))
+    return bool(not offset and _derivar_intercalada(linhas, "", "", "") is not None)
+
+
 def idioma_do_campo(campo: str) -> str:
     """``LYRICS-PT`` -> ``pt``; ``LYRICS-ZH-HANS`` -> ``zh-hans``."""
     casamento = _CAMPO_TRADUCAO_RE.fullmatch(str(campo or "").strip().upper())
@@ -2155,10 +2167,7 @@ def aplicar_derivados_letra(
                 and sidecar_idioma
                 and "+" not in sidecar_idioma
             ):
-                linhas_dueto, offset_dueto = _analisar_lrc(sidecar_texto)
-                sidecar_dueto = bool(
-                    not offset_dueto and _derivar_intercalada(linhas_dueto, "", "", "") is not None
-                )
+                sidecar_dueto = pares_sincronizados_lrc(sidecar_texto)
             if base_sidecar is not None and (base_sidecar.bilingue or not traducao_existente):
                 _acrescentar(base_sidecar, sidecar_fonte, False)
             else:

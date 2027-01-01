@@ -1368,3 +1368,32 @@ def test_pick_escrita_pedida_exige_declaracao_e_sem_romanizacao():
     # Romanização não entra nem quando é o alvo pedido.
     doc_latn = doc_zh([("zh-Latn", "Wǒ ài nǐ", False)])
     assert binilyrics.pick_translation_lang(doc_latn, "zh-Latn", automatica_optin=True) is None
+
+
+def test_pick_pt_latn_br_e_traducao_valida():
+    from ultra_core.letras import binilyrics
+
+    # pt-Latn-BR sobre original EN: Latn é o alfabeto normal do PT,
+    # não romanização -- tradução válida no alvo padrão.
+    doc = binilyrics.parse_ttml(_ttml_com_traducoes([("pt-Latn-BR", "Eu amo você", False)]))
+    assert binilyrics.pick_translation_lang(doc, "pt-BR") == "pt-Latn-BR"
+
+
+def test_engine_sidecar_dueto_preserva_segunda_voz(tmp_path):
+    # Rota do motor: sidecar [la:en] dueto + candidata en+pt humana
+    # não sobrescreve o .lrc (apagaria a segunda voz exclusiva).
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    dueto = (
+        "[la:en]\n"
+        "[00:01.000]I love you and I want you with me\n"
+        "[00:01.000]And I will stay with you forever\n"
+        "[00:05.000]You are the one I waited for\n"
+        "[00:05.000]All that I want is to be with you\n"
+    )
+    (tmp_path / "faixa.lrc").write_text(dueto, encoding="utf-8")
+    engine = _engine(
+        {"lrclib": _cand("LRCLIB", "en+pt", True, "humana", EN_PT)},
+        lyrics_location="ambos",
+    )
+    engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True)
+    assert (tmp_path / "faixa.lrc").read_text(encoding="utf-8") == dueto

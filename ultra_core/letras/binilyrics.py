@@ -675,9 +675,14 @@ def pick_translation_lang(doc: TTMLDocument, target: str = "pt-br", *, automatic
     available = {lang.lower(): lang for lang in doc.translations if doc.translations[lang]}
     order = ["pt-br", "pt"] if base == "pt" else [target, base]
 
+    def _romanizacao(low: str) -> bool:
+        # Latn na mesma base do original é transliteração dele
+        # (zh-Hant -> zh-Latn), nunca tradução; Latn de outro idioma
+        # (pt-Latn-BR sobre original EN) é o alfabeto normal dele.
+        return _escrita(low) == "latn" and low.split("-")[0] == original
+
     def _candidata_alvo(low: str) -> bool:
-        # Romanização (Latn) nunca é tradução utilizável, nem no alvo.
-        if _escrita(low) == "latn":
+        if _romanizacao(low):
             return False
         # Original e alvo na mesma base (zh-Hant -> zh-Hans): só conta
         # legenda que declara a escrita pedida; genérica (zh) pode ser
@@ -723,7 +728,7 @@ def pick_translation_lang(doc: TTMLDocument, target: str = "pt-br", *, automatic
         if (
             partes[0] in (base, "", "unknown", "translated", "und", "unk", "zxx")
             or mesma_base_original
-            or "latn" in partes[1:]
+            or _romanizacao(low.replace("_", "-"))
             or translation_is_automatic(doc, lang)
         ):
             continue

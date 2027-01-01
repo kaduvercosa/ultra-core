@@ -63,6 +63,7 @@ from ultra_core.letras.ttml import (
     gravar_sidecar_ttml,
     letra_de_lrcs,
     letra_de_ttml,
+    pares_sincronizados_lrc,
     reconciliar_idioma_estruturada,
     reconciliar_idiomas_ttml,
     remover_sincronizacao_palavra_lrc,
@@ -4555,14 +4556,15 @@ class LyricsEngine:
                     bilingue = True
                     if "+" not in idioma_sidecar:
                         idioma_sidecar = f"{idioma_sidecar or 'unknown'}+unknown"
-                elif idioma_sidecar and derivada_pares is not None:
+                elif idioma_sidecar and derivada_pares is not None and pares_sincronizados_lrc(texto):
                     # Dueto monolíngue ([la:en] com pares nos dois
                     # conjuntos em EN): destino protegido como
                     # incerta p/ não apagar a segunda voz ao gravar.
-                    derivada_dueto = derivar_de_principal(texto, idioma=f"{idioma_sidecar}+unknown")
-                    if derivada_dueto is not None and derivada_dueto.bilingue:
-                        bilingue = True
-                        idioma_sidecar = f"{idioma_sidecar}+unknown"
+                    # A evidência é o par sincronizado bruto: derivar
+                    # com idioma declarado descarta os pares como
+                    # monolíngue e não protege nada.
+                    bilingue = True
+                    idioma_sidecar = f"{idioma_sidecar}+unknown"
             if (
                 not tipo_sidecar
                 and bilingue
