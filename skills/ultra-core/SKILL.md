@@ -117,8 +117,12 @@ como lançado o que só está na `master`.
   `EXPLICIT`/`ITUNESADVISORY`/`RATING` canônico nos três formatos
   e manda no `TITLE` na gravação (explícito põe no fim, limpo
   tira); `no_explicit_tag` remove só o trio, sem tirar o 🅴 do
-  `TITLE`. Organize retroativo usa `nome_com_marcador_explicito`
-  sobre o nome já montado.
+  `TITLE`. Pasta de álbum/playlist idem (último componente),
+  Tracklist nunca sai com `[E]` (conteúdo e nome do arquivo),
+  `ALBUM`/`ALBUMSORT` movem o marcador do texto para o fim e
+  marcador colado entre palavras não cola o título. Organize
+  retroativo usa `nome_com_marcador_explicito` sobre o nome já
+  montado; busca/terminal/inspect dos programas usam os helpers.
 
 ## Validar uma mudança no núcleo
 

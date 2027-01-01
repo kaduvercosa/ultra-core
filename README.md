@@ -411,7 +411,9 @@ As **tags/metadados genéricos** (`ultra_core.tags`, desde a 0.2.0):
   nenhuma. Advisory canônico igual em FLAC/MP3/M4A
   (`EXPLICIT`/`ITUNESADVISORY`/`RATING`; `rtng` limpo/0 nunca vira 1)
   manda no `TITLE`/`TITLESORT` na gravação; remover o advisory apaga
-  só ele, sem tirar o 🅴 do `TITLE`.
+  só ele, sem tirar o 🅴 do `TITLE`. Pasta de álbum/playlist e
+  Tracklist (conteúdo e nome do arquivo) seguem a mesma regra e a
+  saída nunca é `[E]` -- só entrada legada para dedup/mover/remover.
 - **COMMENT com endereço fixo** (`ultra_core.comentario`, reexportado em
   `ultra_core.tags`): categorias 01 ORIGEM, 02 QUALIDADE, 03 FAIXA,
   04 LINKS DO SERVIÇO, 05 LINKS EXTERNOS, 06 CAPA, 07 LETRA e 08 NOTAS.

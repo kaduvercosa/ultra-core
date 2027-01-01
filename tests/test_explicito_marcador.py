@@ -9,8 +9,9 @@ template, sufixo de versão/ISRC/qualidade/ano depois do título e
 marcador existente em qualquer posição movem para o fim (último
 token do nome, antes da extensão; último token do TITLE/
 TITLESORT); faixa limpa não tem marcador em posição nenhuma.
-Escopo só arquivo/TITLE/advisory/dedup/Tracklist -- terminal,
-COMMENT, pasta e Atalho fora.
+Escopo do núcleo: arquivo/pasta/playlist, TITLE/TITLESORT/
+ALBUM/ALBUMSORT, advisory e Tracklist; busca/terminal/inspect/
+organize/retroativos dos programas usam os mesmos helpers.
 """
 
 import pathlib
@@ -19,8 +20,9 @@ import pytest
 from mutagen.mp4 import MP4
 
 from tests.test_tags_escrita import CRIADORES
-from ultra_core.auxiliares.tracklist import gerar_tracklist
+from ultra_core.auxiliares.tracklist import caminho_tracklist, gerar_tracklist
 from ultra_core.biblioteca import (
+    caminho_playlist,
     nome_com_marcador_explicito,
     nome_faixa,
     nome_faixa_playlist,
@@ -139,6 +141,11 @@ class TestTituloCanonico:
         assert titulo_sem_marcador_explicito("X -- Y 🅴") == "X -- Y"
         assert titulo_sem_marcador_explicito("X() 🅴") == "X()"
         assert titulo_com_marcador_explicito("X -- Y", True) == "X -- Y 🅴"
+        # Marcador colado entre palavras não cola o título ao sair
+        # (devin #129): entra um espaço no lugar dele.
+        assert titulo_com_marcador_explicito("Faixa🅴Ao Vivo") == "Faixa Ao Vivo 🅴"
+        assert titulo_com_marcador_explicito("Faixa[E]Ao Vivo", False) == "Faixa Ao Vivo"
+        assert titulo_sem_marcador_explicito("X🅴Y") == "X Y"
 
 
 class TestNomeArquivo:
@@ -290,16 +297,30 @@ class TestNomeArquivo:
         valores = {"artist": "A", "track_title": "X 🅴", "explicit": True}
         assert nome_faixa_playlist(valores, "{artist} - {track_title} ({version}) {explicit}") == ("A - X 🅴")
 
-    def test_pasta_fora_do_escopo_so_parsing(self):
-        # Pasta não ganha dedup de título nesta fatia; só o parsing
-        # do {explicit} fica robusto ("false" não marca a pasta).
+    def test_pasta_marcador_sempre_no_fim_e_limpo_sem(self):
+        # Pasta segue a mesma regra: {explicit} no meio e sufixo de
+        # ano/qualidade depois não tiram o 🅴 do fim do componente;
+        # limpo não tem marcador em posição nenhuma, nunca [E].
         valores = {
             "album_artist": "A",
-            "album_title": "Álbum 🅴",
-            "explicit": "false",
+            "album_title": "Álbum [E] (Deluxe)",
+            "year": 2024,
+            "quality_tag": "FLAC 24",
+            "explicit": True,
         }
-        nome = nome_pasta_album(valores, "{album_artist} - {album_title} {explicit}")
-        assert nome == "A - Álbum 🅴"
+        template = "{album_artist} - {explicit} {album_title} ({year}) [{quality_tag}]"
+        assert nome_pasta_album(valores, template) == "A - Álbum (Deluxe) (2024) [FLAC 24] 🅴"
+        valores["explicit"] = "false"
+        assert nome_pasta_album(valores, template) == "A - Álbum (Deluxe) (2024) [FLAC 24]"
+        # Sem estado, marcador do título do álbum manda e move.
+        del valores["explicit"]
+        assert nome_pasta_album(valores, template).endswith("[FLAC 24] 🅴")
+        # Template sem {explicit} e sem marcador de entrada não
+        # ganha 🅴 inventado na pasta.
+        valores = {"album_artist": "A", "album_title": "Álbum", "explicit": True}
+        assert nome_pasta_album(valores, "{album_artist} - {album_title}") == "A - Álbum"
+        # Pasta de playlist idem, nunca [E].
+        assert caminho_playlist("Mix [E] 2024").replace("\\", "/") == "Playlist/Mix 2024 🅴"
 
 
 class TestMarcadorSempreNoFinal:
@@ -563,3 +584,22 @@ class TestTracklist:
         assert "W (Remix) 🅴" in texto
         assert "V (Remix)" in texto
         assert "V [E]" not in texto
+
+    def test_nome_do_arquivo_tracklist_nunca_e_legado(self, tmp_path):
+        caminho = caminho_tracklist(str(tmp_path), "Álbum [E] (Deluxe)")
+        assert caminho.endswith("Álbum (Deluxe) 🅴 - Tracklist.txt")
+        assert "[E]" not in caminho
+
+
+class TestAlbumTags:
+    def test_album_e_albumsort_marcador_no_fim_sem_inventar(self, arquivo):
+        gravar_tags(
+            arquivo,
+            {"TITLE": "X", "ALBUM": "Álbum [E] (Deluxe)", "ALBUMSORT": "Álbum 🅴 (Deluxe)"},
+        )
+        lidas = ler_tags(arquivo)
+        assert lidas["ALBUM"] == ["Álbum (Deluxe) 🅴"]
+        assert lidas["ALBUMSORT"] == ["Álbum (Deluxe) 🅴"]
+        # Advisory explícito da faixa não inventa marcador no álbum.
+        gravar_tags(arquivo, {"TITLE": "X", "ALBUM": "Álbum", "ITUNESADVISORY": "1"})
+        assert ler_tags(arquivo)["ALBUM"] == ["Álbum"]

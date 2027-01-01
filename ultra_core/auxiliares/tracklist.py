@@ -23,6 +23,7 @@ from ultra_core.explicito import (
     MARCADOR_EXPLICITO,
     eh_explicito,
     tem_marcador_explicito,
+    titulo_com_marcador_explicito,
     titulo_sem_marcador_explicito,
 )
 
@@ -48,8 +49,14 @@ def _titulo_com_e(titulo: Any, dados: dict[str, Any]) -> str:
 
 
 def caminho_tracklist(dirn: str, titulo_album: str, sanitizar: Sanitizar = sanitizar_componente) -> str:
-    """``<pasta>/<Álbum> - Tracklist.txt`` (título sanitizado p/ nome de arquivo)."""
-    return os.path.join(dirn, f"{sanitizar(titulo_album)} - Tracklist.txt")
+    """``<pasta>/<Álbum> - Tracklist.txt`` (título sanitizado p/ nome de arquivo).
+
+    Marcador no título do álbum sai de qualquer posição e volta um
+    🅴 só no fim do título (antes do ``- Tracklist``); o nome do
+    arquivo nunca sai com ``[E]`` legado.
+    """
+    titulo = titulo_com_marcador_explicito(titulo_album)
+    return os.path.join(dirn, f"{sanitizar(titulo)} - Tracklist.txt")
 
 
 def _rotulo_faixa(numero: Any, disco: Any, total_discos: int) -> str:

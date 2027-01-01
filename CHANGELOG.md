@@ -14,7 +14,14 @@
   advisory continua apagando só ele) e o Tracklist mostra `🅴`
   no fim com a mesma regra -- a saída é sempre o símbolo, nunca
   `[E]`, que só entra como marcador legado para dedup/mover/
-  remover. Sem tag/release/PyPI/wiki; validação
+  remover. Pasta de álbum/playlist idem (🅴 no fim do último
+  componente, depois de ano/qualidade; template sem `{explicit}`
+  e sem marcador de entrada não ganha 🅴 inventado), nome do
+  arquivo do Tracklist nunca sai com `[E]`, `ALBUM`/`ALBUMSORT`
+  movem o marcador que já veio no texto para o fim sem o advisory
+  da faixa inventar marcador no álbum, e marcador colado entre
+  palavras não cola o título ao sair. Sem tag/release/PyPI/wiki;
+  validação
   no aparelho pendente.
 
 - **Tradução juntas ou separadas, sem duplicar (sem publicar):**

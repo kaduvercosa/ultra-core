@@ -591,9 +591,11 @@ def _preparar_valores(
     (:func:`_renderizar_faixa`) -- limpo (inclusive
     ``explicit="false"``/``"0"``) não recoloca nenhum. Sem
     ``explicit`` entregue, o marcador do título manda. Pasta
-    (``faixa=False``) não mexe em título nenhum: só o parsing do
-    ``{explicit}`` fica robusto e o marcador sai onde o template
-    da pasta o puser.
+    (``faixa=False``) segue a mesma regra: marcador sai de qualquer
+    campo/posição, ``{explicit}`` renderiza vazio onde estiver e
+    quem recoloca um 🅴 só é o fim do último componente do caminho
+    (:func:`nome_pasta_album`), depois de ano/qualidade; limpo não
+    tem marcador em posição nenhuma e a saída nunca é ``[E]``.
     """
     preparados = dict(valores)
     campos = _campos_template(template)
@@ -641,6 +643,20 @@ def _preparar_valores(
             titulo = preparados.get(chave)
             if isinstance(titulo, str) and titulo:
                 preparados[chave] = titulo_sem_marcador_explicito(titulo)
+    if not faixa:
+        # Pasta: sem estado entregue, marcador em qualquer campo de
+        # texto manda; todos os campos saem sem marcador (limpo
+        # inclusive) e o 🅴 volta uma vez só no fim do caminho.
+        if not estado_conhecido:
+            explicito = any(
+                tem_marcador_explicito(valor)
+                for chave, valor in preparados.items()
+                if chave not in ("explicit", "ExplicitFlag") and isinstance(valor, str)
+            )
+            estado_conhecido = explicito
+        for chave, valor in list(preparados.items()):
+            if chave not in ("explicit", "ExplicitFlag") and isinstance(valor, str) and valor:
+                preparados[chave] = titulo_sem_marcador_explicito(valor)
     if faixa:
         # Placeholder não posiciona mais o símbolo: renderiza vazio
         # onde estiver e o 🅴 entra no fim do nome renderizado.
@@ -652,12 +668,12 @@ def _preparar_valores(
             if chave in preparados or (usa_placeholder and estado_conhecido):
                 preparados[chave] = ""
     else:
-        if "explicit" in preparados:
-            preparados["explicit"] = marcador_explicito(preparados["explicit"])
-        if "ExplicitFlag" in preparados:
-            preparados["ExplicitFlag"] = marcador_explicito(preparados["ExplicitFlag"])
-        elif "explicit" in preparados:
-            preparados["ExplicitFlag"] = preparados["explicit"]
+        # Pasta idem: placeholder vazio onde estiver; o 🅴 entra no
+        # fim do último componente (nome_pasta_album). Alias ausente
+        # sem estado continua ausente (template de reserva).
+        for chave in ("explicit", "ExplicitFlag"):
+            if chave in preparados or (usa_placeholder and estado_conhecido):
+                preparados[chave] = ""
     for chave in ("track_number", "disc_number"):
         valor = preparados.get(chave)
         if isinstance(valor, int):
@@ -689,9 +705,24 @@ def nome_pasta_album(
 
     Ex.: ``Album/Artista - Álbum (1979) [FLAC 24]``.
     """
-    preparados, _estado = _preparar_valores(valores, template)
+    preparados, estado = _preparar_valores(valores, template)
     fallback = "{album_artist} - {album_title}"
-    return renderizar_caminho(template, preparados, fallback, legacy_charmap=legacy_charmap)
+    caminho = renderizar_caminho(template, preparados, fallback, legacy_charmap=legacy_charmap)
+    # Só recoloca onde o marcador estava ativado: placeholder no
+    # template ou marcador vindo num campo. Template de pasta sem
+    # {explicit} e sem marcador de entrada não ganha 🅴 inventado.
+    ativado = bool(_campos_template(template) & {"explicit", "ExplicitFlag"}) or any(
+        tem_marcador_explicito(valor)
+        for chave, valor in valores.items()
+        if chave not in ("explicit", "ExplicitFlag") and isinstance(valor, str)
+    )
+    if estado and ativado:
+        # 🅴 último token do último componente, depois de
+        # ano/qualidade; truncamento de pasta preserva esse fim.
+        partes = caminho.split(os.sep)
+        partes[-1] = truncar_componente_pasta(f"{partes[-1]} {MARCADOR_EXPLICITO}")
+        caminho = os.sep.join(partes)
+    return caminho
 
 
 def _renderizar_faixa(valores: dict, template: str, fallback: str, *, playlist: bool = False) -> str:
@@ -759,12 +790,21 @@ def caminho_playlist(
     legacy_charmap: bool = False,
 ) -> str:
     """Caminho relativo da playlist: ``Playlist/<nome>`` (singular)."""
+    # Título da playlist com marcador legado/existente: sai de
+    # qualquer posição e volta um 🅴 só no fim do último
+    # componente; a saída nunca é ``[E]``.
+    explicito = any(tem_marcador_explicito(valor) for valor in (playlist_title, creator))
     valores = {
-        "playlist_title": playlist_title,
+        "playlist_title": titulo_sem_marcador_explicito(playlist_title),
         "playlist_id": playlist_id,
-        "creator": creator,
+        "creator": titulo_sem_marcador_explicito(creator),
     }
-    return renderizar_caminho(template, valores, "{playlist_title}", legacy_charmap=legacy_charmap)
+    caminho = renderizar_caminho(template, valores, "{playlist_title}", legacy_charmap=legacy_charmap)
+    if explicito:
+        partes = caminho.split(os.sep)
+        partes[-1] = truncar_componente_pasta(f"{partes[-1]} {MARCADOR_EXPLICITO}")
+        caminho = os.sep.join(partes)
+    return caminho
 
 
 def nome_faixa_playlist(

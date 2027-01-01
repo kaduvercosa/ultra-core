@@ -29,8 +29,13 @@ Marcador existente em qualquer posição (``"X 🅴 (Remix)"``,
 **mover para o fim**; em faixa limpa, sai de qualquer posição.
 A saída é sempre o símbolo ``🅴``, nunca ``[E]``: ``[E]`` só é
 reconhecido como marcador legado de entrada, para dedup/mover/
-remover. Terminal, COMMENT, pasta e Atalho não passam por aqui
--- esta fatia é arquivo/TITLE/advisory/Tracklist.
+remover. Marcador colado entre palavras (``"Faixa🅴Ao Vivo"``)
+não cola o título ao sair: entra um espaço no lugar dele. No
+núcleo a regra cobre nome de arquivo/pasta/playlist, ``TITLE``/
+``TITLESORT``/``ALBUM``/``ALBUMSORT``, advisory e Tracklist
+(conteúdo e nome do arquivo); busca/terminal/inspect/organize/
+retroativos dos programas usam estes helpers, sem concatenar
+marcador à mão nem sair com ``[E]``.
 """
 
 from __future__ import annotations
@@ -277,7 +282,12 @@ def titulo_sem_marcador_explicito(titulo: Any) -> str:
         if not encontrado:
             break
         antes, depois = texto[: encontrado.start()], texto[encontrado.end() :]
-        if depois[:1].isspace() and (antes[-1:].isspace() or antes[-1:] in "([{（［"):
+        if antes[-1:].isalnum() and depois[:1].isalnum():
+            # Marcador colado entre palavras ("Faixa🅴Ao Vivo",
+            # "Faixa[E]Ao"): removê-lo não pode colar as palavras
+            # (devin #129) -- entra um espaço no lugar dele.
+            depois = " " + depois
+        elif depois[:1].isspace() and (antes[-1:].isspace() or antes[-1:] in "([{（［"):
             depois = depois.lstrip()
         elif antes[-1:].isspace() and depois[:1] in ",.;:!?%)]}）］":
             antes = antes.rstrip()

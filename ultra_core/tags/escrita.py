@@ -1110,6 +1110,12 @@ def _canonicalizar_advisory_e_titulo(novas: dict[str, list[str]]) -> None:
     for chave in ("TITLE", "TITLESORT"):
         if novas.get(chave):
             novas[chave] = [titulo_com_marcador_explicito(valor, estado) for valor in novas[chave]]
+    # ALBUM/ALBUMSORT: marcador que já veio no texto move para o
+    # fim e ``[E]`` legado nunca sai; advisory da faixa não inventa
+    # marcador no álbum.
+    for chave in ("ALBUM", "ALBUMSORT"):
+        if novas.get(chave):
+            novas[chave] = [titulo_com_marcador_explicito(valor) for valor in novas[chave]]
 
 
 def _preparar_novas(
