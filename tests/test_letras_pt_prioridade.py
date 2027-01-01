@@ -1591,3 +1591,31 @@ def test_reconciliar_refrao_pt_em_div_preservado():
     doc = reconciliar_idiomas_ttml(binilyrics.parse_ttml(ttml))
     assert [linha.idioma for linha in doc.lines] == ["pt-BR", "en", "en"]
     assert binilyrics.pick_translation_lang(doc, "pt-BR") is None
+
+
+def test_reconciliar_secoes_curtas_agregado():
+    from ultra_core.letras import binilyrics
+    from ultra_core.letras.ttml import reconciliar_idiomas_ttml
+
+    # Duas seções curtas EN rotuladas pt-BR: nenhuma atinge o limiar
+    # sozinha, juntas detectam EN e a tradução PT completa entra.
+    ttml = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal">'
+        "<head><metadata><iTunesMetadata><translations>"
+        '<translation type="subtitle" xml:lang="pt-BR">'
+        '<text for="L1">Fique comigo</text><text for="L2">Eu amo você</text>'
+        '<text for="L3">Você e eu</text><text for="L4">Somos um</text></translation>'
+        "</translations></iTunesMetadata></metadata></head>"
+        "<body>"
+        '<div xml:lang="pt-BR">'
+        '<p begin="1.000" end="2.000" itunes:key="L1">Stay with me</p>'
+        '<p begin="3.000" end="4.000" itunes:key="L2">I love you</p></div>'
+        '<div xml:lang="pt-BR">'
+        '<p begin="5.000" end="6.000" itunes:key="L3">You and I</p>'
+        '<p begin="7.000" end="8.000" itunes:key="L4">We are one</p></div>'
+        "</body></tt>"
+    )
+    doc = reconciliar_idiomas_ttml(binilyrics.parse_ttml(ttml))
+    assert [linha.idioma for linha in doc.lines] == ["en", "en", "en", "en"]
+    assert binilyrics.pick_translation_lang(doc, "pt-BR") == "pt-BR"

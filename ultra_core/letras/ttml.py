@@ -995,11 +995,26 @@ def reconciliar_idiomas_ttml(doc: binilyrics.TTMLDocument) -> binilyrics.TTMLDoc
         if linha.text and linha.idioma_origem and linha.idioma_origem != "verso":
             grupos.setdefault(linha.idioma_origem, []).append(linha)
     correcao: dict[str, str] = {}
+    inconclusivos: dict[str, list[str]] = {}
     for origem, linhas_grupo in grupos.items():
         rotulo = linhas_grupo[0].idioma
         detectado_grupo = mxm_traducao.detectar_idioma_confiante([linha.text for linha in linhas_grupo])
         if detectado_grupo and mxm_traducao.lang_base(rotulo) != detectado_grupo:
             correcao[origem] = detectado_grupo
+        elif not detectado_grupo:
+            inconclusivos.setdefault(mxm_traducao.lang_base(rotulo), []).append(origem)
+    # Seções curtas inconclusivas com o mesmo rótulo herdado: a
+    # evidência agregada decide antes de manter o rótulo. Grupo cujo
+    # texto confirma o declarado não entra no agregado.
+    for base_rotulo, origens in inconclusivos.items():
+        if len(origens) < 2:
+            continue
+        detectado_agregado = mxm_traducao.detectar_idioma_confiante(
+            [linha.text for origem in origens for linha in grupos[origem]]
+        )
+        if detectado_agregado and detectado_agregado != base_rotulo:
+            for origem in origens:
+                correcao[origem] = detectado_agregado
     linhas = [
         replace(linha, idioma=correcao[linha.idioma_origem]) if linha.idioma_origem in correcao else linha
         for linha in doc.lines
