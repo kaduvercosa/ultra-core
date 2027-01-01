@@ -1338,6 +1338,20 @@ class TestDevinFormato3:
             "</div></body></tt>"
         )
         assert bl.to_word_lrc(bl.parse_ttml(ttml_parcial)) == "[00:01.000]Hello <00:01.400>world!"
+        # Espaço dentro da borda do span (final do primeiro ou
+        # inicial do segundo) separa os fragmentos igual ao espaço
+        # fora deles: sem isso a reconstrução divergia do verso e a
+        # exportação perdia a sincronia por palavra.
+        for corpo in (
+            '<span begin="1.000" end="1.300">Hello </span><span begin="1.300" end="2.000">world</span>',
+            '<span begin="1.000" end="1.300">Hello</span><span begin="1.300" end="2.000"> world</span>',
+        ):
+            ttml_borda = (
+                '<tt xmlns="http://www.w3.org/ns/ttml" xml:lang="en"><body><div>'
+                f'<p begin="1.000" end="2.000">{corpo}</p>'
+                "</div></body></tt>"
+            )
+            assert bl.to_word_lrc(bl.parse_ttml(ttml_borda)) == "[00:01.000]<00:01.000>Hello <00:01.300>world"
         arquivo = flac_minimo(tmp_path / "faixa.flac")
         gravar_tags(
             arquivo,

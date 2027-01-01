@@ -477,12 +477,19 @@ def _collect_spans(parent, inherited_space: bool = False) -> list[TTMLSpan]:
             if inner:
                 spans.extend(_collect_spans(child, space))
             else:
+                bruto = _texto_visivel(child)
+                # Espaço dentro da borda do span separa do vizinho:
+                # o inicial pertence ao fragmento anterior e o final
+                # a este, senão a reconstrução diverge do verso e a
+                # exportação por palavra cai para sincronia de linha.
+                if bruto[:1].isspace() and spans:
+                    spans[-1].space_after = True
                 spans.append(
                     TTMLSpan(
-                        text=_collapse(_texto_visivel(child)),
+                        text=_collapse(bruto),
                         begin=parse_time(child.get("begin")),
                         end=parse_time(child.get("end")),
-                        space_after=space,
+                        space_after=space or bruto[-1:].isspace(),
                     )
                 )
         elif not _fora_da_letra(child):

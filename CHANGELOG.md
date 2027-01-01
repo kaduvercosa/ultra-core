@@ -36,6 +36,27 @@
   estendido/TTML por palavra para linha preservando timestamp da
   linha e tradução no mesmo timestamp. Sem tag/release/PyPI/wiki.
 
+- **Marcador de explícito único 🅴 (sem publicar):** novo
+  `ultra_core.explicito` com parsing robusto (`true/1/yes/sim/on`
+  explícito; `false/0/no/não/off/vazio/None` limpo; iTunes `1`
+  explícito, `2` clean) e dedup canônica do título (marcadores
+  finais `🅴`/`[E]` repetidos colapsam; exatamente um 🅴 se
+  explícito, nenhum se limpo). O template de faixa nunca duplica
+  (`01. X 🅴 🅴` vira `01. X 🅴`, inclusive título já marcado sem
+  `explicit` entregue e template sem placeholder), `explicit` em
+  texto `"false"`/`"0"` não marca mais o arquivo e o Tracklist
+  mostra `[E]` único com o mesmo parsing. Advisory canônico igual
+  em FLAC/MP3/M4A nas três chaves (`EXPLICIT` `1/0`,
+  `ITUNESADVISORY` `1/2/0` -- `rtng` do M4A sem transformar limpo/0
+  em 1 --, `RATING` `Explicit/Clean/Not Explicit`; valor fora do
+  vocabulário conhecido fica como entregue) e `TITLE`/`TITLESORT`
+  com dedup do marcador, sem o núcleo inventar/tirar marcador a
+  partir do advisory: remover o advisory (`no_explicit_tag` dos
+  programas) apaga só as chaves de advisory. Só arquivo/TITLE/
+  advisory/dedup -- terminal, COMMENT, pasta e Atalho fora. Master
+  não lançado: sem bump/tag/release/PyPI/wiki, validação no
+  aparelho pendente.
+
 - **Linha viva única etapa × demora (sem publicar):** a etapa
   (`step_inline`) e o aviso de demora dividiam a tela sem se
   conhecer — a demora terminava a linha da etapa e abria outra
@@ -119,7 +140,9 @@
   candidata válida nos tempos próprios); span TTML parcial preserva
   o texto fora dos spans na posição original (fragmento sem tempo) e,
   sem reconstruir o verso inteiro, o LRC exportado sai com o verso
-  inteiro no tempo da linha, sem omitir trecho.
+  inteiro no tempo da linha, sem omitir trecho; espaço dentro da
+  borda do span (`Hello ` ou ` world`) separa os fragmentos igual
+  ao espaço fora dele, sem derrubar a sincronia por palavra.
 
 - **Respiro entre blocos de faixa:** a saída sequencial/paralela insere
   uma única linha em branco entre grupos concluídos sem criar uma linha
