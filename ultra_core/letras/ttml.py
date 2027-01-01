@@ -273,7 +273,7 @@ def _analisar_lrc(texto: str) -> tuple[list[_LinhaLrc], bool]:
     tem_timestamp = False
     planas: list[str] = []
     for bruta in str(texto or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
-        linha = bruta.strip()
+        linha = bruta.strip().lstrip("\ufeff").strip()
         casamento_offset = _OFFSET_RE.match(linha)
         if casamento_offset:
             offset = offset or int(casamento_offset.group(1)) != 0
@@ -429,7 +429,7 @@ def remover_sincronizacao_palavra_lrc(texto: str) -> str:
     palavra/letra só fica com ``lyrics_word_sync=true`` explícito.
     Timestamps de linha, pausas e o texto visível ficam intactos.
     """
-    return _TAG_PALAVRA_RE.sub("", str(texto or ""))
+    return _TAG_PALAVRA_RE.sub("", str(texto or "").lstrip("\ufeff"))
 
 
 def sem_sincronizacao_palavra(letra: LetraEstruturada) -> LetraEstruturada:
@@ -1523,6 +1523,63 @@ def aplicar_derivados_letra(
                         saida.append(f"{_marca_lrc(tempo)}{traducao_linha}")
         return "\n".join(saida)
 
+    # Principal bilíngue intercalada é a única tradução: fonte
+    # monolíngue válida reaproveita as traduções dela quando os
+    # originais correspondem; sem correspondência, não sobrescreve.
+    principal_traducao_sem_par = False
+    if (
+        principal
+        and not campo_existente
+        and _intercalada_timestamps_iguais(principal)
+        and estruturada.sincronizada
+        and not estruturada.bilingue
+    ):
+        derivada_principal = derivar_de_principal(
+            principal,
+            idioma=idioma,
+            tipo_traducao=tipo,
+            traducao=traducao_existente,
+            idioma_traducao=idioma_do_campo(campo_existente or ""),
+            parear_por_posicao=forcar,
+        )
+        if derivada_principal is not None and derivada_principal.bilingue:
+            originais_estruturada = [
+                linha.texto for linha in estruturada.linhas if linha.texto and linha.texto != _PAUSA
+            ]
+            originais_principal = [
+                linha.texto for linha in derivada_principal.linhas if linha.texto and linha.texto != _PAUSA
+            ]
+            traducoes_principal = [
+                linha.traducao for linha in derivada_principal.linhas if linha.texto and linha.texto != _PAUSA
+            ]
+            if originais_estruturada == originais_principal and any(traducoes_principal):
+                fila_traducoes = iter(traducoes_principal)
+                estruturada = LetraEstruturada(
+                    linhas=tuple(
+                        LinhaLetra(
+                            texto=linha.texto,
+                            inicio_ms=linha.inicio_ms,
+                            fim_ms=linha.fim_ms,
+                            traducao=next(fila_traducoes)
+                            if linha.texto and linha.texto != _PAUSA
+                            else linha.traducao,
+                            palavras=linha.palavras,
+                            agente=linha.agente,
+                            secao=linha.secao,
+                        )
+                        for linha in estruturada.linhas
+                    ),
+                    idioma_original=estruturada.idioma_original or derivada_principal.idioma_original,
+                    idioma_traducao=derivada_principal.idioma_traducao,
+                    tipo_traducao=derivada_principal.tipo_traducao,
+                    traducao_completa=derivada_principal.traducao_completa,
+                    agentes=dict(estruturada.agentes),
+                )
+            else:
+                principal_traducao_sem_par = True
+        else:
+            principal_traducao_sem_par = True
+
     quer_campo = campo_traducao_padrao and (destinos is None or destinos.lrc_embutida)
     quer_ttml_arquivo = gravar_ttml if destinos is None else destinos.ttml_arquivo
     quer_ttml_embutido = bool(destinos and destinos.ttml_embutida)
@@ -1534,6 +1591,7 @@ def aplicar_derivados_letra(
         destinos
         and destinos.lrc_embutida
         and estruturada.sincronizada
+        and not (principal_traducao_sem_par and fonte_tags.lower() != "lrcred")
         and (
             not principal
             or not _tem_verso_sincronizado(principal)
@@ -1580,9 +1638,12 @@ def aplicar_derivados_letra(
             or (
                 texto_lrc_sincronizado_valido(principal)
                 and max(
-                    (linha.inicio_ms or 0)
-                    for linha in _analisar_lrc(principal)[0]
-                    if linha.texto and linha.texto != _PAUSA
+                    (
+                        (linha.inicio_ms or 0)
+                        for linha in _analisar_lrc(principal)[0]
+                        if linha.texto and linha.texto != _PAUSA
+                    ),
+                    default=0,
                 )
                 <= (duracao_s + 5) * 1000
             )
@@ -1672,13 +1733,11 @@ def aplicar_derivados_letra(
                 for linha in linhas_principal
                 if linha.inicio_ms is not None and linha.texto and linha.texto != _PAUSA
             ]
-            originais_estruturada = [
-                linha for linha in estruturada.linhas if linha.texto and linha.texto != _PAUSA
-            ]
-            if len(tempos_principal) == len(originais_estruturada):
+            originais_campo = [linha for linha in estruturada.linhas if linha.texto and linha.texto != _PAUSA]
+            if len(tempos_principal) == len(originais_campo):
                 linhas_campo = [
                     f"{_marca_lrc(tempo)}{linha.traducao}"
-                    for tempo, linha in zip(tempos_principal, originais_estruturada, strict=True)
+                    for tempo, linha in zip(tempos_principal, originais_campo, strict=True)
                     if linha.traducao
                 ]
                 if linhas_campo:

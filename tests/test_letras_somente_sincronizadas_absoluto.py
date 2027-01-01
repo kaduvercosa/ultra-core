@@ -955,3 +955,56 @@ def test_retroativo_word_principal_fora_da_duracao_usa_ttml_valido(tmp_path):
     principal = ler_tags(arquivo)["LYRICS"][0]
     assert "[01:50.000]Again" in principal
     assert "03:30" not in principal and "<00:" not in principal
+
+
+def test_retroativo_bilingue_fora_da_duracao_reaproveita_traducao(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    ttml_valido = renderizar_ttml(
+        LetraEstruturada(
+            linhas=(
+                LinhaLetra(texto="Hello world", inicio_ms=1000),
+                LinhaLetra(texto="Again", inicio_ms=110000),
+            ),
+            idioma_original="en",
+        )
+    )
+    gravar_existente(
+        arquivo,
+        "flac",
+        {
+            "LYRICS": (
+                "[00:01.000]<00:01.000>Hello <00:01.300>world\n[00:01.000]Olá mundo\n"
+                "[02:07.000]Again\n[02:07.000]De novo"
+            ),
+            "LYRICS_SOURCE": "LRCLIB",
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_BILINGUAL": "1",
+            "LYRICS_TTML": ttml_valido,
+        },
+    )
+    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", duracao=120)
+    assert resultado.principal_atualizada is True
+    principal = ler_tags(arquivo)["LYRICS"][0]
+    assert "[01:50.000]Again" in principal
+    assert "[01:50.000]De novo" in principal
+    assert "[00:01.000]Olá mundo" in principal
+    assert "02:07" not in principal and "<00:" not in principal
+
+
+def test_retroativo_bom_na_principal_recupera_do_ttml(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    ttml_valido = renderizar_ttml(
+        LetraEstruturada(linhas=(LinhaLetra(texto="Hello", inicio_ms=1000),), idioma_original="en")
+    )
+    gravar_existente(
+        arquivo,
+        "flac",
+        {
+            "LYRICS": "\ufeff[00:01.000]<00:01.000>Hello\n[00:05.000]",
+            "LYRICS_LANG": "en",
+            "LYRICS_TTML": ttml_valido,
+        },
+    )
+    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", duracao=120)
+    assert resultado.principal_atualizada is True
+    assert ler_tags(arquivo)["LYRICS"] == ["[00:01.000]Hello\n[00:05.000]"]
