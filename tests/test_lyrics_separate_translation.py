@@ -1181,3 +1181,94 @@ class TestDevin127:
         lidas = ler_tags(arquivo)
         assert lidas["LYRICS"] == ["[00:01.000]Hello world\n[01:50.000]Again"]
         assert lidas["LYRICS-PT"] == ["[00:01.000]Olá mundo\n[01:50.000]De novo"]
+
+
+class TestDevin127Rodada2:
+    def test_precisao_timestamp_nao_apaga_word_original(self, tmp_path):
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        principal_word = (
+            "[00:01.000]<00:01.000>Hello <00:01.300>world\n"
+            "[00:01.000]<00:01.000>Olá <00:01.300>mundo\n"
+            "[00:03.000]Again\n[00:03.000]De novo"
+        )
+        gravar_tags(
+            arquivo,
+            {
+                "LYRICS": principal_word,
+                "LYRICS-PT": "[00:01.00]<00:01.00>Olá <00:01.30>mundo\n[00:03.00]De novo",
+                "LYRICS_LANG": "en+pt",
+                "LYRICS_BILINGUAL": "1",
+                "LYRICS_SOURCE": "Qobuz",
+                "COMMENT": COMENTARIO_CAMPO,
+            },
+            opcoes=OpcoesTags(lyrics_word_sync=True),
+        )
+        aplicar_derivados_letra(
+            arquivo,
+            formato="lrc",
+            local="embutida",
+            forcar=True,
+            lyrics_word_sync=True,
+            lyrics_separate_translation=True,
+        )
+        lidas = ler_tags(arquivo)
+        assert "<00:01.300>world" in lidas["LYRICS"][0]
+        assert "Olá" not in lidas["LYRICS"][0]
+
+    def test_conversao_linha_separadas_nao_duplica(self, tmp_path):
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        principal_word = (
+            "[00:01.000]<00:01.000>Hello <00:01.300>world\n"
+            "[00:01.000]<00:01.000>Olá <00:01.300>mundo\n"
+            "[00:03.000]Again\n[00:03.000]De novo"
+        )
+        gravar_tags(
+            arquivo,
+            {
+                "LYRICS": principal_word,
+                "LYRICS-PT": TRADUCAO,
+                "LYRICS_LANG": "en+pt",
+                "LYRICS_BILINGUAL": "1",
+                "LYRICS_SOURCE": "Qobuz",
+                "COMMENT": COMENTARIO_CAMPO,
+            },
+            opcoes=OpcoesTags(lyrics_word_sync=True),
+        )
+        aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", lyrics_separate_translation=True)
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [ORIGINAL]
+        assert lidas["LYRICS-PT"] == [TRADUCAO]
+
+    def test_intercalada_parcial_campo_completo_do_ttml(self, tmp_path):
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        ttml = renderizar_ttml(
+            LetraEstruturada(
+                linhas=(
+                    LinhaLetra(texto="Hello world", inicio_ms=1000, traducao="Olá mundo"),
+                    LinhaLetra(texto="Again", inicio_ms=3000, traducao="De novo"),
+                ),
+                idioma_original="en",
+                idioma_traducao="pt",
+                tipo_traducao="humana",
+            )
+        )
+        gravar_tags(
+            arquivo,
+            {
+                "LYRICS": "[00:01.000]Hello world\n[00:01.000]Olá mundo\n[00:03.000]Again",
+                "LYRICS_LANG": "en+pt",
+                "LYRICS_BILINGUAL": "1",
+                "LYRICS_SOURCE": "Qobuz",
+                "LYRICS_TTML": ttml,
+            },
+        )
+        aplicar_derivados_letra(
+            arquivo,
+            formato="lrc",
+            local="embutida",
+            forcar=True,
+            lyrics_separate_translation=True,
+        )
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [ORIGINAL]
+        assert lidas["LYRICS-PT"] == [TRADUCAO]

@@ -704,7 +704,20 @@ def separar_principal_intercalada(
         explicita_tem_palavra = bool(_TAG_PALAVRA_RE.search(traducao_explicita))
         derivada_tem_palavra = bool(_TAG_PALAVRA_RE.search(traducao_derivada))
         if explicita_tem_palavra and derivada_tem_palavra:
-            if traducao_explicita.strip() != traducao_derivada.strip():
+            # Compara palavras/tempos interpretados: precisão do
+            # timestamp ([00:01.00] x [00:01.000]) não é divergência.
+            def _assinatura(texto_traducao: str) -> list[tuple[object, ...]]:
+                return [
+                    (
+                        linha.inicio_ms,
+                        linha.texto,
+                        tuple((palavra.texto, palavra.inicio_ms) for palavra in linha.palavras),
+                    )
+                    for linha in _analisar_lrc(texto_traducao)[0]
+                    if linha.texto
+                ]
+
+            if _assinatura(traducao_explicita) != _assinatura(traducao_derivada):
                 return None
             return original, campo, traducao_explicita.strip()
         if derivada_tem_palavra:
@@ -1978,6 +1991,15 @@ def aplicar_derivados_letra(
         and traducao_existente
         and texto_lrc_sincronizado_valido(traducao_existente)
         and not campo_eh_traducao_exata_da_principal(principal, campo_existente, traducao_existente, idioma)
+        and (
+            lyrics_word_sync
+            or not campo_eh_traducao_exata_da_principal(
+                remover_sincronizacao_palavra_lrc(principal),
+                campo_existente,
+                remover_sincronizacao_palavra_lrc(traducao_existente),
+                idioma,
+            )
+        )
     )
     quer_campo = (traducao_separada or separada_preservada) and (destinos is None or destinos.lrc_embutida)
     migracao_separada_pendente = False
@@ -2353,6 +2375,37 @@ def aplicar_derivados_letra(
         # Separação local preserva word tags da tradução; sem
         # word-sync, vira linha como o resto.
         texto_traducao = traducao_separada_local or estruturada.texto_traducao()
+        if traducao_separada_local and estruturada.texto_traducao():
+            # Intercalada parcial + fonte (TTML) completa: base é a
+            # fonte; linhas locais com word tags entram onde verso e
+            # tempo coincidem.
+            linhas_fonte = [
+                linha for linha in _analisar_lrc(estruturada.texto_traducao() or "")[0] if linha.texto
+            ]
+            linhas_locais = [linha for linha in _analisar_lrc(traducao_separada_local)[0] if linha.texto]
+            if len(linhas_fonte) > len(linhas_locais):
+                locais_por_chave = {(linha.inicio_ms, linha.texto): linha for linha in linhas_locais}
+                brutas_locais = {
+                    (linha.inicio_ms, linha.texto): bruta.strip()
+                    for bruta in traducao_separada_local.splitlines()
+                    for linha in _analisar_lrc(bruta)[0]
+                    if linha.texto
+                }
+                texto_traducao = "\n".join(
+                    brutas_locais.get(
+                        (linha.inicio_ms, linha.texto),
+                        f"{_marca_lrc(linha.inicio_ms)}{linha.texto}"
+                        if linha.inicio_ms is not None
+                        else linha.texto,
+                    )
+                    if (linha.inicio_ms, linha.texto) in locais_por_chave
+                    else (
+                        f"{_marca_lrc(linha.inicio_ms)}{linha.texto}"
+                        if linha.inicio_ms is not None
+                        else linha.texto
+                    )
+                    for linha in linhas_fonte
+                )
         if texto_traducao and traducao_separada_local and not lyrics_word_sync:
             texto_traducao = remover_sincronizacao_palavra_lrc(texto_traducao)
         if (
