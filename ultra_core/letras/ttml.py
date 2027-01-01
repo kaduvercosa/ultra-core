@@ -2673,6 +2673,24 @@ def aplicar_derivados_letra(
     # a exportação sem promover a classe p/ outros destinos. Copiar o
     # TTML embutido já gravado continua valendo.
     _reconciliada_ttml = reconciliar_idioma_estruturada(estruturada)
+
+    def _escrita(idioma: str) -> str:
+        return next(
+            (
+                parte
+                for parte in normalizar_idioma(idioma).split("-")[1:]
+                if len(parte) == 4 and parte.isalpha()
+            ),
+            "",
+        )
+
+    # Escritas distintas declaradas (zh-Hant+zh-Hans) não são dueto:
+    # o TTML preserva os dois xml:lang e os dois conjuntos de versos.
+    _escritas_distintas = bool(
+        _escrita(_reconciliada_ttml.idioma_original)
+        and _escrita(_reconciliada_ttml.idioma_traducao)
+        and _escrita(_reconciliada_ttml.idioma_original) != _escrita(_reconciliada_ttml.idioma_traducao)
+    )
     ttml_sem_idioma_bloqueado = bool(
         estruturada.bilingue
         and (
@@ -2681,6 +2699,7 @@ def aplicar_derivados_letra(
             # [la:]): virar legenda omitiria a voz na leitura local.
             or (
                 _reconciliada_ttml.idioma_original
+                and not _escritas_distintas
                 and mxm_traducao.lang_base(_reconciliada_ttml.idioma_traducao)
                 == mxm_traducao.lang_base(_reconciliada_ttml.idioma_original)
             )

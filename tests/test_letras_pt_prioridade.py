@@ -1290,3 +1290,26 @@ def test_local_ttml_dueto_sem_la_nao_vira_legenda(tmp_path):
     assert resultado.ttml_acrescentado is False
     assert not (tmp_path / "faixa.ttml").exists()
     assert "classe incerta" in resultado.motivo
+
+
+def test_local_ttml_escritas_distintas_nao_e_dueto(tmp_path):
+    from ultra_core.letras.ttml import aplicar_derivados_letra
+
+    # [la:zh-Hant+zh-Hans]: mesma base, escritas distintas declaradas
+    # não são dueto -- TTML preserva os dois xml:lang e versos.
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    (tmp_path / "faixa.lrc").write_text(
+        "[la:zh-Hant+zh-Hans]\n"
+        "[00:01.000]我愛你我想和你在一起\n"
+        "[00:01.000]我爱你我想和你在一起\n"
+        "[00:05.000]你是我等待了很久的人\n"
+        "[00:05.000]你是我等待了很久的人啊\n",
+        encoding="utf-8",
+    )
+    resultado = aplicar_derivados_letra(arquivo, formato="ttml", local="ambos", idioma_alvo="pt-BR")
+    assert resultado.ttml_acrescentado is True
+    conteudo = (tmp_path / "faixa.ttml").read_text(encoding="utf-8")
+    assert 'xml:lang="zh-Hant"' in conteudo
+    assert 'xml:lang="zh-Hans"' in conteudo
+    assert "我愛你我想和你在一起" in conteudo
+    assert "我爱你我想和你在一起" in conteudo
