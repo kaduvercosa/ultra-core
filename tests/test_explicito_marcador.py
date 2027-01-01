@@ -1,0 +1,403 @@
+"""Fatia 🅴: parsing, dedup do título/arquivo e advisory canônico.
+
+Regressões auditadas: template ``{explicit}`` duplicava com título
+já marcado (``"01. X 🅴 🅴"``), ``explicit="false"``/``"0"`` em texto
+virava 🅴 e ``ITUNESADVISORY="0"`` gravava ``rtng=1`` no M4A.
+Escopo só arquivo/TITLE/advisory/dedup -- terminal, COMMENT, pasta
+e Atalho fora.
+"""
+
+import pathlib
+
+import pytest
+from mutagen.mp4 import MP4
+
+from tests.test_tags_escrita import CRIADORES
+from ultra_core.auxiliares.tracklist import gerar_tracklist
+from ultra_core.biblioteca import nome_faixa, nome_faixa_playlist, nome_pasta_album
+from ultra_core.explicito import (
+    advisory_canonico,
+    advisory_itunes,
+    eh_explicito,
+    tem_marcador_explicito,
+    titulo_com_marcador_explicito,
+    titulo_sem_marcador_explicito,
+)
+from ultra_core.tags import OpcoesTags, SessaoArquivo, gravar_tags, ler_tags
+
+pytestmark = pytest.mark.unit
+
+
+@pytest.fixture(params=["flac", "mp3", "m4a"])
+def arquivo(request, tmp_path):
+    return CRIADORES[request.param](tmp_path / f"faixa.{request.param}")
+
+
+class TestParsing:
+    @pytest.mark.parametrize(
+        "valor",
+        [True, 1, "1", "true", "True", "yes", "sim", "on", "explicit", "(Explicit)", "🅴", "[E]"],
+    )
+    def test_explicito(self, valor):
+        assert eh_explicito(valor) is True
+        assert advisory_itunes(valor) == 1
+
+    @pytest.mark.parametrize(
+        "valor",
+        [False, 0, "0", "false", "False", "no", "não", "nao", "off", "", None],
+    )
+    def test_limpo_ou_nenhum_nao_vira_marcador(self, valor):
+        assert eh_explicito(valor) is False
+
+    @pytest.mark.parametrize("valor", [2, "2", "clean", "limpo"])
+    def test_itunes_clean_e_limpo(self, valor):
+        assert eh_explicito(valor) is False
+        assert advisory_itunes(valor) == 2
+
+    def test_formatos_alternativos_do_estado(self):
+        assert eh_explicito(1.0) is True
+        assert eh_explicito(3) is True
+        assert eh_explicito(-1) is False
+        assert eh_explicito("1.0") is True
+        assert eh_explicito(b"sim") is True
+        assert eh_explicito([None, "", "sim"]) is True
+        assert eh_explicito([]) is False
+        assert advisory_canonico("RATING", [None, "clean"]) == "Clean"
+        assert advisory_canonico("EXPLICIT", b"false") == "0"
+        assert advisory_canonico("ITUNESADVISORY", "4") == "4"
+        assert advisory_canonico("ITUNESADVISORY", "rótulo legado") == "1"
+        assert advisory_canonico("OUTRA", "sim") is None
+        assert advisory_canonico("RATING", "") is None
+        assert titulo_com_marcador_explicito("🅴", True) == "🅴"
+        assert titulo_com_marcador_explicito("🅴", False) == ""
+
+    def test_advisory_nenhum_e_vazio(self):
+        assert advisory_itunes("0") == 0
+        assert advisory_itunes("false") == 0
+        assert advisory_itunes(False) == 0
+        # Vazio/sem informação não inventa advisory.
+        assert advisory_itunes("") is None
+        assert advisory_itunes(None) is None
+        # Advisory lido de tag chega como lista.
+        assert advisory_itunes(["1"]) == 1
+        assert advisory_itunes(["0"]) == 0
+
+
+class TestTituloCanonico:
+    @pytest.mark.parametrize(
+        ("titulo", "explicito", "esperado"),
+        [
+            ("X", True, "X 🅴"),
+            ("X 🅴", True, "X 🅴"),
+            ("X 🅴 🅴", True, "X 🅴"),
+            ("X🅴🅴", True, "X 🅴"),
+            ("X [E]", True, "X 🅴"),
+            ("X [E] 🅴 [e]", "sim", "X 🅴"),
+            ("X 🅴", False, "X"),
+            ("X 🅴", "false", "X"),
+            ("X [E]", "0", "X"),
+            ("X 🅴", 2, "X"),
+            ("X", None, "X"),
+            ("X 🅴 🅴", None, "X 🅴"),
+            ("X [E]", None, "X 🅴"),
+            # Marcador no meio é texto do título, fica.
+            ("X 🅴 Y", True, "X 🅴 Y 🅴"),
+            ("X 🅴 Y", False, "X 🅴 Y"),
+        ],
+    )
+    def test_forma_canonica(self, titulo, explicito, esperado):
+        assert titulo_com_marcador_explicito(titulo, explicito) == esperado
+
+    def test_sem_marcador_e_deteccao(self):
+        assert titulo_sem_marcador_explicito("X 🅴 [E]") == "X"
+        assert tem_marcador_explicito("X [E]") is True
+        assert tem_marcador_explicito("X") is False
+
+
+class TestNomeArquivo:
+    def test_template_nao_duplica_marcador_do_titulo(self):
+        valores = {"track_number": 1, "track_title_base": "X 🅴", "explicit": True}
+        assert nome_faixa(valores) == "01. X 🅴"
+        valores["track_title_base"] = "X 🅴 🅴"
+        assert nome_faixa(valores) == "01. X 🅴"
+        valores["track_title_base"] = "X [E]"
+        assert nome_faixa(valores) == "01. X 🅴"
+
+    @pytest.mark.parametrize("explicit", ["false", "0", "não", 2, False, None, ""])
+    def test_explicit_limpo_em_texto_nao_marca(self, explicit):
+        valores = {"track_number": 1, "track_title_base": "X 🅴", "explicit": explicit}
+        assert nome_faixa(valores) == "01. X"
+
+    def test_sem_explicit_marcador_do_titulo_manda_uma_vez(self):
+        assert nome_faixa({"track_number": 1, "track_title_base": "X 🅴 🅴"}) == "01. X 🅴"
+        assert nome_faixa({"track_number": 1, "track_title_base": "X"}) == "01. X"
+
+    def test_template_sem_placeholder_recoloca_no_titulo(self):
+        template = "{track_number}. {track_title_base}"
+        valores = {"track_number": 1, "track_title_base": "X", "explicit": "sim"}
+        assert nome_faixa(valores, template) == "01. X 🅴"
+        valores = {"track_number": 1, "track_title_base": "X [E] [E]"}
+        assert nome_faixa(valores, template) == "01. X 🅴"
+
+    def test_titulo_com_versao_e_marcador(self):
+        valores = {
+            "track_number": 1,
+            "track_title": "X (Remix) 🅴",
+            "version": "Remix",
+            "explicit": True,
+        }
+        assert nome_faixa(valores) == "01. X 🅴"
+
+    def test_playlist_dedup_e_limpo(self):
+        valores = {"artist": "A", "track_title": "X 🅴 🅴", "explicit": True}
+        assert nome_faixa_playlist(valores) == "A - X 🅴"
+        valores["explicit"] = "false"
+        assert nome_faixa_playlist(valores) == "A - X"
+
+    def test_base_derivada_herda_marcador_do_titulo_completo(self):
+        # Sem {explicit} e sem estado: marcador só no título completo
+        # não some ao derivar a base (devin #122).
+        template = "{track_number}. {track_title_base}"
+        valores = {"track_number": 1, "track_title": "X 🅴"}
+        assert nome_faixa(valores, template) == "01. X 🅴"
+        valores = {"track_number": 1, "track_title": "X (Remix) [E]", "version": "Remix"}
+        assert nome_faixa(valores, template) == "01. X 🅴"
+
+    def test_marcador_antes_da_versao_inferido_da_base(self):
+        # "X 🅴 (Remix)": marcador só aparece no fim da base derivada;
+        # {explicit} recebe o inferido sem cair no reserva (devin #122).
+        template = "{track_number}. {track_title_base} ({version}) {explicit}"
+        valores = {"track_number": 1, "track_title": "X 🅴 (Remix)", "version": "Remix"}
+        assert nome_faixa(valores, template) == "01. X (Remix) 🅴"
+        # E depois da versão continua igual.
+        valores = {"track_number": 1, "track_title": "X (Remix) 🅴", "version": "Remix"}
+        assert nome_faixa(valores, template) == "01. X (Remix) 🅴"
+
+    def test_marcador_antes_da_versao_nao_duplica_no_titulo_completo(self):
+        # Playlist padrão e template com título completo: o marcador
+        # antes da versão sai e volta uma vez no fim (devin #122).
+        valores = {"artist": "A", "track_title": "X 🅴 (Remix)", "version": "Remix"}
+        assert nome_faixa_playlist(valores) == "A - X (Remix) 🅴"
+        template = "{track_number}. {track_title} {explicit}"
+        valores = {"track_number": 1, "track_title": "X [E] (Remix)", "version": "Remix"}
+        assert nome_faixa(valores, template) == "01. X (Remix) 🅴"
+        # Limpo informado também tira o marcador antes da versão.
+        valores["explicit"] = "false"
+        assert nome_faixa(valores, template) == "01. X (Remix)"
+
+    def test_dois_campos_de_titulo_um_marcador_so(self):
+        # Template com base + completo sem {explicit}: só o último
+        # campo de título marca, o outro sai limpo (devin #125).
+        valores = {
+            "track_number": 1,
+            "track_title": "X (Remix)",
+            "track_title_base": "X",
+            "explicit": True,
+        }
+        template = "{track_number}. {track_title_base} - {track_title}"
+        assert nome_faixa(valores, template) == "01. X - X (Remix) 🅴"
+        template = "{track_number}. {track_title} - {track_title_base}"
+        assert nome_faixa(valores, template) == "01. X (Remix) - X 🅴"
+        # Sem estado: marcador vindo num título só volta uma vez.
+        valores = {"track_number": 1, "track_title": "X (Remix) 🅴", "track_title_base": "X 🅴"}
+        template = "{track_number}. {track_title_base} - {track_title}"
+        assert nome_faixa(valores, template) == "01. X - X (Remix) 🅴"
+        # Limpo: nenhum dos dois marca.
+        valores["explicit"] = "false"
+        assert nome_faixa(valores, template) == "01. X - X (Remix)"
+
+    def test_dois_aliases_de_explicito_um_marcador_so(self):
+        # {explicit} e {ExplicitFlag} juntos: só o primeiro marca
+        # (devin #125), em qualquer ordem.
+        valores = {"track_number": 1, "track_title_base": "X", "explicit": True}
+        template = "{track_number}. {track_title_base} {explicit} {ExplicitFlag}"
+        assert nome_faixa(valores, template) == "01. X 🅴"
+        template = "{track_number}. {track_title_base} {ExplicitFlag} {explicit}"
+        assert nome_faixa(valores, template) == "01. X 🅴"
+
+    def test_alias_vazio_nao_apaga_marcador_do_outro(self):
+        # Primeiro alias vazio com a informação no outro: o
+        # marcador do estado escolhido entra no primeiro e não
+        # some (devin #125), nas duas ordens e com um alias só.
+        valores = {"track_number": 1, "track_title_base": "X", "explicit": True, "ExplicitFlag": ""}
+        template = "{track_number}. {track_title_base} {ExplicitFlag} {explicit}"
+        assert nome_faixa(valores, template) == "01. X 🅴"
+        valores = {"track_number": 1, "track_title_base": "X", "explicit": "", "ExplicitFlag": True}
+        template = "{track_number}. {track_title_base} {explicit} {ExplicitFlag}"
+        assert nome_faixa(valores, template) == "01. X 🅴"
+        valores = {"track_number": 1, "track_title_base": "X", "explicit": True, "ExplicitFlag": ""}
+        assert nome_faixa(valores, "{track_number}. {track_title_base} {ExplicitFlag}") == "01. X 🅴"
+        # Divergente com informação nos dois: explicit manda, como
+        # sempre, e o primeiro alias reflete esse estado.
+        valores = {"track_number": 1, "track_title_base": "X", "explicit": False, "ExplicitFlag": True}
+        template = "{track_number}. {track_title_base} {ExplicitFlag} {explicit}"
+        assert nome_faixa(valores, template) == "01. X"
+
+    def test_sem_estado_alias_ausente_aciona_reserva(self):
+        # Sem alias entregue e sem marcador no título, o campo de
+        # explícito continua ausente e o template de reserva manda
+        # (devin #125); com marcador, o estado inferido mantém o
+        # template principal.
+        template = "{track_number}. {track_title} {explicit}"
+        valores = {"track_number": 1, "track_title": "X (Remix)", "version": "Remix"}
+        assert nome_faixa(valores, template) == "01. X"
+        valores["track_title"] = "X (Remix) 🅴"
+        assert nome_faixa(valores, template) == "01. X (Remix) 🅴"
+
+    def test_marcador_antes_da_versao_repetido_largura_cheia_e_dois_lados(self):
+        # Playlist: repetido, largura cheia e dos dois lados da
+        # versão colapsam num 🅴 só no fim; limpo tira todos
+        # (devin #125).
+        for titulo in ("X ［Ｅ］ (Remix)", "X 🅴 🅴 (Remix)", "X 🅴 (Remix) 🅴", "X [E] ［Ｅ］ (Remix) [E]"):
+            valores = {"artist": "A", "track_title": titulo, "version": "Remix"}
+            assert nome_faixa_playlist(valores) == "A - X (Remix) 🅴", titulo
+            valores["explicit"] = "false"
+            assert nome_faixa_playlist(valores) == "A - X (Remix)", titulo
+
+    def test_fallback_do_template_nao_perde_marcador(self):
+        # Campo faltando no template principal: o reserva reprepara
+        # os valores e mantém o 🅴 (devin #122), faixa e playlist.
+        template = "{track_number}. {track_title_base} ({version}) {explicit}"
+        valores = {"track_number": 1, "track_title_base": "X 🅴", "explicit": True}
+        assert nome_faixa(valores, template) == "01. X 🅴"
+        valores = {"artist": "A", "track_title": "X 🅴", "explicit": True}
+        assert nome_faixa_playlist(valores, "{artist} - {track_title} ({version}) {explicit}") == ("A - X 🅴")
+
+    def test_pasta_fora_do_escopo_so_parsing(self):
+        # Pasta não ganha dedup de título nesta fatia; só o parsing
+        # do {explicit} fica robusto ("false" não marca a pasta).
+        valores = {
+            "album_artist": "A",
+            "album_title": "Álbum 🅴",
+            "explicit": "false",
+        }
+        nome = nome_pasta_album(valores, "{album_artist} - {album_title} {explicit}")
+        assert nome == "A - Álbum 🅴"
+
+
+class TestAdvisoryTags:
+    @pytest.mark.parametrize(
+        ("advisory", "titulo", "esperado_titulo", "esperado_advisory"),
+        [
+            # Advisory canônico; TITLE só dedup (o núcleo não inventa
+            # nem tira marcador do título a partir do advisory).
+            ("1", "X", "X", "1"),
+            ("1", "X 🅴 🅴", "X 🅴", "1"),
+            ("true", "X [E]", "X 🅴", "1"),
+            ("0", "X 🅴", "X 🅴", "0"),
+            ("false", "X", "X", "0"),
+            ("2", "X", "X", "2"),
+            ("clean", "X", "X", "2"),
+        ],
+    )
+    def test_consistente_nos_tres_formatos(
+        self, arquivo, advisory, titulo, esperado_titulo, esperado_advisory
+    ):
+        gravar_tags(
+            arquivo,
+            {"TITLE": titulo, "TITLESORT": titulo, "ITUNESADVISORY": advisory},
+        )
+        lidas = ler_tags(arquivo)
+        assert lidas["TITLE"] == [esperado_titulo]
+        assert lidas["TITLESORT"] == [esperado_titulo]
+        assert lidas["ITUNESADVISORY"] == [esperado_advisory]
+
+    def test_trio_advisory_canonico_nos_tres_formatos(self, arquivo):
+        gravar_tags(
+            arquivo,
+            {"TITLE": "X 🅴", "EXPLICIT": "true", "ITUNESADVISORY": "sim", "RATING": "1"},
+        )
+        lidas = ler_tags(arquivo)
+        assert lidas["EXPLICIT"] == ["1"]
+        assert lidas["ITUNESADVISORY"] == ["1"]
+        assert lidas["RATING"] == ["Explicit"]
+        gravar_tags(
+            arquivo,
+            {"EXPLICIT": "false", "ITUNESADVISORY": "clean", "RATING": "0"},
+        )
+        lidas = ler_tags(arquivo)
+        assert lidas["EXPLICIT"] == ["0"]
+        assert lidas["ITUNESADVISORY"] == ["2"]
+        assert lidas["RATING"] == ["Not Explicit"]
+        # RATING fora do vocabulário (nota de outro programa) fica.
+        gravar_tags(arquivo, {"RATING": "5"})
+        assert ler_tags(arquivo)["RATING"] == ["5"]
+
+    def test_rtng_m4a_limpo_e_zero_nunca_viram_um(self, tmp_path):
+        for advisory, esperado in [("0", 0), ("false", 0), ("2", 2), ("1", 1)]:
+            arquivo = CRIADORES["m4a"](tmp_path / f"a{esperado}-{advisory}.m4a")
+            gravar_tags(arquivo, {"TITLE": "X", "ITUNESADVISORY": advisory})
+            assert MP4(arquivo)["rtng"] == [esperado]
+
+    def test_title_sem_advisory_so_colapsa_repetidos(self, arquivo):
+        gravar_tags(arquivo, {"TITLE": "X 🅴 🅴"})
+        assert ler_tags(arquivo)["TITLE"] == ["X 🅴"]
+        gravar_tags(arquivo, {"TITLE": "X"})
+        assert ler_tags(arquivo)["TITLE"] == ["X"]
+
+    def test_remover_advisory_so_remove_advisory(self, arquivo):
+        # no_explicit_tag dos programas: apaga só o advisory, não
+        # tira o 🅴 do TITLE nem mexe nas outras tags.
+        gravar_tags(
+            arquivo,
+            {
+                "TITLE": "X 🅴",
+                "GENRE": "Rock",
+                "EXPLICIT": "1",
+                "ITUNESADVISORY": "1",
+                "RATING": "Explicit",
+            },
+        )
+        gravar_tags(
+            arquivo,
+            {"TITLE": "X 🅴"},
+            opcoes=OpcoesTags(remover_chaves={"EXPLICIT", "ITUNESADVISORY", "RATING"}),
+        )
+        lidas = ler_tags(arquivo)
+        assert "EXPLICIT" not in lidas
+        assert "ITUNESADVISORY" not in lidas
+        assert "RATING" not in lidas
+        assert lidas["TITLE"] == ["X 🅴"]
+        assert lidas["GENRE"] == ["Rock"]
+
+    def test_codigo_advisory_desconhecido_preservado(self, arquivo):
+        # rtng=4 de outro programa não vira 1 (devin #122).
+        gravar_tags(arquivo, {"TITLE": "X", "ITUNESADVISORY": "4"})
+        assert ler_tags(arquivo)["ITUNESADVISORY"] == ["4"]
+        if arquivo.endswith(".m4a"):
+            assert MP4(arquivo)["rtng"] == [4]
+
+    def test_lista_advisory_nao_perde_valores(self, arquivo):
+        # Sequência entregue é a lista exata (devin #122): canonicaliza
+        # valor a valor, sem descartar os demais.
+        gravar_tags(arquivo, {"RATING": ["true", "5"], "EXPLICIT": ["sim", "0"]})
+        lidas = ler_tags(arquivo)
+        assert lidas["RATING"] == ["Explicit", "5"]
+        assert lidas["EXPLICIT"] == ["1", "0"]
+
+    def test_sessao_mesma_regra(self, arquivo):
+        sessao = SessaoArquivo(arquivo)
+        sessao.gravar({"TITLE": "X 🅴 🅴", "ITUNESADVISORY": "0"})
+        lidas = sessao.leitura().tags
+        assert lidas["TITLE"] == ["X 🅴"]
+        assert lidas["ITUNESADVISORY"] == ["0"]
+
+
+class TestTracklist:
+    def test_e_unico_e_parsing_robusto(self, tmp_path):
+        album = {
+            "titulo": "Álbum 🅴",
+            "explicito": "false",
+            "faixas": [
+                {"numero": 1, "titulo": "X 🅴 🅴", "explicito": True},
+                {"numero": 2, "titulo": "Y [E]", "explicito": "0"},
+                {"numero": 3, "titulo": "Z 🅴"},
+            ],
+        }
+        caminho = gerar_tracklist(str(tmp_path), album)
+        texto = pathlib.Path(caminho).read_text(encoding="utf-8")
+        assert "ÁLBUM : Álbum\n" in texto
+        assert "X [E]" in texto
+        assert "X 🅴" not in texto
+        assert "Y [E]" not in texto
+        assert "Z [E]" in texto
