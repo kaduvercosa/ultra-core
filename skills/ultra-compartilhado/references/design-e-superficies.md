@@ -262,7 +262,11 @@ está na skill de cada programa.
   de caixa não duplicam o respiro). Dentro do bloco da faixa
   (`Baixando: nome` ... `Concluído: nome`) sem branco interno:
   viva colada, permanente (`Capa salva`) na mesma linha, respiro
-  só entre blocos/painel. A largura viva do TTY vence
+  só entre blocos/painel. Painel/caixa e resumo emitidos pelo
+  núcleo têm exatamente um branco antes e um depois: a informação
+  da capa logo após o painel do álbum não sai agarrada na borda, e
+  separator/blank/lead do bloco seguinte não soma o segundo branco
+  (dentro do bloco da faixa, sem branco interno). A largura viva do TTY vence
   `COLUMNS`/largura do boot maiores que a janela atual (Split
   View/rotação no iPad): linha que quebra fisicamente duplica a
   cada redesenho no a-Shell.

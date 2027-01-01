@@ -2,6 +2,36 @@
 
 ## Em desenvolvimento
 
+- **Contrato de letras com clone antigo + respiro do painel (sem
+  publicar):** erro real do Eduardo no qobuz -- o núcleo chamava
+  `_provedor_pode_melhorar(provider, teto, tipo, forcar, classe)`
+  (6 argumentos com o `self`) e o override do clone editável antigo
+  (4-5) derrubava a busca com TypeError; o mesmo furo valia para
+  `_candidata_melhor`/`_candidata_final_melhor` e para o `_deliver`
+  do tidal (sem `lyrics_separate_translation`/`forcar`). Override
+  legado de irmão é adaptado pelo núcleo na definição da subclasse:
+  ganha a assinatura nova, a classe PT decide antes dele (fonte vale
+  p/ subir p/ o alvo, PT humana sobre es+en sobe, es+en nunca rebaixa
+  PT gravada, plana nunca vence pela classe) e ele só recebe os
+  argumentos que declara (pelo lugar no contrato, nome renomeado
+  incluso); override novo que já declara `classe_atual` recebe a
+  classe e decide sozinho, e as chamadas internas vão por
+  palavra-chave p/ override só-palavra-chave. Painel/caixa e resumo
+  com respiro exato: exatamente uma linha em branco antes e uma
+  depois -- a informação da capa logo após o painel do álbum não sai
+  agarrada na borda, e separator/blank/lead seguinte não soma o
+  segundo branco; dentro do bloco da faixa segue sem branco interno.
+  Retomada do mesmo álbum: contrato do núcleo reconhece a pasta
+  `[INCOMPLETE]`/`[IN PROGRESS]` como o mesmo álbum
+  (`estado_marcador_pasta`/`pasta_existente_estado`/
+  `renomear_pasta_sem_marcador`, scan usando a mesma regra) e o
+  pipeline completa o existente incompleto sem rebaixar o áudio
+  (capa uma busca do álbum, letra/tags/organizar), renomeando sem o
+  marcador uma vez só e sem mesclar/apagar destino com conteúdo;
+  retry só falha/parcial e force sobrescreve no mesmo lugar, sem
+  duplicar pasta/faixa. Sem tag/release/PyPI/wiki; validação no
+  aparelho pendente.
+
 - **🅴 sempre no final (sem publicar):** o símbolo explícito é o
   último token do nome de arquivo (antes da extensão) e do
   `TITLE`/`TITLESORT`, independente do que estiver ativado:

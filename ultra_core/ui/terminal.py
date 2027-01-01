@@ -505,6 +505,17 @@ class TerminalUI:
                     return  # sem branco interno no bloco da faixa
                 if not prefixo_faixa:
                     texto_saida = texto_saida.removeprefix("\n")
+            if self._em_bloco_aberto() and end == "\n":
+                # Painel/resumo dentro do bloco não deixa branco
+                # interno no fim: o respiro é só entre blocos/painel.
+                texto_saida = texto_saida.rstrip("\n")
+            elif self._ultima_linha_vazia and not havia_slot:
+                # Respiro exato: branco já impresso (ex.: o de depois
+                # do painel) não ganha segundo branco de lead, de
+                # separator/blank manual nem de emit("") do chamador.
+                texto_saida = texto_saida.removeprefix("\n")
+                if texto_saida == "" and end == "\n":
+                    return
             self._saida(texto_saida, end)
             self._registrar(texto_saida, end)
             try:
@@ -1182,14 +1193,17 @@ class TerminalUI:
         always: bool = False,
         lead: bool = True,
     ) -> None:
-        """Imprime a caixa numa escrita só: um ``\\n`` antes (``lead``) e um depois.
+        """Imprime a caixa numa escrita só, com respiro exato.
 
-        Sem linha em branco extra no fim -- quem emite o bloco seguinte
-        põe o respiro único entre blocos, sem somar duas linhas.
+        Exatamente UMA linha em branco antes (``lead``; branco já
+        impresso não duplica) e UMA depois -- a linha seguinte (ex.:
+        a informação da capa logo após o painel do álbum) nunca sai
+        agarrada na borda de baixo, e separator/blank/lead do bloco
+        seguinte não soma o segundo branco.
         """
         escrever = self.emit_always if always else self.emit
-        inicio = "\n" if lead else ""
-        escrever(inicio + "\n".join(self.box(title, lines, cols=cols, color=color)))
+        inicio = "\n" if lead and not self._ultima_linha_vazia else ""
+        escrever(inicio + "\n".join(self.box(title, lines, cols=cols, color=color)) + "\n")
 
     def _linhas_kv(
         self,
@@ -1338,7 +1352,9 @@ class TerminalUI:
             notas=[n for n in notas if n and isinstance(n, str)],
         )
         if linhas:
-            inicio = "\n" if lead else ""
+            # Mesmo respiro exato do painel: um branco antes (sem
+            # duplicar o já impresso) e um depois.
+            inicio = "\n" if lead and not self._ultima_linha_vazia else ""
             self.emit(inicio + "\n".join(linhas) + "\n")
 
     def summary_downloads(

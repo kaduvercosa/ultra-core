@@ -18,6 +18,8 @@
 # ============================================================================
 import contextlib
 import copy
+import functools
+import inspect
 import logging
 import os
 import re
@@ -951,6 +953,220 @@ class LyricsEngine:
         "_provider_kugou": "KuGou",
         "_provider_megalobiz": "Megalobiz",
     }
+
+    # Contrato com os clones editáveis dos irmãos: parâmetro novo em
+    # hook que um programa sobrescreve (`classe_atual` na hierarquia
+    # PT, `lyrics_separate_translation`/`forcar` na entrega) NÃO pode
+    # derrubar clone antigo com TypeError -- foi o erro real do qobuz
+    # (override com 4-5 argumentos, núcleo chamando com 6) e o mesmo
+    # furo existia no `_deliver` do tidal. Override legado é adaptado
+    # na definição da subclasse: ganha a assinatura nova, a classe PT
+    # decide antes dele (upgrade p/ o alvo não se perde, rebaixamento
+    # não entra) e ele só recebe os argumentos que declara. Override
+    # novo, que já declara o parâmetro, não é tocado e decide sozinho.
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        for nome in (
+            "_provedor_pode_melhorar",
+            "_candidata_melhor",
+            "_candidata_final_melhor",
+            "_deliver",
+        ):
+            original = cls.__dict__.get(nome)
+            if not inspect.isfunction(original) or getattr(original, "_ultra_hook_legado", False):
+                continue
+            try:
+                parametros = inspect.signature(original).parameters
+            except (TypeError, ValueError):
+                continue
+            if not parametros:
+                continue
+            absorve_kwargs = any(
+                parametro.kind is inspect.Parameter.VAR_KEYWORD for parametro in parametros.values()
+            )
+            if nome == "_deliver":
+                novos = {"save_ttml", "destinos", "lyrics_separate_translation", "forcar"}
+                if novos <= parametros.keys() or absorve_kwargs:
+                    continue
+            elif "classe_atual" in parametros and ("forcar" in parametros or absorve_kwargs):
+                continue
+            setattr(cls, nome, LyricsEngine._adaptar_hook_legado(nome, original, parametros))
+
+    @staticmethod
+    def _chamar_hook_legado(original: Any, parametros: Any, instancia: Any, valores: dict) -> Any:
+        """Chama o override legado só com o que ele declara.
+
+        Parâmetro posicional recebe pelo lugar no contrato (nome pode
+        diferir, ex.: `_dry_run` no tidal); `*args` recebe a cauda,
+        parâmetro só-palavra-chave e `**kwargs` recebem pelo nome.
+        Parâmetro novo que o legado não declara simplesmente não vai.
+        """
+        itens = list(valores.items())
+        args: list[Any] = []
+        kwargs: dict[str, Any] = {}
+        indice = 0
+        for parametro in list(parametros.values())[1:]:  # o primeiro é o self
+            if parametro.kind in (
+                inspect.Parameter.POSITIONAL_ONLY,
+                inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            ):
+                if indice < len(itens):
+                    args.append(itens[indice][1])
+                    indice += 1
+            elif parametro.kind is inspect.Parameter.VAR_POSITIONAL:
+                args.extend(valor for _nome, valor in itens[indice:])
+                indice = len(itens)
+            elif parametro.kind is inspect.Parameter.KEYWORD_ONLY:
+                if parametro.name in valores:
+                    kwargs[parametro.name] = valores[parametro.name]
+            elif parametro.kind is inspect.Parameter.VAR_KEYWORD:
+                for nome_valor, valor in itens[indice:]:
+                    kwargs.setdefault(nome_valor, valor)
+        return original(instancia, *args, **kwargs)
+
+    @staticmethod
+    def _adaptar_hook_legado(nome: str, original: Any, parametros: Any) -> Any:
+        aceita_classe = "classe_atual" in parametros
+        chamar = LyricsEngine._chamar_hook_legado
+
+        def decisao_classe(instancia: Any, candidate: Any, classe_atual: Any, assumida: bool) -> Any:
+            # None = quem decide é o legado (mesma classe, sem classe
+            # ou legado novo que já recebe a classe). Classe melhor
+            # vence o rank legado, classe pior nunca rebaixa a
+            # gravada; plana nunca vence, nem com classe melhor.
+            if classe_atual is None or aceita_classe:
+                return None
+            try:
+                classe_nova = instancia._classe_candidata(candidate, assumida=assumida)
+                if classe_nova == classe_atual:
+                    return None
+                if classe_nova > classe_atual:
+                    return False
+            except TypeError:
+                return None
+            if not getattr(candidate, "synchronized", True) or not has_lrc_timestamps(
+                str(getattr(candidate, "text", "") or "")
+            ):
+                return None
+            return True
+
+        if nome == "_provedor_pode_melhorar":
+
+            def adaptado(
+                self: Any,
+                provider_name: str,
+                better_than: Any,
+                tipo_atual: str,
+                forcar: bool = False,
+                classe_atual: Any = None,
+            ) -> bool:
+                # Gravada fora do alvo/monolíngue: qualquer fonte pode
+                # trazer a classe do alvo (regra da base); o legado,
+                # que não conhece a classe, não pode pular a fonte.
+                try:
+                    fora_do_alvo = classe_atual is not None and classe_atual > CLASSE_ALVO_HUMANA
+                except TypeError:
+                    fora_do_alvo = False
+                if fora_do_alvo and not aceita_classe and self._idioma_alvo():
+                    return True
+                valores = {
+                    "provider_name": provider_name,
+                    "better_than": better_than,
+                    "tipo_atual": tipo_atual,
+                    "forcar": forcar,
+                }
+                if aceita_classe:
+                    valores["classe_atual"] = classe_atual
+                return bool(chamar(original, parametros, self, valores))
+
+        elif nome == "_candidata_melhor":
+
+            def adaptado(  # type: ignore[no-redef]
+                self: Any,
+                candidate: Any,
+                provider_name: str,
+                better_than: Any,
+                tipo_atual: str,
+                forcar: bool = False,
+                classe_atual: Any = None,
+            ) -> bool:
+                decisao = decisao_classe(self, candidate, classe_atual, assumida=True)
+                if decisao is not None:
+                    return bool(decisao)
+                valores = {
+                    "candidate": candidate,
+                    "provider_name": provider_name,
+                    "better_than": better_than,
+                    "tipo_atual": tipo_atual,
+                    "forcar": forcar,
+                }
+                if aceita_classe:
+                    valores["classe_atual"] = classe_atual
+                return bool(chamar(original, parametros, self, valores))
+
+        elif nome == "_candidata_final_melhor":
+
+            def adaptado(  # type: ignore[no-redef]
+                self: Any,
+                candidate: Any,
+                better_than: Any,
+                tipo_atual: str,
+                forcar: bool = False,
+                classe_atual: Any = None,
+            ) -> bool:
+                decisao = decisao_classe(self, candidate, classe_atual, assumida=False)
+                if decisao is not None:
+                    return bool(decisao)
+                valores = {
+                    "candidate": candidate,
+                    "better_than": better_than,
+                    "tipo_atual": tipo_atual,
+                    "forcar": forcar,
+                }
+                if aceita_classe:
+                    valores["classe_atual"] = classe_atual
+                return bool(chamar(original, parametros, self, valores))
+
+        else:  # _deliver
+
+            def adaptado(  # type: ignore[no-redef]
+                self: Any,
+                file_path: Any,
+                candidate: Any,
+                result: Any,
+                embed_lyrics: Any = True,
+                save_lrc: Any = False,
+                dry_run: bool = False,
+                save_ttml: Any = False,
+                destinos: Any = None,
+                lyrics_separate_translation: Any = None,
+                forcar: bool = False,
+            ) -> Any:
+                return chamar(
+                    original,
+                    parametros,
+                    self,
+                    {
+                        "file_path": file_path,
+                        "candidate": candidate,
+                        "result": result,
+                        "embed_lyrics": embed_lyrics,
+                        "save_lrc": save_lrc,
+                        "dry_run": dry_run,
+                        "save_ttml": save_ttml,
+                        "destinos": destinos,
+                        "lyrics_separate_translation": lyrics_separate_translation,
+                        "forcar": forcar,
+                    },
+                )
+
+        functools.wraps(original)(adaptado)
+        # A assinatura exposta é a nova (a do contrato), não a legada
+        # que o wraps herdaria via __wrapped__.
+        adaptado.__signature__ = inspect.signature(getattr(LyricsEngine, nome))  # type: ignore[attr-defined]
+        adaptado._ultra_hook_legado = True  # type: ignore[attr-defined]
+        adaptado._ultra_hook_original = original  # type: ignore[attr-defined]
+        return adaptado
 
     def _word_sync_ligado(self) -> bool:
         """`lyrics_word_sync` com padrão desligado, mesmo sem `settings`.
@@ -3681,13 +3897,15 @@ class LyricsEngine:
             # Vale consultar se a fonte pode melhorar/preencher ao
             # menos um destino; destino já bom não bloqueia os demais.
             return any(
-                self._provedor_pode_melhorar(provider_name, teto, tipo, forcar, classe)
+                self._provedor_pode_melhorar(provider_name, teto, tipo, forcar=forcar, classe_atual=classe)
                 for teto, tipo, classe in limites.values()
             )
 
         def _candidata_vale(candidate: Any, provider_name: str) -> bool:
             return any(
-                self._candidata_melhor(candidate, provider_name, teto, tipo, forcar, classe)
+                self._candidata_melhor(
+                    candidate, provider_name, teto, tipo, forcar=forcar, classe_atual=classe
+                )
                 for teto, tipo, classe in limites.values()
             )
 
@@ -3726,7 +3944,7 @@ class LyricsEngine:
             permitidos = {
                 nome
                 for nome, (teto, tipo, classe) in limites.items()
-                if self._candidata_final_melhor(candidate, teto, tipo, forcar, classe)
+                if self._candidata_final_melhor(candidate, teto, tipo, forcar=forcar, classe_atual=classe)
             }
             if restringir is not None:
                 permitidos &= restringir
@@ -3858,7 +4076,9 @@ class LyricsEngine:
             permitidos = {
                 nome
                 for nome, (teto, tipo, classe) in limites.items()
-                if self._candidata_melhor(candidate, provider_name, teto, tipo, forcar, classe)
+                if self._candidata_melhor(
+                    candidate, provider_name, teto, tipo, forcar=forcar, classe_atual=classe
+                )
             }
             if permitidos & {"ttml_embutida", "ttml_arquivo"} and (
                 self._estruturada_da_candidata(candidate) is None
@@ -4108,7 +4328,9 @@ class LyricsEngine:
                 and provider_name not in self.TRANSLATING_PROVIDERS
                 and not mono_bate_reserva
                 and not any(
-                    self._provedor_pode_melhorar(provider_name, teto, tipo, forcar, classe)
+                    self._provedor_pode_melhorar(
+                        provider_name, teto, tipo, forcar=forcar, classe_atual=classe
+                    )
                     for nome, (teto, tipo, classe) in limites.items()
                     if nome not in atendidos
                 )
@@ -4150,7 +4372,11 @@ class LyricsEngine:
             restantes = set(limites) - permitidos_assumidos - atendidos
             if restantes and any(
                 self._provedor_pode_melhorar(
-                    seguinte, limites[nome][0], limites[nome][1], forcar, limites[nome][2]
+                    seguinte,
+                    limites[nome][0],
+                    limites[nome][1],
+                    forcar=forcar,
+                    classe_atual=limites[nome][2],
                 )
                 for seguinte in provedores[indice_provedor + 1 :]
                 for nome in restantes
