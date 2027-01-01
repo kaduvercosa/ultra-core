@@ -504,3 +504,84 @@ class TestTagsSessao:
         lidas2 = ler_tags(arquivo2)
         assert lidas2["LYRICS"] == [PRINCIPAL]
         assert "LYRICS-PT" not in lidas2
+
+
+class TestCaminhosAdicionais:
+    def test_inject_opt_in_e_force_nos_tres_formatos(self, arquivo):
+        engine = engine_com(None)
+        engine._inject_metadata(
+            arquivo,
+            PRINCIPAL,
+            "Qobuz",
+            language="en+pt",
+            bilingual=True,
+            campo_traducao="LYRICS-PT",
+            texto_traducao=TRADUCAO,
+            lyrics_separate_translation=True,
+        )
+        assert ler_tags(arquivo)["LYRICS-PT"] == [TRADUCAO]
+        # Force sem opt-in na mesma principal: duplicata exata sai.
+        engine._inject_metadata(
+            arquivo,
+            PRINCIPAL,
+            "Qobuz",
+            language="en+pt",
+            bilingual=True,
+            forcar=True,
+        )
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [PRINCIPAL]
+        assert "LYRICS-PT" not in lidas
+        # Alternativa existente sobrevive ao inject com force.
+        gravar_tags(arquivo, {"LYRICS-PT": ALTERNATIVA})
+        engine._inject_metadata(
+            arquivo,
+            PRINCIPAL,
+            "Qobuz",
+            language="en+pt",
+            bilingual=True,
+            forcar=True,
+        )
+        assert ler_tags(arquivo)["LYRICS-PT"] == [ALTERNATIVA]
+
+    def test_legado_campo_traducao_padrao_e_precedencia(self, tmp_path):
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        gravar_tags(
+            arquivo,
+            {"LYRICS": PRINCIPAL, "LYRICS_LANG": "en+pt", "LYRICS_SOURCE": "Qobuz"},
+        )
+        # Nome legado explícito continua sendo opt-in.
+        aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", campo_traducao_padrao=True)
+        assert ler_tags(arquivo)["LYRICS-PT"] == [TRADUCAO]
+        # Nome novo vence o legado nos dois sentidos.
+        arquivo2 = flac_minimo(tmp_path / "faixa2.flac")
+        gravar_tags(
+            arquivo2,
+            {"LYRICS": PRINCIPAL, "LYRICS_LANG": "en+pt", "LYRICS_SOURCE": "Qobuz"},
+        )
+        aplicar_derivados_letra(
+            arquivo2,
+            formato="lrc",
+            local="embutida",
+            campo_traducao_padrao=True,
+            lyrics_separate_translation=False,
+        )
+        assert "LYRICS-PT" not in ler_tags(arquivo2)
+
+    def test_sessao_opt_in_mescla_alternativa_existente(self, arquivo):
+        gravar_tags(arquivo, {"LYRICS-PT": ALTERNATIVA})
+        letra = LetraEmbutida(
+            texto=PRINCIPAL,
+            fonte="Qobuz",
+            idioma="en+pt",
+            bilingue=True,
+            tipo_traducao="humana",
+            campo_traducao="LYRICS-PT",
+            texto_traducao=TRADUCAO,
+            lyrics_separate_translation=True,
+        )
+        gravar_tags_e_letra(arquivo, letra=letra)
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [PRINCIPAL]
+        assert TRADUCAO in lidas["LYRICS-PT"]
+        assert ALTERNATIVA in lidas["LYRICS-PT"]
