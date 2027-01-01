@@ -12,9 +12,11 @@ linhas (original/tradução/tempos/palavras):
   linha tem ``xml:id`` e a tradução aponta para ela com ``for``; ``end``
   só aparece quando a fonte o conhece ou quando a próxima linha/palavra
   o delimita -- nenhum tempo é inventado;
-- o campo ``LYRICS-<LANG>`` só com a tradução, apenas com
-  ``lyrics_separate_translation=true`` (opt-in; padrão ``false`` é só a
-  principal intercalada), gravado pelas tags sem deslocar a principal;
+- a representação da tradução nas tags, pela opção
+  ``lyrics_separate_translation``: ``false`` (padrão) = juntas, original
+  e tradução intercalados em ``LYRICS`` com timestamps iguais (Neutron),
+  sem campo; ``true`` = separadas, original só em ``LYRICS`` e tradução
+  só em ``LYRICS-<LANG>``, sem duplicar em nenhum dos dois;
 - a derivação retroativa a partir do que já está gravado, sem rede e sem
   Google: só acrescenta o que deriva de forma inequívoca, nunca apaga
   nem substitui campo/arquivo existente (tradução humana existente vence
@@ -576,12 +578,31 @@ def ttml_sem_sincronizacao_palavra(texto: object, fonte: str = "") -> str | None
     return convertido + ("\n" if bruto.endswith("\n") else "")
 
 
-def texto_principal_lrc(letra: LetraEstruturada) -> str:
-    """Principal LRC intercalada: original e tradução no mesmo timestamp.
+def texto_original_lrc(letra: LetraEstruturada) -> str:
+    """Só o original sincronizado (representação separada em ``LYRICS``)."""
+    if not letra.sincronizada:
+        return ""
+    linhas: list[str] = []
+    for linha in letra.linhas:
+        marca = _marca_lrc(linha.inicio_ms) if linha.inicio_ms is not None else ""
+        if not linha.texto:
+            if marca:
+                linhas.append(marca)  # pausa temporizada fica
+            continue
+        linhas.append(f"{marca}{linha.texto}")
+    return "\n".join(linhas)
 
-    Sem sincronia devolve vazio: principal plana nunca é produzida
-    para gravação.
+
+def texto_principal_lrc(letra: LetraEstruturada, *, separada: bool = False) -> str:
+    """Principal LRC conforme a representação escolhida.
+
+    ``separada=False`` (padrão, juntas): original e tradução
+    intercalados no mesmo timestamp. ``separada=True``: só o original
+    (a tradução vai só no campo ``LYRICS-<LANG>``). Sem sincronia
+    devolve vazio: principal plana nunca é produzida para gravação.
     """
+    if separada and letra.bilingue:
+        return texto_original_lrc(letra)
     if not letra.sincronizada:
         return ""
     linhas: list[str] = []
@@ -595,6 +616,117 @@ def texto_principal_lrc(letra: LetraEstruturada) -> str:
         if linha.traducao and letra.bilingue:
             linhas.append(f"{marca}{linha.traducao}")
     return "\n".join(linhas)
+
+
+def separar_principal_intercalada(
+    principal: object,
+    *,
+    idioma: object = "",
+    tipo_traducao: str = "",
+    campo_explicito: object = None,
+    texto_traducao_explicito: object = None,
+) -> tuple[str, str, str] | None:
+    """(original, campo, tradução) sem duplicar, ou ``None`` se ambíguo.
+
+    Representação separada (``lyrics_separate_translation=true``):
+    principal juntas inequívoca vira original em ``LYRICS`` + tradução
+    em ``LYRICS-<LANG>``, preservando as linhas brutas (word tags e
+    pausas). Principal já só original + campo explícito sincronizado
+    volta como está. Tradução explícita diferente da intercalada é
+    alternativa: devolve ``None`` para o chamador preservar as duas
+    em vez de descartar uma. Sem idioma da tradução conhecido e sem
+    campo explícito que case com a segunda linha de cada par, não
+    adivinha o campo.
+    """
+    texto = str(principal or "")
+    if not texto_lrc_sincronizado_valido(texto):
+        return None
+    campo = str(campo_explicito or "").strip().upper() or None
+    traducao_explicita = str(texto_traducao_explicito or "")
+    if campo is not None and not eh_campo_traducao(campo):
+        campo = None
+        traducao_explicita = ""
+    if campo and not texto_lrc_sincronizado_valido(traducao_explicita):
+        campo = None
+        traducao_explicita = ""
+    # Linhas brutas agrupadas por timestamp, na ordem gravada.
+    grupos: dict[int, list[str]] = {}
+    ordem: list[int] = []
+    metadados: list[str] = []
+    for bruta in texto.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        linha = bruta.strip().lstrip("\ufeff").strip()
+        if not linha:
+            continue
+        if _METADADO_LRC_RE.match(linha) or _OFFSET_RE.match(linha):
+            if _OFFSET_RE.match(linha) and int(_OFFSET_RE.match(linha).group(1)) != 0:  # type: ignore[union-attr]
+                return None
+            metadados.append(linha)
+            continue
+        tags = list(_TAG_LRC_RE.finditer(linha))
+        if not tags or not linha.startswith("["):
+            return None  # verso plano misturado: ambíguo
+        resto = _TAG_LRC_RE.sub("", linha).strip()
+        for tag in tags:
+            tempo = _ms(tag.group(1), tag.group(2), tag.group(3))
+            if tempo not in grupos:
+                grupos[tempo] = []
+                ordem.append(tempo)
+            grupos[tempo].append(f"{_marca_lrc(tempo)}{resto}" if resto else _marca_lrc(tempo))
+    if any(len(grupo) > 2 for grupo in grupos.values()):
+        return None
+    pares = [(tempo, grupo) for tempo, grupo in ((t, grupos[t]) for t in ordem) if len(grupo) == 2]
+    if not pares:
+        # Já separada (só original) + campo explícito: nada a mover.
+        if campo and traducao_explicita:
+            return texto.strip(), campo, traducao_explicita.strip()
+        return None
+    # Par precisa ser original+tradução inequívoco (mesma regra da
+    # derivação): textos visíveis diferentes, sem pausa como verso.
+    for _tempo, grupo in pares:
+        visiveis = [_palavras_de_lrc(_TAG_LRC_RE.sub("", linha).strip())[0] for linha in grupo]
+        if not all(visiveis) or visiveis[0] == visiveis[1] or _PAUSA in visiveis:
+            return None
+    original = "\n".join([*metadados, *(grupos[tempo][0] for tempo in ordem)])
+    traducao_derivada = "\n".join(grupo[1] for _tempo, grupo in pares)
+    if campo and traducao_explicita:
+        # Explícita só separa se for a mesma tradução intercalada
+        # (verso/tempo); diferente é alternativa e fica preservada.
+        recebida = [
+            (linha.inicio_ms, linha.texto) for linha in _analisar_lrc(traducao_explicita)[0] if linha.texto
+        ]
+        esperada = [
+            (linha.inicio_ms, linha.texto) for linha in _analisar_lrc(traducao_derivada)[0] if linha.texto
+        ]
+        if recebida != esperada:
+            return None
+        # Mesmos versos/tempos de linha: fica a versão com tempos
+        # por palavra; as duas com marcas divergentes é ambíguo.
+        explicita_tem_palavra = bool(_TAG_PALAVRA_RE.search(traducao_explicita))
+        derivada_tem_palavra = bool(_TAG_PALAVRA_RE.search(traducao_derivada))
+        if explicita_tem_palavra and derivada_tem_palavra:
+            # Compara palavras/tempos interpretados: precisão do
+            # timestamp ([00:01.00] x [00:01.000]) não é divergência.
+            def _assinatura(texto_traducao: str) -> list[tuple[object, ...]]:
+                return [
+                    (
+                        linha.inicio_ms,
+                        linha.texto,
+                        tuple((palavra.texto, palavra.inicio_ms) for palavra in linha.palavras),
+                    )
+                    for linha in _analisar_lrc(texto_traducao)[0]
+                    if linha.texto
+                ]
+
+            if _assinatura(traducao_explicita) != _assinatura(traducao_derivada):
+                return None
+            return original, campo, traducao_explicita.strip()
+        if derivada_tem_palavra:
+            return original, campo, traducao_derivada
+        return original, campo, traducao_explicita.strip()
+    derivada = derivar_de_principal(texto, idioma=idioma, tipo_traducao=tipo_traducao)
+    if derivada is None or not derivada.bilingue or derivada.campo_traducao is None:
+        return None
+    return original, derivada.campo_traducao, traducao_derivada
 
 
 def com_traducao(
@@ -1258,7 +1390,7 @@ class ResultadoDerivadosLetra:
     # Destino plano (ou por palavra com word-sync desligado) subido
     # para sincronizado/linha a partir de fonte local sincronizada.
     campo_atualizado: bool = False
-    # --force com lyrics_separate_translation=false removeu campo
+    # --force nas juntas (lyrics_separate_translation=false) removeu campo
     # antigo exatamente igual à tradução já na principal (alternativa
     # diferente nunca sai por aqui).
     campo_removido: bool = False
@@ -1304,12 +1436,14 @@ def aplicar_derivados_letra(
     """Retroativo sem rede: completa/converte destinos formato x local.
 
     Com ``formato``/``local`` (lyrics_format/lyrics_location), só
-    acrescenta o que a matriz pede e ainda não existe: campo
-    LYRICS-<LANG> (só com ``lyrics_separate_translation=True`` e LRC
-    embutida na matriz), LYRICS_TTML (TTML embutido),
-    ``.lrc``/``.ttml`` sidecars e a principal LRC intercalada derivada
-    de TTML/campo/sidecar já gravados. Sem formato/local, legado
-    exato de destinos, mas o campo continua opt-in (padrão desligado).
+    acrescenta o que a matriz pede e ainda não existe: LYRICS_TTML
+    (TTML embutido), ``.lrc``/``.ttml`` sidecars e a principal LRC
+    derivada de TTML/campo/sidecar já gravados. Representação da
+    tradução: ``lyrics_separate_translation=False`` (padrão, juntas)
+    principal intercalada com timestamps iguais, sem campo;
+    ``True`` (separadas, só com LRC embutida) original em ``LYRICS``
+    e tradução em ``LYRICS-<LANG>``, sem duplicar. Sem formato/local,
+    legado exato de destinos, juntas por padrão.
     ``destinos_exatos`` (objeto com os quatro destinos booleanos) vence
     formato/local, para o legado exato do motor.
 
@@ -1318,8 +1452,13 @@ def aplicar_derivados_letra(
     ``.lrc`` (cabeçalhos ``[by:]``/``[la:]``/``[tr:]``). A melhor
     estruturada (sincronizada e bilíngue completa primeiro) completa o
     destino que falta e sobe principal/sidecar monolíngue ou plano
-    para a LRC bilíngue intercalada de timestamps iguais (Neutron),
-    sem rebaixar o que já é bilíngue. ``forcar`` (``--force``) também
+    para a representação escolhida (juntas intercalada de timestamps
+    iguais ou separadas original+campo), sem rebaixar o que já é
+    bilíngue. Migração de representação já gravada é só com
+    ``forcar``: juntas -> separadas separa a principal e cria/mantém
+    o campo; separadas -> juntas intercala e remove o campo exato.
+    Sem ``forcar``, juntas existente fica juntas (campo novo não
+    duplica) e separadas existente fica separada. ``forcar`` também
     converte localmente campo/intercalada com timestamps diferentes,
     pareando pela ordem quando as contagens casam. Sincronização por
     palavra/letra é removida na conversão (Neutron é linha por linha);
@@ -1330,13 +1469,14 @@ def aplicar_derivados_letra(
 
     Regras de preservação:
 
-    - campo ``LYRICS-<LANG>`` só nasce/sobe com
-      ``lyrics_separate_translation=True`` e LRC embutida na matriz;
-      desligado (padrão), campo existente fica intacto, salvo
-      ``forcar=True`` removendo só o valor exatamente igual à
-      tradução já intercalada na principal final -- alternativa
-      diferente (mesmo campo multivalor ou outro idioma) é preservada;
-      ligado, campo sincronizado existente nunca é substituído
+    - campo ``LYRICS-<LANG>`` só nasce/sobe nas separadas
+      (``lyrics_separate_translation=True`` e LRC embutida na matriz),
+      sempre com a principal só original; nas juntas (padrão), campo
+      existente fica intacto, salvo ``forcar=True`` removendo só o
+      valor exatamente igual à tradução já intercalada na principal
+      final -- alternativa diferente (mesmo campo multivalor ou outro
+      idioma) é preservada e bloqueia a migração sem perda;
+      nas separadas, campo sincronizado existente nunca é substituído
       (humana existente vence derivação automática; na dúvida, fica)
       e campo plano, ou por palavra com ``lyrics_word_sync=False``,
       sobe para o sincronizado/linha derivado;
@@ -1348,11 +1488,11 @@ def aplicar_derivados_letra(
     - segunda execução sobre o mesmo arquivo não altera nada
       (idempotência), inclusive o COMMENT.
 
-    ``gravar_ttml`` segue o opt-in ``lyrics_ttml`` de quem chama; o
-    campo de tradução segue ``lyrics_separate_translation`` (padrão
-    ``False``: só a principal intercalada, Neutron intacta).
-    ``campo_traducao_padrao=True`` explícito é o nome legado do mesmo
-    opt-in; ``lyrics_separate_translation`` vence quando os dois vêm.
+    ``gravar_ttml`` segue o opt-in ``lyrics_ttml`` de quem chama; a
+    representação segue ``lyrics_separate_translation`` (padrão
+    ``False`` juntas; ``True`` separadas).
+    ``campo_traducao_padrao=True`` explícito é o nome legado das
+    separadas; ``lyrics_separate_translation`` vence quando os dois vêm.
     Sem principal ou com derivação ambígua, devolve o motivo e não
     toca no arquivo -- exceto a remoção exata do ``--force`` acima,
     que só depende da principal já gravada.
@@ -1819,7 +1959,50 @@ def aplicar_derivados_letra(
         else:
             principal_traducao_sem_par = True
 
-    quer_campo = traducao_separada and (destinos is None or destinos.lrc_embutida)
+    principal_intercalada = bool(principal and _intercalada_timestamps_iguais(principal))
+    # Separadas já corretas (original + campo sincronizado): não
+    # voltar a juntas nem reescrever a principal.
+    separada_existente = bool(
+        principal
+        and not principal_intercalada
+        and campo_existente
+        and traducao_existente
+        and texto_lrc_sincronizado_valido(traducao_existente)
+        and estruturada.bilingue
+    )
+    # Já separada sem --force fica separada mesmo voltando a juntas
+    # na config (migração é só com --force, nos dois sentidos).
+    # Separada de verdade declara o par de idiomas do campo
+    # (LYRICS_LANG=en+pt + LYRICS-PT, como o motor grava).
+    # Monolíngue + campo legado (LYRICS_LANG=en) não é representação
+    # separada: sem --force completa juntas e preserva o campo.
+    separada_declarada = bool(
+        separada_existente and "+" in idioma and campo_traducao(idioma.split("+")[-1]) == campo_existente
+    )
+    separada_preservada = separada_declarada and not forcar
+    principal_separada_ok = separada_existente and (traducao_separada or separada_preservada)
+    # Alternativa diferente no campo bloqueia migrar juntas ->
+    # separadas sem perda (a tradução intercalada não some), com ou
+    # sem --force: conversão por linha/tempos não pode descartá-la.
+    alternativa_bloqueia_migracao = bool(
+        traducao_separada
+        and principal_intercalada
+        and campo_existente
+        and traducao_existente
+        and texto_lrc_sincronizado_valido(traducao_existente)
+        and not campo_eh_traducao_exata_da_principal(principal, campo_existente, traducao_existente, idioma)
+        and (
+            lyrics_word_sync
+            or not campo_eh_traducao_exata_da_principal(
+                remover_sincronizacao_palavra_lrc(principal),
+                campo_existente,
+                remover_sincronizacao_palavra_lrc(traducao_existente),
+                idioma,
+            )
+        )
+    )
+    quer_campo = (traducao_separada or separada_preservada) and (destinos is None or destinos.lrc_embutida)
+    migracao_separada_pendente = False
     quer_ttml_arquivo = gravar_ttml if destinos is None else destinos.ttml_arquivo
     quer_ttml_embutido = bool(destinos and destinos.ttml_embutida)
     quer_lrc_arquivo = bool(destinos and destinos.lrc_arquivo)
@@ -1846,8 +2029,17 @@ def aplicar_derivados_letra(
         principal and principal_cabe and not lyrics_word_sync and _TAG_PALAVRA_RE.search(principal)
     )
     quer_principal = bool(
-        destinos
-        and destinos.lrc_embutida
+        (
+            (destinos and destinos.lrc_embutida)
+            or (
+                destinos is None
+                and forcar
+                and (
+                    (traducao_separada and principal_intercalada)
+                    or (not traducao_separada and campo_existente and not principal_intercalada)
+                )
+            )
+        )
         and estruturada.sincronizada
         and not (
             principal_traducao_sem_par and fonte_tags.lower() != "lrcred" and not so_remover_palavra_possivel
@@ -1855,7 +2047,18 @@ def aplicar_derivados_letra(
         and (
             not principal
             or not _tem_verso_sincronizado(principal)
-            or (estruturada.bilingue and not _intercalada_timestamps_iguais(principal))
+            or (
+                estruturada.bilingue
+                and not _intercalada_timestamps_iguais(principal)
+                and not principal_separada_ok
+            )
+            or (
+                traducao_separada
+                and forcar
+                and estruturada.bilingue
+                and principal_intercalada
+                and not alternativa_bloqueia_migracao
+            )
             or (not lyrics_word_sync and _TAG_PALAVRA_RE.search(principal))
             or (
                 principal
@@ -1865,6 +2068,15 @@ def aplicar_derivados_letra(
             )
         )
     )
+    # Juntas existente sem --force fica juntas: campo novo
+    # duplicaria. Mas se a principal vai ser reescrita mesmo assim
+    # (correção de tempos/word), o campo nasce junto -- senão a
+    # tradução sumiria da principal separada.
+    migracao_separada_pendente = bool(
+        quer_campo and principal_intercalada and not forcar and not campo_existente and not quer_principal
+    )
+    if migracao_separada_pendente:
+        quer_campo = False
     # Só sincronizada, sempre: sem tempos, nenhum derivado novo de
     # TTML/campo nasce da plana já gravada -- e ela fica intacta.
     # Exceção por destino: copiar o TTML embutido sincronizado para
@@ -1895,6 +2107,8 @@ def aplicar_derivados_letra(
     principal_acrescentada = False
     principal_atualizada = False
     principal_tempos_corrigidos = False
+    traducao_separada_local: str | None = None
+    campo_separada_local: str | None = None
     if quer_principal:
         principal_bilingue = bool(
             _intercalada_timestamps_iguais(principal) or "+" in idioma or campo_existente
@@ -1907,11 +2121,80 @@ def aplicar_derivados_letra(
             and _TAG_PALAVRA_RE.search(principal)
             and (principal_bilingue or not estruturada.bilingue)
         )
-        texto_principal = (
-            remover_sincronizacao_palavra_lrc(principal)
-            if so_remover_palavra
-            else _intercalar_preservando(principal)
-        )
+        if (
+            (traducao_separada or separada_preservada)
+            and estruturada.bilingue
+            and not alternativa_bloqueia_migracao
+        ):
+            # Separadas: principal só original, sem duplicar a
+            # tradução (que fica só no campo). Linhas brutas da
+            # principal juntas são preservadas ao separar.
+            # Conversão por linha: separador recebe os mesmos
+            # valores normalizados que liberaram a migração (word
+            # divergente não rejeita nem troca os tempos de linha).
+            principal_para_separar = (
+                principal if lyrics_word_sync else remover_sincronizacao_palavra_lrc(principal)
+            )
+            traducao_para_separar = (
+                traducao_existente
+                if lyrics_word_sync or not traducao_existente
+                else remover_sincronizacao_palavra_lrc(traducao_existente)
+            )
+            separada_local = None
+            if principal_intercalada and principal_cabe:
+                # Original primeiro (espaços normalizados pelo parser
+                # de palavras); sem marcas só como segunda tentativa.
+                separada_local = separar_principal_intercalada(
+                    principal,
+                    idioma=idioma,
+                    tipo_traducao=tipo,
+                    campo_explicito=campo_existente,
+                    texto_traducao_explicito=traducao_existente,
+                )
+                if separada_local is None and not lyrics_word_sync:
+                    separada_local = separar_principal_intercalada(
+                        principal_para_separar,
+                        idioma=idioma,
+                        tipo_traducao=tipo,
+                        campo_explicito=campo_existente,
+                        texto_traducao_explicito=traducao_para_separar,
+                    )
+            if separada_local:
+                texto_principal = separada_local[0]
+                traducao_separada_local = separada_local[2]
+                campo_separada_local = separada_local[1]
+            elif (
+                principal
+                and principal_cabe
+                and not principal_intercalada
+                and _tem_verso_sincronizado(principal)
+                and [
+                    linha.texto
+                    for linha in _analisar_lrc(principal)[0]
+                    if linha.texto and linha.texto != _PAUSA
+                ]
+                == [linha.texto for linha in estruturada.linhas if linha.texto and linha.texto != _PAUSA]
+            ):
+                # Principal já é o original (word tags/tempos dela):
+                # separadas preserva byte a byte; campo acompanha.
+                texto_principal = principal.lstrip("\ufeff")
+            elif principal_intercalada and campo_existente and principal_cabe:
+                # Separação falhou com campo existente: não trocar só
+                # o original por outra fonte (desalinharia do campo);
+                # juntas preservada, convertida por linha se for o caso.
+                texto_principal = (
+                    remover_sincronizacao_palavra_lrc(principal) if not lyrics_word_sync else principal
+                )
+            else:
+                texto_principal = texto_original_lrc(estruturada)
+            if so_remover_palavra and not lyrics_word_sync:
+                texto_principal = remover_sincronizacao_palavra_lrc(texto_principal)
+        else:
+            texto_principal = (
+                remover_sincronizacao_palavra_lrc(principal)
+                if so_remover_palavra
+                else _intercalar_preservando(principal)
+            )
         if texto_principal and texto_principal.strip() != principal.strip():
             novas_tags["LYRICS"] = texto_principal
             principal_acrescentada = not principal
@@ -1920,7 +2203,12 @@ def aplicar_derivados_letra(
             if not so_remover_palavra:
                 novas_tags["LYRICS_BILINGUAL"] = "1" if estruturada.bilingue else "0"
                 if estruturada.idioma_original and estruturada.idioma_traducao and estruturada.bilingue:
-                    novas_tags["LYRICS_LANG"] = f"{estruturada.idioma_original}+{estruturada.idioma_traducao}"
+                    idioma_traducao_final = (
+                        idioma_do_campo(campo_separada_local)
+                        if campo_separada_local and campo_separada_local != estruturada.campo_traducao
+                        else estruturada.idioma_traducao
+                    )
+                    novas_tags["LYRICS_LANG"] = f"{estruturada.idioma_original}+{idioma_traducao_final}"
                 elif estruturada.idioma_original and not idioma:
                     novas_tags["LYRICS_LANG"] = estruturada.idioma_original
                 if fonte_estruturada and not fonte_tags:
@@ -2031,6 +2319,31 @@ def aplicar_derivados_letra(
             if finais_campo != valores_campo_existente:
                 novas_tags[campo] = finais_campo[0] if len(finais_campo) == 1 else finais_campo
                 campo_atualizado = True
+        elif (
+            lyrics_word_sync
+            and traducao_separada_local
+            and _TAG_PALAVRA_RE.search(traducao_separada_local)
+            and [
+                (linha.inicio_ms, linha.texto)
+                for linha in _analisar_lrc(traducao_separada_local)[0]
+                if linha.texto
+            ]
+            == [
+                (linha.inicio_ms, linha.texto)
+                for linha in _analisar_lrc(traducao_existente)[0]
+                if linha.texto
+            ]
+            and traducao_separada_local.strip() != traducao_existente.strip()
+        ):
+            # Campo exato por linha + principal juntas por palavra:
+            # migração separadas preserva os tempos por palavra da
+            # tradução (alternativas multivalor ficam).
+            valores_finais = [
+                traducao_separada_local if valor.strip() == traducao_existente.strip() else valor
+                for valor in valores_campo_existente
+            ]
+            novas_tags[campo] = valores_finais[0] if len(valores_finais) == 1 else valores_finais
+            campo_atualizado = True
         elif not texto_lrc_sincronizado_valido(traducao_existente):
             texto_campo_novo = estruturada.texto_traducao()
             if texto_campo_novo and estruturada.campo_traducao == campo:
@@ -2092,21 +2405,96 @@ def aplicar_derivados_letra(
                 novas_tags[campo] = valores_finais[0] if len(valores_finais) == 1 else valores_finais
                 campo_atualizado = True
     if quer_campo and campo is None:
-        texto_traducao = estruturada.texto_traducao()
-        if texto_traducao and novas_tags.get("LYRICS") and principal and lyrics_word_sync:
+        # Separação local preserva word tags da tradução; sem
+        # word-sync, vira linha como o resto.
+        texto_traducao = traducao_separada_local or estruturada.texto_traducao()
+        if (
+            traducao_separada_local
+            and estruturada.texto_traducao()
+            and estruturada.campo_traducao == campo_separada_local
+        ):
+            # Intercalada parcial + fonte (TTML) completa: base é a
+            # tradução LOCAL (versos/word dela ficam); lacunas só
+            # preenchem com pareamento inequívoco de original, nos
+            # tempos da principal final.
+            linhas_locais = [linha for linha in _analisar_lrc(traducao_separada_local)[0] if linha.texto]
+            principal_final_local = novas_tags.get("LYRICS")
+            if not isinstance(principal_final_local, str) or not principal_final_local:
+                principal_final_local = principal
+            versos_finais = [
+                linha
+                for linha in _analisar_lrc(principal_final_local)[0]
+                if linha.texto and linha.texto != _PAUSA
+            ]
+            originais_fonte = [linha for linha in estruturada.linhas if linha.texto and linha.texto != _PAUSA]
+            if len([linha for linha in originais_fonte if linha.traducao]) > len(linhas_locais):
+                brutas_locais = {
+                    linha.inicio_ms: bruta.strip()
+                    for bruta in traducao_separada_local.splitlines()
+                    for linha in _analisar_lrc(bruta)[0]
+                    if linha.texto
+                }
+                # Pareamento fonte->final: posição se sequências
+                # iguais; senão texto original único dos dois lados.
+                traducao_por_tempo_final: dict[int, str] = {}
+                if [linha.texto for linha in originais_fonte] == [linha.texto for linha in versos_finais]:
+                    for linha_fonte, linha_final in zip(originais_fonte, versos_finais, strict=True):
+                        if linha_fonte.traducao and linha_final.inicio_ms is not None:
+                            traducao_por_tempo_final[linha_final.inicio_ms] = linha_fonte.traducao
+                else:
+                    textos_finais = [linha.texto for linha in versos_finais]
+                    textos_fonte = [linha.texto for linha in originais_fonte]
+                    for linha_fonte in originais_fonte:
+                        if (
+                            linha_fonte.traducao
+                            and textos_fonte.count(linha_fonte.texto) == 1
+                            and textos_finais.count(linha_fonte.texto) == 1
+                        ):
+                            tempo_final = versos_finais[textos_finais.index(linha_fonte.texto)].inicio_ms
+                            if tempo_final is not None:
+                                traducao_por_tempo_final[tempo_final] = linha_fonte.traducao
+                linhas_completas: list[str] = []
+                for linha_final in versos_finais:
+                    tempo = linha_final.inicio_ms
+                    if tempo is None:
+                        continue
+                    if tempo in brutas_locais:
+                        linhas_completas.append(brutas_locais[tempo])
+                    elif tempo in traducao_por_tempo_final:
+                        linhas_completas.append(f"{_marca_lrc(tempo)}{traducao_por_tempo_final[tempo]}")
+                if len(linhas_completas) > len(linhas_locais):
+                    texto_traducao = "\n".join(linhas_completas)
+        if texto_traducao and traducao_separada_local and not lyrics_word_sync:
+            texto_traducao = remover_sincronizacao_palavra_lrc(texto_traducao)
+        if (
+            texto_traducao
+            and principal
+            and ((lyrics_word_sync and novas_tags.get("LYRICS")) or traducao_separada)
+            and not traducao_separada_local
+        ):
             # Campo nos mesmos timestamps da principal gravada, mesmo
             # quando a fonte bilíngue usava tempos diferentes dos dela.
             # Os pares vêm da estruturada (nunca deduzidos de versos
             # simultâneos na principal relida): só o tempo é ajustado,
             # pela posição do verso original correspondente.
-            linhas_principal, _offset_principal = _analisar_lrc(principal)
+            # Tempos da principal FINAL (corrigida), nunca da antiga
+            # substituída; versos precisam corresponder um a um.
+            principal_final_campo = novas_tags.get("LYRICS")
+            if not isinstance(principal_final_campo, str) or not principal_final_campo:
+                principal_final_campo = principal
+            linhas_principal, _offset_principal = _analisar_lrc(principal_final_campo)
             tempos_principal = [
                 linha.inicio_ms
                 for linha in linhas_principal
                 if linha.inicio_ms is not None and linha.texto and linha.texto != _PAUSA
             ]
+            versos_principal_final = [
+                linha.texto for linha in linhas_principal if linha.texto and linha.texto != _PAUSA
+            ]
             originais_campo = [linha for linha in estruturada.linhas if linha.texto and linha.texto != _PAUSA]
-            if len(tempos_principal) == len(originais_campo):
+            if len(tempos_principal) == len(originais_campo) and versos_principal_final == [
+                linha.texto for linha in originais_campo
+            ]:
                 linhas_campo = [
                     f"{_marca_lrc(tempo)}{linha.traducao}"
                     for tempo, linha in zip(tempos_principal, originais_campo, strict=True)
@@ -2114,7 +2502,7 @@ def aplicar_derivados_letra(
                 ]
                 if linhas_campo:
                     texto_traducao = "\n".join(linhas_campo)
-        campo_novo = estruturada.campo_traducao
+        campo_novo = campo_separada_local or estruturada.campo_traducao
         if campo_novo and texto_traducao:
             novas_tags[campo_novo] = texto_traducao
             campo = campo_novo
@@ -2359,6 +2747,10 @@ def aplicar_derivados_letra(
             ),
         )
     motivos = []
+    if migracao_separada_pendente:
+        motivos.append("principal juntas preservada sem --force (separadas migram com --force)")
+    if alternativa_bloqueia_migracao:
+        motivos.append("campo alternativo preservado: migração separadas sem perda não aplicada")
     if derivados_bloqueados:
         motivos.append("derivados sem tempos não gravados (only_synced_lyrics)")
     if quer_campo and campo is None and any(linha.traducao for linha in estruturada.linhas):
