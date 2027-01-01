@@ -16,6 +16,7 @@ from tests.test_tags_escrita import CRIADORES
 from ultra_core.auxiliares.tracklist import gerar_tracklist
 from ultra_core.biblioteca import nome_faixa, nome_faixa_playlist, nome_pasta_album
 from ultra_core.explicito import (
+    advisory_canonico,
     advisory_itunes,
     eh_explicito,
     tem_marcador_explicito,
@@ -52,6 +53,23 @@ class TestParsing:
     def test_itunes_clean_e_limpo(self, valor):
         assert eh_explicito(valor) is False
         assert advisory_itunes(valor) == 2
+
+    def test_formatos_alternativos_do_estado(self):
+        assert eh_explicito(1.0) is True
+        assert eh_explicito(3) is True
+        assert eh_explicito(-1) is False
+        assert eh_explicito("1.0") is True
+        assert eh_explicito(b"sim") is True
+        assert eh_explicito([None, "", "sim"]) is True
+        assert eh_explicito([]) is False
+        assert advisory_canonico("RATING", [None, "clean"]) == "Clean"
+        assert advisory_canonico("EXPLICIT", b"false") == "0"
+        assert advisory_canonico("ITUNESADVISORY", "4") == "4"
+        assert advisory_canonico("ITUNESADVISORY", "rótulo legado") == "1"
+        assert advisory_canonico("OUTRA", "sim") is None
+        assert advisory_canonico("RATING", "") is None
+        assert titulo_com_marcador_explicito("🅴", True) == "🅴"
+        assert titulo_com_marcador_explicito("🅴", False) == ""
 
     def test_advisory_nenhum_e_vazio(self):
         assert advisory_itunes("0") == 0
