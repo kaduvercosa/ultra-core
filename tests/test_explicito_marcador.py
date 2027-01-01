@@ -659,3 +659,26 @@ class TestAlbumTags:
 
         nome = caminho_playlist("Mix", "Playlist/{playlist_title}{creator:^10}Arquivo [E]")
         assert nome.replace("\\", "/") == "Playlist/Mix Arquivo 🅴"
+
+        # Marcador em campo renderizado (artista) sem estado não cai
+        # no reserva nem descarta sufixo (devin #130).
+        valores = {
+            "track_number": 1,
+            "artist": "Artista [E]",
+            "track_title": "Faixa",
+            "isrc": "USAAA2600001",
+        }
+        nome = nome_faixa(valores, "{track_number}. {artist} - {track_title} {explicit} [{isrc}]")
+        assert nome == "01. Artista - Faixa [USAAA2600001] 🅴"
+        # Literal/placeholder colado entre campos não cola valores.
+        valores = {"album_artist": "Artista", "album_title": "Álbum"}
+        assert nome_pasta_album(valores, "{album_artist}[E]{album_title}") == "Artista Álbum 🅴"
+        valores = {"artist": "Artista", "track_title": "Faixa", "explicit": True}
+        assert nome_faixa(valores, "{artist}{explicit}{track_title}") == "Artista Faixa 🅴"
+        # Literais separados por campo não fabricam [E].
+        nome = caminho_playlist("Mix", "Playlist/{playlist_title} [{creator}E]", creator="DJ")
+        assert nome.replace("\\", "/") == "Playlist/Mix [DJE]"
+        # Traço colado ao título fica; separador órfão sai.
+        assert titulo_com_marcador_explicito("No-- 🅴", True) == "No-- 🅴"
+        assert titulo_com_marcador_explicito("Faixa - 🅴", True) == "Faixa 🅴"
+        assert titulo_com_marcador_explicito("🅴 - Faixa", True) == "Faixa 🅴"

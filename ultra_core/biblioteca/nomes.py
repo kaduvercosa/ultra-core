@@ -542,9 +542,9 @@ def renderizar_caminho(
     # texto literal e quem recoloca um 🅴 só, no fim, é a regra do
     # estado (nome_pasta_album/caminho_playlist). Placeholder
     # {explicit} não é marcador literal e fica.
-    template = _template_sem_marcador_literal(template, limpos)
+    template = _separar_placeholder_explicito(_template_sem_marcador_literal(template, limpos))
     if fallback and "{" in fallback:
-        fallback = _template_sem_marcador_literal(fallback, limpos)
+        fallback = _separar_placeholder_explicito(_template_sem_marcador_literal(fallback, limpos))
     bruto = renderizar_template(template, limpos, fallback)
     partes = []
     for parte in bruto.replace("\\", "/").split("/"):
@@ -566,7 +566,12 @@ def _literal_template(template: str | None) -> str:
     detectável), não campo.
     """
     try:
-        return "".join(literal for literal, *_ in string.Formatter().parse(template or ""))
+        # Barreira NUL onde há campo: literais dos dois lados não
+        # se juntam fabricando marcador ("[{creator}E]" não é [E]).
+        return "".join(
+            literal + ("\x00" if campo is not None else "")
+            for literal, campo, *_ in string.Formatter().parse(template or "")
+        )
     except ValueError:
         return re.sub(r"\{[^{}]*\}", "", template or "")
 
@@ -614,13 +619,57 @@ def _template_sem_marcador_literal(template: str, valores: dict | None = None) -
                     texto += formatado
                     continue
             campos.append(expressao)
-            texto += f"\x00{len(campos) - 1}\x00"
+            # Sentinela com contexto de palavra nas pontas: marcador
+            # literal colado entre campos ("{artist}[E]{album}")
+            # não cola os valores ao sair.
+            texto += f"A\x00{len(campos) - 1}\x00A"
     limpo = titulo_sem_marcador_explicito(texto)
     # Reescapa chaves literais antes de restaurar os campos.
     limpo = limpo.replace("{", "{{").replace("}", "}}")
     for indice, expressao in enumerate(campos):
-        limpo = limpo.replace(f"\x00{indice}\x00", expressao)
+        limpo = limpo.replace(f"A\x00{indice}\x00A", expressao)
     return limpo
+
+
+def _separar_placeholder_explicito(template: str) -> str:
+    """Espaço onde ``{explicit}`` vazio colaria palavra/campo vizinho.
+
+    ``{artist}{explicit}{track_title}`` renderizaria os valores
+    colados ao esvaziar o placeholder; entra um espaço de cada
+    lado colado em campo ou literal alfanumérico. Placeholder já
+    cercado de espaço/pontuação fica como está.
+    """
+    try:
+        partes = list(string.Formatter().parse(template))
+    except ValueError:
+        return template
+    # Segmentos: ("lit", texto) / ("campo", expressao, nome)
+    segmentos: list[tuple[str, str, str]] = []
+    for literal, campo, especificador, conversao in partes:
+        if literal:
+            segmentos.append(("lit", literal, ""))
+        if campo is not None:
+            expressao = "{" + campo
+            if conversao:
+                expressao += f"!{conversao}"
+            if especificador:
+                expressao += f":{especificador}"
+            segmentos.append(("campo", expressao + "}", campo.split(".")[0].split("[")[0]))
+    saida = ""
+    for indice, (tipo, texto, nome) in enumerate(segmentos):
+        if tipo == "campo" and nome in ("explicit", "ExplicitFlag"):
+            antes = segmentos[indice - 1] if indice else None
+            depois = segmentos[indice + 1] if indice + 1 < len(segmentos) else None
+            if antes and (antes[0] == "campo" or antes[1][-1:].isalnum()):
+                saida += " "
+            saida += texto
+            if depois and (depois[0] == "campo" or depois[1][:1].isalnum()):
+                saida += " "
+        elif tipo == "lit":
+            saida += texto.replace("{", "{{").replace("}", "}}")
+        else:
+            saida += texto
+    return saida
 
 
 def _ordem_campos_template(template: str | None) -> list[str]:
@@ -698,8 +747,14 @@ def _preparar_valores(
             # qualquer título de entrada é a informação (antes de
             # derivar a base, que sai sem marcador): ele volta uma
             # vez só, no fim do nome renderizado.
-            explicito = any(
-                tem_marcador_explicito(preparados.get(chave)) for chave in ("track_title_base", "track_title")
+            # Marcador em qualquer campo que o template renderiza
+            # (artista, álbum...) ou no literal dele também manda:
+            # sem isso o {explicit} ausente cairia no reserva e
+            # descartaria sufixos preenchidos (ISRC) e o marcador.
+            explicito = tem_marcador_explicito(_literal_template(template)) or any(
+                tem_marcador_explicito(preparados.get(chave))
+                for chave in campos | {"track_title_base", "track_title"}
+                if chave not in ("explicit", "ExplicitFlag")
             )
             estado_conhecido = explicito
         # Base deriva do título sem marcador: "X 🅴 (Remix)" com
@@ -822,10 +877,10 @@ def _renderizar_faixa(valores: dict, template: str, fallback: str, *, playlist: 
 
     try:
         preparados, estado = preparar(template)
-        bruto = renderizar_template(template, preparados)
+        bruto = renderizar_template(_separar_placeholder_explicito(template), preparados)
     except (KeyError, IndexError, ValueError):
         preparados, estado = preparar(fallback)
-        bruto = renderizar_template(fallback, preparados)
+        bruto = renderizar_template(_separar_placeholder_explicito(fallback), preparados)
     # estado None (sem informação): marcador em qualquer campo do
     # nome renderizado manda e move para o fim; sem marcador, nada.
     return nome_com_marcador_explicito(bruto, estado)
