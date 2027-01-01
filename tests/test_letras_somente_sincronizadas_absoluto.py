@@ -1123,3 +1123,94 @@ def test_retroativo_corrige_principal_e_campo_nos_mesmos_tempos(tmp_path):
     assert resultado.campo_atualizado is True
     assert "[01:50.000]De novo" in ler_tags(arquivo)["LYRICS"][0]
     assert ler_tags(arquivo)["LYRICS-PT"] == ["[00:01.000]Olá mundo\n[01:50.000]De novo"]
+
+
+def _ttml_bilingue_valido():
+    return renderizar_ttml(
+        LetraEstruturada(
+            linhas=(
+                LinhaLetra(texto="Hello world", inicio_ms=1000, traducao="Olá mundo"),
+                LinhaLetra(texto="Again", inicio_ms=110000, traducao="De novo"),
+            ),
+            idioma_original="en",
+            idioma_traducao="pt",
+            tipo_traducao="humana",
+        )
+    )
+
+
+def test_campo_realinhado_preserva_traducao_alternativa_flac(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    alternativa = "[00:01.000]Oi mundo\n[01:50.000]Outra vez"
+    gravar_existente(
+        arquivo,
+        "flac",
+        {
+            "LYRICS": "[00:01.000]Hello world\n[00:01.000]Olá mundo\n[02:07.000]Again\n[02:07.000]De novo",
+            "LYRICS-PT": ["[00:01.000]Olá mundo\n[02:07.000]De novo", alternativa],
+            "LYRICS_SOURCE": "LRCLIB",
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_BILINGUAL": "1",
+            "LYRICS_TTML": _ttml_bilingue_valido(),
+        },
+    )
+    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", duracao=120)
+    assert resultado.campo_atualizado is True
+    assert ler_tags(arquivo)["LYRICS-PT"] == [
+        "[00:01.000]Olá mundo\n[01:50.000]De novo",
+        alternativa,
+    ]
+
+
+def test_campo_nao_realinhado_se_ttml_sem_tempo_de_verso(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    ttml_parcial = renderizar_ttml(
+        LetraEstruturada(
+            linhas=(
+                LinhaLetra(texto="Hello world", inicio_ms=1000, traducao="Olá mundo"),
+                LinhaLetra(texto="Again", traducao="De novo"),
+            ),
+            idioma_original="en",
+            idioma_traducao="pt",
+            tipo_traducao="humana",
+        )
+    )
+    campo = "[00:01.000]Olá mundo\n[02:07.000]De novo"
+    gravar_existente(
+        arquivo,
+        "flac",
+        {
+            "LYRICS": "[00:01.000]Hello world\n[00:01.000]Olá mundo\n[02:07.000]Again\n[02:07.000]De novo",
+            "LYRICS-PT": campo,
+            "LYRICS_SOURCE": "LRCLIB",
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_BILINGUAL": "1",
+            "LYRICS_TTML": ttml_parcial,
+        },
+    )
+    aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", duracao=120)
+    assert ler_tags(arquivo)["LYRICS-PT"] == [campo]
+
+
+def test_remover_palavra_lrcred_nao_desalinha_campo(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    campo = "[00:01.000]Olá mundo\n[02:07.000]De novo"
+    gravar_existente(
+        arquivo,
+        "flac",
+        {
+            "LYRICS": (
+                "[00:01.000]<00:01.000>Hello <00:01.300>world\n[00:01.000]Olá mundo\n"
+                "[02:07.000]Again\n[02:07.000]De novo"
+            ),
+            "LYRICS-PT": campo,
+            "LYRICS_SOURCE": "LrcRed",
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_BILINGUAL": "1",
+            "LYRICS_TTML": _ttml_bilingue_valido(),
+        },
+    )
+    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", duracao=120)
+    assert resultado.principal_atualizada is True
+    assert "[02:07.000]De novo" in ler_tags(arquivo)["LYRICS"][0]
+    assert ler_tags(arquivo)["LYRICS-PT"] == [campo]

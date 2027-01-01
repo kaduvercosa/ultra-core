@@ -1321,6 +1321,7 @@ def aplicar_derivados_letra(
     }
     campo_existente = next(iter(campos_existentes), None)
     traducao_existente = campos_existentes.get(campo_existente or "", "") or None
+    valores_campo_existente = [v for v in tags.get(campo_existente or "", []) if v.strip()]
     fonte_tags = next((v for v in tags.get("LYRICS_SOURCE", []) if v.strip()), "") or (
         letra_comentario.source_from_comment(comentario) or ""
     )
@@ -1656,6 +1657,7 @@ def aplicar_derivados_letra(
     novas_tags: dict[str, str | list[str]] = {}
     principal_acrescentada = False
     principal_atualizada = False
+    principal_tempos_corrigidos = False
     if quer_principal:
         principal_bilingue = bool(
             _intercalada_timestamps_iguais(principal) or "+" in idioma or campo_existente
@@ -1677,6 +1679,7 @@ def aplicar_derivados_letra(
             novas_tags["LYRICS"] = texto_principal
             principal_acrescentada = not principal
             principal_atualizada = bool(principal)
+            principal_tempos_corrigidos = bool(principal and not so_remover_palavra)
             if not so_remover_palavra:
                 novas_tags["LYRICS_BILINGUAL"] = "1" if estruturada.bilingue else "0"
                 if estruturada.idioma_original and estruturada.idioma_traducao and estruturada.bilingue:
@@ -1732,7 +1735,7 @@ def aplicar_derivados_letra(
             novas_tags[campo] = remover_sincronizacao_palavra_lrc(traducao_existente)
             campo_atualizado = True
         elif (
-            principal_atualizada
+            principal_tempos_corrigidos
             and duracao_s > 0
             and max(
                 (
@@ -1760,16 +1763,28 @@ def aplicar_derivados_letra(
                 for linha in estruturada.linhas
                 if linha.texto and linha.texto != _PAUSA and linha.traducao
             ]
+            textos_gerados = [
+                linha.texto
+                for linha in _analisar_lrc(texto_campo_novo or "")[0]
+                if linha.texto and linha.texto != _PAUSA
+            ]
             if (
                 texto_campo_novo
-                and textos_campo == textos_estruturada
+                and textos_campo == textos_estruturada == textos_gerados
                 and texto_campo_novo != traducao_existente
             ):
-                novas_tags[campo] = (
+                valor_corrigido = (
                     texto_campo_novo
                     if lyrics_word_sync
                     else remover_sincronizacao_palavra_lrc(texto_campo_novo)
                 )
+                outros_sincronizados = [
+                    v if lyrics_word_sync else remover_sincronizacao_palavra_lrc(v)
+                    for v in valores_campo_existente[1:]
+                    if texto_lrc_sincronizado_valido(v)
+                ]
+                valores_finais = [valor_corrigido, *outros_sincronizados]
+                novas_tags[campo] = valores_finais[0] if len(valores_finais) == 1 else valores_finais
                 campo_atualizado = True
     if quer_campo and campo is None:
         texto_traducao = estruturada.texto_traducao()
