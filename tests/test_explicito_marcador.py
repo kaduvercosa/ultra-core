@@ -173,6 +173,18 @@ class TestNomeArquivo:
         valores = {"track_number": 1, "track_title": "X (Remix) 🅴", "version": "Remix"}
         assert nome_faixa(valores, template) == "01. X (Remix) 🅴"
 
+    def test_marcador_antes_da_versao_nao_duplica_no_titulo_completo(self):
+        # Playlist padrão e template com título completo: o marcador
+        # antes da versão sai e volta uma vez no fim (devin #122).
+        valores = {"artist": "A", "track_title": "X 🅴 (Remix)", "version": "Remix"}
+        assert nome_faixa_playlist(valores) == "A - X (Remix) 🅴"
+        template = "{track_number}. {track_title} {explicit}"
+        valores = {"track_number": 1, "track_title": "X [E] (Remix)", "version": "Remix"}
+        assert nome_faixa(valores, template) == "01. X (Remix) 🅴"
+        # Limpo informado também tira o marcador antes da versão.
+        valores["explicit"] = "false"
+        assert nome_faixa(valores, template) == "01. X (Remix)"
+
     def test_fallback_do_template_nao_perde_marcador(self):
         # Campo faltando no template principal: o reserva reprepara
         # os valores e mantém o 🅴 (devin #122), faixa e playlist.

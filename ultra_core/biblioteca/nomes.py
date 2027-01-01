@@ -534,6 +534,29 @@ def renderizar_caminho(
 render_path = renderizar_caminho
 
 
+def _sem_marcador_antes_da_versao(titulo: str, versao: Any) -> str:
+    """Tira o marcador colado antes do sufixo de versão conhecido.
+
+    ``"X 🅴 (Remix)"`` com versão ``Remix`` vira ``"X (Remix)"`` --
+    quem recoloca o 🅴 canônico é o placeholder/título final, sem
+    duplicar. Marcador no meio sem versão conhecida fica (é texto).
+    """
+    texto_versao = str(versao or "").strip()
+    if not texto_versao:
+        return titulo
+    padrao = re.compile(
+        r"\s*(?:\U0001f174|\[\s*e\s*\])(\s*(?:\("
+        + re.escape(texto_versao)
+        + r"\)|\["
+        + re.escape(texto_versao)
+        + r"\]|-\s+"
+        + re.escape(texto_versao)
+        + r")\s*)$",
+        re.IGNORECASE,
+    )
+    return padrao.sub(r"\1", titulo)
+
+
 def _campos_template(template: str | None) -> set[str]:
     if not template:
         return set()
@@ -600,6 +623,10 @@ def _preparar_valores(
                 # senão {explicit} fica indefinido e cai no reserva.
                 explicito = tem_marcador_explicito(preparados["track_title_base"])
                 estado_conhecido = explicito
+        if estado_conhecido and isinstance(preparados.get("track_title"), str):
+            preparados["track_title"] = _sem_marcador_antes_da_versao(
+                preparados["track_title"], preparados.get("version")
+            )
         for chave in ("track_title", "track_title_base"):
             titulo = preparados.get(chave)
             if not isinstance(titulo, str) or not titulo:
