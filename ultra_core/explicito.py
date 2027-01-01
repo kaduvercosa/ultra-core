@@ -295,11 +295,11 @@ def titulo_sem_marcador_explicito(titulo: Any) -> str:
         if not antes.strip():
             # Separador órfão isolado no começo ("🅴 - Faixa") sai;
             # traço colado à palavra ("--Faixa") é do título e fica.
-            texto = re.sub(r"^\s*[-–—]\s+", "", texto)
+            texto = re.sub(r"^\s*[-–—]+\s+", "", texto)
         if not depois.strip():
             # Idem no fim: "Faixa - 🅴" perde o separador órfão,
             # "No-- 🅴" mantém os traços do título.
-            texto = re.sub(r"\s+[-–—]\s*$", "", texto)
+            texto = re.sub(r"\s+[-–—]+\s*$", "", texto)
     return texto.strip()
 
 

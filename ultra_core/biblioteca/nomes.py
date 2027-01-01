@@ -558,7 +558,7 @@ def renderizar_caminho(
 render_path = renderizar_caminho
 
 
-def _literal_template(template: str | None) -> str:
+def _literal_template(template: str | None, valores: dict | None = None) -> str:
     """Texto literal do template, sem os placeholders ``{campo}``.
 
     Via ``string.Formatter().parse``: ``{{``/``}}`` são chaves
@@ -566,12 +566,33 @@ def _literal_template(template: str | None) -> str:
     detectável), não campo.
     """
     try:
-        # Barreira NUL onde há campo: literais dos dois lados não
-        # se juntam fabricando marcador ("[{creator}E]" não é [E]).
-        return "".join(
-            literal + ("\x00" if campo is not None else "")
-            for literal, campo, *_ in string.Formatter().parse(template or "")
-        )
+        # Barreira NUL onde há campo com conteúdo (ou ausente, que
+        # aciona o reserva): literais dos dois lados não se juntam
+        # fabricando marcador ("[{creator}E]" com criador "DJ" não
+        # é [E]). Campo presente mas vazio não é barreira: os
+        # literais se juntam de verdade na renderização e o [E]
+        # formado é marcador ("[{creator}E]" sem criador).
+        partes = []
+        for literal, campo, especificador, conversao in string.Formatter().parse(template or ""):
+            partes.append(literal)
+            if campo is None:
+                continue
+            barreira = True
+            if valores is not None:
+                expressao = "{" + campo
+                if conversao:
+                    expressao += f"!{conversao}"
+                if especificador:
+                    expressao += f":{especificador}"
+                try:
+                    formatado = (expressao + "}").format_map(_DictSeguro(valores))
+                except (KeyError, IndexError, ValueError, AttributeError, TypeError):
+                    formatado = None
+                if formatado is not None and not formatado.strip():
+                    barreira = False
+            if barreira:
+                partes.append("\x00")
+        return "".join(partes)
     except ValueError:
         return re.sub(r"\{[^{}]*\}", "", template or "")
 
@@ -591,7 +612,7 @@ def _template_sem_marcador_literal(template: str, valores: dict | None = None) -
     de campo continuar acionando o template de reserva. Sem
     marcador literal, o template volta como entregue.
     """
-    if not tem_marcador_explicito(_literal_template(template)):
+    if not tem_marcador_explicito(_literal_template(template, valores)):
         return template
     try:
         partes = list(string.Formatter().parse(template))
@@ -660,11 +681,13 @@ def _separar_placeholder_explicito(template: str) -> str:
         if tipo == "campo" and nome in ("explicit", "ExplicitFlag"):
             antes = segmentos[indice - 1] if indice else None
             depois = segmentos[indice + 1] if indice + 1 < len(segmentos) else None
-            if antes and (antes[0] == "campo" or antes[1][-1:].isalnum()):
+            cola_antes = bool(antes and (antes[0] == "campo" or antes[1][-1:].isalnum()))
+            cola_depois = bool(depois and (depois[0] == "campo" or depois[1][:1].isalnum()))
+            # Um espaço só, e só se os dois vizinhos colariam:
+            # "{track_number}{explicit}. {title}" mantém "01.".
+            if cola_antes and cola_depois:
                 saida += " "
             saida += texto
-            if depois and (depois[0] == "campo" or depois[1][:1].isalnum()):
-                saida += " "
         elif tipo == "lit":
             saida += texto.replace("{", "{{").replace("}", "}}")
         else:
@@ -751,7 +774,7 @@ def _preparar_valores(
             # (artista, álbum...) ou no literal dele também manda:
             # sem isso o {explicit} ausente cairia no reserva e
             # descartaria sufixos preenchidos (ISRC) e o marcador.
-            explicito = tem_marcador_explicito(_literal_template(template)) or any(
+            explicito = tem_marcador_explicito(_literal_template(template, preparados)) or any(
                 tem_marcador_explicito(preparados.get(chave))
                 for chave in campos | {"track_title_base", "track_title"}
                 if chave not in ("explicit", "ExplicitFlag")
@@ -776,7 +799,7 @@ def _preparar_valores(
         # texto manda; todos os campos saem sem marcador (limpo
         # inclusive) e o 🅴 volta uma vez só no fim do caminho.
         if not estado_conhecido:
-            explicito = tem_marcador_explicito(_literal_template(template)) or any(
+            explicito = tem_marcador_explicito(_literal_template(template, preparados)) or any(
                 tem_marcador_explicito(valor)
                 for chave, valor in preparados.items()
                 if chave not in ("explicit", "ExplicitFlag") and isinstance(valor, str)
@@ -841,7 +864,7 @@ def nome_pasta_album(
     # {explicit} e sem marcador de entrada não ganha 🅴 inventado.
     ativado = (
         bool(_campos_template(template) & {"explicit", "ExplicitFlag"})
-        or tem_marcador_explicito(_literal_template(template))
+        or tem_marcador_explicito(_literal_template(template, valores))
         or any(
             tem_marcador_explicito(valor)
             for chave, valor in valores.items()
@@ -925,9 +948,12 @@ def caminho_playlist(
     # Título da playlist com marcador legado/existente: sai de
     # qualquer posição e volta um 🅴 só no fim do último
     # componente; a saída nunca é ``[E]``.
-    explicito = tem_marcador_explicito(_literal_template(template)) or any(
-        tem_marcador_explicito(valor) for valor in (playlist_title, creator)
-    )
+    explicito = tem_marcador_explicito(
+        _literal_template(
+            template,
+            {"playlist_title": playlist_title, "playlist_id": playlist_id, "creator": creator},
+        )
+    ) or any(tem_marcador_explicito(valor) for valor in (playlist_title, creator))
     valores = {
         "playlist_title": titulo_sem_marcador_explicito(playlist_title),
         "playlist_id": playlist_id,

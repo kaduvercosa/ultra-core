@@ -682,3 +682,16 @@ class TestAlbumTags:
         assert titulo_com_marcador_explicito("No-- 🅴", True) == "No-- 🅴"
         assert titulo_com_marcador_explicito("Faixa - 🅴", True) == "Faixa 🅴"
         assert titulo_com_marcador_explicito("🅴 - Faixa", True) == "Faixa 🅴"
+
+        # Campo vazio formando [E] é marcador; preenchido não é;
+        # limpo remove sem recolocar (devin #130).
+        nome = caminho_playlist("Mix", "Playlist/{playlist_title} [{creator}E]")
+        assert nome.replace("\\", "/") == "Playlist/Mix 🅴"
+        valores = {"album_artist": "A", "album_title": "Álbum", "creator": "", "explicit": False}
+        assert nome_pasta_album(valores, "Album/{album_title} [{creator}E]") == "Album/Álbum"
+        # Placeholder colado em pontuação não ganha espaço.
+        valores = {"track_number": 1, "track_title": "Faixa", "explicit": True}
+        assert nome_faixa(valores, "{track_number}{explicit}. {track_title}") == "01. Faixa 🅴"
+        # Sequência de traços isolada é separador órfão.
+        valores = {"album_artist": "A", "album_title": "Álbum", "explicit": False}
+        assert nome_pasta_album(valores, "Album/{album_title} -- [E]") == "Album/Álbum"
