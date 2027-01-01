@@ -998,6 +998,59 @@ def test_retroativo_bilingue_fora_da_duracao_reaproveita_traducao(tmp_path):
     assert "02:07" not in principal and "<00:" not in principal
 
 
+def test_retroativo_bilingue_fora_da_duracao_word_true_renderiza_candidata(tmp_path):
+    # Variação com lyrics_word_sync=true: o reparo não reaproveita os
+    # tempos do LRC bilíngue antigo além da duração (principal_cabe
+    # falso); a candidata válida entra com os tempos próprios dela.
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    ttml_valido = renderizar_ttml(
+        LetraEstruturada(
+            linhas=(
+                LinhaLetra(
+                    texto="Hello world",
+                    inicio_ms=1000,
+                    traducao="Olá mundo",
+                    palavras=(
+                        PalavraLetra(texto="Hello", inicio_ms=1000, fim_ms=1300, espaco_apos=True),
+                        PalavraLetra(texto="world", inicio_ms=1300, fim_ms=2000),
+                    ),
+                ),
+                LinhaLetra(
+                    texto="Again",
+                    inicio_ms=110000,
+                    traducao="De novo",
+                    palavras=(PalavraLetra(texto="Again", inicio_ms=110000, fim_ms=111000),),
+                ),
+            ),
+            idioma_original="en",
+            idioma_traducao="pt",
+            tipo_traducao="humana",
+        )
+    )
+    gravar_existente(
+        arquivo,
+        "flac",
+        {
+            "LYRICS": (
+                "[00:01.000]<00:01.000>Hello <00:01.300>world\n[00:01.000]Olá mundo\n"
+                "[02:07.000]Again\n[02:07.000]De novo"
+            ),
+            "LYRICS_SOURCE": "LRCLIB",
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_BILINGUAL": "1",
+            "LYRICS_TTML": ttml_valido,
+        },
+    )
+    resultado = aplicar_derivados_letra(
+        arquivo, formato="lrc", local="embutida", duracao=120, lyrics_word_sync=True
+    )
+    assert resultado.principal_atualizada is True
+    principal = ler_tags(arquivo)["LYRICS"][0]
+    assert "[01:50.000]<01:50.000>Again" in principal
+    assert "[01:50.000]De novo" in principal
+    assert "02:07" not in principal
+
+
 def test_retroativo_bom_na_principal_recupera_do_ttml(tmp_path):
     arquivo = flac_minimo(tmp_path / "faixa.flac")
     ttml_valido = renderizar_ttml(

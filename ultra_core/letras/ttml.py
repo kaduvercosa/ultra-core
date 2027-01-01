@@ -576,6 +576,20 @@ def ttml_sem_sincronizacao_palavra(texto: object, fonte: str = "") -> str | None
     return convertido + ("\n" if bruto.endswith("\n") else "")
 
 
+def _palavras_reconstroem_texto(palavras: list[PalavraLetra], texto: str) -> bool:
+    """True se os fragmentos, na ordem, remontam o verso inteiro.
+
+    Span parcial (só parte do verso temporizada, sem os trechos de
+    fora) não reconstrói: renderizar só os fragmentos omitiria
+    texto, então o verso sai inteiro no tempo da linha.
+    """
+    reconstruido = "".join(
+        palavra.texto + (" " if palavra.espaco_apos and posicao < len(palavras) - 1 else "")
+        for posicao, palavra in enumerate(palavras)
+    )
+    return " ".join(reconstruido.split()) == " ".join(texto.split())
+
+
 def texto_principal_lrc(letra: LetraEstruturada, *, com_palavras: bool = False) -> str:
     """Principal LRC intercalada: original e tradução no mesmo timestamp.
 
@@ -595,7 +609,11 @@ def texto_principal_lrc(letra: LetraEstruturada, *, com_palavras: bool = False) 
             continue
         texto = linha.texto
         palavras = [palavra for palavra in linha.palavras if palavra.texto]
-        if com_palavras and any(palavra.inicio_ms is not None for palavra in palavras):
+        if (
+            com_palavras
+            and any(palavra.inicio_ms is not None for palavra in palavras)
+            and _palavras_reconstroem_texto(palavras, linha.texto)
+        ):
             pedacos: list[str] = []
             for posicao, palavra in enumerate(palavras):
                 if palavra.inicio_ms is not None:
@@ -2272,7 +2290,11 @@ def aplicar_derivados_letra(
         texto_principal = (
             remover_sincronizacao_palavra_lrc(principal)
             if so_remover_palavra
-            else _intercalar_preservando(principal)
+            # Principal além da duração não é reutilizada nem com
+            # word-sync: intercalar sobre ela manteria os tempos
+            # antigos (e o corpo idêntico nem seria regravado); a
+            # candidata válida renderiza com os tempos próprios.
+            else _intercalar_preservando(principal if principal_cabe else "")
         )
         if texto_principal and texto_principal.strip() != principal.strip():
             novas_tags["LYRICS"] = texto_principal

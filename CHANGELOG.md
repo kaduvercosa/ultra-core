@@ -113,7 +113,13 @@
   de timestamps, a classe decide a principal e o campo é preservado;
   promovê-lo com `lyrics_word_sync=true` intercala sobre os originais
   pareados (tradução antiga sai, PT entra) sem perder os tempos por
-  palavra, e o fallback renderiza as palavras da candidata.
+  palavra, e o fallback renderiza as palavras da candidata. Review
+  seguinte: reparo bilíngue com `lyrics_word_sync=true` não reutiliza
+  o LRC antigo além da duração (`principal_cabe` falso renderiza a
+  candidata válida nos tempos próprios); span TTML parcial preserva
+  o texto fora dos spans na posição original (fragmento sem tempo) e,
+  sem reconstruir o verso inteiro, o LRC exportado sai com o verso
+  inteiro no tempo da linha, sem omitir trecho.
 
 - **Respiro entre blocos de faixa:** a saída sequencial/paralela insere
   uma única linha em branco entre grupos concluídos sem criar uma linha

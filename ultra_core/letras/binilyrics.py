@@ -449,25 +449,45 @@ def _verdadeiro(valor) -> bool:
 
 def _collect_spans(parent, inherited_space: bool = False) -> list[TTMLSpan]:
     """Spans-folha de um <p>, na ordem do documento. Spans que so agrupam
-    outros (ex.: vocais de apoio) nao viram fragmento proprio."""
+    outros (ex.: vocais de apoio) nao viram fragmento proprio. Texto
+    visivel fora dos spans (antes, entre ou depois deles) entra como
+    fragmento sem tempo na posicao original: reconstruir o verso so
+    pelos spans omitia esse trecho na exportacao por palavra."""
+    if not any(_local(c) == "span" and not _fora_da_letra(c) for c in parent):
+        return []
     spans: list[TTMLSpan] = []
-    children = [c for c in parent if _local(c) == "span" and not _fora_da_letra(c)]
-    for index, child in enumerate(children):
-        space = bool(child.tail) and child.tail[0].isspace()
-        if not child.tail and index == len(children) - 1:
-            space = inherited_space
-        inner = [c for c in child if _local(c) == "span" and not _fora_da_letra(c)]
-        if inner:
-            spans.extend(_collect_spans(child, space))
-        else:
-            spans.append(
-                TTMLSpan(
-                    text=_collapse(_texto_visivel(child)),
-                    begin=parse_time(child.get("begin")),
-                    end=parse_time(child.get("end")),
-                    space_after=space,
+
+    def acrescentar_texto(texto: str | None) -> None:
+        if not texto:
+            return
+        if texto[0].isspace() and spans:
+            spans[-1].space_after = True
+        colapsado = _collapse(texto)
+        if colapsado:
+            spans.append(TTMLSpan(text=colapsado, space_after=texto[-1].isspace()))
+
+    acrescentar_texto(parent.text)
+    filhos = list(parent)
+    for index, child in enumerate(filhos):
+        if _local(child) == "span" and not _fora_da_letra(child):
+            space = bool(child.tail) and child.tail[0].isspace()
+            if not child.tail and index == len(filhos) - 1:
+                space = inherited_space
+            inner = [c for c in child if _local(c) == "span" and not _fora_da_letra(c)]
+            if inner:
+                spans.extend(_collect_spans(child, space))
+            else:
+                spans.append(
+                    TTMLSpan(
+                        text=_collapse(_texto_visivel(child)),
+                        begin=parse_time(child.get("begin")),
+                        end=parse_time(child.get("end")),
+                        space_after=space,
+                    )
                 )
-            )
+        elif not _fora_da_letra(child):
+            acrescentar_texto(_texto_visivel(child))
+        acrescentar_texto(child.tail)
     return spans
 
 
@@ -592,7 +612,14 @@ def to_word_lrc(doc: TTMLDocument) -> str:
     out = []
     for ln in _timed_lines(doc):
         timed = [s for s in ln.spans if s.begin is not None]
-        if not timed:
+        reconstruido = "".join(
+            span.text + (" " if span.space_after and posicao < len(ln.spans) - 1 else "")
+            for posicao, span in enumerate(ln.spans)
+            if span.text
+        )
+        if not timed or " ".join(reconstruido.split()) != " ".join(ln.text.split()):
+            # Span parcial sem reconstruir o verso inteiro: o verso
+            # sai inteiro no tempo da linha, sem omitir trecho.
             out.append(f"{format_timestamp(ln.begin or 0)}{ln.text}")
             continue
         pieces = []

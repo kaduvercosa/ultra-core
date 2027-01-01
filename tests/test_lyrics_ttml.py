@@ -1322,3 +1322,40 @@ class TestDevinFormato3:
         conteudo = (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
         assert "[00:01.500]Hello" in conteudo
         assert "[00:01.500]Olá" in conteudo
+
+    def test_export_lrc_word_span_parcial_preserva_texto_fora_dos_spans(self, tmp_path):
+        # Span parcial: texto antes/depois do span temporizado fica na
+        # posição original no LRC exportado com word-sync; reconstrução
+        # incompleta (palavras sem o verso inteiro) cai no verso
+        # inteiro no tempo da linha, sem omitir trecho.
+        from ultra_core.letras.ttml import texto_principal_lrc
+        from ultra_core.tags.escrita import gravar_tags
+
+        ttml_parcial = (
+            '<tt xmlns="http://www.w3.org/ns/ttml" xml:lang="en"><body><div>'
+            '<p begin="1.000" end="3.000">Hello '
+            '<span begin="1.400" end="2.000">world</span>!</p>'
+            "</div></body></tt>"
+        )
+        assert bl.to_word_lrc(bl.parse_ttml(ttml_parcial)) == "[00:01.000]Hello <00:01.400>world!"
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        gravar_tags(
+            arquivo,
+            {"LYRICS_TTML": ttml_parcial, "LYRICS_LANG": "en"},
+            opcoes=OpcoesTags(lyrics_word_sync=True),
+        )
+        resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="arquivo", lyrics_word_sync=True)
+        assert resultado.lrc_acrescentado is True
+        conteudo = (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
+        assert "[00:01.000]Hello <00:01.400>world!" in conteudo
+        incompleta = LetraEstruturada(
+            linhas=(
+                LinhaLetra(
+                    texto="Hello world!",
+                    inicio_ms=1000,
+                    palavras=(PalavraLetra(texto="world", inicio_ms=1400),),
+                ),
+            ),
+            idioma_original="en",
+        )
+        assert texto_principal_lrc(incompleta, com_palavras=True) == "[00:01.000]Hello world!"
