@@ -141,7 +141,16 @@
   sem reconstruir o verso inteiro, o LRC exportado sai com o verso
   inteiro no tempo da linha, sem omitir trecho; espaço dentro da
   borda do span (`Hello ` ou ` world`) separa os fragmentos igual
-  ao espaço fora dele, sem derrubar a sincronia por palavra.
+  ao espaço fora dele, sem derrubar a sincronia por palavra. Review
+  do PR seguinte: `.lrc` bilíngue sem `[la:]` é bilíngue de classe
+  incerta protegida (pares sincronizados), nunca monolíngue
+  sobrescrevível; idioma só no COMMENT (sem `LYRICS_LANG`) vale no
+  retroativo p/ seleção e proteção; upgrade PT nas separadas sem
+  `--force` preserva juntas trocando a tradução vencedora e com
+  `--force` separa gravando a vencedora nos tempos do original final
+  (antiga só se for a vencedora/parcial do mesmo campo); TTML local
+  com `xml:lang` divergente dos versos é reconciliado pelo texto
+  (mesma reconciliação do motor) antes da escolha e da classe.
 
 - **Respiro entre blocos de faixa:** a saída sequencial/paralela insere
   uma única linha em branco entre grupos concluídos sem criar uma linha

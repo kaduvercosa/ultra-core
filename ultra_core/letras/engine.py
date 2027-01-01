@@ -63,6 +63,8 @@ from ultra_core.letras.ttml import (
     gravar_sidecar_ttml,
     letra_de_lrcs,
     letra_de_ttml,
+    reconciliar_idioma_estruturada,
+    reconciliar_idiomas_ttml,
     remover_sincronizacao_palavra_lrc,
     renderizar_ttml,
     sem_sincronizacao_palavra,
@@ -2553,23 +2555,8 @@ class LyricsEngine:
         else:
             candidate.language = partes[0] or "unknown"
         if estruturada is not None:
-            from dataclasses import replace as _replace
-
-            candidate.estruturada = _replace(
-                estruturada,
-                idioma_original=(
-                    detectado_original
-                    if detectado_original
-                    and mxm_traducao.lang_base(estruturada.idioma_original) != detectado_original
-                    else estruturada.idioma_original
-                ),
-                idioma_traducao=(
-                    detectado_traducao
-                    if detectado_traducao
-                    and mxm_traducao.lang_base(estruturada.idioma_traducao) != detectado_traducao
-                    else estruturada.idioma_traducao
-                ),
-            )
+            # Mesma reconciliação do retroativo local, antes das classes.
+            candidate.estruturada = reconciliar_idioma_estruturada(estruturada)
         return candidate
 
     @staticmethod
@@ -4559,6 +4546,15 @@ class LyricsEngine:
             texto = "\n".join(linhas).strip()
             if not texto:
                 return None
+            if not bilingue:
+                # Sem [la:] com pares sincronizados (dois versos
+                # distintos no mesmo timestamp): bilíngue de classe
+                # incerta -- pode já ser PT e não é monolíngue.
+                derivada_pares = derivar_de_principal(texto, idioma=idioma_sidecar)
+                if derivada_pares is not None and derivada_pares.bilingue:
+                    bilingue = True
+                    if "+" not in idioma_sidecar:
+                        idioma_sidecar = f"{idioma_sidecar or 'unknown'}+unknown"
             if (
                 not tipo_sidecar
                 and bilingue
@@ -4594,7 +4590,9 @@ class LyricsEngine:
                 # a única origem conhecida dele.
                 fonte_ttml = source
             try:
-                estruturada = letra_de_ttml(str(bruto))
+                # Rótulo xml:lang reconciliado com os versos antes da
+                # classe: tradução EN rotulada PT não protege como PT.
+                estruturada = letra_de_ttml(reconciliar_idiomas_ttml(binilyrics.parse_ttml(str(bruto))))
             except Exception:
                 return None
             if estruturada is None or not estruturada.linhas:

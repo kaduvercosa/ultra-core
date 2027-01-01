@@ -922,3 +922,217 @@ def test_campo_alternativo_ambiguo_ou_pior_nao_mexe_principal(tmp_path):
     aplicar_derivados_letra(arquivo2, formato="ambos", local="ambos", idioma_alvo="pt-BR")
     assert ler_tags(arquivo2)["LYRICS"] == [ES_PT2]
     assert ler_tags(arquivo2)["LYRICS-EN"] == [EN2]
+
+
+# ------------------------------------- Devin #128: quatro achados
+def test_local_lrc_bilingue_sem_la_classe_incerta_protegida(tmp_path):
+    from ultra_core.letras.ttml import aplicar_derivados_letra
+
+    # .lrc intercalado sem [la:]: pares sincronizados são bilíngue de
+    # classe incerta (pode já ser PT) -- a principal es+en não o
+    # sobrescreve nem apaga a tradução, e ele não prova PT p/ subir.
+    arquivo = _arquivo_com_letra(tmp_path, "es+en", texto=ES_EN2)
+    sidecar = tmp_path / "faixa.lrc"
+    conteudo = ES_PT2 + "\n"
+    sidecar.write_text(conteudo, encoding="utf-8")
+    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="ambos", idioma_alvo="pt-BR")
+    assert resultado.lrc_atualizado is False
+    assert sidecar.read_text(encoding="utf-8") == conteudo
+    assert ler_tags(arquivo)["LYRICS"] == [ES_EN2]
+    assert ler_tags(arquivo)["LYRICS_LANG"] == ["es+en"]
+    # Pendência do destino .lrc também enxerga a classe incerta.
+    assert pendencia_traducao_letra(arquivo, destinos={"lrc_arquivo"})["pendente"] is False
+
+
+def test_local_idioma_so_no_comentario_protege_original_pt(tmp_path):
+    from ultra_core.letras.ttml import aplicar_derivados_letra
+
+    # Sem LYRICS_LANG, o PT declarado no COMMENT é o idioma da
+    # existente (mesmo fallback do motor): sidecar es+en não substitui
+    # o original em português.
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    gravar_tags(
+        arquivo,
+        {
+            "LYRICS": PT2,
+            "LYRICS_BILINGUAL": "0",
+            "LYRICS_SOURCE": "LRCLIB",
+            "COMMENT": ["Letra: LRCLIB (sincronizada, PT)"],
+        },
+    )
+    (tmp_path / "faixa.lrc").write_text(f"[la:es+en]\n{ES_EN2}\n", encoding="utf-8")
+    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="ambos", idioma_alvo="pt-BR")
+    assert resultado.principal_atualizada is False
+    tags = ler_tags(arquivo)
+    assert tags["LYRICS"] == [PT2]
+    assert tags.get("LYRICS_LANG") in (None, ["pt"])
+
+
+def test_local_separadas_upgrade_pt_sem_force_preserva_juntas(tmp_path):
+    from ultra_core.letras.ttml import aplicar_derivados_letra
+
+    # Separadas ligadas + upgrade PT local sem --force: a principal
+    # continua juntas (migração de representação é só com --force),
+    # trocando só a tradução vencedora; nenhum campo nasce.
+    arquivo = _arquivo_com_letra(tmp_path, "es+en", texto=ES_EN2)
+    (tmp_path / "faixa.lrc").write_text(f"[la:es+pt]\n{ES_PT2}\n", encoding="utf-8")
+    resultado = aplicar_derivados_letra(
+        arquivo,
+        formato="lrc",
+        local="embutida",
+        idioma_alvo="pt-BR",
+        lyrics_separate_translation=True,
+    )
+    assert resultado.principal_atualizada is True
+    tags = ler_tags(arquivo)
+    assert tags["LYRICS"] == [ES_PT2]
+    assert tags["LYRICS_LANG"] == ["es+pt"]
+    assert "LYRICS-PT" not in tags
+    assert "LYRICS-EN" not in tags
+    # Idempotência: segunda vez não migra nem altera.
+    assert (
+        aplicar_derivados_letra(
+            arquivo, formato="lrc", local="embutida", idioma_alvo="pt-BR", lyrics_separate_translation=True
+        ).alterou
+        is False
+    )
+
+
+def test_local_separadas_upgrade_pt_force_grava_vencedora(tmp_path):
+    from ultra_core.letras.ttml import aplicar_derivados_letra
+
+    # Com --force separa gravando a tradução VENCEDORA (PT do sidecar)
+    # nos tempos do original final; a antiga EN não vira campo.
+    arquivo = _arquivo_com_letra(tmp_path, "es+en", texto=ES_EN2)
+    (tmp_path / "faixa.lrc").write_text(f"[la:es+pt]\n{ES_PT2}\n", encoding="utf-8")
+    resultado = aplicar_derivados_letra(
+        arquivo,
+        formato="lrc",
+        local="embutida",
+        idioma_alvo="pt-BR",
+        lyrics_separate_translation=True,
+        forcar=True,
+    )
+    assert resultado.principal_atualizada is True
+    assert resultado.campo_traducao == "LYRICS-PT"
+    tags = ler_tags(arquivo)
+    assert tags["LYRICS"] == [
+        "[00:01.000]Yo te quiero conmigo siempre\n[00:05.000]Eres la persona que esperé"
+    ]
+    assert tags["LYRICS_LANG"] == ["es+pt"]
+    assert tags["LYRICS-PT"] == [PT2]
+    assert "LYRICS-EN" not in tags
+    # Idempotência nas separadas.
+    assert (
+        aplicar_derivados_letra(
+            arquivo,
+            formato="lrc",
+            local="embutida",
+            idioma_alvo="pt-BR",
+            lyrics_separate_translation=True,
+            forcar=True,
+        ).alterou
+        is False
+    )
+
+
+def test_local_ttml_rotulado_pt_versos_en_nao_promove(tmp_path):
+    from ultra_core.letras.ttml import aplicar_derivados_letra
+
+    # TTML local com tradução EN rotulada pt-BR: a reconciliação pelo
+    # texto (a mesma do motor) rebaixa o rótulo antes da classe, então
+    # ele não ganha prioridade nem substitui a es+en gravada.
+    arquivo = _arquivo_com_letra(tmp_path, "es+en", texto=ES_EN2)
+    ttml = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" '
+        'xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xml:lang="es">'
+        "<head><metadata>"
+        '<ttm:translation type="subtitle" xml:lang="pt-BR" automaticallyCreated="false">'
+        '<text for="L1">I love you and I want you with me tonight</text>'
+        '<text for="L2">You are the one that I have been waiting for</text>'
+        "</ttm:translation></metadata></head>"
+        "<body><div>"
+        '<p begin="1.000" end="4.000" itunes:key="L1">Yo te quiero conmigo siempre</p>'
+        '<p begin="5.000" end="8.000" itunes:key="L2">Eres la persona que esperé</p>'
+        "</div></body></tt>"
+    )
+    (tmp_path / "faixa.ttml").write_text(ttml, encoding="utf-8")
+    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", idioma_alvo="pt-BR")
+    assert resultado.principal_atualizada is False
+    tags = ler_tags(arquivo)
+    assert tags["LYRICS"] == [ES_EN2]
+    assert tags["LYRICS_LANG"] == ["es+en"]
+    # Pendência também não confia no rótulo: destino TTML continua
+    # pendente de PT de verdade.
+    assert pendencia_traducao_letra(arquivo, destinos={"ttml_arquivo"})["pendente"] is True
+
+
+def test_local_separadas_campo_pt_vencedora_juntas_e_force(tmp_path):
+    from ultra_core.letras.ttml import aplicar_derivados_letra
+
+    # Campo PT alternativo é a vencedora: sem --force juntas trocando
+    # a tradução (campo preservado); com --force separa original +
+    # campo PT já existente, sem gravar a EN antiga.
+    arquivo = _arquivo_com_letra(tmp_path, "es+en", texto=ES_EN2)
+    gravar_tags(arquivo, {"LYRICS-PT": PT2})
+    aplicar_derivados_letra(
+        arquivo, formato="lrc", local="embutida", idioma_alvo="pt-BR", lyrics_separate_translation=True
+    )
+    tags = ler_tags(arquivo)
+    assert tags["LYRICS"] == [ES_PT2]
+    assert tags["LYRICS_LANG"] == ["es+pt"]
+    assert tags["LYRICS-PT"] == [PT2]
+    assert "LYRICS-EN" not in tags
+
+    arquivo2 = _arquivo_com_letra(tmp_path, "es+en", texto=ES_EN2)
+    gravar_tags(arquivo2, {"LYRICS-PT": PT2})
+    aplicar_derivados_letra(
+        arquivo2,
+        formato="lrc",
+        local="embutida",
+        idioma_alvo="pt-BR",
+        lyrics_separate_translation=True,
+        forcar=True,
+    )
+    tags2 = ler_tags(arquivo2)
+    assert tags2["LYRICS"] == [
+        "[00:01.000]Yo te quiero conmigo siempre\n[00:05.000]Eres la persona que esperé"
+    ]
+    assert tags2["LYRICS_LANG"] == ["es+pt"]
+    assert tags2["LYRICS-PT"] == [PT2]
+    assert "LYRICS-EN" not in tags2
+
+
+def test_local_ttml_raiz_rotulada_pt_versos_en_traducao_pt(tmp_path):
+    from ultra_core.letras.ttml import aplicar_derivados_letra
+
+    # Raiz xml:lang=pt-BR mas versos EN e tradução PT de verdade: a
+    # reconciliação da raiz libera a tradução PT (sem ela, o pick
+    # achava que a música já estava no alvo e descartava a tradução).
+    arquivo = _arquivo_com_letra(tmp_path, "es+en", texto=ES_EN2)
+    ttml = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" '
+        'xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xml:lang="pt-BR">'
+        "<head><metadata>"
+        '<ttm:translation type="subtitle" xml:lang="pt-BR" automaticallyCreated="false">'
+        '<text for="L1">Eu amo você e quero você comigo</text>'
+        '<text for="L2">Você é quem eu esperei</text>'
+        "</ttm:translation></metadata></head>"
+        "<body><div>"
+        '<p begin="1.000" end="4.000" itunes:key="L1">I love you and I want you with me</p>'
+        '<p begin="5.000" end="8.000" itunes:key="L2">You are the one I waited for</p>'
+        "</div></body></tt>"
+    )
+    (tmp_path / "faixa.ttml").write_text(ttml, encoding="utf-8")
+    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", idioma_alvo="pt-BR")
+    assert resultado.principal_atualizada is True
+    tags = ler_tags(arquivo)
+    assert tags["LYRICS"] == [
+        "[00:01.000]I love you and I want you with me\n"
+        "[00:01.000]Eu amo você e quero você comigo\n"
+        "[00:05.000]You are the one I waited for\n"
+        "[00:05.000]Você é quem eu esperei"
+    ]
+    assert tags["LYRICS_LANG"] == ["en+pt-br"]

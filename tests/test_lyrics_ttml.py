@@ -746,7 +746,10 @@ class TestBordasCobertura:
         assert resultado.campo_traducao is None
         assert resultado.ttml is None
         assert resultado.alterou is False
-        assert "ambígua" in resultado.motivo
+        # Pares sem idioma da tradução: bilíngue de classe incerta
+        # protegida -- TTML derivado perderia a tradução, não nasce.
+        assert resultado.bilingue is True
+        assert "classe incerta" in resultado.motivo
 
 
 class TestDevin80:

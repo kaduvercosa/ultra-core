@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 from xml.etree import ElementTree as ET
@@ -913,6 +913,73 @@ def letra_de_ttml(
     )
 
 
+def reconciliar_idioma_estruturada(letra: LetraEstruturada) -> LetraEstruturada:
+    """Idiomas da estruturada reconciliados com os versos (motor e retroativo).
+
+    Detecção confiante pelo texto (palavras comuns, evidência mínima
+    do ``mxm_traducao``) vence o rótulo da fonte, no original e na
+    tradução separados: tradução EN rotulada PT vira EN antes de
+    qualquer comparação de classe, e PT rotulada EN vira PT. Mesma
+    base detectada preserva a região do rótulo (pt-BR); sem evidência
+    suficiente, o rótulo fica como veio -- nada é inventado.
+    """
+    detectado_original = mxm_traducao.detectar_idioma_confiante(
+        [linha.texto for linha in letra.linhas if linha.texto]
+    )
+    detectado_traducao = mxm_traducao.detectar_idioma_confiante(
+        [linha.traducao for linha in letra.linhas if linha.traducao]
+    )
+    idioma_original = letra.idioma_original
+    if detectado_original and mxm_traducao.lang_base(idioma_original) != detectado_original:
+        idioma_original = detectado_original
+    idioma_traducao = letra.idioma_traducao
+    if detectado_traducao and mxm_traducao.lang_base(idioma_traducao) != detectado_traducao:
+        idioma_traducao = detectado_traducao
+    if idioma_original == letra.idioma_original and idioma_traducao == letra.idioma_traducao:
+        return letra
+    return replace(letra, idioma_original=idioma_original, idioma_traducao=idioma_traducao)
+
+
+def reconciliar_idiomas_ttml(doc: binilyrics.TTMLDocument) -> binilyrics.TTMLDocument:
+    """Rótulos ``xml:lang`` do TTML reconciliados com os versos.
+
+    Vale antes de escolher a tradução e de comparar classes: raiz
+    rotulada PT com versos EN não bloqueia a tradução, e tradução EN
+    rotulada PT não ganha a prioridade do alvo. Mesma base detectada
+    preserva o rótulo (região); colisão de duas traduções no mesmo
+    idioma reconciliado fica com a de maior cobertura (empate: a que
+    já estava rotulada certa), sem misturar versos das duas.
+    """
+    detectado_raiz = mxm_traducao.detectar_idioma_confiante([linha.text for linha in doc.lines if linha.text])
+    language = doc.language
+    if detectado_raiz and mxm_traducao.lang_base(language) != detectado_raiz:
+        language = detectado_raiz
+    translations: dict[str, dict[str, str]] = {}
+    translation_meta: dict[str, dict[str, bool]] = {}
+    rotulo_certo: dict[str, bool] = {}
+    for idioma_rotulo, textos in doc.translations.items():
+        detectado = mxm_traducao.detectar_idioma_confiante(list(textos.values()))
+        idioma_final = idioma_rotulo
+        if detectado and mxm_traducao.lang_base(idioma_rotulo) != detectado:
+            idioma_final = detectado
+        certo = mxm_traducao.lang_base(idioma_rotulo) == mxm_traducao.lang_base(idioma_final)
+        existente = translations.get(idioma_final)
+        if existente is not None and (
+            len(existente) > len(textos) or (len(existente) == len(textos) and rotulo_certo[idioma_final])
+        ):
+            continue
+        translations[idioma_final] = textos
+        rotulo_certo[idioma_final] = certo
+        meta = doc.translation_meta.get(idioma_rotulo)
+        if meta is not None:
+            translation_meta[idioma_final] = meta
+        else:
+            translation_meta.pop(idioma_final, None)
+    if language == doc.language and translations == doc.translations:
+        return doc
+    return replace(doc, language=language, translations=translations, translation_meta=translation_meta)
+
+
 def _texto_xml(texto: str) -> str:
     limpo = "".join(c for c in str(texto) if c in "\t\n" or ord(c) >= 0x20)
     return escape(" ".join(limpo.split()))
@@ -1150,6 +1217,10 @@ def derivar_de_principal(
       timestamp, uma linha é original sem tradução e duas são
       original+tradução; três ou mais, par de textos iguais ou offset
       não zero são ambíguos e devolvem ``None``;
+    - pares sincronizados sem idioma da tradução declarado (ex.:
+      ``.lrc`` bilíngue sem ``[la:]``): bilíngue de classe incerta
+      (``idioma_traducao=""``), nunca monolíngue -- pode já ser PT e
+      a tradução não é apagada por classe pior;
     - principal só original: estruturada sem tradução (serve ao TTML).
 
     Com campo de tradução E principal intercalada, os dois precisam
@@ -1215,12 +1286,16 @@ def derivar_de_principal(
         if candidata is not None and candidata.bilingue:
             return candidata
         return None
-    if "+" in str(idioma or "") and not traducao_idioma:
-        return None  # bilíngue declarada sem idioma da tradução: não separar
-    if traducao_idioma and sincronizada:
+    if sincronizada:
+        # Pares inequívocos são bilíngue mesmo sem idioma da tradução
+        # declarado (classe incerta protegida); sem pares, monolíngue.
         intercalada = _derivar_intercalada(linhas, original_idioma, traducao_idioma, tipo_traducao)
-        if intercalada is not None or not parear_por_posicao:
+        if intercalada is not None:
             return intercalada
+        if not traducao_idioma and "+" not in str(idioma or ""):
+            return letra_de_lrcs(principal, idioma_original=original_idioma)
+        if not parear_por_posicao:
+            return None
         # --force: bilíngue declarada alternando original/tradução com
         # timestamps diferentes vira pares no timestamp do original.
         # Só com contagem par, todos os versos úteis e tempos em ordem.
@@ -1773,6 +1848,11 @@ def aplicar_derivados_letra(
         )
     idioma = next((v for v in tags.get("LYRICS_LANG", []) if v.strip()), "")
     comentario = tags.get("COMMENT", [])
+    # Sem LYRICS_LANG, o idioma da linha 07 do COMMENT é a prova da
+    # existente (mesmo fallback do motor): seleção da candidata e
+    # proteção do destino usam a mesma resolução -- original PT só
+    # no comentário não é tratado como fora do alvo.
+    idioma = idioma or letra_comentario.idioma_da_linha(comentario)
     tipo = letra_comentario.tipo_traducao_da_linha(comentario)
     campos_existentes = {
         chave: next((v for v in valores if v.strip()), "")
@@ -1849,10 +1929,13 @@ def aplicar_derivados_letra(
         automática opt-in > humana fora do alvo reserva > automática
         sem opt-in último recurso); sem alvo, o idioma já gravado/
         tradução única, como antes. O tipo vem da marca do próprio
-        TTML, nunca do COMMENT da principal independente.
+        TTML, nunca do COMMENT da principal independente. Rótulos
+        ``xml:lang`` são reconciliados com os versos antes da escolha
+        e da classe (mesma reconciliação do motor): tradução EN
+        rotulada PT não ganha a prioridade do alvo.
         """
         try:
-            doc = binilyrics.parse_ttml(bruto)
+            doc = reconciliar_idiomas_ttml(binilyrics.parse_ttml(bruto))
             if alvo_local:
                 escolhido = binilyrics.pick_translation_lang(
                     doc, alvo_local, automatica_optin=bool(traducao_automatica)
@@ -1999,6 +2082,7 @@ def aplicar_derivados_letra(
     sidecar_fonte = ""
     sidecar_tipo = ""
     tipo_sidecar_efetivo = ""
+    sidecar_pares_bilingue = False
     if sidecar_lrc_bruto.strip():
         linhas_sidecar = []
         for linha in sidecar_lrc_bruto.splitlines():
@@ -2021,18 +2105,37 @@ def aplicar_derivados_letra(
             # marca automática da principal não rebaixa PT humana do
             # sidecar (nem o contrário).
             tipo_sidecar_efetivo = sidecar_tipo or (tipo if sidecar_texto == principal.strip() else "")
-            _acrescentar(
-                derivar_de_principal(
-                    sidecar_texto,
-                    idioma=sidecar_idioma or idioma,
-                    tipo_traducao=tipo_sidecar_efetivo,
-                    traducao=traducao_existente if "+" not in sidecar_idioma else None,
-                    idioma_traducao=idioma_do_campo(campo_existente or ""),
-                    parear_por_posicao=forcar,
-                ),
-                sidecar_fonte,
-                False,
+            # Idioma da principal só herda cópia idêntica dela: sidecar
+            # independente sem [la:] com pares é bilíngue de classe
+            # incerta (tradução desconhecida), não es+en da principal
+            # nem monolíngue que a principal sobrescreve.
+            idioma_sidecar_candidata = sidecar_idioma or (
+                idioma if sidecar_texto == principal.strip() else ""
             )
+            base_sidecar = derivar_de_principal(
+                sidecar_texto,
+                idioma=idioma_sidecar_candidata,
+                tipo_traducao=tipo_sidecar_efetivo,
+                parear_por_posicao=forcar,
+            )
+            sidecar_pares_bilingue = bool(
+                base_sidecar is not None and base_sidecar.bilingue and "+" not in sidecar_idioma
+            )
+            if base_sidecar is not None and (base_sidecar.bilingue or not traducao_existente):
+                _acrescentar(base_sidecar, sidecar_fonte, False)
+            else:
+                _acrescentar(
+                    derivar_de_principal(
+                        sidecar_texto,
+                        idioma=idioma_sidecar_candidata,
+                        tipo_traducao=tipo_sidecar_efetivo,
+                        traducao=traducao_existente,
+                        idioma_traducao=idioma_do_campo(campo_existente or ""),
+                        parear_por_posicao=forcar,
+                    ),
+                    sidecar_fonte,
+                    False,
+                )
     if not candidatas:
         motivo_ambiguo = "derivação ambígua: principal/campo não casam de forma inequívoca"
         removido_cedo = _remover_campo_exato_cedo(motivo_ambiguo)
@@ -2104,14 +2207,30 @@ def aplicar_derivados_letra(
             tipo_traducao=estruturada.tipo_traducao,
         )
 
+    def _intercalada_timestamps_iguais(texto: str) -> bool:
+        """Principal já bilíngue intercalada com timestamps iguais."""
+        linhas_texto, offset_texto = _analisar_lrc(texto)
+        if offset_texto:
+            return False
+        grupos: dict[int, list[str]] = {}
+        for linha_texto in linhas_texto:
+            if linha_texto.inicio_ms is not None and linha_texto.texto and linha_texto.texto != _PAUSA:
+                grupos.setdefault(linha_texto.inicio_ms, []).append(linha_texto.texto)
+        return any(len(grupo) == 2 and grupo[0] != grupo[1] for grupo in grupos.values()) and all(
+            len(grupo) <= 2 for grupo in grupos.values()
+        )
+
     # Tradução humana já gravada (campo ou intercalada, sem marca de
     # automática) nunca é substituída/completada por automática de
     # outro formato sem opt-in, nem sem --force. Com opt-in, PT
     # automática (classe 1) promove sobre humana fora do alvo
     # (classe 2) destino a destino, sem tocar classe 0/1 gravada.
     humana_existente = bool(
-        (tipo != "automatica" and (campo_existente or "+" in idioma))
-        or (tipo_sidecar_efetivo != "automatica" and "+" in sidecar_idioma)
+        (
+            tipo != "automatica"
+            and (campo_existente or "+" in idioma or _intercalada_timestamps_iguais(principal))
+        )
+        or (tipo_sidecar_efetivo != "automatica" and ("+" in sidecar_idioma or sidecar_pares_bilingue))
     )
     if (
         estruturada.tipo_traducao == "automatica"
@@ -2126,19 +2245,6 @@ def aplicar_derivados_letra(
         ultimo_ms = max((linha.inicio_ms or 0) for linha in estruturada.linhas if linha.texto)
         if ultimo_ms > (duracao_s + 5) * 1000 and fonte_estruturada.lower() != "lrcred":
             return _resultado_sem_tocar("letra local além da duração da faixa (versão errada)")
-
-    def _intercalada_timestamps_iguais(texto: str) -> bool:
-        """Principal já bilíngue intercalada com timestamps iguais."""
-        linhas_texto, offset_texto = _analisar_lrc(texto)
-        if offset_texto:
-            return False
-        grupos: dict[int, list[str]] = {}
-        for linha_texto in linhas_texto:
-            if linha_texto.inicio_ms is not None and linha_texto.texto and linha_texto.texto != _PAUSA:
-                grupos.setdefault(linha_texto.inicio_ms, []).append(linha_texto.texto)
-        return any(len(grupo) == 2 and grupo[0] != grupo[1] for grupo in grupos.values()) and all(
-            len(grupo) <= 2 for grupo in grupos.values()
-        )
 
     def _tem_verso_sincronizado(texto: str) -> bool:
         linhas_texto, _offset = _analisar_lrc(texto)
@@ -2318,6 +2424,7 @@ def aplicar_derivados_letra(
         traducao_separada
         and principal_intercalada
         and campo_existente
+        and campo_origem_escolhida != campo_existente
         and traducao_existente
         and texto_lrc_sincronizado_valido(traducao_existente)
         and not campo_eh_traducao_exata_da_principal(principal, campo_existente, traducao_existente, idioma)
@@ -2388,11 +2495,14 @@ def aplicar_derivados_letra(
         and classe_escolhida[1] < classe_principal[0]
     )
     _orig_sidecar, _, _trad_sidecar = sidecar_idioma.partition("+")
+    # Pares sincronizados sem [la:] (ou só com o original): bilíngue
+    # de classe incerta protegida, nunca monolíngue sobrescrevível.
+    _bilingue_sidecar = "+" in sidecar_idioma or sidecar_pares_bilingue
     classe_sidecar_lrc = _intervalo_classe_local(
         _orig_sidecar,
         _trad_sidecar,
-        "+" in sidecar_idioma,
-        tipo_sidecar_efetivo or ("humana" if "+" in sidecar_idioma else ""),
+        _bilingue_sidecar,
+        tipo_sidecar_efetivo or ("humana" if _bilingue_sidecar else ""),
         alvo_local,
     )
     sidecar_lrc_upgrade_classe = bool(
@@ -2423,6 +2533,22 @@ def aplicar_derivados_letra(
     principal_protegida_classe = bool(
         principal and _tem_verso_sincronizado(principal) and classe_principal[0] < classe_escolhida[1]
     )
+    # Representação resolvida antes de gravar: upgrade de classe
+    # sobre juntas existente sem --force fica juntas (troca só a
+    # tradução vencedora, campo novo não duplica nem a intercalada
+    # some); sem upgrade, a conversão que já reescreve a principal
+    # (word->linha, tempos corrigidos) separa como antes. Separadas
+    # só separa com campo aplicável p/ a vencedora (tradução de
+    # idioma desconhecido sem campo fica juntas, nunca some).
+    separacao_sem_campo = bool(traducao_separada and estruturada.bilingue and not estruturada.campo_traducao)
+    preservar_juntas = bool(
+        traducao_separada
+        and principal_intercalada
+        and (separacao_sem_campo or (not forcar and principal_upgrade_classe))
+    )
+    separar_principal = bool(
+        (traducao_separada or separada_preservada) and not preservar_juntas and not separacao_sem_campo
+    )
     quer_principal = bool(
         (
             (destinos and destinos.lrc_embutida)
@@ -2430,7 +2556,7 @@ def aplicar_derivados_letra(
                 destinos is None
                 and forcar
                 and (
-                    (traducao_separada and principal_intercalada)
+                    (separar_principal and principal_intercalada)
                     or (not traducao_separada and campo_existente and not principal_intercalada)
                 )
             )
@@ -2450,7 +2576,7 @@ def aplicar_derivados_letra(
                 and not principal_separada_ok
             )
             or (
-                traducao_separada
+                separar_principal
                 and forcar
                 and estruturada.bilingue
                 and principal_intercalada
@@ -2465,12 +2591,15 @@ def aplicar_derivados_letra(
             )
         )
     )
-    # Juntas existente sem --force fica juntas: campo novo
-    # duplicaria. Mas se a principal vai ser reescrita mesmo assim
-    # (correção de tempos/word), o campo nasce junto -- senão a
-    # tradução sumiria da principal separada.
+    # Juntas existente sem --force fica juntas (preservar_juntas):
+    # campo novo duplicaria a tradução intercalada, mesmo quando a
+    # principal é reescrita pelo upgrade de classe/word -- ela sai
+    # juntas com a tradução vencedora. Campo já existente continua
+    # mantido/completado (não é campo novo).
     migracao_separada_pendente = bool(
-        quer_campo and principal_intercalada and not forcar and not campo_existente and not quer_principal
+        quer_campo
+        and not campo_existente
+        and (preservar_juntas or (principal_intercalada and not forcar and not quer_principal))
     )
     if migracao_separada_pendente:
         quer_campo = False
@@ -2491,6 +2620,17 @@ def aplicar_derivados_letra(
     )
     if derivados_bloqueados:
         quer_campo = False
+        quer_ttml_embutido = False
+        if not embutido_copiavel:
+            quer_ttml_arquivo = False
+    # Bilíngue de classe incerta (tradução sem idioma conhecido) não
+    # vira TTML derivado: sem xml:lang da tradução, o TTML sairia só
+    # com o original e a tradução sumiria desse destino. Copiar o
+    # TTML embutido já gravado continua valendo.
+    ttml_sem_idioma_bloqueado = bool(
+        estruturada.bilingue and not estruturada.idioma_traducao and (quer_ttml_arquivo or quer_ttml_embutido)
+    )
+    if ttml_sem_idioma_bloqueado:
         quer_ttml_embutido = False
         if not embutido_copiavel:
             quer_ttml_arquivo = False
@@ -2519,11 +2659,7 @@ def aplicar_derivados_letra(
             and _TAG_PALAVRA_RE.search(principal)
             and (principal_bilingue or not estruturada.bilingue)
         )
-        if (
-            (traducao_separada or separada_preservada)
-            and estruturada.bilingue
-            and not alternativa_bloqueia_migracao
-        ):
+        if separar_principal and estruturada.bilingue and not alternativa_bloqueia_migracao:
             # Separadas: principal só original, sem duplicar a
             # tradução (que fica só no campo). Linhas brutas da
             # principal juntas são preservadas ao separar.
@@ -2557,10 +2693,66 @@ def aplicar_derivados_letra(
                         campo_explicito=campo_existente,
                         texto_traducao_explicito=traducao_para_separar,
                     )
+                if separada_local is None and campo_origem_escolhida == campo_existente:
+                    # Campo alternativo é a vencedora: separa a antiga
+                    # intercalada sem o campo explícito divergente --
+                    # o original sai e a vencedora já está no campo.
+                    separada_local = separar_principal_intercalada(
+                        principal, idioma=idioma, tipo_traducao=tipo
+                    ) or (
+                        separar_principal_intercalada(
+                            principal_para_separar, idioma=idioma, tipo_traducao=tipo
+                        )
+                        if not lyrics_word_sync
+                        else None
+                    )
             if separada_local:
                 texto_principal = separada_local[0]
                 traducao_separada_local = separada_local[2]
                 campo_separada_local = separada_local[1]
+                # A tradução antiga intercalada só vira campo se for a
+                # vencedora (mesmo campo e versos dela) ou parcial do
+                # mesmo campo (base local preservada, lacunas da
+                # vencedora completa preenchem): upgrade PT sobre
+                # juntas es+en grava a PT vencedora nos tempos do
+                # original final, nunca a EN antiga; antiga automática
+                # completa/parcial cede à vencedora humana.
+                versos_antiga = [
+                    linha.texto
+                    for linha in _analisar_lrc(traducao_separada_local)[0]
+                    if linha.texto and linha.texto != _PAUSA
+                ]
+                versos_vencedora = [linha.traducao for linha in estruturada.linhas if linha.traducao]
+                restantes_vencedora = list(versos_vencedora)
+                antiga_vencedora = bool(
+                    campo_separada_local
+                    and campo_separada_local == estruturada.campo_traducao
+                    and versos_antiga
+                    and not (tipo == "automatica" and estruturada.tipo_traducao == "humana")
+                )
+                if antiga_vencedora and len(versos_antiga) >= len(versos_vencedora):
+                    for verso_antiga in versos_antiga:
+                        if verso_antiga in restantes_vencedora:
+                            restantes_vencedora.remove(verso_antiga)
+                        else:
+                            antiga_vencedora = False
+                            break
+                if not antiga_vencedora:
+                    traducao_separada_local = None
+                    campo_separada_local = None
+                # Original final é o da vencedora: versos originais
+                # divergentes da antiga não desalinham do campo novo.
+                versos_original_final = [
+                    linha.texto
+                    for linha in _analisar_lrc(texto_principal)[0]
+                    if linha.texto and linha.texto != _PAUSA
+                ]
+                if versos_original_final != [
+                    linha.texto for linha in estruturada.linhas if linha.texto and linha.texto != _PAUSA
+                ]:
+                    texto_principal = texto_original_lrc(estruturada, com_palavras=lyrics_word_sync)
+                    traducao_separada_local = None
+                    campo_separada_local = None
             elif (
                 principal
                 and principal_cabe
@@ -2831,7 +3023,12 @@ def aplicar_derivados_letra(
                 valores_finais = [valor_corrigido, *outros_sincronizados]
                 novas_tags[campo] = valores_finais[0] if len(valores_finais) == 1 else valores_finais
                 campo_atualizado = True
-    if quer_campo and (campo is None or (campo_upgrade_classe and estruturada.campo_traducao != campo)):
+    if (
+        quer_campo
+        and not preservar_juntas
+        and not separacao_sem_campo
+        and (campo is None or (campo_upgrade_classe and estruturada.campo_traducao != campo))
+    ):
         # Separação local preserva word tags da tradução; sem
         # word-sync, vira linha como o resto.
         texto_traducao = (traducao_separada_local if campo is None else None) or estruturada.texto_traducao()
@@ -2896,7 +3093,7 @@ def aplicar_derivados_letra(
         if (
             texto_traducao
             and principal
-            and ((lyrics_word_sync and novas_tags.get("LYRICS")) or traducao_separada)
+            and ((lyrics_word_sync and novas_tags.get("LYRICS")) or separar_principal)
             and not traducao_separada_local
         ):
             # Campo nos mesmos timestamps da principal gravada, mesmo
@@ -3248,6 +3445,8 @@ def aplicar_derivados_letra(
         motivos.append("campo alternativo preservado: migração separadas sem perda não aplicada")
     if derivados_bloqueados:
         motivos.append("derivados sem tempos não gravados (only_synced_lyrics)")
+    if ttml_sem_idioma_bloqueado:
+        motivos.append("TTML não derivado de tradução sem idioma conhecido (classe incerta)")
     if quer_campo and campo is None and any(linha.traducao for linha in estruturada.linhas):
         motivos.append("tradução sem campo aplicável (idioma/plana parcial)")
     if quer_ttml_arquivo and not ttml_presente:
