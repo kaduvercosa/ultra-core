@@ -188,6 +188,7 @@ class _VistaFaixa:
     __slots__ = (
         "aberto",
         "audio",
+        "bloco_aberto",
         "erro",
         "existente",
         "letras",
@@ -203,6 +204,7 @@ class _VistaFaixa:
         self.letras: list[str] = []
         self.existente = False
         self.aberto = False  # sequencial: há ├─ impresso sem o └─ final
+        self.bloco_aberto = False  # Baixando na tela, Concluído ainda não
         self.erro = False  # erro de letra: o bloco sai mesmo em --quiet
         self.ramos: dict[str, list[str]] = {}  # ramos extras anotados
         self.saida_iniciada = False
@@ -285,6 +287,12 @@ class TerminalUI:
         self._ultima_linha_vazia = False
         self._teve_saida = False
         self._blocos_faixa_emitidos = False
+        try:
+            from ultra_core.demora import reiniciar_linha_viva
+
+            reiniciar_linha_viva()
+        except Exception:
+            pass
         if accent is not None:
             self._accent_base = accent if isinstance(accent, Accent) else Accent.de_texto(accent)
         if quiet is not None:
@@ -417,25 +425,43 @@ class TerminalUI:
         except Exception:
             self.espelho = None  # espelho com defeito se desliga sozinho
 
-    def _limpar_pendente(self, *, avancar: bool = True) -> None:
-        if self._pending_status:
-            self._pending_status = False
+    def _limpar_pendente(self) -> bool:
+        """Apaga o slot vivo (etapa ou demora) no lugar, sem avançar.
+
+        Devolve ``True`` se havia slot (ocupado ou já limpo): a
+        próxima saída permanente ocupa o lugar dele, com o branco
+        que já existe antes do slot -- avançar linha aqui deixava
+        branco a mais e fazia a tela saltar a cada alternância
+        etapa/demora (foto do deezer, MusicBrainz 5 s/7 s). Uma
+        limpeza só, na superfície da UI, apague quem estiver no slot.
+        """
+        try:
+            stdout_tty = bool(sys.stdout.isatty())
+        except Exception:
+            stdout_tty = False
+        try:
+            from ultra_core.demora import estado_linha_viva, limpar_linha_viva, limpar_slot_vivo
+
+            if estado_linha_viva() == "viva" and not stdout_tty:
+                # Superfícies distintas: a viva está no terminal
+                # (stderr) e a permanente vai p/ arquivo/pipe. Apaga
+                # o aviso na superfície dele, sem mandar ANSI p/ o
+                # arquivo nem liberar o slot sem apagar (devin #120);
+                # a permanente não ocupa slot de tela nenhum.
+                limpar_linha_viva()
+                self._pending_status = False
+                return False
+            anterior = limpar_slot_vivo()
+        except Exception:
+            anterior = "viva" if self._pending_status else ""
+        if anterior == "viva" and stdout_tty:
             try:
-                sys.stdout.write("\r\033[2K" + ("\n" if avancar else ""))
+                sys.stdout.write("\r\033[2K")
                 sys.stdout.flush()
             except Exception:
                 pass
-            self._ultima_linha_vazia = avancar
-        # A linha viva da demora (stderr, sem "\n") também sai antes
-        # de qualquer linha permanente: sem isto o print cola no fim
-        # dela e as duas viram uma linha física só. Ela redesenha no
-        # tick seguinte, abaixo -- uma linha transitória única.
-        try:
-            from ultra_core.demora import limpar_linha_viva
-
-            limpar_linha_viva()
-        except Exception:
-            pass
+        self._pending_status = False
+        return stdout_tty and anterior in ("viva", "slot_limpo")
 
     def _registrar(self, texto: Any, fim: str) -> None:
         self._ultima_linha_vazia = fim == "\n" and (str(texto) == "" or str(texto).endswith("\n"))
@@ -452,40 +478,94 @@ class TerminalUI:
             return "" if self._ultima_linha_vazia else "\n"
         return ""
 
+    def _em_bloco_aberto(self) -> bool:
+        vista = self._vista.get()
+        return bool(vista is not None and vista.bloco_aberto)
+
+    def _emit_permanente(self, texto: Any, end: str) -> None:
+        with self.print_lock:
+            havia_slot = self._limpar_pendente()
+            prefixo_faixa = self._prefixo_inicial_faixa(texto)
+            texto_saida = prefixo_faixa + str(texto)
+            if havia_slot:
+                if texto_saida == "" and end == "\n":
+                    # Branco/separador com slot limpo: o respiro já
+                    # existe antes do slot; avançar criaria o segundo
+                    # branco. A próxima permanente ocupa o slot.
+                    self._ultima_linha_vazia = True
+                    self._teve_saida = True
+                    return
+                # Lead da caixa/prefixo da faixa é o branco antes do
+                # bloco -- antes do slot ele já existe, não repete.
+                # A permanente (ex.: "Capa salva") fica na mesma
+                # linha da viva, sem "\n" extra na transição.
+                texto_saida = texto_saida.removeprefix("\n")
+            elif self._em_bloco_aberto():
+                if texto_saida == "" and end == "\n":
+                    return  # sem branco interno no bloco da faixa
+                if not prefixo_faixa:
+                    texto_saida = texto_saida.removeprefix("\n")
+            self._saida(texto_saida, end)
+            self._registrar(texto_saida, end)
+            try:
+                # Só registra estado de tela se a permanente foi p/ a
+                # tela: saída redirecionada não ocupa slot nem muda o
+                # respiro do aviso que vive no terminal (stderr).
+                if sys.stdout.isatty():
+                    from ultra_core.demora import registrar_saida_permanente
+
+                    registrar_saida_permanente(
+                        ultima_vazia=self._ultima_linha_vazia,
+                        parcial=end != "\n" and bool(texto_saida),
+                        em_bloco=self._em_bloco_aberto(),
+                    )
+            except Exception:
+                pass
+
     def emit(self, texto: Any = "", end: str = "\n") -> None:
         """Único ponto de escrita; respeita ``--quiet``."""
         self._espelhar(texto)
         if self.quiet:
             return
-        with self.print_lock:
-            self._limpar_pendente()
-            texto_saida = self._prefixo_inicial_faixa(texto) + str(texto)
-            self._saida(texto_saida, end)
-            self._registrar(texto_saida, end)
+        self._emit_permanente(texto, end)
 
     def emit_always(self, texto: Any = "", end: str = "\n") -> None:
         """Igual a :meth:`emit`, ignorando ``--quiet`` (erros, prompts)."""
         self._espelhar(texto)
-        with self.print_lock:
-            self._limpar_pendente()
-            texto_saida = self._prefixo_inicial_faixa(texto) + str(texto)
-            self._saida(texto_saida, end)
-            self._registrar(texto_saida, end)
+        self._emit_permanente(texto, end)
 
     def emit_json(self, dados: Any) -> None:
         """JSON (UTF-8, recuo 2) no stdout, mesmo com ``--quiet``."""
         self.emit_always(json.dumps(dados, ensure_ascii=False, indent=2, default=str))
 
     def separator(self) -> None:
-        """Linha em branco entre seções, nunca duas seguidas."""
+        """Linha em branco entre seções/blocos, nunca duas seguidas.
+
+        Dentro do bloco aberto da faixa (``Baixando``...``Concluído``)
+        não entra: respiro só entre blocos/painel.
+        """
+        if self._em_bloco_aberto():
+            return
         if not self._ultima_linha_vazia:
             self.emit("")
 
     def blank(self) -> None:
+        if self._em_bloco_aberto():
+            return
         self.emit("")
 
     def step_inline(self, mensagem: Any) -> None:
-        """Etapa sem quebra de linha; a próxima mensagem escreve por cima."""
+        """Etapa viva no slot único: atualiza no lugar, 1 branco antes.
+
+        Divide a linha física com a demora (``ultra_core.demora``):
+        se a demora está na tela, a etapa escreve por cima no mesmo
+        lugar e vice-versa -- nunca termina a linha da outra e abre
+        outra abaixo (duplicação/salto da foto do deezer no
+        a-Shell/iPad). Dentro do bloco da faixa nasce colada (sem
+        branco entre ``Baixando`` e ``Concluído``); fora dele, um
+        branco antes. Sem ocupar a última coluna nem passar da
+        largura viva do terminal, p/ nunca quebrar fisicamente.
+        """
         if self.quiet:
             return
         try:
@@ -496,13 +576,26 @@ class TerminalUI:
             self.step(mensagem)
             return
         with self.print_lock:
-            primeira = not self._pending_status
-            self._limpar_pendente(avancar=False)
             texto = self._tagged(self.accent.escape, "*", mensagem)[0]
-            prefixo_faixa = self._prefixo_inicial_faixa(texto)
-            separar = primeira and self._teve_saida and not self._ultima_linha_vazia and not prefixo_faixa
-            prefixo_viva = "\n" if separar else ""
-            texto = prefixo_faixa + prefixo_viva + texto
+            limite = max(8, min(self.raw_width(), largura_bruta()) - 1)
+            if largura_celulas(texto) > limite:
+                texto = truncar(texto, limite)
+                if self.c(RESET) and not texto.endswith(RESET):
+                    texto += self.c(RESET)
+            # Primeira saída da faixa: o respiro vem do slot (branco
+            # já existente ou um "\n" do assumir), sem prefixo extra.
+            self._prefixo_inicial_faixa(texto)
+            try:
+                from ultra_core.demora import assumir_linha_viva, estado_linha_viva
+
+                estado = estado_linha_viva()
+                prefixo = assumir_linha_viva("etapa", em_bloco=self._em_bloco_aberto())
+            except Exception:
+                estado = ""
+                prefixo = "\r\033[2K" if self._pending_status else ("\n" if self._teve_saida else "")
+            if estado == "desconhecido" and not self._teve_saida:
+                prefixo = "\r\033[K"  # primeira saída: sem branco no topo
+            texto = prefixo + texto
             self._saida(texto, "")
             self._registrar(texto, "")
             self._pending_status = True
@@ -562,6 +655,22 @@ class TerminalUI:
         return self._vista.set(_VistaFaixa(parallel))
 
     def end_track_view(self, token: contextvars.Token[_VistaFaixa | None]) -> None:
+        vista = self._vista.get()
+        if vista is not None and vista.bloco_aberto:
+            # Bloco encerrado sem finish: o próximo respiro volta a
+            # ser entre blocos (slot vivo, se houver, fica intacto).
+            vista.bloco_aberto = False
+            try:
+                from ultra_core.demora import estado_linha_viva, registrar_saida_permanente
+
+                if sys.stdout.isatty() and estado_linha_viva() in (
+                    "conteudo",
+                    "branco",
+                    "demora_permanente",
+                ):
+                    registrar_saida_permanente(ultima_vazia=self._ultima_linha_vazia, em_bloco=False)
+            except Exception:
+                pass
         self._vista.reset(token)
 
     def anotar_ramo(self, rotulo: str, *itens: Any) -> None:
@@ -823,9 +932,16 @@ class TerminalUI:
 
     # -- árvore de downloads ---------------------------------------------------
     def progress(self, mensagem: Any) -> None:
-        """Largada da faixa: ``[01/15] Baixando: título   métricas``."""
-        if self._vista.get():
+        """Largada da faixa: ``[01/15] Baixando: título   métricas``.
+
+        Abre o bloco da faixa: até o ``Concluído``, viva/permanente
+        nascem coladas, sem branco interno; respiro só entre
+        blocos/painel.
+        """
+        vista = self._vista.get()
+        if vista:
             mensagem = str(mensagem).replace("Em Progresso:", "Baixando:", 1)
+            vista.bloco_aberto = True
         self._emit_kind("progress", mensagem)
 
     def search(self, mensagem: Any) -> None:
@@ -957,6 +1073,9 @@ class TerminalUI:
         vista = self._vista.get()
         if not vista or vista.existente:
             return
+        # Fecha o bloco antes da linha final: o Concluído ocupa o
+        # slot da viva se houver, e o próximo respiro é entre blocos.
+        vista.bloco_aberto = False
         if vista.paralelo:
             if success:
                 self._emit_bloco(title, vista)

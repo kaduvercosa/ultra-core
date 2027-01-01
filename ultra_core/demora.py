@@ -29,10 +29,29 @@ Regras de exibição:
   a mais antiga), nunca uma linha por faixa. Barra com bytes
   fluindo não avisa; barra sem bytes há 5 s ganha o postfix
   ``sem dados · Xs`` (:func:`postfix_sem_dados`).
+- Uma linha viva só na tela, seja ela da demora ou da etapa
+  (``step_inline`` da UI): as duas dividem o mesmo slot físico
+  (:func:`assumir_linha_viva`), quem escreve depois atualiza no
+  mesmo lugar -- nunca termina a linha da outra e abre outra
+  abaixo, que era a duplicação/salto da foto do deezer no
+  a-Shell/iPad (``Aguardando: MusicBrainz · 5s`` e ``· 7s`` com a
+  etapa repetida e brancos no meio). O slot nasce com exatamente
+  um branco antes; limpar apaga no lugar, sem avançar linha, e a
+  próxima saída permanente (ou o prompt) ocupa o slot, com um
+  branco antes dela e o próximo respiro vindo da saída seguinte
+  -- nenhum branco a mais ao sair. Dentro de um bloco aberto
+  (``Baixando: nome`` ... ``Concluído: nome`` da faixa) não há
+  branco interno: a viva nasce colada no bloco, a permanente que
+  a substitui (``Capa salva``) fica na mesma linha e o respiro só
+  volta entre blocos/painel.
 - Qualquer largura (inclusive iPhone estreito): uma linha física
   só, sem ocupar a última coluna; o truncamento conta células e o
   prefixo, derruba motivo/tentativa primeiro e preserva etapa,
-  provedor e tempo. Não-TTY/pipe/log: sem linha transitória nem
+  provedor e tempo. A largura viva do TTY (stderr/stdout) vence
+  ``COLUMNS`` e teto configurado maior: ``COLUMNS`` velho ou
+  largura do boot maior que a janela atual (Split View/rotação no
+  iPad) fazia a linha quebrar fisicamente e cada redesenho virar
+  uma linha permanente nova. Não-TTY/pipe/log: sem linha transitória nem
   ANSI, só permanentes. JSON: stdout intocado -- nada de texto, só
   evento estruturado (com item/motivo completos) no canal de
   eventos configurado. ``quiet``: nada até 60 s.
@@ -135,14 +154,19 @@ __all__ = [
     "EsperaDemora",
     "EventoDemora",
     "VigiaDemora",
+    "assumir_linha_viva",
     "configurar_demora",
     "dormir_async",
     "dormir_sync",
+    "estado_linha_viva",
     "formatar_espera",
     "limpar_linha_viva",
+    "limpar_slot_vivo",
     "motivo_de_status",
     "postfix_sem_dados",
+    "registrar_saida_permanente",
     "reiniciar_demora_para_testes",
+    "reiniciar_linha_viva",
     "resumo_esperas",
     "tela_espera_atalho",
     "vigia_padrao",
@@ -457,7 +481,7 @@ class ConfigDemora:
     """Superfície do vigia; quem chama traduz a própria CLI para isto."""
 
     accent: Any = None  # Accent da UI, "R;G;B" ou tupla RGB
-    largura: int | None = None  # None = terminal (COLUMNS/shutil)
+    largura: int | None = None  # teto; TTY vivo menor vence (ver _largura)
     tty: bool | None = None  # None = stderr.isatty()
     cor: bool | None = None  # None = detectar_cor() (NO_COLOR etc.)
     unicode: bool | None = None  # None = detectar_unicode()
@@ -621,6 +645,17 @@ class VigiaDemora:
         self._historico: list[_Registro] = []  # esperas >= permanente
         self._duracoes: list[float] = []
         self._linha_viva = False
+        # Slot físico único da linha viva (demora x etapa da UI) e o
+        # estado da tela p/ o respiro exato: "desconhecido" (nada
+        # registrado), "conteudo"/"branco"/"parcial" (última saída
+        # permanente), "viva" (slot ocupado, cursor nele),
+        # "slot_limpo" (slot apagado no lugar, branco antes dele já
+        # existe) e "demora_permanente" (bloco [!] recém-impresso).
+        self._slot_dono: str | None = None
+        self._estado_tela = "desconhecido"
+        # Última permanente/slot dentro de bloco aberto (faixa):
+        # sem branco interno, respiro só entre blocos/painel.
+        self._em_bloco = False
         self._ultima_viva_em = 0.0
         self._ultimo_permanente_em: float | None = None
         self._tarefa: asyncio.Task[None] | None = None
@@ -631,11 +666,38 @@ class VigiaDemora:
     def _agora(self) -> float:
         return float(self.config.relogio())
 
+    def _largura_tty_viva(self) -> int | None:
+        """Colunas reais do terminal agora (stderr, depois stdout)."""
+        for fluxo in (sys.stderr, sys.stdout):
+            try:
+                if fluxo.isatty():
+                    colunas = os.get_terminal_size(fluxo.fileno()).columns
+                    if colunas > 0:
+                        return colunas
+            except Exception:
+                continue
+        return None
+
     def _largura(self) -> int:
+        # A janela viva vence: shutil.get_terminal_size() prefere
+        # COLUMNS ao TTY, e COLUMNS/largura do boot podem estar
+        # maiores que a janela atual no a-Shell/iPad (Split View,
+        # rotação, teclado) -- linha maior que a janela quebra
+        # fisicamente, o "\r" cai na segunda linha física e cada
+        # redesenho deixa a anterior permanente (duplicação). Teto
+        # configurado menor continua valendo; piso baixo de
+        # propósito: piso acima da janela também quebraria a linha.
+        candidatas: list[int] = []
         if self.config.largura:
-            return max(20, int(self.config.largura))
+            candidatas.append(int(self.config.largura))
+        if self._tty():
+            viva = self._largura_tty_viva()
+            if viva:
+                candidatas.append(viva)
+        if candidatas:
+            return max(8, min(candidatas))
         try:
-            return max(20, shutil.get_terminal_size().columns)
+            return max(8, shutil.get_terminal_size().columns)
         except Exception:
             return 80
 
@@ -669,6 +731,90 @@ class VigiaDemora:
         if self.config.eventos is not None:
             with contextlib.suppress(Exception):
                 self.config.eventos(evento.como_dict())
+
+    # -- slot único da linha viva (demora x etapa) -------------------------
+    def estado_linha_viva(self) -> str:
+        """Estado da tela p/ o respiro (ver ``_estado_tela`` no init)."""
+        return self._estado_tela
+
+    def assumir_linha_viva(self, dono: str = "etapa", *, em_bloco: bool | None = None) -> str:
+        """Ocupa o slot vivo e devolve o prefixo a escrever antes do texto.
+
+        Quem chama escreve ``prefixo + texto`` (sem ``"\\n"`` final) na
+        própria superfície (stdout da etapa, stderr da demora -- o
+        mesmo terminal). Slot já ocupado/limpo ou branco já impresso:
+        prefixo só apaga no lugar (``"\\r\\033[K"``), um branco antes
+        já existe e nada salta. Conteúdo permanente colado: um
+        ``"\\n"`` abre o branco exato antes do slot. Saída parcial
+        (sem quebra): termina a linha e abre o branco. Assumir pela
+        etapa apaga a marca da demora (a linha dela não está mais na
+        tela; o tick redesenha por cima no mesmo slot, sem duplicar).
+        ``em_bloco`` (bloco de faixa aberto, ``Baixando`` já na tela):
+        sem branco interno -- a viva nasce colada na linha seguinte
+        do bloco e a permanente que a substitui fica na mesma linha;
+        o respiro só volta entre blocos/painel. ``None`` mantém o
+        contexto registrado pela última saída permanente.
+        """
+        if em_bloco is not None:
+            self._em_bloco = bool(em_bloco)
+        if self._estado_tela in ("viva", "slot_limpo", "branco"):
+            prefixo = "\r\033[K"
+        elif self._estado_tela == "parcial":
+            prefixo = "\n\r\033[K" if self._em_bloco else "\n\n\r\033[K"
+        elif self._em_bloco and self._estado_tela in ("conteudo", "demora_permanente"):
+            prefixo = "\r\033[K"  # colada no bloco, sem branco interno
+        else:  # conteudo, demora_permanente, desconhecido
+            prefixo = "\n\r\033[K"
+        if dono != "demora":
+            self._linha_viva = False
+        self._slot_dono = dono
+        self._estado_tela = "viva"
+        return prefixo
+
+    def limpar_slot_vivo(self) -> str:
+        """Libera o slot sem escrever; devolve o estado anterior.
+
+        ``"viva"`` = há linha física p/ quem chama apagar no lugar
+        (``"\\r\\033[K"``, sem avançar); ``"slot_limpo"`` = slot já
+        apagado, a próxima saída permanente ocupa o lugar dele.
+        Outro estado = nenhum slot, nada a apagar.
+        """
+        anterior = self._estado_tela
+        if anterior in ("viva", "slot_limpo"):
+            self._linha_viva = False
+            self._slot_dono = None
+            self._estado_tela = "slot_limpo"
+            # Redesenho imediato no próximo tick: quem limpa p/
+            # imprimir permanente não deixa a espera muda por ~1 s.
+            self._ultima_viva_em = 0.0
+        return anterior
+
+    def registrar_saida_permanente(
+        self, *, ultima_vazia: bool, parcial: bool = False, em_bloco: bool = False
+    ) -> None:
+        """Registra a última saída permanente (respiro do próximo slot).
+
+        ``em_bloco``: a permanente faz parte de bloco aberto (faixa
+        ``Baixando``...``Concluído``); a próxima viva/permanente da
+        demora nasce colada, sem branco interno.
+        """
+        self._em_bloco = bool(em_bloco)
+        if parcial:
+            self._estado_tela = "parcial"
+        elif ultima_vazia:
+            self._estado_tela = "branco"
+        else:
+            self._estado_tela = "conteudo"
+        self._slot_dono = None
+        self._linha_viva = False
+
+    def reiniciar_linha_viva(self) -> None:
+        """Esquece slot/estado da tela (boot novo no mesmo processo)."""
+        self._linha_viva = False
+        self._slot_dono = None
+        self._estado_tela = "desconhecido"
+        self._em_bloco = False
+        self._ultima_viva_em = 0.0
 
     # -- registro ---------------------------------------------------------
     def iniciar(
@@ -832,13 +978,20 @@ class VigiaDemora:
                 return f"{escape}{rotulo}{_RESET}{resto}"
         return f"{rotulo}{resto}"
 
-    def _limpar_viva(self) -> None:
-        if self._linha_viva and self._tty() and not self.config.json_modo:
-            self._escrever("\r\033[K\n")
-        self._linha_viva = False
-        # Redesenho imediato no próximo tick: quem limpa p/ imprimir
-        # linha permanente não pode deixar a espera muda por ~1 s.
-        self._ultima_viva_em = 0.0
+    def _limpar_viva(self, *, somente_propria: bool = True) -> None:
+        """Apaga a linha viva no lugar, sem avançar (sem salto/branco a mais).
+
+        ``somente_propria`` (tick/fim da espera): se a etapa assumiu o
+        slot, a linha na tela é dela e fica. Sem ela (permanente da
+        demora, limpeza pública): apaga quem estiver no slot, que a
+        próxima saída permanente ocupa o lugar dele.
+        """
+        if somente_propria and self._slot_dono != "demora":
+            self._linha_viva = False
+            return
+        if self._estado_tela == "viva" and self._tty() and not self.config.json_modo:
+            self._escrever("\r\033[K")
+        self.limpar_slot_vivo()
 
     def limpar_linha_viva(self) -> None:
         """Limpa a linha transitória antes de uma linha permanente.
@@ -846,10 +999,12 @@ class VigiaDemora:
         Sem isto, o print permanente (stdout) cola no fim da linha
         viva (stderr, sem "\n") e confirma as duas na mesma linha
         física -- o "[10/20] Baixando" grudado no "Aguardando" da
-        foto. A espera continua registrada e redesenha no tick
-        seguinte, abaixo da linha permanente: uma linha só, sempre.
+        foto. Apaga no lugar, sem avançar: a permanente ocupa o slot
+        (um branco antes, já existente) e a espera continua
+        registrada, redesenhando no tick seguinte com um branco
+        abaixo da permanente: uma linha só, sempre.
         """
-        self._limpar_viva()
+        self._limpar_viva(somente_propria=False)
 
     def _linha_permanente(
         self,
@@ -876,9 +1031,34 @@ class VigiaDemora:
         self._emitir_evento(evento)
         if self.config.json_modo or self.config.atalho or not self.config.ativo:
             return
-        self._limpar_viva()
         texto = self._texto(registro, agora, rotulo=rotulo, esperas=esperas, fechamento=tipo == "fechamento")
-        self._escrever(self._decorar(texto, permanente=True) + "\n")
+        self._escrever_permanente(self._decorar(texto, permanente=True))
+
+    def _escrever_permanente(self, linha: str) -> None:
+        """Permanente da demora com respiro exato (só em TTY; pipe intacto).
+
+        Slot vivo/limpo ou branco já impresso: ocupa o lugar, um
+        branco antes já existe. Conteúdo colado registrado pela UI:
+        um branco antes. Bloco de permanentes da demora seguido:
+        sem branco entre elas. Estado desconhecido (nenhuma saída
+        registrada): sem inventar branco no topo da tela.
+        """
+        if not self._tty():
+            self._escrever(linha + "\n")
+            return
+        if self._estado_tela in ("viva", "slot_limpo"):
+            self._limpar_viva(somente_propria=False)
+            prefixo = ""
+        elif self._estado_tela == "conteudo":
+            prefixo = "" if self._em_bloco else "\n"
+        elif self._estado_tela == "parcial":
+            prefixo = "\n" if self._em_bloco else "\n\n"
+        else:  # branco, demora_permanente, desconhecido
+            prefixo = ""
+        self._escrever(prefixo + linha + "\n")
+        self._slot_dono = None
+        self._linha_viva = False
+        self._estado_tela = "demora_permanente"
 
     def _postfix(self, registro: _Registro) -> str:
         if registro.ultimo_byte is None:
@@ -978,8 +1158,11 @@ class VigiaDemora:
             if registro.ultimo_byte is not None:
                 registro.teve_stall = True
         linha = self._decorar(texto, permanente=False)
-        prefixo = "" if self._linha_viva else "\n"
-        self._escrever(prefixo + "\r\033[K" + linha)
+        # Slot único: se a etapa está na tela, a demora atualiza por
+        # cima no mesmo lugar (nunca termina a etapa e abre outra
+        # linha abaixo); se há branco/slot limpo, sem branco novo.
+        prefixo = self.assumir_linha_viva("demora")
+        self._escrever(prefixo + linha)
         self._linha_viva = True
 
     def _garantir_tarefa(self) -> None:
@@ -1072,8 +1255,7 @@ class VigiaDemora:
         for linha in linhas:
             self._emitir_evento(EventoDemora("resumo", linha, "", "", "aguardando", 0.0))
             if not self.config.json_modo and not self.config.atalho and self.config.ativo:
-                self._limpar_viva()
-                self._escrever(self._decorar(linha, permanente=True) + "\n")
+                self._escrever_permanente(self._decorar(linha, permanente=True))
         return linhas
 
     @contextlib.contextmanager
@@ -1236,6 +1418,36 @@ def tela_espera_atalho(
 def limpar_linha_viva() -> None:
     """Limpa a linha viva do vigia padrão (antes de linha permanente)."""
     vigia_padrao().limpar_linha_viva()
+
+
+def assumir_linha_viva(dono: str = "etapa", *, em_bloco: bool | None = None) -> str:
+    """Ocupa o slot vivo do vigia padrão; devolve o prefixo a escrever.
+
+    É a porta da etapa (``step_inline`` da UI) p/ dividir a mesma
+    linha física com a demora: escrever ``prefixo + texto`` sem
+    quebra final, no máximo largura do terminal menos uma coluna.
+    """
+    return vigia_padrao().assumir_linha_viva(dono, em_bloco=em_bloco)
+
+
+def limpar_slot_vivo() -> str:
+    """Libera o slot do vigia padrão sem escrever; devolve o estado anterior."""
+    return vigia_padrao().limpar_slot_vivo()
+
+
+def estado_linha_viva() -> str:
+    """Estado da tela do vigia padrão (respiro da linha viva)."""
+    return vigia_padrao().estado_linha_viva()
+
+
+def registrar_saida_permanente(*, ultima_vazia: bool, parcial: bool = False, em_bloco: bool = False) -> None:
+    """Registra a última saída permanente no vigia padrão (respiro exato)."""
+    vigia_padrao().registrar_saida_permanente(ultima_vazia=ultima_vazia, parcial=parcial, em_bloco=em_bloco)
+
+
+def reiniciar_linha_viva() -> None:
+    """Esquece slot/estado da tela do vigia padrão (boot novo)."""
+    vigia_padrao().reiniciar_linha_viva()
 
 
 def resumo_esperas() -> list[str]:

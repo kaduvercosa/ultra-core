@@ -2,6 +2,31 @@
 
 ## Em desenvolvimento
 
+- **Linha viva única etapa × demora (sem publicar):** a etapa
+  (`step_inline`) e o aviso de demora dividiam a tela sem se
+  conhecer — a demora terminava a linha da etapa e abria outra
+  abaixo, a etapa apagava avançando linha e repetia, e cada
+  alternância deixava branco a mais e fazia a tela saltar (deezer
+  no a-Shell/iPad: `Aguardando: MusicBrainz · 5s`, salto, etapa
+  repetida, `· 7s`). Agora as duas ocupam o mesmo slot físico do
+  núcleo (`assumir_linha_viva`/`limpar_slot_vivo`/
+  `registrar_saida_permanente` em `ultra_core.demora`): quem
+  escreve depois atualiza no mesmo lugar, exatamente um branco
+  antes do slot, limpar apaga sem avançar e a próxima saída
+  permanente (inclusive separador e lead de caixa, sem duplicar o
+  respiro) ocupa o lugar dela; fim da espera não apaga etapa que
+  assumiu o slot. A largura viva do TTY vence `COLUMNS`/teto do
+  boot maiores que a janela atual (Split View/rotação), na demora
+  e na etapa, p/ a linha nunca quebrar fisicamente e duplicar a
+  cada redesenho. Dentro do bloco da faixa
+  (`Baixando: nome` ... `Concluído: nome`, caso qobuz) sem branco
+  interno: viva colada no bloco, transição viva→permanente
+  (`Capa salva`) na mesma linha sem `\n` extra, separador/branco
+  suprimidos dentro do bloco e respiro só entre blocos/painel.
+  Tela simulada nos testes (MusicBrainz 5 s/7 s, bloco da faixa,
+  separador, caixa, permanente/redesenho, largura viva).
+  Sem tag/release/PyPI/wiki; validação no aparelho pendente.
+
 - **Tags compartilhado: ajuda, perfil e Atalho (sem publicar):**
   `udl tags --help` sem destino abre a home em vez de erro 2 (com
   destino, a ajuda do dono vai fiel); o `--perfil` global

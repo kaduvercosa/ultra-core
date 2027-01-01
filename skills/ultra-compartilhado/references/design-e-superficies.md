@@ -231,6 +231,17 @@ está na skill de cada programa.
   espera. Nunca ocupar a última coluna: truncamento por células
   contando o prefixo, derrubando motivo/tentativa primeiro e
   preservando etapa, provedor e tempo (conferir 79/60/48/40/37).
+- Uma linha viva só na tela: etapa (`step_inline`) e demora dividem
+  o mesmo slot físico do núcleo, quem escreve depois atualiza no
+  mesmo lugar, exatamente um branco antes e a próxima permanente
+  ocupando o lugar dela (limpar apaga sem avançar; separador/lead
+  de caixa não duplicam o respiro). Dentro do bloco da faixa
+  (`Baixando: nome` ... `Concluído: nome`) sem branco interno:
+  viva colada, permanente (`Capa salva`) na mesma linha, respiro
+  só entre blocos/painel. A largura viva do TTY vence
+  `COLUMNS`/largura do boot maiores que a janela atual (Split
+  View/rotação no iPad): linha que quebra fisicamente duplica a
+  cada redesenho no a-Shell.
 
 ## a-Shell e plataformas
 
