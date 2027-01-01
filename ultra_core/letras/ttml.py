@@ -2128,13 +2128,24 @@ def aplicar_derivados_letra(
             # Separadas: principal só original, sem duplicar a
             # tradução (que fica só no campo). Linhas brutas da
             # principal juntas são preservadas ao separar.
+            # Conversão por linha: separador recebe os mesmos
+            # valores normalizados que liberaram a migração (word
+            # divergente não rejeita nem troca os tempos de linha).
+            principal_para_separar = (
+                principal if lyrics_word_sync else remover_sincronizacao_palavra_lrc(principal)
+            )
+            traducao_para_separar = (
+                traducao_existente
+                if lyrics_word_sync or not traducao_existente
+                else remover_sincronizacao_palavra_lrc(traducao_existente)
+            )
             separada_local = (
                 separar_principal_intercalada(
-                    principal,
+                    principal_para_separar,
                     idioma=idioma,
                     tipo_traducao=tipo,
                     campo_explicito=campo_existente,
-                    texto_traducao_explicito=traducao_existente,
+                    texto_traducao_explicito=traducao_para_separar,
                 )
                 if principal_intercalada and principal_cabe
                 else None
@@ -2157,6 +2168,13 @@ def aplicar_derivados_letra(
                 # Principal já é o original (word tags/tempos dela):
                 # separadas preserva byte a byte; campo acompanha.
                 texto_principal = principal.lstrip("\ufeff")
+            elif principal_intercalada and campo_existente:
+                # Separação falhou com campo existente: não trocar só
+                # o original por outra fonte (desalinharia do campo);
+                # juntas preservada, convertida por linha se for o caso.
+                texto_principal = (
+                    remover_sincronizacao_palavra_lrc(principal) if not lyrics_word_sync else principal
+                )
             else:
                 texto_principal = texto_original_lrc(estruturada)
             if so_remover_palavra and not lyrics_word_sync:
@@ -2377,35 +2395,56 @@ def aplicar_derivados_letra(
         texto_traducao = traducao_separada_local or estruturada.texto_traducao()
         if traducao_separada_local and estruturada.texto_traducao():
             # Intercalada parcial + fonte (TTML) completa: base é a
-            # fonte; linhas locais com word tags entram onde verso e
-            # tempo coincidem.
-            linhas_fonte = [
-                linha for linha in _analisar_lrc(estruturada.texto_traducao() or "")[0] if linha.texto
-            ]
+            # tradução LOCAL (versos/word dela ficam); lacunas só
+            # preenchem com pareamento inequívoco de original, nos
+            # tempos da principal final.
             linhas_locais = [linha for linha in _analisar_lrc(traducao_separada_local)[0] if linha.texto]
-            if len(linhas_fonte) > len(linhas_locais):
-                locais_por_chave = {(linha.inicio_ms, linha.texto): linha for linha in linhas_locais}
+            principal_final_local = novas_tags.get("LYRICS")
+            if not isinstance(principal_final_local, str) or not principal_final_local:
+                principal_final_local = principal
+            versos_finais = [
+                linha
+                for linha in _analisar_lrc(principal_final_local)[0]
+                if linha.texto and linha.texto != _PAUSA
+            ]
+            originais_fonte = [linha for linha in estruturada.linhas if linha.texto and linha.texto != _PAUSA]
+            if len([linha for linha in originais_fonte if linha.traducao]) > len(linhas_locais):
                 brutas_locais = {
-                    (linha.inicio_ms, linha.texto): bruta.strip()
+                    linha.inicio_ms: bruta.strip()
                     for bruta in traducao_separada_local.splitlines()
                     for linha in _analisar_lrc(bruta)[0]
                     if linha.texto
                 }
-                texto_traducao = "\n".join(
-                    brutas_locais.get(
-                        (linha.inicio_ms, linha.texto),
-                        f"{_marca_lrc(linha.inicio_ms)}{linha.texto}"
-                        if linha.inicio_ms is not None
-                        else linha.texto,
-                    )
-                    if (linha.inicio_ms, linha.texto) in locais_por_chave
-                    else (
-                        f"{_marca_lrc(linha.inicio_ms)}{linha.texto}"
-                        if linha.inicio_ms is not None
-                        else linha.texto
-                    )
-                    for linha in linhas_fonte
-                )
+                # Pareamento fonte->final: posição se sequências
+                # iguais; senão texto original único dos dois lados.
+                traducao_por_tempo_final: dict[int, str] = {}
+                if [linha.texto for linha in originais_fonte] == [linha.texto for linha in versos_finais]:
+                    for linha_fonte, linha_final in zip(originais_fonte, versos_finais, strict=True):
+                        if linha_fonte.traducao and linha_final.inicio_ms is not None:
+                            traducao_por_tempo_final[linha_final.inicio_ms] = linha_fonte.traducao
+                else:
+                    textos_finais = [linha.texto for linha in versos_finais]
+                    textos_fonte = [linha.texto for linha in originais_fonte]
+                    for linha_fonte in originais_fonte:
+                        if (
+                            linha_fonte.traducao
+                            and textos_fonte.count(linha_fonte.texto) == 1
+                            and textos_finais.count(linha_fonte.texto) == 1
+                        ):
+                            tempo_final = versos_finais[textos_finais.index(linha_fonte.texto)].inicio_ms
+                            if tempo_final is not None:
+                                traducao_por_tempo_final[tempo_final] = linha_fonte.traducao
+                linhas_completas: list[str] = []
+                for linha_final in versos_finais:
+                    tempo = linha_final.inicio_ms
+                    if tempo is None:
+                        continue
+                    if tempo in brutas_locais:
+                        linhas_completas.append(brutas_locais[tempo])
+                    elif tempo in traducao_por_tempo_final:
+                        linhas_completas.append(f"{_marca_lrc(tempo)}{traducao_por_tempo_final[tempo]}")
+                if len(linhas_completas) > len(linhas_locais):
+                    texto_traducao = "\n".join(linhas_completas)
         if texto_traducao and traducao_separada_local and not lyrics_word_sync:
             texto_traducao = remover_sincronizacao_palavra_lrc(texto_traducao)
         if (
