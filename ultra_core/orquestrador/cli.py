@@ -727,6 +727,7 @@ def _compartilhado(config: Config, comando: str, args: list[str]) -> int:
     # responder. Ajuda vence: pedir ajuda nunca é recusa.
     if (
         not ajuda
+        and not simular  # simulação é prévia no terminal, não execução
         and comando not in _COMPARTILHADOS_BAIXA
         and comando != "atalho"
         and any(arg in ("--atalho", "--atalho-json") for arg in antes)
@@ -793,6 +794,7 @@ def _compartilhado(config: Config, comando: str, args: list[str]) -> int:
                 )
     if (
         not ajuda
+        and not simular
         and comando not in _COMPARTILHADOS_BAIXA
         and comando != "atalho"
         and any(arg in ("--atalho", "--atalho-json") for programa in alvos for arg in config.flags(programa))
