@@ -2,6 +2,16 @@
 
 ## Em desenvolvimento
 
+- **Respiro entre blocos de faixa:** a saída sequencial/paralela insere
+  uma única linha em branco entre grupos concluídos sem criar uma linha
+  vazia antes da primeira faixa nem quebrar a escrita atômica dos workers.
+  Linhas vivas começam separadas, atualizam no mesmo lugar e deixam
+  espaço antes da próxima saída permanente.
+
+- **Rank de letras nativas:** `Tidal` e `Deezer` agora usam o mesmo nível
+  nativo que `Qobuz`; origem desconhecida continua protegida pelo contrato
+  de `--force`, em vez de ser presumida inferior.
+
 - **Dependências seguras da auditoria #117 (sem publicar):** `httpx>=0.29,<1`, `pytest>=9,<10`, `setuptools>=77,<85`, `vulture<3`, tetos sem piso compilado (`cryptography<52`, `Pillow<14`), compilados fora do iOS e action de publicação fixada por SHA; sem afetar o a-Shell.
 
 - **Auditoria semanal: novidades deduplicadas (sem publicar):** o
@@ -11,7 +21,6 @@
   só quando o fingerprint muda, sem auto-update; disparo manual com
   `somente-relatorio` é dry-run. Correções seguras do Ruff e PR
   `auditoria/semanal` preservados, nunca merge automático.
-
 - **Atalho: ajuda/versão global no repasse sem banner (sem
   publicar):** `udl deezer --help dl --atalho LINK` (idem
   `--version` e abreviações `--he`/`--vers` do qobuz/tidal) é

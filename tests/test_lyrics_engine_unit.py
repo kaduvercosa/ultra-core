@@ -1,37 +1,9 @@
-"""Testes unitários para qobuz_dl/lyrics_engine.py.
+"""Testes unitários para o motor de letras.
 
-POR QUE A FIXTURE `engine` USA UM SESSION FAKE EM VEZ DE `LyricsEngine()`
----------------------------------------------------------------------------
-`LyricsEngine.__init__` só cria um `httpx.Client(follow_redirects=True)`
-de verdade quando `session` é `None` -- o `__init__` NÃO faz nenhum
-`isinstance` check no valor passado, então qualquer objeto serve pra
-pular a criação do client real (ver `qobuz_dl/lyrics_engine.py`, linhas
-50-55). Criar um `httpx.Client` de verdade abre um contexto SSL (vários
-file descriptors). Nenhum dos testes abaixo faz requisição de rede
-nenhuma -- testam só formatação de LRC, extração de letra, gravação de
-arquivo/tag -- então o cliente HTTP é puro overhead aqui, e nem precisa
-existir de verdade.
-
-Uma primeira tentativa de correção usou uma fixture `scope="module"` com
-`LyricsEngine()` (client real, mas UM só pro módulo inteiro, fechado no
-teardown). Isso não resolveu: quando o setup de uma fixture levanta
-exceção, o pytest NÃO cacheia a falha -- ele tenta recriar a fixture pra
-cada teste que dependa dela. Então mesmo module-scoped, a criação do
-client real era retentada em todos os 8 testes, e cada tentativa disputa
-o mesmo orçamento de file descriptors já quase esgotado pela suíte
-inteira (812 testes antes deste arquivo) num ambiente com `ulimit -n`
-bem apertado (a-Shell/iOS).
-
-A fixture abaixo passa um `session` fake (`MagicMock()`), então
-`LyricsEngine.__init__` nunca cria um `httpx.Client` real -- este arquivo
-passa a contribuir com ZERO file descriptors de sessão HTTP pro
-processo, em vez de 1 (module-scoped) ou 8 (por teste). Isso resolve o
-`OSError: Too many open files` deste arquivo independente do que estiver
-vazando fds mais cedo na suíte -- mas não é a causa raiz: algo antes
-deste módulo ainda está deixando file descriptors abertos, e vale a pena
-rastrear separadamente (ex.: `ulimit -n` antes de rodar a suíte, ou
-localizar outros `httpx.Client`/arquivos não fechados em outros módulos
-de teste).
+A fixture injeta uma sessão fake para não abrir sockets ou descritores
+HTTP reais. Ela é function-scoped para isolar o cache de deduplicação
+positivo do motor: uma letra encontrada em um teste não pode fazer outro
+cenário passar dependendo da ordem aleatória da suíte.
 """
 
 from unittest.mock import MagicMock
@@ -42,7 +14,7 @@ import ultra_core.letras.engine as le_module
 from ultra_core.letras.engine import LyricsEngine
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def engine():
     eng = LyricsEngine(session=MagicMock())
     yield eng
@@ -426,12 +398,7 @@ def test_fetch_and_inject_qobuz_plain_failure(engine, tmp_path, monkeypatch):
     monkeypatch.setattr(engine, "_save_lrc_file", salvou)
     # Sem rede: as outras fontes nao devolvem nada.
     monkeypatch.setattr(engine, "_fetch_musixmatch_lyrics", lambda *args, **kwargs: None)
-    monkeypatch.setattr(
-        engine.session,
-        "get",
-        lambda *a, **k: MagicMock(status_code=404),
-        raising=False,
-    )
+    monkeypatch.setattr(engine, "_provider_lrclib", lambda *a, **k: None)
 
     result = engine.fetch_and_inject(
         str(audio_file),

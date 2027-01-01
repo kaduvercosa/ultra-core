@@ -834,7 +834,7 @@ class VigiaDemora:
 
     def _limpar_viva(self) -> None:
         if self._linha_viva and self._tty() and not self.config.json_modo:
-            self._escrever("\r\033[K")
+            self._escrever("\r\033[K\n")
         self._linha_viva = False
         # Redesenho imediato no próximo tick: quem limpa p/ imprimir
         # linha permanente não pode deixar a espera muda por ~1 s.
@@ -978,7 +978,8 @@ class VigiaDemora:
             if registro.ultimo_byte is not None:
                 registro.teve_stall = True
         linha = self._decorar(texto, permanente=False)
-        self._escrever("\r\033[K" + linha)
+        prefixo = "" if self._linha_viva else "\n"
+        self._escrever(prefixo + "\r\033[K" + linha)
         self._linha_viva = True
 
     def _garantir_tarefa(self) -> None:

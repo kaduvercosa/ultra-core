@@ -6,6 +6,8 @@ o que o programa injeta (nome do serviço nas métricas, qualidade).
 
 from __future__ import annotations
 
+from contextvars import copy_context
+
 import pytest
 
 from ultra_core.ui import TerminalUI
@@ -67,6 +69,40 @@ def test_caixa_um_espaco_antes_e_depois():
     ui, saida = terminal()
     ui.header("ÁLBUM", [("Título", "X")], lead=False)
     assert "".join(saida).startswith("╭")
+
+
+def test_step_inline_isola_primeira_linha_viva_e_nao_abre_novas_atualizacoes(monkeypatch):
+    from ultra_core.ui import terminal as terminal_mod
+
+    class TTY:
+        encoding = "utf-8"
+
+        def __init__(self):
+            self.texto = ""
+
+        def isatty(self):
+            return True
+
+        def write(self, texto):
+            self.texto += texto
+            return len(texto)
+
+        def flush(self):
+            pass
+
+    tty = TTY()
+    monkeypatch.setattr(terminal_mod.sys, "stdout", tty)
+    ui = TerminalUI(cor=False, unicode=False, largura=80)
+    ui.emit("antes")
+    ui.step_inline("aguardando")
+    assert "antes\n\n[*] aguardando" in tty.texto
+
+    ui.step_inline("ainda aguardando")
+    assert tty.texto.count("ainda aguardando") == 1
+    assert tty.texto.count("\n") == 2  # updates occupy the same physical line
+
+    ui.emit("resultado")
+    assert "\r\033[2K\nresultado\n" in tty.texto
 
 
 @pytest.mark.parametrize(
@@ -244,6 +280,48 @@ def test_arvore_paralela_bloco_atomico_snapshot():
         "           ├─ Origem   via Servico · 4 conexões\n"
         "           └─ Letras   sincronizadas · bilíngue PT\n"
     )
+
+
+def test_blocos_sequenciais_separados_sem_linha_vazia_inicial():
+    ui, saida = terminal()
+    for indice, titulo in ((1, "Primeira"), (2, "Segunda")):
+        token = ui.begin_track_view(parallel=False)
+        token_indice = ui.set_track_index(ui.format_index(indice, 2))
+        try:
+            ui.progress(f"Baixando: {titulo}")
+            ui.finish_track_view(titulo, True)
+        finally:
+            ui.reset_track_index(token_indice)
+            ui.end_track_view(token)
+
+    texto = "".join(saida)
+    assert not texto.startswith("\n")
+    assert texto.count("\n\n") == 1
+    assert "Concluído: Primeira\n\n[02/02] Baixando: Segunda" in texto
+
+
+def test_blocos_paralelos_separados_mesmo_se_as_tarefas_ja_comecaram():
+    ui, saida = terminal()
+    primeira = copy_context()
+    segunda = copy_context()
+    token_a = primeira.run(ui.begin_track_view, True)
+    indice_a = primeira.run(ui.set_track_index, ui.format_index(1, 2))
+    primeira.run(ui.progress, "Baixando: Primeira")
+    token_b = segunda.run(ui.begin_track_view, True)
+    indice_b = segunda.run(ui.set_track_index, ui.format_index(2, 2))
+    segunda.run(ui.progress, "Baixando: Segunda")
+
+    primeira.run(ui.finish_track_view, "Primeira", True)
+    segunda.run(ui.finish_track_view, "Segunda", True)
+    primeira.run(ui.end_track_view, token_a)
+    primeira.run(ui.reset_track_index, indice_a)
+    segunda.run(ui.end_track_view, token_b)
+    segunda.run(ui.reset_track_index, indice_b)
+
+    texto = "".join(saida)
+    assert not texto.startswith("\n")
+    assert texto.count("\n\n") == 1
+    assert "\n\n[02/02] └─ Concluído: Segunda\n" in texto
 
 
 def test_arvore_paralela_erro_de_letra_sai_no_quiet():

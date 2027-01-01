@@ -185,7 +185,17 @@ def altura_bruta(fallback: tuple[int, int] = FALLBACK) -> int:
 class _VistaFaixa:
     """Estado de apresentação de UMA faixa (local à tarefa, via contextvars)."""
 
-    __slots__ = ("aberto", "audio", "erro", "existente", "letras", "paralelo", "ramos")
+    __slots__ = (
+        "aberto",
+        "audio",
+        "erro",
+        "existente",
+        "letras",
+        "paralelo",
+        "ramos",
+        "saida_iniciada",
+        "separada_do_anterior",
+    )
 
     def __init__(self, paralelo: bool) -> None:
         self.paralelo = bool(paralelo)
@@ -195,6 +205,8 @@ class _VistaFaixa:
         self.aberto = False  # sequencial: há ├─ impresso sem o └─ final
         self.erro = False  # erro de letra: o bloco sai mesmo em --quiet
         self.ramos: dict[str, list[str]] = {}  # ramos extras anotados
+        self.saida_iniciada = False
+        self.separada_do_anterior = False
 
 
 class TerminalUI:
@@ -238,9 +250,11 @@ class TerminalUI:
         self.espelho = espelho
         self.ui_mode = ui_mode
         self.layout_interativo = layout_interativo
-        self.print_lock = threading.Lock()
+        self.print_lock = threading.RLock()
         self._pending_status = False
         self._ultima_linha_vazia = False
+        self._teve_saida = False
+        self._blocos_faixa_emitidos = False
         self._indice = contextvars.ContextVar("ui_indice_faixa", default="")
         self._vista: contextvars.ContextVar[_VistaFaixa | None] = contextvars.ContextVar(
             "ui_vista_faixa", default=None
@@ -267,6 +281,10 @@ class TerminalUI:
 
         ``color`` é o nome que o qobuz já usa; ``cor`` é o mesmo parâmetro.
         """
+        self._pending_status = False
+        self._ultima_linha_vazia = False
+        self._teve_saida = False
+        self._blocos_faixa_emitidos = False
         if accent is not None:
             self._accent_base = accent if isinstance(accent, Accent) else Accent.de_texto(accent)
         if quiet is not None:
@@ -399,14 +417,15 @@ class TerminalUI:
         except Exception:
             self.espelho = None  # espelho com defeito se desliga sozinho
 
-    def _limpar_pendente(self) -> None:
+    def _limpar_pendente(self, *, avancar: bool = True) -> None:
         if self._pending_status:
             self._pending_status = False
             try:
-                sys.stdout.write("\r\033[2K")
+                sys.stdout.write("\r\033[2K" + ("\n" if avancar else ""))
                 sys.stdout.flush()
             except Exception:
                 pass
+            self._ultima_linha_vazia = avancar
         # A linha viva da demora (stderr, sem "\n") também sai antes
         # de qualquer linha permanente: sem isto o print cola no fim
         # dela e as duas viram uma linha física só. Ela redesenha no
@@ -420,6 +439,18 @@ class TerminalUI:
 
     def _registrar(self, texto: Any, fim: str) -> None:
         self._ultima_linha_vazia = fim == "\n" and (str(texto) == "" or str(texto).endswith("\n"))
+        self._teve_saida = self._teve_saida or bool(str(texto)) or bool(fim)
+
+    def _prefixo_inicial_faixa(self, texto: Any) -> str:
+        """Separa a primeira saída da faixa do bloco concluído anterior."""
+        vista = self._vista.get()
+        if vista is None or vista.saida_iniciada or not str(texto):
+            return ""
+        vista.saida_iniciada = True
+        if self._blocos_faixa_emitidos and not vista.separada_do_anterior:
+            vista.separada_do_anterior = True
+            return "" if self._ultima_linha_vazia else "\n"
+        return ""
 
     def emit(self, texto: Any = "", end: str = "\n") -> None:
         """Único ponto de escrita; respeita ``--quiet``."""
@@ -428,16 +459,18 @@ class TerminalUI:
             return
         with self.print_lock:
             self._limpar_pendente()
-            self._saida(str(texto), end)
-            self._registrar(texto, end)
+            texto_saida = self._prefixo_inicial_faixa(texto) + str(texto)
+            self._saida(texto_saida, end)
+            self._registrar(texto_saida, end)
 
     def emit_always(self, texto: Any = "", end: str = "\n") -> None:
         """Igual a :meth:`emit`, ignorando ``--quiet`` (erros, prompts)."""
         self._espelhar(texto)
         with self.print_lock:
             self._limpar_pendente()
-            self._saida(str(texto), end)
-            self._registrar(texto, end)
+            texto_saida = self._prefixo_inicial_faixa(texto) + str(texto)
+            self._saida(texto_saida, end)
+            self._registrar(texto_saida, end)
 
     def emit_json(self, dados: Any) -> None:
         """JSON (UTF-8, recuo 2) no stdout, mesmo com ``--quiet``."""
@@ -463,8 +496,15 @@ class TerminalUI:
             self.step(mensagem)
             return
         with self.print_lock:
-            self._limpar_pendente()
-            self._saida(self._tagged(self.accent.escape, "*", mensagem)[0], "")
+            primeira = not self._pending_status
+            self._limpar_pendente(avancar=False)
+            texto = self._tagged(self.accent.escape, "*", mensagem)[0]
+            prefixo_faixa = self._prefixo_inicial_faixa(texto)
+            separar = primeira and self._teve_saida and not self._ultima_linha_vazia and not prefixo_faixa
+            prefixo_viva = "\n" if separar else ""
+            texto = prefixo_faixa + prefixo_viva + texto
+            self._saida(texto, "")
+            self._registrar(texto, "")
             self._pending_status = True
 
     # -- índice e vista da faixa ---------------------------------------------
@@ -880,11 +920,31 @@ class TerminalUI:
             linhas += [f"{recuo}{self.faint(continuacao + p)}" for p in partes[1:]]
         return linhas
 
+    def _emit_bloco_faixa(self, texto: str, vista: _VistaFaixa, sempre: bool = False) -> None:
+        """Emite uma faixa inteira sem misturar workers e separa blocos."""
+        if self.quiet and not sempre:
+            return
+        with self.print_lock:
+            prefixo = ""
+            dentro_da_vista = self._vista.get() is vista
+            if dentro_da_vista and self._blocos_faixa_emitidos and not vista.separada_do_anterior:
+                if not self._ultima_linha_vazia:
+                    prefixo = "\n"
+                vista.separada_do_anterior = True
+            escrever = self.emit_always if sempre else self.emit
+            escrever(prefixo + texto)
+            if dentro_da_vista:
+                self._blocos_faixa_emitidos = True
+                vista.separada_do_anterior = True
+
     def _emit_bloco(self, titulo: Any, vista: _VistaFaixa, concluida: bool = True) -> None:
         # Uma escrita só: faixas em paralelo não misturam linhas. Com erro
         # de letra no bloco, sai mesmo em --quiet (erro não some).
-        escrever = self.emit_always if vista.erro else self.emit
-        escrever("\n".join(self._linhas_do_bloco(titulo, vista, concluida)))
+        self._emit_bloco_faixa(
+            "\n".join(self._linhas_do_bloco(titulo, vista, concluida)),
+            vista,
+            sempre=vista.erro,
+        )
 
     def finish_track_view(self, title: Any, success: bool) -> None:
         """Fecha a árvore: UM só ``└─`` por faixa, sempre na última linha.
@@ -905,9 +965,15 @@ class TerminalUI:
             return
         if success:
             self._emit_kind("done", self.tail(f"{self.tree_last()} Concluído: {title}", ""))
+            if not self.quiet:
+                self._blocos_faixa_emitidos = True
+            vista.separada_do_anterior = True
             vista.aberto = False
         elif vista.aberto:
             self._emit_kind("warn", self.tail(f"{self.tree_last()} Não concluída: {title}", ""))
+            if not self.quiet:
+                self._blocos_faixa_emitidos = True
+            vista.separada_do_anterior = True
             vista.aberto = False
 
     # -- caixas/painéis ---------------------------------------------------------
