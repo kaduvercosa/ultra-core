@@ -22,6 +22,8 @@ from ultra_core.letras import destinos_letra
 from ultra_core.letras.engine import LyricsCandidate, LyricsEngine
 from ultra_core.letras.provedores import OpcoesLetra
 from ultra_core.letras.ttml import (
+    LetraEstruturada,
+    LinhaLetra,
     aplicar_derivados_letra,
     campo_eh_traducao_exata_da_principal,
     letra_de_lrcs,
@@ -1058,3 +1060,124 @@ class TestJuntasSeparadas:
         if local == "ambos":
             # Sidecar .lrc é arquivo único: segue juntas.
             assert PRINCIPAL in (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
+
+
+class TestDevin127:
+    def test_separadas_volta_juntas_sem_force_nao_duplica(self, tmp_path):
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        gravar_tags(
+            arquivo,
+            {
+                "LYRICS": ORIGINAL,
+                "LYRICS-PT": TRADUCAO,
+                "LYRICS_LANG": "en+pt",
+                "LYRICS_BILINGUAL": "1",
+                "LYRICS_SOURCE": "Qobuz",
+                "COMMENT": COMENTARIO_CAMPO,
+            },
+        )
+        resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida")
+        assert resultado.alterou is False
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [ORIGINAL]
+        assert lidas["LYRICS-PT"] == [TRADUCAO]
+
+    def test_alternativa_sem_force_conversao_linha_nao_perde_intercalada(self, tmp_path):
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        principal_word = (
+            "[00:01.000]<00:01.000>Hello <00:01.300>world\n"
+            "[00:01.000]<00:01.000>Olá <00:01.300>mundo\n"
+            "[00:03.000]Again\n[00:03.000]De novo"
+        )
+        ttml_alternativa = renderizar_ttml(
+            LetraEstruturada(
+                linhas=(
+                    LinhaLetra(texto="Hello world", inicio_ms=1000, traducao="Oi mundo"),
+                    LinhaLetra(texto="Again", inicio_ms=3000, traducao="Outra vez"),
+                ),
+                idioma_original="en",
+                idioma_traducao="pt",
+                tipo_traducao="humana",
+            )
+        )
+        gravar_tags(
+            arquivo,
+            {
+                "LYRICS": principal_word,
+                "LYRICS-PT": ALTERNATIVA,
+                "LYRICS_TTML": ttml_alternativa,
+                "LYRICS_LANG": "en+pt",
+                "LYRICS_BILINGUAL": "1",
+                "LYRICS_SOURCE": "Qobuz",
+                "COMMENT": COMENTARIO_CAMPO,
+            },
+            opcoes=OpcoesTags(lyrics_word_sync=True),
+        )
+        aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", lyrics_separate_translation=True)
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [PRINCIPAL]  # juntas por linha, sem perder
+        assert lidas["LYRICS-PT"] == [ALTERNATIVA]
+
+    def test_force_separadas_word_preserva_tempos_palavra_traducao(self, tmp_path):
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        principal_word = (
+            "[00:01.000]<00:01.000>Hello <00:01.300>world\n"
+            "[00:01.000]<00:01.000>Olá <00:01.300>mundo\n"
+            "[00:03.000]Again\n[00:03.000]De novo"
+        )
+        gravar_tags(
+            arquivo,
+            {
+                "LYRICS": principal_word,
+                "LYRICS_LANG": "en+pt",
+                "LYRICS_BILINGUAL": "1",
+                "LYRICS_SOURCE": "Qobuz",
+                "COMMENT": COMENTARIO_CAMPO,
+            },
+            opcoes=OpcoesTags(lyrics_word_sync=True),
+        )
+        aplicar_derivados_letra(
+            arquivo,
+            formato="lrc",
+            local="embutida",
+            forcar=True,
+            lyrics_word_sync=True,
+            lyrics_separate_translation=True,
+        )
+        lidas = ler_tags(arquivo)
+        assert "<00:01.300>world" in lidas["LYRICS"][0]
+        assert lidas["LYRICS-PT"] == ["[00:01.000]<00:01.000>Olá <00:01.300>mundo\n[00:03.000]De novo"]
+
+    def test_campo_novo_tempos_da_principal_final_corrigida(self, tmp_path):
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        ttml = renderizar_ttml(
+            LetraEstruturada(
+                linhas=(
+                    LinhaLetra(texto="Hello world", inicio_ms=1000),
+                    LinhaLetra(texto="Again", inicio_ms=110000),
+                ),
+                idioma_original="en",
+            )
+        )
+        gravar_tags(
+            arquivo,
+            {
+                "LYRICS": (
+                    "[00:01.000]Hello world\n[00:01.000]Olá mundo\n[02:07.000]Again\n[02:07.000]De novo"
+                ),
+                "LYRICS_LANG": "en+pt",
+                "LYRICS_BILINGUAL": "1",
+                "LYRICS_SOURCE": "LRCLIB",
+                "LYRICS_TTML": ttml,
+            },
+        )
+        aplicar_derivados_letra(
+            arquivo,
+            formato="lrc",
+            local="embutida",
+            duracao=120,
+            lyrics_separate_translation=True,
+        )
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == ["[00:01.000]Hello world\n[01:50.000]Again"]
+        assert lidas["LYRICS-PT"] == ["[00:01.000]Olá mundo\n[01:50.000]De novo"]
