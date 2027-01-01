@@ -603,32 +603,66 @@ def to_word_lrc(doc: TTMLDocument) -> str:
     return "\n".join(out)
 
 
-def pick_translation_lang(doc: TTMLDocument, target: str = "pt-br"):
+def pick_translation_lang(doc: TTMLDocument, target: str = "pt-br", *, automatica_optin: bool = False):
     """Idioma da traducao embutida a usar (ou None).
 
-    pt-BR tem prioridade; depois pt generico e outras variantes pt-*. Uma
-    traducao em outro idioma (ex.: en-US) nunca substitui a pedida, e musica
-    que ja esta no idioma-alvo nao precisa de traducao.
+    Hierarquia do alvo (padrão pt-BR): tradução humana no alvo >
+    automática no alvo com opt-in > humana fora do alvo (reserva: a
+    cascata segue procurando o alvo, mas ela vence a monolíngue) >
+    automática no alvo sem opt-in (último recurso, nunca promovida
+    sobre humana). pt-BR tem prioridade sobre pt genérico e outras
+    variantes pt-* dentro do mesmo tipo; humana vence automática
+    mesmo de variante menos específica. Sem alvo pedido (``""``
+    explícito) ou música já no alvo, nenhuma tradução entra -- fora
+    do alvo só é reserva quando há alvo. Automática fora do alvo
+    nunca entra.
     """
     target = (target or "").strip().lower()
     if not target:
         return None
     base = target.split("-")[0]
-    if (doc.language or "").lower().split("-")[0] == base:
+    original = (doc.language or "").lower().split("-")[0]
+    if original == base:
         return None
 
-    available = {lang.lower(): lang for lang in doc.translations}
+    available = {lang.lower(): lang for lang in doc.translations if doc.translations[lang]}
     order = ["pt-br", "pt"] if base == "pt" else [target, base]
-    # Tradução não automática vence a automática, mesmo de uma variante menos
-    # específica (pt humana antes de pt-BR automática).
-    for aceita_automatica in (False, True):
-        candidatas = [w for w in order if w in available]
-        candidatas += [low for low in sorted(available) if low.startswith(base + "-")]
-        for low in candidatas:
+    candidatas_alvo = [w for w in order if w in available]
+    candidatas_alvo += [
+        low for low in sorted(available) if low.startswith(base + "-") and low not in candidatas_alvo
+    ]
+
+    def _do_alvo(automatica: bool):
+        for low in candidatas_alvo:
             lang = available[low]
-            if aceita_automatica or not translation_is_automatic(doc, lang):
+            if translation_is_automatic(doc, lang) == automatica:
                 return lang
-    return None
+        return None
+
+    humana_alvo = _do_alvo(False)
+    if humana_alvo:
+        return humana_alvo
+    automatica_alvo = _do_alvo(True)
+    if automatica_alvo and automatica_optin:
+        return automatica_alvo
+    # Humana fora do alvo como reserva (EN primeiro, depois ordem
+    # determinística): sem PT, ela ainda é classe melhor que a
+    # monolíngue e a cascata continua procurando PT nas próximas
+    # fontes. Romanização (Latn), idioma do original e desconhecido
+    # não são tradução utilizável.
+    fora = []
+    for low, lang in available.items():
+        partes = low.replace("_", "-").split("-")
+        if (
+            partes[0] in (base, original, "", "unknown", "translated", "und", "unk", "zxx")
+            or "latn" in partes[1:]
+            or translation_is_automatic(doc, lang)
+        ):
+            continue
+        fora.append(lang)
+    if fora:
+        return min(fora, key=lambda lang: (lang.lower().split("-")[0] != "en", lang.lower()))
+    return automatica_alvo
 
 
 def translation_is_automatic(doc: TTMLDocument, lang: str) -> bool:

@@ -352,6 +352,21 @@ CHAVES_COMUNS: tuple[ChaveConfig, ...] = (
         opcoes=("embutida", "arquivo", "ambos"),
         descricao="local da letra: embutida, arquivo ou ambos",
     ),
+    # Campo separado só da tradução é opt-in: padrão false grava só a
+    # principal bilíngue intercalada (Neutron); true acrescenta o
+    # campo LYRICS-<LANG> além dela, só quando há LRC embutida na
+    # matriz lyrics_format x lyrics_location. --force com false
+    # remove campo antigo só se exatamente igual à tradução já na
+    # principal; alternativa diferente é preservada.
+    ChaveConfig(
+        "lyrics_separate_translation",
+        "bool",
+        "false",
+        descricao=(
+            "campo separado LYRICS-<LANG> só da tradução além da principal "
+            "intercalada (false = só principal; true = campo, só com LRC embutida)"
+        ),
+    ),
     # Legada: lyrics_ttml=true migra para formato=ambos e local=ambos
     # (superset do sidecar antigo, sem apagar nada); não entra no
     # completar -- quem manda são lyrics_format/lyrics_location.

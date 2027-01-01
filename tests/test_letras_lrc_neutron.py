@@ -127,7 +127,9 @@ def test_sidecar_bilingue_completa_embutida_e_fica_intacto(tmp_path):
     sidecar = tmp_path / "faixa.lrc"
     conteudo = f"[by:Qobuz]\n[la:en+pt]\n{INTERCALADA}\n"
     sidecar.write_text(conteudo, encoding="utf-8")
-    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida")
+    resultado = aplicar_derivados_letra(
+        arquivo, formato="lrc", local="embutida", lyrics_separate_translation=True
+    )
     assert resultado.principal_acrescentada is True
     lidas = ler_tags(arquivo)
     assert lidas["LYRICS"] == [INTERCALADA]
@@ -241,7 +243,9 @@ def test_motor_nao_rebaixa_monolingue_com_campo_e_converte_local(tmp_path):
     assert resultado["bilingual"] is True
     lidas = ler_tags(arquivo)
     assert lidas["LYRICS"] == [INTERCALADA]
-    assert lidas["LYRICS-PT"] == [TRADUCAO]
+    # --force sem opt-in: campo exatamente igual à tradução já
+    # intercalada sai; a principal bilíngue fica intacta.
+    assert "LYRICS-PT" not in lidas
     assert not (tmp_path / "faixa.lrc").exists()
 
 
@@ -557,7 +561,13 @@ def test_campo_nos_tempos_da_principal(tmp_path):
         "[00:04.000]Again\n[00:04.000]De novo\n",
         encoding="utf-8",
     )
-    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", lyrics_word_sync=True)
+    resultado = aplicar_derivados_letra(
+        arquivo,
+        formato="lrc",
+        local="embutida",
+        lyrics_word_sync=True,
+        lyrics_separate_translation=True,
+    )
     assert resultado.principal_atualizada is True
     lidas = ler_tags(arquivo)
     assert "[00:01.000]Olá mundo" in lidas["LYRICS"][0]
@@ -582,7 +592,7 @@ def test_campo_nos_tempos_da_principal_no_padrao(tmp_path):
         "[00:04.000]Again\n[00:04.000]De novo\n",
         encoding="utf-8",
     )
-    aplicar_derivados_letra(arquivo, formato="lrc", local="embutida")
+    aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", lyrics_separate_translation=True)
     lidas = ler_tags(arquivo)
     assert "[00:02.000]Hello world" in lidas["LYRICS"][0]
     assert "<00:01.000>" not in lidas["LYRICS"][0]
@@ -603,7 +613,9 @@ def test_campo_nao_confunde_versos_simultaneos_sem_traducao(tmp_path):
         idioma_traducao="pt",
     )
     gravar_tags(arquivo, {"LYRICS_TTML": renderizar_ttml(estruturada, fonte="Qobuz")})
-    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida")
+    resultado = aplicar_derivados_letra(
+        arquivo, formato="lrc", local="embutida", lyrics_separate_translation=True
+    )
     assert resultado.principal_acrescentada is True
     lidas = ler_tags(arquivo)
     assert "Hear my voice" in lidas["LYRICS"][0]

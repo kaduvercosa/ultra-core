@@ -250,7 +250,9 @@ def test_musixmatch_sem_traducao_nao_derruba_o_binilyrics():
     eng = _cascata(bini=_cand("BiniLyrics"), mxm=_cand("Musixmatch"))
     r = _rodar(eng)
     assert r["source"] == "BiniLyrics" and r["bilingual"] is False
-    assert not eng._provider_lrclib.called  # LRCLIB nao traduz: nem e' consultada
+    # LRCLIB não traduz, mas é consultada: original PT (classe 0)
+    # venceria a reserva monolíngue; sem ele, a reserva entrega.
+    assert eng._provider_lrclib.called
 
 
 def test_musixmatch_sem_nada_entrega_o_binilyrics():

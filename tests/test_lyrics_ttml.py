@@ -260,6 +260,7 @@ class TestTags:
                 campo_traducao="LYRICS-PT",
                 texto_traducao=TRADUCAO,
                 ttml_gravado=True,
+                lyrics_separate_translation=True,
             ),
         )
         lidas = ler_tags(arquivo)
@@ -280,11 +281,19 @@ class TestTags:
     def test_campo_derivado_sem_explicito(self, arquivo):
         gravar_tags_e_letra(
             arquivo,
-            letra=LetraEmbutida(texto=PRINCIPAL, fonte="Qobuz", idioma="en+pt", bilingue=True),
+            letra=LetraEmbutida(
+                texto=PRINCIPAL,
+                fonte="Qobuz",
+                idioma="en+pt",
+                bilingue=True,
+                lyrics_separate_translation=True,
+            ),
         )
         assert ler_tags(arquivo)["LYRICS-PT"] == [TRADUCAO]
 
-    def test_troca_sem_traducao_limpa_campo_obsoleto(self, arquivo):
+    def test_troca_sem_traducao_preserva_campo_alternativo(self, arquivo):
+        # Campo existente é alternativa: trocar a principal sem
+        # tradução não apaga o campo (só --force tira duplicata exata).
         gravar_tags(arquivo, {"LYRICS": PRINCIPAL, "LYRICS-PT": TRADUCAO})
         gravar_tags_e_letra(
             arquivo,
@@ -292,7 +301,7 @@ class TestTags:
         )
         lidas = ler_tags(arquivo)
         assert lidas["LYRICS"] == [ORIGINAL]
-        assert "LYRICS-PT" not in lidas
+        assert lidas["LYRICS-PT"] == [TRADUCAO]
 
     def test_remocao_do_campo_e_da_principal(self, arquivo):
         gravar_tags(arquivo, {"LYRICS": PRINCIPAL, "LYRICS-PT": TRADUCAO, "TITLE": "X"})
@@ -334,7 +343,11 @@ class TestTags:
 # ------------------------------------------------------------------ motor
 class TestMotor:
     def _engine(self, tmp_path, **settings):
-        base = {"lyrics_translation_lang": "pt", "lyrics_ttml": False}
+        base = {
+            "lyrics_translation_lang": "pt",
+            "lyrics_ttml": False,
+            "lyrics_separate_translation": True,
+        }
         base.update(settings)
         return LyricsEngine(session=MagicMock(), settings=SimpleNamespace(**base))
 
@@ -431,20 +444,20 @@ class TestRetroativo:
                 "COMMENT": "Letra: Qobuz (sincronizada, bilíngue EN+PT)",
             },
         )
-        resultado = aplicar_derivados_letra(arquivo, gravar_ttml=True)
+        resultado = aplicar_derivados_letra(arquivo, gravar_ttml=True, lyrics_separate_translation=True)
         assert resultado.campo_acrescentado and resultado.ttml_acrescentado
         assert resultado.campo_traducao == "LYRICS-PT"
         lidas = ler_tags(arquivo)
         assert lidas["LYRICS"] == [PRINCIPAL] and lidas["LYRICS-PT"] == [TRADUCAO]
         assert "campo LYRICS-PT, TTML arquivo" in lidas["COMMENT"][0]
         assert caminho_sidecar(arquivo).is_file()
-        segunda = aplicar_derivados_letra(arquivo, gravar_ttml=True)
+        segunda = aplicar_derivados_letra(arquivo, gravar_ttml=True, lyrics_separate_translation=True)
         assert segunda.alterou is False
         assert ler_tags(arquivo) == lidas
 
     def test_sem_ttml_quando_desligado(self, tmp_path):
         arquivo = self._arquivo_com_principal(tmp_path)
-        resultado = aplicar_derivados_letra(arquivo, gravar_ttml=False)
+        resultado = aplicar_derivados_letra(arquivo, gravar_ttml=False, lyrics_separate_translation=True)
         assert resultado.campo_acrescentado and resultado.ttml is None
         assert not (tmp_path / "faixa.ttml").exists()
 
@@ -529,7 +542,10 @@ class TestProvedoresEstruturados:
         engine = LyricsEngine(
             session=MagicMock(),
             settings=SimpleNamespace(
-                lyrics_translation_lang="pt", lyrics_ttml=True, lyrics_providers=("qobuz",)
+                lyrics_translation_lang="pt",
+                lyrics_ttml=True,
+                lyrics_providers=("qobuz",),
+                lyrics_separate_translation=True,
             ),
         )
         resultado = engine.fetch_and_inject(
@@ -805,7 +821,7 @@ class TestDevin80:
                 "LYRICS_BILINGUAL": "1",
             },
         )
-        resultado = aplicar_derivados_letra(audio)
+        resultado = aplicar_derivados_letra(audio, lyrics_separate_translation=True)
         assert resultado.campo_acrescentado is True
         tags = ler_tags(audio)
         assert tags["ARTIST"] == ["Ana", "Bia"]
@@ -928,7 +944,9 @@ class TestFormatoLocal:
 
         return LyricsEngine(
             session=MagicMock(),
-            settings=OpcoesLetra(lyrics_format=formato, lyrics_location=local),
+            settings=OpcoesLetra(
+                lyrics_format=formato, lyrics_location=local, lyrics_separate_translation=True
+            ),
         )
 
     @pytest.mark.parametrize(
@@ -973,7 +991,12 @@ class TestFormatoLocal:
             "embedded_ttml": False,
             "translation_field": None,
         }
-        assert engine._deliver(arquivo, candidata, result, destinos=destinos_letra(formato, local))
+        assert engine._deliver(
+            arquivo,
+            candidata,
+            result,
+            destinos=destinos_letra(formato, local, lyrics_separate_translation=True),
+        )
         tags = ler_tags(arquivo)
         presentes = {chave for chave in ("LYRICS", "LYRICS-PT", "LYRICS_TTML") if chave in tags}
         presentes |= {nome for nome in ("arquivo.lrc", "arquivo.ttml") if (tmp_path / nome).exists()}
@@ -1014,7 +1037,9 @@ class TestFormatoLocal:
                 "LYRICS_SOURCE": "Qobuz",
             },
         )
-        resultado = aplicar_derivados_letra(arquivo, formato="ambos", local="ambos")
+        resultado = aplicar_derivados_letra(
+            arquivo, formato="ambos", local="ambos", lyrics_separate_translation=True
+        )
         assert resultado.campo_acrescentado is True
         assert resultado.ttml_embutido_acrescentado is True
         assert resultado.ttml_acrescentado is True
@@ -1024,7 +1049,9 @@ class TestFormatoLocal:
         assert 'xml:lang="pt-BR"' in tags["LYRICS_TTML"][0]
         assert "TTML embutido, TTML arquivo" in tags["COMMENT"][0]
         assert (tmp_path / "faixa.lrc").exists() and (tmp_path / "faixa.ttml").exists()
-        de_novo = aplicar_derivados_letra(arquivo, formato="ambos", local="ambos")
+        de_novo = aplicar_derivados_letra(
+            arquivo, formato="ambos", local="ambos", lyrics_separate_translation=True
+        )
         assert de_novo.alterou is False
 
     def test_retroativo_ttml_embutido_gera_principal_lrc(self, tmp_path):
@@ -1039,7 +1066,9 @@ class TestFormatoLocal:
                 "LYRICS_SOURCE": "Qobuz",
             },
         )
-        resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida")
+        resultado = aplicar_derivados_letra(
+            arquivo, formato="lrc", local="embutida", lyrics_separate_translation=True
+        )
         assert resultado.principal_acrescentada is True
         assert resultado.campo_acrescentado is True
         tags = ler_tags(arquivo)
@@ -1106,7 +1135,9 @@ class TestDevinFormato:
         assert tags["LYRICS_LANG"] == ["en+pt"]
         assert tags["LYRICS_SOURCE"] == ["Qobuz"]
         # Retroativo do campo usa o idioma da LRC, não o do TTML novo.
-        resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida")
+        resultado = aplicar_derivados_letra(
+            arquivo, formato="lrc", local="embutida", lyrics_separate_translation=True
+        )
         assert resultado.campo_traducao == "LYRICS-PT"
 
     def test_retroativo_sidecar_reaproveita_ttml_embutido(self, tmp_path):
@@ -1146,7 +1177,9 @@ class TestDevinFormato:
 
         arquivo = flac_minimo(tmp_path / "faixa.flac")
         gravar_tags(arquivo, {"LYRICS_TTML": renderizar_ttml(estruturada())})
-        resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida")
+        resultado = aplicar_derivados_letra(
+            arquivo, formato="lrc", local="embutida", lyrics_separate_translation=True
+        )
         assert resultado.campo_traducao == "LYRICS-PT"
         assert ler_tags(arquivo)["LYRICS"] == [PRINCIPAL]
 

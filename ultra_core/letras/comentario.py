@@ -103,6 +103,21 @@ def campo_da_linha(text: str | Iterable[object] | None) -> str | None:
     return match.group(1) if match else None
 
 
+def remover_campo_da_linha(text: str | Iterable[object] | None, campo: object) -> str:
+    """Texto do COMMENT sem o sufixo ``campo LYRICS-<LANG>`` nomeado.
+
+    Só o sufixo daquele campo sai (``..., campo LYRICS-PT, TTML)`` vira
+    ``..., TTML)``); o resto da linha e as outras linhas ficam byte a
+    byte. Sem o sufixo, devolve o texto como veio.
+    """
+    texto = text if isinstance(text, str) else "\n".join(str(part) for part in text or [])
+    nome = str(campo or "").strip().upper()
+    if not nome:
+        return texto
+    padrao = re.compile(rf",\s*campo\s+{re.escape(nome)}\b|\bcampo\s+{re.escape(nome)}\s*,\s*")
+    return padrao.sub("", texto)
+
+
 _IDIOMA_NA_LINHA_RE = re.compile(
     r"\(sincronizada,\s*(?:bilíngue\s+)?([A-Za-z]{2,3}(?:-[A-Za-z]{2,4})?"
     r"(?:\+[A-Za-z]{2,3}(?:-[A-Za-z]{2,4})?)?)\b"

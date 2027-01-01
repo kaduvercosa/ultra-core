@@ -42,7 +42,14 @@ dependência deles, junto com o comando `udl`/`ultra-dl`.
 > `lyrics_word_sync=false` por padrão (ausência, config
 > exemplo/completar e docs); só `true` explícito preserva palavra,
 > senão LRC estendido/TTML vira linha preservando timestamp da
-> linha e tradução no mesmo timestamp. A **0.10.7 está publicada** (2026-12-29,
+> linha e tradução no mesmo timestamp. Campo separado só da tradução
+> é opt-in na `master` sem publicar:
+> `lyrics_separate_translation=false` por padrão grava só a principal
+> bilíngue intercalada intacta (Neutron); `true` acrescenta o campo
+> `LYRICS-<LANG>` além dela, só com LRC embutida na matriz
+> formato x local. `--force` com `false` remove campo antigo só se
+> exatamente igual à tradução já na principal, preservando
+> alternativa diferente. A **0.10.7 está publicada** (2026-12-29,
 > release `v0.10.7` com notas integrais do changelog
 > automático). A 0.10.6 trouxe o
 > **formato/local das letras** no papel do núcleo: a
@@ -508,9 +515,17 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
   automática opt-in > EN/outra humana > monolíngue, por classe de
   idioma antes do rank da fonte, na cascata, no retroativo e no
   `--force`. Bilíngue fora do alvo é reserva (não encerra a busca;
-  TTML EN rotulado PT idem), o Qobuz só entrega tradução no alvo,
-  existente es+en sobe p/ PT e PT gravada nunca é rebaixada. Ficou
-  fora do alvo, o resultado marca `translation_pending` e
+  TTML EN rotulado PT idem, e adaptadores TTML devolvem humana fora
+  do alvo como reserva quando não há PT), o Qobuz só entrega
+  tradução no alvo, existente es+en sobe p/ PT e PT gravada nunca é
+  rebaixada. Sidecar/TTML/campo PT humana local vence principal EN
+  sem rede e sem `--force`, só nos destinos pedidos; bilíngue
+  `en+unknown` pode já ser PT e não é apagada por automática
+  opt-in nem humana fora do alvo; automática PT de TTML sem opt-in
+  não promove sobre humana (só último recurso) e a já gravada fica
+  protegida; fonte sem tradução (LRCLIB) não é pulada, pois
+  original PT vence a reserva. Ficou fora do alvo provado, o
+  resultado marca `translation_pending` e
   `pendencia_traducao_letra()` sinaliza p/ o modo `tags`, sem rede.
 - Tradução automática **opt-in** (`lyrics_auto_translation`, desligada por
   padrão): sem tradução humana de nenhuma fonte, a melhor letra ganha
@@ -529,16 +544,19 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
   `UNSYNCEDLYRICS` novo nunca gravado e o existente só sai ao
   lado de principal sincronizada válida) e em
   arquivo `.lrc`, com pausas instrumentais `♪ ♪ ♪`. A principal é
-  sempre o LRC intercalado; com tradução estruturada inequívoca, o
-  campo `LYRICS-<LANG>` (ex.: `LYRICS-PT`) só da tradução acompanha
-  por padrão e o COMMENT (slot 07) nomeia `campo LYRICS-PT`.
+  sempre o LRC intercalado; o campo `LYRICS-<LANG>` (ex.:
+  `LYRICS-PT`) só da tradução é opt-in
+  (`lyrics_separate_translation=false` por padrão = só a principal;
+  `true` = campo além dela, só com LRC embutida) e o COMMENT
+  (slot 07) nomeia `campo LYRICS-PT` só quando ele existe de fato.
 - **Formato x local independentes** (`lyrics_format=lrc|ttml|ambos`,
   `lyrics_location=embutida|arquivo|ambos`, padrão `lrc`+`embutida`;
   `lyrics_word_sync=false` por padrão e independente (ausência,
   config exemplo/completar e docs; explícito `true` preservado);
   `lyrics_ttml=true` legado migra
   para ambos/ambos sem apagar nada): LRC embutida é a principal
-  intercalada + campo `LYRICS-<LANG>`, TTML embutido vai no campo
+  intercalada (campo `LYRICS-<LANG>` só com
+  `lyrics_separate_translation=true`), TTML embutido vai no campo
   `LYRICS_TTML` (FLAC Vorbis, MP3 TXXX, M4A freeform), arquivo é
   sidecar `.lrc`/`.ttml`; destino fora da matriz nunca apaga o
   existente. TTML com
@@ -553,7 +571,11 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
   principal/sidecar monolíngue ou plano para a bilíngue intercalada
   de timestamps iguais sem rebaixar, e com `forcar=True` converte
   campo/intercalada com timestamps diferentes pareando pela ordem;
-  campo/TTML/sidecar fora do destino nunca é apagado, idempotente.
+  com o opt-in desligado, `forcar=True` também remove campo antigo
+  só se exatamente igual à tradução já na principal final
+  (alternativa diferente preservada, inclusive multivalor/outro
+  idioma); campo/TTML/sidecar fora do destino nunca é apagado,
+  idempotente.
   `save_lrc` é legado: não entra no `config completar` e o valor
   lido deriva de `lyrics_location` (embutida = `false`), sem vazar
   destino arquivo; explícito antigo sem local migra o local.
@@ -829,6 +851,8 @@ engine = LyricsEngine(
     # Só sincronizada, sempre: only_synced_lyrics=False antigo é
     # normalizado para True e não libera plana nenhuma.
     # lyrics_word_sync=False é o padrão; True explícito mantém palavra.
+    # lyrics_separate_translation=False é o padrão (só principal
+    # intercalada); True explícito acrescenta o campo LYRICS-<LANG>.
     settings=OpcoesLetra(lyrics_translation_lang="pt-BR"),
     # fetch_and_inject(..., total_budget=45) põe um prazo total opcional
     # na cascata (provedores + tradução automática): timeout de cada

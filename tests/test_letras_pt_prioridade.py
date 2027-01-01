@@ -290,7 +290,9 @@ def test_decidir_substituicao_classe_manda():
     pt_auto = _cand("LRCLIB", "en+pt", True, "automatica")
     pt_humana = _cand("LRCLIB", "en+pt", True, "humana")
     mono = _cand("Qobuz", "en")
-    assert decidir_substituicao_letra(es_en, pt_auto)
+    # Automática PT só promove sobre humana fora do alvo com opt-in.
+    assert not decidir_substituicao_letra(es_en, pt_auto)
+    assert decidir_substituicao_letra(es_en, pt_auto, traducao_automatica=True)
     assert decidir_substituicao_letra(es_en, pt_humana)
     assert not decidir_substituicao_letra(pt_humana, es_en, forcar=True)
     assert not decidir_substituicao_letra(pt_auto, es_en, forcar=True)
@@ -312,3 +314,216 @@ def test_tags_sinaliza_pendencia_sem_rede(tmp_path):
     pendencia = pendencia_traducao_letra(sem_letra)
     assert pendencia["pendente"] is True
     assert "sem letra" in pendencia["motivo"]
+
+
+# ------------------------------------- Devin #124: cinco achados
+def test_local_sidecar_pt_humana_vence_principal_en_sem_rede(tmp_path):
+    # Principal es+en humana + sidecar .lrc en+pt humana: o
+    # retroativo local sobe a principal sem consultar fonte nenhuma
+    # e sem --force; sidecar fora do destino fica intacto.
+    arquivo = _arquivo_com_letra(tmp_path, "es+en")
+    sidecar = tmp_path / "faixa.lrc"
+    conteudo_sidecar = f"[by:Musixmatch]\n[la:en+pt]\n{EN_PT}\n"
+    sidecar.write_text(conteudo_sidecar, encoding="utf-8")
+    engine = _engine({"lrcred": _cand("LrcRed", "es+en", True, "humana", ES_EN)})
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True)
+    assert resultado["success"] is True
+    assert resultado["language"] == "en+pt"
+    assert resultado["translation_pending"] is False
+    assert ler_tags(arquivo)["LYRICS"] == [EN_PT]
+    assert ler_tags(arquivo)["LYRICS_LANG"] == ["en+pt"]
+    assert sidecar.read_text(encoding="utf-8") == conteudo_sidecar
+    for provider in engine.PROVIDERS:
+        getattr(engine, provider).assert_not_called()
+
+
+def test_local_conversao_alvo_ordenacao_e_destinos(tmp_path):
+    from ultra_core.letras.ttml import aplicar_derivados_letra
+
+    arquivo = _arquivo_com_letra(tmp_path, "es+en")
+    sidecar = tmp_path / "faixa.lrc"
+    sidecar.write_text(f"[by:Musixmatch]\n[la:en+pt]\n{EN_PT}\n", encoding="utf-8")
+    # Destino ambos: principal sobe p/ PT, sidecar já PT fica.
+    # lyrics_separate_translation=false (padrão): sem campo separado.
+    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="ambos", idioma_alvo="pt-BR")
+    assert resultado.principal_atualizada is True
+    assert ler_tags(arquivo)["LYRICS"] == [EN_PT]
+    assert "LYRICS-PT" not in ler_tags(arquivo)
+    # Idempotência: segunda vez não altera.
+    assert aplicar_derivados_letra(arquivo, formato="lrc", local="ambos").alterou is False
+    # Opt-in do campo separado: LYRICS-PT nasce da mesma conversão.
+    aplicar_derivados_letra(
+        arquivo, formato="lrc", local="ambos", idioma_alvo="pt-BR", lyrics_separate_translation=True
+    )
+    assert ler_tags(arquivo)["LYRICS-PT"] == ["[00:01.000]Eu amo você e quero você comigo"]
+
+
+def test_local_sidecar_ttml_pt_vence_principal_mono_en(tmp_path):
+    from ultra_core.letras.ttml import LetraEstruturada, LinhaLetra, renderizar_ttml
+
+    arquivo = _arquivo_com_letra(tmp_path, "en", bilingual="0", texto=EN)
+    estruturada = LetraEstruturada(
+        linhas=(
+            LinhaLetra(
+                texto="I love you and I want you with me",
+                inicio_ms=1000,
+                traducao="Eu amo você e quero você comigo",
+            ),
+            LinhaLetra(
+                texto="You are the one I waited for", inicio_ms=5000, traducao="Você é quem eu esperei"
+            ),
+        ),
+        idioma_original="en",
+        idioma_traducao="pt-BR",
+        tipo_traducao="humana",
+    )
+    (tmp_path / "faixa.ttml").write_text(renderizar_ttml(estruturada, fonte="LrcRed"), encoding="utf-8")
+    engine = _engine({})
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True)
+    assert resultado["success"] is True
+    assert ler_tags(arquivo)["LYRICS_LANG"] == ["en+pt-br"]
+    for provider in engine.PROVIDERS:
+        getattr(engine, provider).assert_not_called()
+
+
+def test_desconhecida_en_unknown_classe_nao_comprovada(tmp_path):
+    desconhecida = _cand("LrcRed", "en+unknown", True, "humana")
+    pt_auto = _cand("LRCLIB", "en+pt", True, "automatica")
+    es_en = _cand("Qobuz", "es+en", True, "humana", ES_EN)
+    pt_humana_pior = _cand("LRCLIB", "en+pt", True, "humana")
+    pt_humana_melhor = _cand("Qobuz", "en+pt", True, "humana")
+    # Pode já ser PT humana: automática opt-in e humana fora do
+    # alvo não apagam; PT humana provada disputa por rank.
+    assert not decidir_substituicao_letra(desconhecida, pt_auto, traducao_automatica=True)
+    assert not decidir_substituicao_letra(desconhecida, es_en, forcar=True)
+    assert not decidir_substituicao_letra(desconhecida, pt_humana_pior)
+    assert decidir_substituicao_letra(desconhecida, pt_humana_melhor)
+    # Pendência não é provada.
+    arquivo = _arquivo_com_letra(tmp_path, "en+unknown", texto=EN_PT)
+    assert pendencia_traducao_letra(arquivo)["pendente"] is False
+
+
+def test_desconhecida_reserva_vence_automatica_optin(tmp_path, monkeypatch):
+    import ultra_core.letras.engine as modulo
+    from ultra_core.letras.traducao_automatica import TraducaoAutomatica
+
+    monkeypatch.setattr(
+        modulo,
+        "traduzir_lrc_automatico",
+        lambda *a, **k: TraducaoAutomatica(lrc=PT, idioma_origem="en", idioma_destino="pt-BR"),
+    )
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    engine = _engine(
+        {
+            "lrcred": _cand("LrcRed", "en+unknown", True, "humana"),
+            "lrclib": _cand("LRCLIB", "en"),
+        },
+        lyrics_auto_translation=True,
+    )
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True)
+    assert resultado["source"] == "LrcRed"
+    assert resultado["language"] == "en+unknown"
+    assert resultado["translation_kind"] == "humana"
+    assert resultado["translation_pending"] is False
+
+
+def test_ttml_automatica_pt_sem_optin_nao_promove_sobre_humana(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    engine = _engine(
+        {
+            "lrcred": _cand("LrcRed", "en+pt", True, "automatica"),
+            "musixmatch": _cand("Musixmatch", "es+en", True, "humana", ES_EN),
+        }
+    )
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True)
+    assert resultado["source"] == "Musixmatch"
+    assert resultado["language"] == "es+en"
+    # Sozinha, a automática TTML ainda entra como último recurso.
+    arquivo2 = flac_minimo(tmp_path / "outra.flac")
+    engine2 = _engine({"lrcred": _cand("LrcRed", "en+pt", True, "automatica")})
+    resultado2 = engine2.fetch_and_inject(arquivo2, "Artista", "Faixa", "Álbum", quiet=True)
+    assert resultado2["translation_kind"] == "automatica"
+    assert resultado2["translation_pending"] is False
+
+
+def test_existente_automatica_pt_protegida_de_humana_fora(tmp_path):
+    arquivo = _arquivo_com_letra(tmp_path, "en+pt", source="LrcRed", texto=EN_PT)
+    # Marca automática no COMMENT via tipo gravado: usa decidir e a
+    # cascata com candidata humana fora do alvo de rank melhor.
+    gravar_tags(arquivo, {"COMMENT": ["Letra: LrcRed · tradução automática PT"]})
+    engine = _engine({"qobuz": _cand("Qobuz", "es+en", True, "humana", ES_EN)})
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True, forcar=True)
+    assert ler_tags(arquivo)["LYRICS"] == [EN_PT]
+    assert resultado["translation_pending"] is False
+
+
+def test_cascata_nao_pula_lrclib_original_pt_vence_reserva(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    engine = _engine(
+        {
+            "lrcred": _cand("LrcRed", "es+en", True, "humana", ES_EN),
+            "lrclib": _cand("LRCLIB", "pt", texto=PT),
+        }
+    )
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True)
+    engine._provider_lrclib.assert_called()
+    assert resultado["source"] == "LRCLIB"
+    assert resultado["language"] == "pt"
+    assert resultado["translation_pending"] is False
+
+
+def _ttml_com_traducoes(traducoes):
+    blocos = "".join(
+        '<translation type="subtitle"{} xml:lang="{}"><text for="L1">{}</text></translation>'.format(
+            ' automaticallyCreated="true"' if automatica else "", lang, texto
+        )
+        for lang, texto, automatica in traducoes
+    )
+    return (
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xml:lang="en">'
+        f"<head><metadata><iTunesMetadata><translations>{blocos}</translations>"
+        "</iTunesMetadata></metadata></head>"
+        '<body><div><p begin="1.000" end="4.000" itunes:key="L1">'
+        "I love you and I want you with me</p></div></body></tt>"
+    )
+
+
+def test_adaptadores_ttml_humana_fora_do_alvo_reserva():
+    from ultra_core.letras import binilyrics
+    from ultra_core.letras.provedores_extra import ExtraLyricsProviders
+
+    doc = binilyrics.parse_ttml(
+        _ttml_com_traducoes([("es", "Yo te quiero conmigo siempre", False), ("fr", "Je te veux", False)])
+    )
+    # Sem PT: humana fora do alvo como reserva (EN preferida quando há).
+    assert binilyrics.pick_translation_lang(doc, "pt-BR") == "es"
+    assert binilyrics.pick_translation_lang(doc, "") is None
+    doc_en = binilyrics.parse_ttml(
+        _ttml_com_traducoes([("es", "Yo te quiero", False), ("en-US", "I want you", False)])
+    )
+    # Original en: en-US é o próprio original, não tradução.
+    assert binilyrics.pick_translation_lang(doc_en, "pt-BR") == "es"
+    # Automática PT x humana fora: sem opt-in humana, com opt-in PT.
+    doc_auto = binilyrics.parse_ttml(
+        _ttml_com_traducoes([("pt-BR", "Eu amo você", True), ("es", "Yo te quiero conmigo siempre", False)])
+    )
+    assert binilyrics.pick_translation_lang(doc_auto, "pt-BR") == "es"
+    assert binilyrics.pick_translation_lang(doc_auto, "pt-BR", automatica_optin=True) == "pt-BR"
+    # Adaptador comum devolve a reserva bilíngue humana; alvo vazio, mono.
+    query = LyricsQuery(artist="A", track="T", album="")
+    for alvo, bilingue, idioma in (("pt-BR", True, "en+es"), ("", False, "en")):
+        adaptador = ExtraLyricsProviders(
+            MagicMock(),
+            OpcoesLetra(lyrics_translation_lang=alvo),
+            LyricsCandidate,
+            lambda original, traducao: original + "\n" + traducao,
+        )
+        candidata = adaptador._ttml_candidate(
+            _ttml_com_traducoes([("es", "Yo te quiero conmigo siempre", False)]), "LrcRed", query
+        )
+        assert candidata is not None
+        assert candidata.bilingual is bilingue
+        assert candidata.language == idioma
+        if bilingue:
+            assert candidata.translation_kind == "humana"

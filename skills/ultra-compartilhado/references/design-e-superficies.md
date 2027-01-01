@@ -169,8 +169,15 @@ está na skill de cada programa.
   preservado): PT humana > PT automática opt-in > EN/outra humana >
   monolíngue, classe antes do rank na cascata/retroativo/`--force`;
   bilíngue fora do alvo é reserva sem encerrar (TTML EN rotulado PT
-  idem), Qobuz só alvo, existente es+en sobe p/ PT, PT gravada nunca
-  rebaixa e fora do alvo sinaliza pendência p/ `tags`
+  idem; adaptadores TTML devolvem humana fora do alvo como reserva
+  sem PT, exceto Qobuz/alvo vazio), Qobuz só alvo, existente es+en
+  sobe p/ PT, PT gravada nunca rebaixa, sidecar PT humana local
+  vence principal EN sem rede/`--force` nos destinos pedidos,
+  `en+unknown` não comprovada não cai p/ automática opt-in/humana
+  fora, automática TTML sem opt-in não promove sobre humana (a
+  gravada fica protegida), LRCLIB sem tradução não é pulado
+  (original PT vence reserva) e fora do alvo provado sinaliza
+  pendência p/ `tags`
   (`translation_pending`/`pendencia_traducao_letra`). ISRC/UPC provam a gravação (divergente
   rejeita, certo aceita, sem inventar parâmetro que a API não tem).
 - Tradução automática é opt-in via Google web (padrão desligado no
@@ -191,7 +198,11 @@ está na skill de cada programa.
   `true` preservado). Original e
   tradução intercalados no mesmo timestamp é o que o player do dono
   (Neutron) mostra certo; sidecar/campo separado não substitui a principal
-  embutida. `save_lrc` é legado: fora do completar, valor lido derivado
+  embutida. Campo separado `LYRICS-<LANG>` é opt-in
+  (`lyrics_separate_translation=false` padrão = só principal;
+  `true` = campo além dela, só com LRC embutida na matriz);
+  `--force` com `false` remove campo antigo só se exatamente igual
+  à tradução já na principal, preservando alternativa diferente. `save_lrc` é legado: fora do completar, valor lido derivado
   de `lyrics_location` (embutida = false, sem vazar arquivo); explícito
   antigo sem local migra o local. Monolíngue + tradução sincronizada sobe
   para intercalada de timestamps iguais sem rebaixar; no `--force`, TTML/
