@@ -401,6 +401,12 @@ As **tags/metadados genéricos** (`ultra_core.tags`, desde a 0.2.0):
   `OpcoesTags(preservar_desconhecidas=False)`.
 - O que é de cada serviço (nome da fonte, chaves de ID, links) entra como
   `VocabularioServico`; o núcleo não conhece nenhum serviço.
+- **Explícito 🅴 único** (`ultra_core.explicito`, master não lançado):
+  parsing robusto (`false/0/não/off` em texto é limpo, iTunes `2` é
+  clean), dedup do marcador final do título/nome de arquivo (template
+  `{explicit}` nunca duplica) e advisory canônico igual em FLAC/MP3/M4A
+  (`EXPLICIT`/`ITUNESADVISORY`/`RATING`; `rtng` limpo/0 nunca vira 1).
+  Remover o advisory apaga só ele, sem tirar o 🅴 do `TITLE`.
 - **COMMENT com endereço fixo** (`ultra_core.comentario`, reexportado em
   `ultra_core.tags`): categorias 01 ORIGEM, 02 QUALIDADE, 03 FAIXA,
   04 LINKS DO SERVIÇO, 05 LINKS EXTERNOS, 06 CAPA, 07 LETRA e 08 NOTAS.
