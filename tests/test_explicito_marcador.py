@@ -136,6 +136,24 @@ class TestNomeArquivo:
         valores["explicit"] = "false"
         assert nome_faixa_playlist(valores) == "A - X"
 
+    def test_base_derivada_herda_marcador_do_titulo_completo(self):
+        # Sem {explicit} e sem estado: marcador só no título completo
+        # não some ao derivar a base (devin #122).
+        template = "{track_number}. {track_title_base}"
+        valores = {"track_number": 1, "track_title": "X 🅴"}
+        assert nome_faixa(valores, template) == "01. X 🅴"
+        valores = {"track_number": 1, "track_title": "X (Remix) [E]", "version": "Remix"}
+        assert nome_faixa(valores, template) == "01. X 🅴"
+
+    def test_fallback_do_template_nao_perde_marcador(self):
+        # Campo faltando no template principal: o reserva reprepara
+        # os valores e mantém o 🅴 (devin #122), faixa e playlist.
+        template = "{track_number}. {track_title_base} ({version}) {explicit}"
+        valores = {"track_number": 1, "track_title_base": "X 🅴", "explicit": True}
+        assert nome_faixa(valores, template) == "01. X 🅴"
+        valores = {"artist": "A", "track_title": "X 🅴", "explicit": True}
+        assert nome_faixa_playlist(valores, "{artist} - {track_title} ({version}) {explicit}") == ("A - X 🅴")
+
     def test_pasta_fora_do_escopo_so_parsing(self):
         # Pasta não ganha dedup de título nesta fatia; só o parsing
         # do {explicit} fica robusto ("false" não marca a pasta).

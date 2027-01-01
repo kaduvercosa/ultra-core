@@ -578,6 +578,15 @@ def _preparar_valores(
     estado_conhecido = chave_estado is not None
     explicito = eh_explicito(preparados[chave_estado]) if chave_estado else False
     if faixa:
+        if not estado_conhecido:
+            # Sem estado entregue, marcador em qualquer título de
+            # entrada é a informação (antes de derivar a base, que
+            # sai sem marcador): ele volta uma vez só, pelo
+            # placeholder ou no próprio título.
+            explicito = any(
+                tem_marcador_explicito(preparados.get(chave)) for chave in ("track_title_base", "track_title")
+            )
+            estado_conhecido = explicito
         # Base deriva do título sem marcador: "X (Remix) 🅴" com
         # versão Remix tem base "X", não "X (Remix) 🅴".
         if not preparados.get("track_title_base") and preparados.get("track_title"):
@@ -585,13 +594,6 @@ def _preparar_valores(
                 titulo_sem_marcador_explicito(preparados["track_title"]),
                 preparados.get("version"),
             )
-        if not estado_conhecido and usa_placeholder:
-            # Sem estado entregue, marcador no título é a informação:
-            # ele sai do título e volta pelo placeholder, uma vez só.
-            explicito = any(
-                tem_marcador_explicito(preparados.get(chave)) for chave in ("track_title_base", "track_title")
-            )
-            estado_conhecido = explicito
         for chave in ("track_title", "track_title_base"):
             titulo = preparados.get(chave)
             if not isinstance(titulo, str) or not titulo:
@@ -648,6 +650,27 @@ def nome_pasta_album(
     return renderizar_caminho(template, preparados, fallback, legacy_charmap=legacy_charmap)
 
 
+def _renderizar_faixa(valores: dict, template: str, fallback: str, *, playlist: bool = False) -> str:
+    """Template da faixa; faltando campo, o reserva é repreparado.
+
+    Os valores do template principal foram preparados supondo que
+    ele recolocaria o 🅴 pelo placeholder; o reserva (sem
+    placeholder) precisa dos valores originais repreparados para
+    não perder o marcador (devin #122).
+    """
+
+    def preparar(modelo: str) -> dict:
+        preparados = _preparar_valores(valores, modelo, faixa=True)
+        if playlist and not preparados.get("artist"):
+            preparados["artist"] = preparados.get("track_artist", "")
+        return preparados
+
+    try:
+        return renderizar_template(template, preparar(template))
+    except (KeyError, IndexError, ValueError):
+        return renderizar_template(fallback, preparar(fallback))
+
+
 def nome_faixa(
     valores: dict,
     template: str = TEMPLATE_FAIXA,
@@ -661,9 +684,8 @@ def nome_faixa(
     padrão; multi-disco usa o mesmo nome dentro da subpasta de
     :func:`pasta_disco`.
     """
-    preparados = _preparar_valores(valores, template, faixa=True)
     fallback = "{track_number}. {track_title_base}"
-    bruto = renderizar_template(template, preparados, fallback)
+    bruto = _renderizar_faixa(valores, template, fallback)
     nome = sanitizar_componente(bruto, legacy_charmap=legacy_charmap)
     return truncar_nome_faixa(nome, extensao=extensao)
 
@@ -701,10 +723,7 @@ def nome_faixa_playlist(
     legacy_charmap: bool = False,
 ) -> str:
     """Nome da faixa na playlist: ``artista - título``, SEM índice."""
-    preparados = _preparar_valores(valores, template, faixa=True)
-    if not preparados.get("artist"):
-        preparados["artist"] = preparados.get("track_artist", "")
-    bruto = renderizar_template(template, preparados, "{artist} - {track_title}")
+    bruto = _renderizar_faixa(valores, template, "{artist} - {track_title}", playlist=True)
     nome = sanitizar_componente(bruto, legacy_charmap=legacy_charmap)
     return truncar_nome_faixa(nome, extensao=extensao)
 
