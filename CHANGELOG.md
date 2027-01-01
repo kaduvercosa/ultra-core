@@ -2,6 +2,24 @@
 
 ## Em desenvolvimento
 
+- **Letras somente sincronizadas, sem exceção (sem publicar):**
+  plana nunca é aceita em download/fila/retry/Atalho/delegado via
+  núcleo, `lyrics`/`tags`/`--force`/existente/sidecar/
+  `UNSYNCEDLYRICS` (LRCLIB `plainLyrics`, TTML sem tempos, nativa
+  sem sincronia e Google sobre plana recusados);
+  `only_synced_lyrics=false` antigo é normalizado para `true` na
+  leitura/`completar`/`definir`/`OpcoesLetra`, sem sincronizada
+  nada novo grava, existente plana não completa e só sobe com
+  sincronizada segura (principal sincronizada aposenta o
+  `UNSYNCEDLYRICS`). Matching LrcRed: identidade forte
+  (título/artista/álbum ou ISRC) vence duração divergente
+  (arquivo 2:12 x LrcRed 2:28); sem ela, tolerância recusa
+  homônimo. Word-by-word desativado por padrão em todos:
+  `lyrics_word_sync=false` na ausência, config exemplo/completar
+  e docs, explícito `true` preservado; desligado converte LRC
+  estendido/TTML por palavra para linha preservando timestamp da
+  linha e tradução no mesmo timestamp. Sem tag/release/PyPI/wiki.
+
 - **Linha viva única etapa × demora (sem publicar):** a etapa
   (`step_inline`) e o aviso de demora dividiam a tela sem se
   conhecer — a demora terminava a linha da etapa e abria outra

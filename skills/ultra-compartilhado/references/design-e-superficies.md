@@ -146,11 +146,14 @@ está na skill de cada programa.
 - Cascata de provedores do núcleo (sincronizadas primeiro), com teto de
   tempo por fonte e total para a letra nunca travar o download; a etapa
   mostra o provedor real e a sincronia, e ausência de letra é dita, não
-  silenciosa. `only_synced_lyrics=true` é o padrão compartilhado
-  (qobuz/tidal/deezer/ultra-core): plana/TTML sem tempos descartada sem
-  apagar a existente; `false` explícito no config fica preservado
-  (completar só acrescenta faltante com `true`) e libera a plana nativa
-  do programa, com a cascata do núcleo seguindo só sincronizada.
+  silenciosa. Só sincronizada, em qualquer hipótese
+  (qobuz/tidal/deezer/ultra-core): plana/TTML sem tempos/nativa sem
+  sincronia/LRCLIB plain/Google sobre plana descartados sem apagar
+  a existente; `only_synced_lyrics=false` antigo não reabre
+  (normalizado p/ `true`), existente plana não completa e só sobe
+  com sincronizada segura. Identidade forte LrcRed
+  (título/artista/álbum/ISRC) vence duração divergente; sem ela,
+  tolerância recusa homônimo.
   Idioma exibido/gravado é o da letra entregue (detecção confiante
   pelo texto vence rótulo errado do provedor; `unknown` sem evidência
   não vira chute EN). No `--force`, plana é sobrescrita por
@@ -177,7 +180,9 @@ está na skill de cada programa.
   recusada pelo dono: não reintroduzir.
 - Formato e local são escolhas independentes: `lyrics_format=lrc|ttml|ambos`
   x `lyrics_location=embutida|arquivo|ambos`, padrão `lrc` + `embutida`;
-  `lyrics_word_sync` independente e desligado por padrão. Original e
+  `lyrics_word_sync=false` independente e desligado por padrão em
+  todos (ausência, config exemplo/completar e docs; explícito
+  `true` preservado). Original e
   tradução intercalados no mesmo timestamp é o que o player do dono
   (Neutron) mostra certo; sidecar/campo separado não substitui a principal
   embutida. `save_lrc` é legado: fora do completar, valor lido derivado
@@ -187,8 +192,10 @@ está na skill de cada programa.
   campo/timestamps diferentes convertem localmente quando nenhuma
   candidata serve; sidecar `.lrc` é fonte e só é completado/subido
   conforme o destino. Neutron não mostra palavra/letra: word-sync da
-  candidata/existente sai na entrega/conversão/`--force` no padrão e
-  só fica com `lyrics_word_sync=true` explícito. Destino fora da matriz nunca apaga letra existente;
+  candidata/existente vira linha na entrega/conversão/`--force` no
+  padrão `lyrics_word_sync=false`, preservando timestamp da linha
+  e tradução no mesmo timestamp, e só fica com
+  `lyrics_word_sync=true` explícito. Destino fora da matriz nunca apaga letra existente;
   valor inválido é erro claro nomeando a chave e os aceitos.
 
 ## Capa

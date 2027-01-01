@@ -8,7 +8,9 @@
 #
 # Regras seguidas (resumo):
 #   * nunca usar results[0] as cegas: ISRC exato > titulo/versao + artista +
-#     album + duracao (+-4 s) > tipo de sincronizacao (word > line > plain);
+#     album + duracao (+-4 s) > tipo de sincronizacao (word > line; plain fora);
+#     identidade forte (ISRC exato, ou titulo+artista+album conferindo)
+#     vence duracao divergente; sem ela, a tolerancia recusa homonimo;
 #   * <p> = evento/linha; <span> = fragmento temporizado (NAO e' 1 palavra);
 #   * eventos sobrepostos, agentes (ttm:agent) e secoes sao preservados;
 #   * nenhum timestamp e' inventado (line nunca vira word);
@@ -174,7 +176,8 @@ def select_candidate(
 ):
     """Escolhe a gravacao certa entre os `results` da API (ou None).
 
-    1. ISRC exato vence na hora (se houver mais de um, word > line > plain).
+    1. ISRC exato vence na hora (se houver mais de um, word > line;
+       plain nunca entra, nem com ISRC exato).
        Candidato com ISRC conhecido e diferente é outra gravação e sai,
        mesmo com título/artista/duração parecidos. Sem ISRC exato, o UPC
        exato do album vale da mesma forma, desde que o titulo-base bata
@@ -185,10 +188,20 @@ def select_candidate(
        titulo-base e as MESMAS marcas de versao (live/remix/...),
        artista em comum e duracao dentro de +-4 s. Entre eles ganha
        quem combina mais artista/album/duracao e, no empate, o tipo
-       de sincronizacao mais rico.
+       de sincronizacao mais rico. Identidade forte (titulo+artista+
+       album conferindo, ou ISRC exato acima) vence duracao
+       divergente -- ex.: arquivo de 2:12 e LrcRed declarando 2:28
+       da mesma gravacao; sem album conferindo, homonimo de duracao
+       divergente continua recusado pela tolerancia.
     Preferir nenhuma letra a uma letra de outra gravacao.
     """
-    cands = [r for r in (results or []) if isinstance(r, dict) and r.get("lyricsUrl")]
+    cands = [
+        r
+        for r in (results or [])
+        if isinstance(r, dict)
+        and r.get("lyricsUrl")
+        and str(r.get("timing_type") or "").strip().lower() not in {"plain", "none", "unsynced"}
+    ]
 
     def _isrc_norm(valor) -> str:
         return re.sub(r"[\s-]", "", str(valor or "")).upper()
@@ -245,27 +258,89 @@ def select_candidate(
         if want_artists and cand_artists and not common:
             continue
 
+        cand_album = _normalize(r.get("album_name", ""))
+        if (
+            want_album
+            and cand_album
+            and cand_album != want_album
+            and not cand_album.startswith(want_album + " ")
+            and not want_album.startswith(cand_album + " ")
+        ):
+            continue  # álbum divergente: identidade não confere
+        album_confere = bool(
+            want_album
+            and cand_album
+            and (
+                want_album == cand_album
+                or cand_album.startswith(want_album + " ")
+                or want_album.startswith(cand_album + " ")
+            )
+        )
+        # Identidade forte: titulo/versao (ja conferidos acima) +
+        # artista em comum + album conferindo. Ela vence a duracao
+        # divergente; sem ela, a tolerancia recusa o homonimo.
+        forte = bool(common) and album_confere
         cand_dur = r.get("duration")
         diff = None
         if duration and isinstance(cand_dur, (int, float)):
             diff = abs(cand_dur - duration)
-            if diff > DURATION_TOLERANCE_S:
+            if diff > DURATION_TOLERANCE_S and not forte:
                 continue
 
         score = 10 * len(common)
-        cand_album = _normalize(r.get("album_name", ""))
         if want_album and cand_album:
             if want_album == cand_album:
                 score += 15
             elif want_album in cand_album or cand_album in want_album:
                 score += 5
         if diff is not None:
-            score += 10 - diff
+            # Divergente com identidade forte entra, mas perde para
+            # candidata de duracao cabivel no mesmo empate.
+            score += 10 - min(diff, 30)
         ranked.append((score, _timing_rank(r), r))
 
     if not ranked:
         return None
     return max(ranked, key=lambda item: (item[0], item[1]))[2]
+
+
+def _isrc_norm(valor) -> str:
+    codigo = re.sub(r"[\s-]", "", str(valor or "")).upper()
+    return codigo if re.fullmatch(r"[A-Z]{2}[A-Z0-9]{3}\d{7}", codigo) else ""
+
+
+def identidade_forte(candidata: dict, consulta: dict) -> bool:
+    """Identidade forte da mesma gravação: ISRC exato ou nome completo.
+
+    ISRC exato prova sozinho. Sem ele, só título-base/versão exatos +
+    artista em comum + álbum conferindo (prefixo de edição vale) --
+    os três juntos. Título+artista sem álbum, ou álbum divergente,
+    não é forte: homônimo continua sujeito à tolerância de duração.
+    """
+    isrc_consulta = _isrc_norm(consulta.get("isrc"))
+    if isrc_consulta and isrc_consulta == _isrc_norm(candidata.get("isrc")):
+        return True
+    titulo_cand = str(candidata.get("track") or "")
+    if not titulo_cand or not consulta.get("track"):
+        return False
+    if _title_parts(titulo_cand) != _title_parts(consulta["track"]):
+        return False
+    artista_cand = str(candidata.get("artist") or "")
+    if not artista_cand or not consulta.get("artist"):
+        return False
+    if not (_artist_set(artista_cand) & _artist_set(consulta["artist"])):
+        return False
+    album_cand = _normalize(candidata.get("album"))
+    album_consulta = _normalize(consulta.get("album"))
+    return bool(
+        album_cand
+        and album_consulta
+        and (
+            album_cand == album_consulta
+            or album_cand.startswith(album_consulta + " ")
+            or album_consulta.startswith(album_cand + " ")
+        )
+    )
 
 
 def identidade_compativel(candidata: dict, consulta: dict) -> bool:
@@ -276,17 +351,16 @@ def identidade_compativel(candidata: dict, consulta: dict) -> bool:
     duração declarada além de +-4 s, título-base/versão diferente,
     artista sem nada em comum e álbum divergente (prefixo de edição
     vale) também. Campo não declarado não prova nem rejeita.
+    Identidade forte (ISRC exato, ou título+artista+álbum
+    conferindo) vence a duração divergente; sem ela, a tolerância
+    recusa o homônimo.
     """
-
-    def isrc_norm(valor) -> str:
-        codigo = re.sub(r"[\s-]", "", str(valor or "")).upper()
-        return codigo if re.fullmatch(r"[A-Z]{2}[A-Z0-9]{3}\d{7}", codigo) else ""
 
     def upc_norm(valor) -> str:
         return re.sub(r"\D", "", str(valor or "")).lstrip("0")
 
-    isrc_consulta = isrc_norm(consulta.get("isrc"))
-    isrc_cand = isrc_norm(candidata.get("isrc"))
+    isrc_consulta = _isrc_norm(consulta.get("isrc"))
+    isrc_cand = _isrc_norm(candidata.get("isrc"))
     if isrc_consulta and isrc_cand and isrc_consulta != isrc_cand:
         return False
     isrc_exato = bool(isrc_consulta and isrc_consulta == isrc_cand)
@@ -294,15 +368,20 @@ def identidade_compativel(candidata: dict, consulta: dict) -> bool:
     upc_cand = upc_norm(candidata.get("upc"))
     if upc_consulta and upc_cand and upc_consulta != upc_cand and not isrc_exato:
         return False
+    if isrc_exato:
+        return True
     try:
         dur_consulta = float(consulta.get("duration") or 0)
         dur_cand = float(candidata.get("duration") or 0)
     except (TypeError, ValueError):
         dur_consulta = dur_cand = 0.0
-    if dur_consulta > 0 and dur_cand > 0 and abs(dur_cand - dur_consulta) > DURATION_TOLERANCE_S:
+    if (
+        dur_consulta > 0
+        and dur_cand > 0
+        and abs(dur_cand - dur_consulta) > DURATION_TOLERANCE_S
+        and not identidade_forte(candidata, consulta)
+    ):
         return False
-    if isrc_exato:
-        return True
     titulo_cand = str(candidata.get("track") or "")
     if titulo_cand and consulta.get("track") and _title_parts(titulo_cand) != _title_parts(consulta["track"]):
         return False

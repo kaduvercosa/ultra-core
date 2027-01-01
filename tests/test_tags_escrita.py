@@ -222,11 +222,11 @@ class TestCapa:
 class TestMp3:
     def test_uslt_com_idioma_padrao_e_configurado(self, tmp_path):
         arquivo = mp3_minimo(tmp_path / "a.mp3")
-        gravar_tags(arquivo, {"LYRICS": "letra"})
+        gravar_tags(arquivo, {"LYRICS": "[00:01.000]letra"})
         frame = id3.ID3(arquivo).getall("USLT")[0]
-        assert (frame.lang, str(frame.text)) == ("por", "letra")
+        assert (frame.lang, str(frame.text)) == ("por", "[00:01.000]letra")
 
-        gravar_tags(arquivo, {"LYRICS": "lyrics"}, opcoes=OpcoesTags(idioma_uslt="en"))
+        gravar_tags(arquivo, {"LYRICS": "[00:01.000]lyrics"}, opcoes=OpcoesTags(idioma_uslt="en"))
         frames = id3.ID3(arquivo).getall("USLT")
         assert len(frames) == 1
         assert frames[0].lang == "eng"

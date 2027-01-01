@@ -116,7 +116,7 @@ class TestModelo:
             "primeira\nsegunda", "first\nsecond", idioma_original="pt", idioma_traducao="en"
         )
         assert not completa.sincronizada
-        assert completa.texto_traducao() == "first\nsecond"
+        assert completa.texto_traducao() is None  # tradução plana nunca grava
         assert 'itunes:timing="None"' in renderizar_ttml(completa)
         parcial = letra_de_lrcs("primeira\nsegunda", "first", idioma_original="pt", idioma_traducao="en")
         assert parcial.traducao_completa is False
@@ -318,17 +318,17 @@ class TestTags:
         assert lidas["LYRICS"] == [PRINCIPAL]
         assert lidas["LYRICS-PT"] == [TRADUCAO]
         assert lidas["UNSYNCEDLYRICS"] == ["plana"]
-        # Gravar a principal nova mantém tradução e plana (a ordem dos
-        # frames no arquivo é do mutagen; a principal se identifica
-        # pela descrição/idioma, não pela posição).
+        # Gravar a principal sincronizada mantém a tradução e aposenta
+        # o UNSYNCEDLYRICS plano ao lado dela (upgrade seguro).
         gravar_tags(arquivo, {"LYRICS": ORIGINAL})
         assert ler_tags(arquivo)["LYRICS"] == [ORIGINAL]
         assert ler_tags(arquivo)["LYRICS-PT"] == [TRADUCAO]
+        assert "UNSYNCEDLYRICS" not in ler_tags(arquivo)
         # Remover o campo (flag própria) tira só o USLT de tradução.
         gravar_tags(arquivo, {}, opcoes=OpcoesTags(remover_chaves={"LYRICS-PT"}))
         lidas = ler_tags(arquivo)
         assert lidas["LYRICS"] == [ORIGINAL] and "LYRICS-PT" not in lidas
-        assert lidas["UNSYNCEDLYRICS"] == ["plana"]
+        assert "UNSYNCEDLYRICS" not in lidas
 
 
 # ------------------------------------------------------------------ motor
@@ -580,7 +580,32 @@ class TestProvedoresEstruturados:
             query,
         )
         assert candidata.text == "[00:01.000]Hello world"
-        assert [p.texto for p in candidata.estruturada.linhas[0].palavras] == ["Hello", "world"]
+        # Padrão lyrics_word_sync=false: estruturada também só por linha.
+        assert candidata.estruturada.linhas[0].palavras == ()
+        # Explícito true preserva os spans da fonte.
+        extra_word = ExtraLyricsProviders(
+            MagicMock(),
+            SimpleNamespace(lyrics_translation_lang="pt", lyrics_word_sync=True),
+            LyricsCandidate,
+            lambda original, traducao: original,
+        )
+        candidata_word = extra_word._lyricsplus_payload(
+            {
+                "lyrics": [
+                    {
+                        "time": 1000,
+                        "text": "Hello world",
+                        "syllabus": [
+                            {"time": 1000, "text": "Hello "},
+                            {"time": 1500, "text": "world"},
+                        ],
+                    }
+                ]
+            },
+            query,
+        )
+        assert [p.texto for p in candidata_word.estruturada.linhas[0].palavras] == ["Hello", "world"]
+        assert "<00:01.500>world" in candidata_word.text
         lrc, estruturada_qrc = extra._qrc_estruturada("[1000,2000](1000,500,0)Hello (1500,500,0)world")
         assert lrc == "[00:01.000]Hello world"
         assert [(p.texto, p.fim_ms) for p in estruturada_qrc.linhas[0].palavras] == [
@@ -1099,8 +1124,20 @@ class TestDevinFormato:
             idioma_original="en",
         )
         xml = renderizar_ttml(com_spans)
-        gravar_tags(arquivo, {"LYRICS": ORIGINAL, "LYRICS_TTML": xml, "LYRICS_LANG": "en"})
+        gravar_tags(
+            arquivo,
+            {"LYRICS": ORIGINAL, "LYRICS_TTML": xml, "LYRICS_LANG": "en"},
+            opcoes=OpcoesTags(lyrics_word_sync=True),
+        )
+        # Padrão false: sidecar reaproveitado sai por linha, sem spans.
         resultado = aplicar_derivados_letra(arquivo, formato="ttml", local="arquivo")
+        assert resultado.ttml_acrescentado is True
+        conteudo = (tmp_path / "faixa.ttml").read_text(encoding="utf-8")
+        assert 'timing="Line"' in conteudo
+        assert "00:00:01.500" not in conteudo
+        # Explícito true reaproveita o embutido como está.
+        (tmp_path / "faixa.ttml").unlink()
+        resultado = aplicar_derivados_letra(arquivo, formato="ttml", local="arquivo", lyrics_word_sync=True)
         assert resultado.ttml_acrescentado is True
         assert (tmp_path / "faixa.ttml").read_text(encoding="utf-8").strip() == xml.strip()
 
@@ -1115,7 +1152,11 @@ class TestDevinFormato:
 
         plana = flac_minimo(tmp_path / "plana.flac")
         sem_tempo = LetraEstruturada(linhas=(LinhaLetra(texto="one"),), idioma_original="en")
-        gravar_tags(plana, {"LYRICS_TTML": renderizar_ttml(sem_tempo)})
+        from mutagen.flac import FLAC
+
+        audio = FLAC(plana)
+        audio["LYRICS_TTML"] = renderizar_ttml(sem_tempo)  # existente de outro programa
+        audio.save()
         resultado = aplicar_derivados_letra(plana, formato="lrc", local="ambos")
         assert resultado.principal_acrescentada is False
         assert resultado.lrc is None
@@ -1167,10 +1208,12 @@ class TestDevinFormato2:
         from ultra_core.tags.escrita import gravar_tags, ler_tags
 
         arquivo = flac_minimo(tmp_path / "faixa.flac")
-        gravar_tags(
-            arquivo,
-            {"LYRICS": ORIGINAL, "LYRICS_TTML": "<tt><body><div><p>truncado", "LYRICS_LANG": "en"},
-        )
+        gravar_tags(arquivo, {"LYRICS": ORIGINAL, "LYRICS_LANG": "en"})
+        from mutagen.flac import FLAC
+
+        audio = FLAC(arquivo)
+        audio["LYRICS_TTML"] = "<tt><body><div><p>truncado"  # inválido de outro programa
+        audio.save()
         resultado = aplicar_derivados_letra(arquivo, formato="ttml", local="arquivo")
         assert resultado.ttml_acrescentado is True
         assert (tmp_path / "faixa.ttml").exists()
@@ -1187,6 +1230,7 @@ class TestDevinFormato2:
                 "LYRICS-PT": "[00:01.000]Olá mundo",
                 "LYRICS_LANG": "en",
             },
+            opcoes=OpcoesTags(lyrics_word_sync=True),
         )
         # Padrão Neutron (linha por linha): word tags saem na exportação.
         resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="arquivo")

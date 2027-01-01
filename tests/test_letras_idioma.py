@@ -289,7 +289,7 @@ def test_opcoes_letra_posicional_publicado_preservado():
     opcoes = OpcoesLetra((), False, "")
     assert opcoes.lyrics_translation_lang == ""
     assert opcoes.only_synced_lyrics is True
-    assert OpcoesLetra(only_synced_lyrics=False).only_synced_lyrics is False
+    assert OpcoesLetra(only_synced_lyrics=False).only_synced_lyrics is True
 
 
 def test_refrao_vocalizacao_nao_rotula_pt():
@@ -388,7 +388,12 @@ def test_retroativo_principal_plana_exporta_ttml_embutido_sincronizado(tmp_path)
 
     arquivo = flac_minimo(tmp_path / "faixa.flac")
     ttml = renderizar_ttml(letra_de_lrcs(PT_LRC, idioma_original="pt"))
-    gravar_tags(arquivo, {"LYRICS": "eu não quero mais ficar sem você", "LYRICS_TTML": ttml})
+    gravar_tags(arquivo, {"LYRICS_TTML": ttml})
+    from mutagen.flac import FLAC
+
+    audio = FLAC(arquivo)
+    audio["LYRICS"] = "eu não quero mais ficar sem você"  # plana de outro programa
+    audio.save()
     resultado = aplicar_derivados_letra(arquivo, formato="ttml", local="arquivo")
     assert resultado.ttml_acrescentado is True
     assert (tmp_path / "faixa.ttml").read_text(encoding="utf-8").strip() == ttml.strip()

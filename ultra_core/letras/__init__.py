@@ -38,6 +38,10 @@ from ultra_core.letras.ttml import (
     relacionados_letra,
     remover_sincronizacao_palavra_lrc,
     renderizar_ttml,
+    sem_sincronizacao_palavra,
+    texto_lrc_sincronizado_valido,
+    ttml_sem_sincronizacao_palavra,
+    ttml_sincronizado_valido,
 )
 
 __all__ = [
@@ -74,4 +78,8 @@ __all__ = [
     "relacionados_letra",
     "remover_sincronizacao_palavra_lrc",
     "renderizar_ttml",
+    "sem_sincronizacao_palavra",
+    "texto_lrc_sincronizado_valido",
+    "ttml_sem_sincronizacao_palavra",
+    "ttml_sincronizado_valido",
 ]

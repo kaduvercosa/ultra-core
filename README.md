@@ -33,13 +33,16 @@ dependência deles, junto com o comando `udl`/`ultra-dl`.
 > `--force`). A **0.10.8
 > publicada** corrige a leitura de tags quando o áudio não
 > existe; sidecars
-> `.lrc` e `.ttml` continuam disponíveis. `only_synced_lyrics=true`
-> é o padrão compartilhado das
-> letras: chave comum + `OpcoesLetra.only_synced_lyrics=True`,
-> plana/TTML sem tempos descartada sem apagar a existente;
-> `false` explícito no config fica preservado e libera a plana
-> nativa do programa, com a cascata do núcleo seguindo só
-> sincronizada. A **0.10.7 está publicada** (2026-12-29,
+> `.lrc` e `.ttml` continuam disponíveis. Na `master` sem
+> publicar, só letra sincronizada é aceita em qualquer hipótese:
+> `only_synced_lyrics=false` antigo não reabre a plana (nem a
+> nativa; leitura/`completar`/`definir` normalizam para `true`),
+> existente plana não completa e só sobe com sincronizada segura,
+> sem sincronizada nada novo grava. Word-by-word é
+> `lyrics_word_sync=false` por padrão (ausência, config
+> exemplo/completar e docs); só `true` explícito preserva palavra,
+> senão LRC estendido/TTML vira linha preservando timestamp da
+> linha e tradução no mesmo timestamp. A **0.10.7 está publicada** (2026-12-29,
 > release `v0.10.7` com notas integrais do changelog
 > automático). A 0.10.6 trouxe o
 > **formato/local das letras** no papel do núcleo: a
@@ -464,17 +467,21 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
 
 - Cascata de 11 fontes: Qobuz, LrcRed, BetterLyrics, BiniLyrics, Musixmatch,
   Unison, LyricsPlus, SimpMusic, LRCLIB, KuGou e Megalobiz. Só letra
-  sincronizada é aceita; letra plana é sempre descartada.
-  É o contrato `only_synced_lyrics=true` (padrão compartilhado na
-  tabela comum e em `OpcoesLetra`, incluído na 0.10.7 publicada):
-  `config completar` só acrescenta a chave faltante com
-  `true`, nunca sobrescreve `false` explícito -- e esse `false`
-  libera a letra plana nativa do programa que a tem, enquanto a
-  cascata do núcleo continua só sincronizada. Não achar
-  sincronizada nunca apaga letra já gravada; no `--force`
-  (`fetch_and_inject(forcar=True)`, incluído na 0.10.7 publicada) a plana é
-  sobrescrita por sincronizada válida, sem sincronizada que sirva
-  a existente fica (`kept_existing=True`) e sincronizada boa nunca
+  sincronizada é aceita; letra plana é sempre descartada, em
+  qualquer hipótese (download/fila/retry/Atalho/delegado via
+  núcleo, `lyrics`/`tags`/`--force`/existente/sidecar/
+  `UNSYNCEDLYRICS`; LRCLIB `plainLyrics`, TTML sem tempos, nativa
+  sem sincronia e Google sobre plana recusados). Na `master` sem
+  publicar, `only_synced_lyrics=false` antigo não reabre nada:
+  leitura normaliza para `true`, `config completar` corrige para
+  `true`, `definir false` grava `true` e
+  `OpcoesLetra(only_synced_lyrics=False)` vira `True`. Sem
+  sincronizada nada novo grava e existente plana não completa
+  (`kept_existing=False`), mas fica intacta até uma sincronizada
+  segura substituí-la (upgrade seguro; principal sincronizada
+  aposenta o `UNSYNCEDLYRICS` ao lado dela). No `--force`
+  (`fetch_and_inject(forcar=True)`) a plana é
+  sobrescrita por sincronizada válida e sincronizada boa nunca
   é rebaixada (empate renova só no force), com teto por destino:
   destino vazio é preenchido sem herdar o teto do outro e a
   candidata grava só onde não rebaixa a gravada --
@@ -483,10 +490,12 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
   último recurso após a cascata humana completa (teto de 15 s).
   ISRC/UPC provam a gravação: divergente conhecido rejeita, certo
   aceita, parâmetro só onde a API aceita e validação local nos
-  demais. TTML sem tempos não
-  vira campo `LYRICS_TTML`, sidecar nem derivado do retroativo
-  (`aplicar_derivados_letra`/`gravar_sidecar_ttml` aceitam
-  `only_synced_lyrics=False` explícito para a plana já gravada).
+  demais; identidade forte (ISRC exato, ou título+artista+álbum
+  conferindo) vence duração divergente -- caso LrcRed arquivo
+  2:12 x declarado 2:28 -- e sem ela a tolerância recusa
+  homônimo. TTML sem tempos não
+  vira campo `LYRICS_TTML`, sidecar nem derivado do retroativo,
+  nem com `only_synced_lyrics=False` antigo.
   O idioma rotulado é o da letra entregue: detecção confiante pelo
   texto vence o metadado do provedor (PT rotulada EN vira PT no
   COMMENT/`LYRICS_LANG`/campo `LYRICS-<LANG>`; bilíngue detecta
@@ -508,14 +517,17 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
   no idioma de destino não duplica, e a automática não ganha o rank da
   humana (o retroativo pode trocá-la por uma humana depois).
 - Gravação no metadata (FLAC/MP3/M4A, idioma correto no frame USLT,
-  preservando o frame `UNSYNCEDLYRICS` de outro programa) e em
+  `UNSYNCEDLYRICS` novo nunca gravado e o existente só sai ao
+  lado de principal sincronizada válida) e em
   arquivo `.lrc`, com pausas instrumentais `♪ ♪ ♪`. A principal é
   sempre o LRC intercalado; com tradução estruturada inequívoca, o
   campo `LYRICS-<LANG>` (ex.: `LYRICS-PT`) só da tradução acompanha
   por padrão e o COMMENT (slot 07) nomeia `campo LYRICS-PT`.
 - **Formato x local independentes** (`lyrics_format=lrc|ttml|ambos`,
   `lyrics_location=embutida|arquivo|ambos`, padrão `lrc`+`embutida`;
-  `lyrics_word_sync` independente; `lyrics_ttml=true` legado migra
+  `lyrics_word_sync=false` por padrão e independente (ausência,
+  config exemplo/completar e docs; explícito `true` preservado);
+  `lyrics_ttml=true` legado migra
   para ambos/ambos sem apagar nada): LRC embutida é a principal
   intercalada + campo `LYRICS-<LANG>`, TTML embutido vai no campo
   `LYRICS_TTML` (FLAC Vorbis, MP3 TXXX, M4A freeform), arquivo é
@@ -524,8 +536,9 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
   `xml:lang` original na raiz, tradução no `<head>` como
   `ttm:translation type="subtitle"` (`automaticallyCreated` só na
   automática, humana vence), `xml:id`/`for` por linha, `end` só
-  conhecido ou da próxima linha e spans de palavra da fonte mesmo
-  com o LRC só por linha. Retroativo sem rede/Google
+  conhecido ou da próxima linha e spans de palavra só com
+  `lyrics_word_sync=true` explícito (padrão `false`: TTML/campo/
+  sidecar também por linha). Retroativo sem rede/Google
   (`aplicar_derivados_letra`) completa o destino que falta a partir
   de principal+campo, TTML embutido/arquivo e sidecar `.lrc`, sobe
   principal/sidecar monolíngue ou plano para a bilíngue intercalada
@@ -536,7 +549,9 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
   lido deriva de `lyrics_location` (embutida = `false`), sem vazar
   destino arquivo; explícito antigo sem local migra o local.
   Neutron é linha por linha: word-sync da candidata/existente é
-  removido na entrega/conversão/`--force` no padrão e só fica com
+  convertido para linha na entrega/conversão/`--force` no padrão
+  `lyrics_word_sync=false`, preservando timestamp da linha e
+  tradução no mesmo timestamp, e só fica com
   `lyrics_word_sync=true` explícito;
   `.ttml` é relacionado da faixa no `organize`
   (`relacionados_letra`/`destino_relacionado`).
@@ -802,8 +817,9 @@ engine = LyricsEngine(
     # (Google Tradutor web não oficial; padrão é desligado).
     # lyrics_format/lyrics_location: lrc|ttml|ambos x embutida|arquivo|ambos
     # (padrão lrc+embutida; lyrics_ttml=True legado migra para ambos/ambos).
-    # only_synced_lyrics=True é o padrão (só sincronizada); False libera a
-    # plana nativa do programa, a cascata do núcleo segue sincronizada.
+    # Só sincronizada, sempre: only_synced_lyrics=False antigo é
+    # normalizado para True e não libera plana nenhuma.
+    # lyrics_word_sync=False é o padrão; True explícito mantém palavra.
     settings=OpcoesLetra(lyrics_translation_lang="pt"),
     # fetch_and_inject(..., total_budget=45) põe um prazo total opcional
     # na cascata (provedores + tradução automática): timeout de cada

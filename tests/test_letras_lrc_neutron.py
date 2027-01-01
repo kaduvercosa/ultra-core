@@ -28,7 +28,7 @@ from ultra_core.letras import (
     letra_de_lrcs,
     renderizar_ttml,
 )
-from ultra_core.tags.escrita import gravar_tags, ler_tags
+from ultra_core.tags.escrita import OpcoesTags, gravar_tags, ler_tags
 
 pytestmark = pytest.mark.unit
 
@@ -281,6 +281,7 @@ def test_upgrade_preserva_word_sync_so_com_escolha_explicita(tmp_path):
             "LYRICS_LANG": "en",
             "LYRICS_SOURCE": "Qobuz",
         },
+        opcoes=OpcoesTags(lyrics_word_sync=True),
     )
     sidecar = tmp_path / "faixa.lrc"
     sidecar.write_text(f"[by:Qobuz]\n[la:en]\n{principal}\n", encoding="utf-8")
@@ -360,6 +361,7 @@ def test_padrao_remove_word_sync_da_existente_e_do_force(tmp_path):
     gravar_tags(
         arquivo,
         {"LYRICS": principal, "LYRICS_LANG": "en+pt", "LYRICS_SOURCE": "Qobuz"},
+        opcoes=OpcoesTags(lyrics_word_sync=True),  # existente com word tags
     )
     sidecar = tmp_path / "faixa.lrc"
     sidecar.write_text(f"[by:Qobuz]\n[la:en+pt]\n{principal}\n", encoding="utf-8")
@@ -454,7 +456,7 @@ def test_exportacao_lrc_nova_alinhada_sem_word_sync(tmp_path):
     assert "<00:" not in texto
 
 
-def test_ttml_da_candidata_lrc_estendido_preserva_spans(tmp_path):
+def test_ttml_da_candidata_lrc_estendido_padrao_linha_e_true_preserva_spans(tmp_path):
     arquivo = flac_minimo(tmp_path / "faixa.flac")
     candidata = LyricsCandidate(
         text="[00:01.000]<00:01.000>Hello <00:01.300>world\n[00:03.000]Again",
@@ -470,8 +472,31 @@ def test_ttml_da_candidata_lrc_estendido_preserva_spans(tmp_path):
     resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True)
     assert resultado["success"] is True
     ttml = ler_tags(arquivo)["LYRICS_TTML"][0]
-    assert "00:00:01.300" in ttml
+    # Padrão lyrics_word_sync=false: TTML por linha, sem span de palavra.
+    assert "00:00:01.300" not in ttml
+    assert 'timing="Line"' in ttml
     assert "LYRICS" not in ler_tags(arquivo)
+    # Explícito true preserva os spans.
+    arquivo_word = flac_minimo(tmp_path / "word.flac")
+    candidata_word = LyricsCandidate(
+        text="[00:01.000]<00:01.000>Hello <00:01.300>world\n[00:03.000]Again",
+        source="LRCLIB",
+        synchronized=True,
+        language="en",
+    )
+    engine_word = LyricsEngine(
+        session=MagicMock(),
+        settings=OpcoesLetra(
+            lyrics_providers=("lrclib",),
+            lyrics_format="ttml",
+            lyrics_location="embutida",
+            lyrics_word_sync=True,
+        ),
+    )
+    engine_word._provider_lrclib = MagicMock(return_value=candidata_word)
+    resultado_word = engine_word.fetch_and_inject(arquivo_word, "Artista", "Faixa", "Álbum", quiet=True)
+    assert resultado_word["success"] is True
+    assert "00:00:01.300" in ler_tags(arquivo_word)["LYRICS_TTML"][0]
 
 
 def test_automatica_ttml_nao_troca_sidecar_humano(tmp_path):
@@ -505,7 +530,11 @@ def test_automatica_ttml_nao_troca_sidecar_humano(tmp_path):
 def test_exportacao_monolingue_word_sync_explicito(tmp_path):
     arquivo = flac_minimo(tmp_path / "faixa.flac")
     principal = "[00:01.000]<00:01.000>Hello <00:01.300>world\n[00:03.000]Again"
-    gravar_tags(arquivo, {"LYRICS": principal, "LYRICS_LANG": "en"})
+    gravar_tags(
+        arquivo,
+        {"LYRICS": principal, "LYRICS_LANG": "en"},
+        opcoes=OpcoesTags(lyrics_word_sync=True),
+    )
     resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="arquivo", lyrics_word_sync=True)
     assert resultado.lrc_acrescentado is True
     assert principal in (tmp_path / "faixa.lrc").read_text(encoding="utf-8")

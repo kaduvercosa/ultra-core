@@ -87,6 +87,11 @@ class OpcoesTags:
     - ``id3_v2_version``: 3 ou 4; ``None`` (padrão) escolhe 4 só quando há
       algum campo multivalorado de verdade (precisa do v2.4), senão 3,
       para não mudar a compatibilidade com players antigos.
+    - ``lyrics_word_sync``: word-by-word da letra gravada pelas tags.
+      ``False`` (padrão, o ``lyrics_word_sync=false`` da configuração)
+      converte LRC estendido/TTML por palavra para linha por linha;
+      só ``True`` explícito mantém os spans de palavra. Letra plana
+      nunca é gravada, com qualquer valor.
     """
 
     multi_value_fields: Collection[str] = CAMPOS_MULTI_VALOR_PADRAO
@@ -96,6 +101,7 @@ class OpcoesTags:
     remover_chaves: Collection[str] = frozenset()
     aplicar_link_tags: bool = True
     id3_v2_version: int | None = None
+    lyrics_word_sync: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "multi_value_fields", _conjunto_maiusculo(self.multi_value_fields))
@@ -106,6 +112,7 @@ class OpcoesTags:
         )
         object.__setattr__(self, "idioma_uslt", uslt_lang(self.idioma_uslt))
         object.__setattr__(self, "remover_chaves", _conjunto_maiusculo(self.remover_chaves))
+        object.__setattr__(self, "lyrics_word_sync", bool(self.lyrics_word_sync))
         if self.id3_v2_version not in (None, 3, 4):
             raise ValueError(f"id3_v2_version deve ser 3, 4 ou None: {self.id3_v2_version!r}")
 

@@ -165,13 +165,12 @@ def test_long_gap_without_qobuz_blank_line_does_not_get_a_symbol(engine):
     assert "♪ ♪ ♪" not in lrc
 
 
-def test_qobuz_lines_to_plain(engine):
+def test_qobuz_lines_to_plain_nunca_produz_plana(engine):
     lines = [
         {"start": 1000, "line": "Linha 1"},
         {"start": 5000, "line": "Linha 2"},
     ]
-    plain = engine._qobuz_lines_to_plain(lines)
-    assert plain == "Linha 1\nLinha 2"
+    assert engine._qobuz_lines_to_plain(lines) is None
 
 
 def test_extract_qobuz_lyrics(engine):
@@ -186,7 +185,8 @@ def test_extract_qobuz_lyrics(engine):
     extracted = engine.extract_qobuz_lyrics(raw)
     assert extracted["source"] == "qobuz"
     assert extracted["lang"] == "en"
-    assert "Hello world" in extracted["plain"]
+    assert extracted["plain"] is None  # plana nunca é produzida
+    assert "Hello world" in extracted["synced"]
 
 
 def test_build_bilingual_lrc(engine):
@@ -455,10 +455,10 @@ def test_fetch_and_inject_lrclib_only_save_lrc(engine, tmp_path, monkeypatch):
     assert result["embedded"] is False
 
 
-def test_inject_metadata_mp3_preserva_unsyncedlyrics(engine, tmp_path):
-    # Arquivo ID3 de verdade: gravar a letra sincronizada apaga a letra
-    # antiga de outra fonte, mas preserva o frame UNSYNCEDLYRICS (a
-    # letra plana de outro programa), como ultra_core.tags já fazia.
+def test_inject_metadata_mp3_aposenta_unsyncedlyrics_no_upgrade(engine, tmp_path):
+    # Arquivo ID3 de verdade: gravar a principal sincronizada apaga a
+    # antiga de outra fonte e aposenta o UNSYNCEDLYRICS plano ao lado
+    # dela (upgrade seguro); sem principal nova, ele fica intacto.
     from mutagen.id3 import ID3, USLT
 
     mp3_file = tmp_path / "song.mp3"
@@ -476,10 +476,7 @@ def test_inject_metadata_mp3_preserva_unsyncedlyrics(engine, tmp_path):
     )
     assert ok is True
     frames = {f.desc: str(f.text) for f in ID3(str(mp3_file)).getall("USLT")}
-    assert frames == {
-        "UNSYNCEDLYRICS": "letra plana",
-        "LRCLIB": "[00:01.000]Letra nova",
-    }
+    assert frames == {"LRCLIB": "[00:01.000]Letra nova"}
 
 
 def test_inject_metadata_sem_settings_nao_quebra(tmp_path):

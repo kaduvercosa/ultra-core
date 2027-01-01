@@ -24,6 +24,9 @@ from ultra_core.letras.ttml import (
     PalavraLetra,
     letra_de_lrcs,
     letra_de_ttml,
+    remover_sincronizacao_palavra_lrc,
+    sem_sincronizacao_palavra,
+    texto_lrc_sincronizado_valido,
 )
 
 logger = logging.getLogger(__name__)
@@ -91,10 +94,42 @@ class ExtraLyricsProviders:
             kwargs.pop("estruturada", None)
             return self.candidate_factory(text, source, True, **kwargs)
 
+    @property
+    def _word_sync(self):
+        return bool(getattr(self.settings, "lyrics_word_sync", False))
+
+    @staticmethod
+    def _consulta(query):
+        return {
+            "isrc": getattr(query, "isrc", ""),
+            "upc": getattr(query, "upc", ""),
+            "duration": getattr(query, "duration", None),
+            "track": getattr(query, "track", ""),
+            "artist": getattr(query, "artist", ""),
+            "album": getattr(query, "album", ""),
+        }
+
+    def _identidade_forte(self, identidade, query):
+        return binilyrics.identidade_forte(identidade or {}, self._consulta(query))
+
     def _lrc_candidate(self, text, source, query, language="unknown", estruturada=None, identidade=None):
         text = self._clean_lrc(text)
-        if not _LRC_STAMP.search(text) or not self._fits_duration(text, query.duration):
+        # Só sincronizada de verdade (timestamp com verso): plana,
+        # timestamp vazio e só pausa nunca viram candidata.
+        if not texto_lrc_sincronizado_valido(text):
             return None
+        if identidade and not self._identidade_ok(identidade, query):
+            return None
+        # Duração divergente só recusa sem identidade forte
+        # (ISRC exato, ou título+artista+álbum conferindo).
+        if not self._fits_duration(text, query.duration) and not self._identidade_forte(identidade, query):
+            return None
+        if not self._word_sync:
+            # Word-by-word só com lyrics_word_sync=true: texto e
+            # estruturada viram linha, timestamp da linha fica.
+            text = remover_sincronizacao_palavra_lrc(text)
+            if estruturada is not None:
+                estruturada = sem_sincronizacao_palavra(estruturada)
         if estruturada is None:
             estruturada = letra_de_lrcs(text, idioma_original=language)
         return self._candidata(text, source, language=language, estruturada=estruturada, **(identidade or {}))
@@ -128,16 +163,22 @@ class ExtraLyricsProviders:
             return None
         if doc.timing == "plain":
             return None
+        if identidade and not self._identidade_ok(identidade, query):
+            return None
         # Duração incompatível rejeita aqui, antes do retorno
         # antecipado: a alternativa da mesma fonte (QQ depois do
         # Apple, busca depois do ISRC) ainda é tentada. Mesma folga
         # de 5 s da barreira da cascata, versos e palavras.
+        # Identidade forte vence a divergência (LrcRed 2:28 p/
+        # arquivo de 2:12 da mesma gravação); sem ela, recusa.
+        forte = self._identidade_forte(identidade, query)
         try:
             limite_ms = (float(query.duration) + 5) * 1000
         except (TypeError, ValueError):
             limite_ms = None
         if (
-            limite_ms is not None
+            not forte
+            and limite_ms is not None
             and float(query.duration) > 0
             and any(
                 tempo > limite_ms
@@ -151,7 +192,7 @@ class ExtraLyricsProviders:
             )
         ):
             return None
-        use_words = doc.timing == "word" and bool(getattr(self.settings, "lyrics_word_sync", False))
+        use_words = doc.timing == "word" and self._word_sync
         original = binilyrics.to_word_lrc(doc) if use_words else binilyrics.to_line_lrc(doc)
         if not original:
             return None
@@ -169,33 +210,30 @@ class ExtraLyricsProviders:
         # TTML marcado como automático é nomeado como tal (COMMENT e rank);
         # o resto é tradução da fonte, humana.
         automatica = bool(bilingual and trans_lang and binilyrics.translation_is_automatic(doc, trans_lang))
+        if not texto_lrc_sincronizado_valido(original):
+            return None
+        estruturada = letra_de_ttml(
+            doc,
+            idioma_traducao=trans_lang if bilingual else "",
+            tipo_traducao="automatica" if automatica else "humana" if bilingual else "",
+        )
+        if estruturada is None or not estruturada.sincronizada:
+            return None
+        if not self._word_sync:
+            estruturada = sem_sincronizacao_palavra(estruturada)
         return self._candidata(
             original,
             source,
             language=language,
             bilingual=bilingual,
             translation_kind="automatica" if automatica else "humana" if bilingual else "",
-            estruturada=letra_de_ttml(
-                doc,
-                idioma_traducao=trans_lang if bilingual else "",
-                tipo_traducao="automatica" if automatica else "humana" if bilingual else "",
-            ),
+            estruturada=estruturada,
             **(identidade or {}),
         )
 
-    @staticmethod
-    def _identidade_ok(identidade, query):
-        return binilyrics.identidade_compativel(
-            identidade or {},
-            {
-                "isrc": getattr(query, "isrc", ""),
-                "upc": getattr(query, "upc", ""),
-                "duration": getattr(query, "duration", None),
-                "track": getattr(query, "track", ""),
-                "artist": getattr(query, "artist", ""),
-                "album": getattr(query, "album", ""),
-            },
-        )
+    @classmethod
+    def _identidade_ok(cls, identidade, query):
+        return binilyrics.identidade_compativel(identidade or {}, cls._consulta(query))
 
     @staticmethod
     def _identidade(dados):
@@ -215,9 +253,9 @@ class ExtraLyricsProviders:
             "isrc": texto("isrc", "track_isrc"),
             "upc": texto("upc", "barcode"),
             "duration": float(duracao) if isinstance(duracao, (int, float)) else None,
-            "track": texto("track_name", "trackName", "title", "track", "song", "name"),
-            "artist": texto("artist_name", "artistName", "artist"),
-            "album": texto("album_name", "albumName", "album"),
+            "track": texto("track_name", "trackName", "title", "track", "song", "name", "songname"),
+            "artist": texto("artist_name", "artistName", "artist", "singername"),
+            "album": texto("album_name", "albumName", "album", "albumname"),
         }
 
     @staticmethod
@@ -259,8 +297,9 @@ class ExtraLyricsProviders:
                 hit_duration = float(raw_duration) if raw_duration is not None else None
             except (TypeError, ValueError):
                 hit_duration = None
-            if duration and hit_duration is not None and abs(hit_duration - duration) > 3:
-                continue
+            # Sem pré-filtro de duração: quem decide é a seleção --
+            # identidade forte (título+artista+álbum/ISRC) vence a
+            # divergência; sem ela, a tolerância recusa o homônimo.
             mapped.append(
                 {
                     "lyricsUrl": self._isrc_url(isrc),
@@ -451,11 +490,11 @@ class ExtraLyricsProviders:
                 line_text = "".join(visible).strip()
             if not line_text:
                 continue
-            use_words = bool(getattr(self.settings, "lyrics_word_sync", False)) and words
+            use_words = self._word_sync and words
             stamp = self._ms_stamp(start)
             lines.append(stamp + ("".join(words).rstrip() if use_words else line_text))
-            # Spans da fonte ficam na estruturada (TTML) mesmo com o
-            # LRC principal só por linha.
+            # Spans só ficam com lyrics_word_sync=true; desligado, a
+            # barreira do _lrc_candidate converte p/ linha.
             palavras = []
             for syllable in syllables:
                 if not isinstance(syllable, dict) or syllable.get("text") is None:
@@ -509,7 +548,12 @@ class ExtraLyricsProviders:
             except (TypeError, ValueError):
                 track_duration = 0
             distance = abs(track_duration - expected) if expected and track_duration else 0
-            if expected and track_duration and distance > 10:
+            if (
+                expected
+                and track_duration
+                and distance > 10
+                and not self._identidade_forte(self._identidade(item), query)
+            ):
                 continue
             ranked.append((distance, item))
         for _distance, item in sorted(ranked, key=lambda pair: pair[0]):
@@ -610,7 +654,12 @@ class ExtraLyricsProviders:
                     length = int(info.get("duration", -1))
                 except (TypeError, ValueError):
                     length = -1
-                if duration and length > 0 and abs(length - duration) > 8:
+                if (
+                    duration
+                    and length > 0
+                    and abs(length - duration) > 8
+                    and not self._identidade_forte(self._identidade(info), query)
+                ):
                     continue
                 candidates.append(
                     (
