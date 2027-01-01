@@ -1649,3 +1649,31 @@ def test_reconciliar_refrao_pt_curto_nao_vira_en_no_agregado():
     doc = reconciliar_idiomas_ttml(binilyrics.parse_ttml(ttml))
     assert [linha.idioma for linha in doc.lines] == ["en", "en", "en", "en", "pt-BR"]
     assert binilyrics.pick_translation_lang(doc, "pt-BR") is None
+
+
+def test_reconciliar_vocalizacao_nao_segura_rotulo_errado():
+    from ultra_core.letras import binilyrics
+    from ultra_core.letras.ttml import reconciliar_idiomas_ttml
+
+    # Seções EN rotuladas pt-BR com vocalização "na na na": a
+    # vocalização não conta como evidência PT na triagem local.
+    ttml = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal">'
+        "<head><metadata><iTunesMetadata><translations>"
+        '<translation type="subtitle" xml:lang="pt-BR">'
+        '<text for="L2">Fique comigo</text><text for="L4">Você e eu</text>'
+        '<text for="L5">Somos um</text></translation>'
+        "</translations></iTunesMetadata></metadata></head>"
+        "<body>"
+        '<div xml:lang="pt-BR">'
+        '<p begin="1.000" end="2.000" itunes:key="L1">Na na na na</p>'
+        '<p begin="3.000" end="4.000" itunes:key="L2">Stay with me</p></div>'
+        '<div xml:lang="pt-BR">'
+        '<p begin="5.000" end="6.000" itunes:key="L3">Na na na</p>'
+        '<p begin="7.000" end="8.000" itunes:key="L4">You and I</p>'
+        '<p begin="9.000" end="10.000" itunes:key="L5">We are one</p></div>'
+        "</body></tt>"
+    )
+    doc = reconciliar_idiomas_ttml(binilyrics.parse_ttml(ttml))
+    assert binilyrics.pick_translation_lang(doc, "pt-BR") == "pt-BR"

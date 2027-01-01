@@ -1011,7 +1011,10 @@ def reconciliar_idiomas_ttml(doc: binilyrics.TTMLDocument) -> binilyrics.TTMLDoc
         candidatas = [
             origem
             for origem in origens
-            if mxm_traducao.detect_language([linha.text for linha in grupos[origem]])[0] != base_rotulo
+            if mxm_traducao.detect_language(
+                [linha.text for linha in grupos[origem] if not mxm_traducao.is_vocable_only(linha.text)]
+            )[0]
+            != base_rotulo
         ]
         if len(candidatas) < 2:
             continue
