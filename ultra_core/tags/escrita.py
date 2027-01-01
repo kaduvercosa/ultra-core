@@ -423,6 +423,9 @@ def _ler_id3(audio: id3.ID3, vocabulario: VocabularioServico | None) -> dict[str
         elif isinstance(frame, id3.TextFrame):
             chave = _ID3_TEXTO_INVERSO.get(fid, fid)
             resultado[chave] = [str(v) for v in getattr(frame, "text", [])]
+    for chave in list(resultado):
+        if eh_campo_traducao(chave):
+            resultado[chave] = list(dict.fromkeys(resultado[chave]))
     return resultado
 
 
@@ -507,9 +510,9 @@ def _filtrar_campo_id3(
         texto = str(frame.text or "")
         if garantir_txxx and valores and texto == valores[0]:
             # Escrita explícita do campo (opt-in): o valor escolhido
-            # vai no TXXX canônico; USLT com o mesmo texto é a
-            # duplicata dele e sai para não duplicar na leitura.
-            del audio[frame.HashKey]
+            # vai no TXXX canônico sem apagar o USLT original (outros
+            # leitores o usam); a leitura deduplica o texto repetido.
+            pass
         elif texto in pendentes:
             pendentes.remove(texto)
         else:
@@ -1659,7 +1662,7 @@ class SessaoArquivo:
                     del audio[frame.HashKey]
                     continue
                 if campo and campo_frame == campo and str(frame.text or "") == texto_traducao:
-                    del audio[frame.HashKey]  # duplicata do campo novo em TXXX
+                    outros_uslt.append(frame)  # USLT original fica; leitura deduplica
                     continue
                 outros_uslt.append(frame)
             for frame in list(audio.getall("TXXX")):

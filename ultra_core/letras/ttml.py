@@ -1454,7 +1454,7 @@ def aplicar_derivados_letra(
     # confirma contra a principal -- sincronizado divergente não
     # bloqueia o plano que confirma, e vice-versa.
     traducao_existente = None
-    melhor_forca = 0
+    melhor_forca = (0, 0)
     for valor_campo in valores_campo_existente:
         confirmada = derivar_de_principal(
             principal,
@@ -1470,18 +1470,28 @@ def aplicar_derivados_letra(
         # principal (3) > sincronizada pareada (2) > plana só por
         # posição (1). Alternativa plana nunca toma o lugar da
         # tradução já alinhada.
-        versos_valor = [linha.texto for linha in _analisar_lrc(valor_campo)[0] if linha.texto]
+        linhas_valor = [linha for linha in _analisar_lrc(valor_campo)[0] if linha.texto]
+        versos_valor = [linha.texto for linha in linhas_valor if linha.texto != _PAUSA]
         versos_confirmada = [linha.traducao for linha in confirmada.linhas if linha.traducao]
+        tempos_valor = [
+            linha.inicio_ms for linha in linhas_valor if linha.texto != _PAUSA and linha.inicio_ms is not None
+        ]
+        tempos_confirmada = [
+            linha.inicio_ms for linha in confirmada.linhas if linha.traducao and linha.inicio_ms is not None
+        ]
         if versos_valor == versos_confirmada and (
-            texto_lrc_sincronizado_valido(valor_campo) or "+" in idioma
+            (texto_lrc_sincronizado_valido(valor_campo) and tempos_valor == tempos_confirmada)
+            or ("+" in idioma and not texto_lrc_sincronizado_valido(valor_campo))
         ):
             forca = 3
-        elif texto_lrc_sincronizado_valido(valor_campo):
+        elif texto_lrc_sincronizado_valido(valor_campo) and tempos_valor == tempos_confirmada:
             forca = 2
         else:
             forca = 1
-        if forca > melhor_forca:
-            melhor_forca = forca
+        # Cobertura desempata: completa vence parcial da mesma força.
+        pontuacao = (forca, len(versos_confirmada))
+        if pontuacao > melhor_forca:
+            melhor_forca = pontuacao
             traducao_existente = valor_campo
     if traducao_existente is None:
         traducao_existente = (

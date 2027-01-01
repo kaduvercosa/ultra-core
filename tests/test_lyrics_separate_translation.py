@@ -833,3 +833,44 @@ class TestDevin123Rodada5:
         frames = [f for f in id3.ID3(arquivo).getall("TXXX") if str(f.desc).strip().upper() == "LYRICS-PT"]
         assert frames and str(frames[0].text[0]) == TRADUCAO
         assert "Saudações\nPlaneta" in ler_tags(arquivo)["LYRICS-PT"]
+
+
+class TestDevin123Rodada6:
+    def test_opt_in_preserva_uslt_e_cria_txxx(self, tmp_path):
+        arquivo = mp3_minimo(tmp_path / "faixa.mp3")
+        gravar_tags_e_letra(
+            arquivo,
+            letra=LetraEmbutida(
+                texto=PRINCIPAL, fonte="Qobuz", idioma="en+pt", bilingue=True, tipo_traducao="humana"
+            ),
+        )
+        tag = id3.ID3(arquivo)
+        tag.add(id3.USLT(encoding=3, lang="por", desc="LYRICS-PT", text=TRADUCAO))
+        tag.add(id3.USLT(encoding=3, lang="por", desc="", text="Saudações\nPlaneta"))
+        tag.save(arquivo, v2_version=4)
+        aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", lyrics_separate_translation=True)
+        frames = id3.ID3(arquivo)
+        assert any(
+            str(f.desc).strip().upper() == "LYRICS-PT" and str(f.text[0]) == TRADUCAO
+            for f in frames.getall("TXXX")
+        )
+        assert any(str(f.text) == TRADUCAO for f in frames.getall("USLT"))
+        assert ler_tags(arquivo)["LYRICS-PT"].count(TRADUCAO) == 1
+
+    def test_pausa_traducao_completa_vence_parcial(self, tmp_path):
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        original = "[00:01.000]Hello world\n[00:02.000]♪ ♪ ♪\n[00:03.000]Again"
+        completa = "[00:01.000]Olá mundo\n[00:02.000]♪ ♪ ♪\n[00:03.000]De novo"
+        parcial = "[00:01.000]Olá mundo"
+        gravar_tags(
+            arquivo,
+            {
+                "LYRICS": original,
+                "LYRICS-PT": [completa, parcial],
+                "LYRICS_LANG": "en",
+                "LYRICS_SOURCE": "Qobuz",
+            },
+        )
+        aplicar_derivados_letra(arquivo, formato="lrc", local="embutida")
+        principal = ler_tags(arquivo)["LYRICS"][0]
+        assert "De novo" in principal
