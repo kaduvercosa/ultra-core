@@ -59,6 +59,7 @@ class TTMLLine:
     agent: str | None = None
     section: str | None = None
     spans: list[TTMLSpan] = field(default_factory=list)
+    idioma: str | None = None  # xml:lang efetivo por herança
 
 
 @dataclass
@@ -548,7 +549,6 @@ def parse_ttml(data) -> TTMLDocument:
     inline: dict[str, dict[str, str]] = {}
 
     lines: list[TTMLLine] = []
-    idiomas_versos: list[str | None] = []
 
     def walk(node, section, idioma_herdado):
         for child in node:
@@ -560,7 +560,6 @@ def parse_ttml(data) -> TTMLDocument:
                     child.get(xml_lang) or idioma_herdado,
                 )
             elif kind == "p":
-                idiomas_versos.append(child.get(xml_lang) or idioma_herdado)
                 line_id = _attr(child, "key") or child.get(xml_id) or f"L{len(lines) + 1}"
                 for span in child.iter():
                     if _local(span) == "span" and _attr(span, "role") == "x-translation":
@@ -577,6 +576,7 @@ def parse_ttml(data) -> TTMLDocument:
                         agent=_attr(child, "agent"),
                         section=section,
                         spans=_collect_spans(child),
+                        idioma=child.get(xml_lang) or idioma_herdado,
                     )
                 )
 
@@ -587,10 +587,15 @@ def parse_ttml(data) -> TTMLDocument:
     # o seletor trataria romanização do original como tradução.
     for body in (el for el in root if _local(el) == "body"):
         walk(body, None, body.get(xml_lang) or root.get(xml_lang))
-    idiomas_texto = [idioma for idioma, linha in zip(idiomas_versos, lines, strict=True) if linha.text]
+    idiomas_texto = [linha.idioma for linha in lines if linha.text]
+
+    def _normalizar(idioma: str | None) -> str:
+        return (idioma or "").strip().lower().replace("_", "-")
+
     idioma_documento = (
         idiomas_texto[0]
-        if idiomas_texto and all(idioma == idiomas_texto[0] for idioma in idiomas_texto)
+        if idiomas_texto
+        and all(_normalizar(idioma) == _normalizar(idiomas_texto[0]) for idioma in idiomas_texto)
         else None
     )
     if not idiomas_texto:
@@ -691,7 +696,25 @@ def pick_translation_lang(doc: TTMLDocument, target: str = "pt-br", *, automatic
     if original == base and not _escritas_distintas(original_completo, target):
         return None
 
-    available = {lang.lower(): lang for lang in doc.translations if doc.translations[lang]}
+    def _so_variante_dos_versos(lang: str) -> bool:
+        # Bloco que só cobre versos já no idioma dele (legenda ja só
+        # sobre versos ja, numa faixa ja+en) não traduz nada: fora.
+        # Cobrindo verso de outro idioma, é tradução de verdade;
+        # escrita distinta declarada (zh-Hans sobre zh-Hant) também.
+        low = lang.strip().lower().replace("_", "-")
+        cobertos = [linha for linha in doc.lines if linha.text and doc.translations[lang].get(linha.id)]
+        return bool(cobertos) and all(
+            linha.idioma
+            and linha.idioma.strip().lower().replace("_", "-").split("-")[0] == low.split("-")[0]
+            and not _escritas_distintas(linha.idioma.strip().lower().replace("_", "-"), low)
+            for linha in cobertos
+        )
+
+    available = {
+        lang.lower(): lang
+        for lang in doc.translations
+        if doc.translations[lang] and not _so_variante_dos_versos(lang)
+    }
     order = ["pt-br", "pt"] if base == "pt" else [target, base]
 
     def _romanizacao(low: str) -> bool:

@@ -1445,3 +1445,44 @@ def test_pick_div_sobrescreve_idioma_do_corpo_ttml():
     doc = binilyrics.parse_ttml(ttml)
     assert doc.language == "es"
     assert binilyrics.pick_translation_lang(doc, "pt-BR") == "pt-BR"
+
+
+def test_pick_caixa_do_idioma_e_legenda_do_proprio_verso():
+    from ultra_core.letras import binilyrics
+
+    # pt-BR na raiz + pt-br num verso: mesmo idioma, documento pt e
+    # nenhuma reserva entra (original já está no alvo).
+    ttml_caixa = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xml:lang="pt-BR">'
+        "<head><metadata><iTunesMetadata><translations>"
+        '<translation type="subtitle" xml:lang="en">'
+        '<text for="L1">I love you</text></translation>'
+        "</translations></iTunesMetadata></metadata></head>"
+        "<body><div>"
+        '<p begin="1.000" end="4.000" itunes:key="L1" xml:lang="pt-br">Eu te amo</p>'
+        '<p begin="5.000" end="8.000" itunes:key="L2">Quero você comigo</p>'
+        "</div></body></tt>"
+    )
+    doc_caixa = binilyrics.parse_ttml(ttml_caixa)
+    assert (doc_caixa.language or "").lower() == "pt-br"
+    assert binilyrics.pick_translation_lang(doc_caixa, "pt-BR") is None
+
+    # Faixa ja+en: legenda ja só sobre o verso ja não traduz nada e
+    # não entra como reserva; cobrindo o verso en, entra.
+    def doc_misto(cobre):
+        return binilyrics.parse_ttml(
+            '<tt xmlns="http://www.w3.org/ns/ttml" '
+            'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xml:lang="ja">'
+            "<head><metadata><iTunesMetadata><translations>"
+            f'<translation type="subtitle" xml:lang="ja">'
+            f'<text for="{cobre}">きみがすき</text></translation>'
+            "</translations></iTunesMetadata></metadata></head>"
+            "<body><div>"
+            '<p begin="1.000" end="4.000" itunes:key="L1">君が好き</p>'
+            '<p begin="5.000" end="8.000" itunes:key="L2" xml:lang="en">I love you</p>'
+            "</div></body></tt>"
+        )
+
+    assert binilyrics.pick_translation_lang(doc_misto("L1"), "pt-BR") is None
+    assert binilyrics.pick_translation_lang(doc_misto("L2"), "pt-BR") == "ja"

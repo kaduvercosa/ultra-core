@@ -986,7 +986,20 @@ def reconciliar_idiomas_ttml(doc: binilyrics.TTMLDocument) -> binilyrics.TTMLDoc
             translation_meta.pop(idioma_final, None)
     if language == doc.language and translations == doc.translations:
         return doc
-    return replace(doc, language=language, translations=translations, translation_meta=translation_meta)
+    linhas = doc.lines
+    if language != doc.language:
+        # Verso que herdou o rótulo errado da raiz acompanha a
+        # reconciliação; declaração própria divergente fica.
+        linhas = [
+            replace(linha, idioma=language)
+            if (linha.idioma or "").strip().lower().replace("_", "-")
+            == (doc.language or "").strip().lower().replace("_", "-")
+            else linha
+            for linha in doc.lines
+        ]
+    return replace(
+        doc, language=language, lines=linhas, translations=translations, translation_meta=translation_meta
+    )
 
 
 def _texto_xml(texto: str) -> str:
