@@ -19,9 +19,16 @@ linhas (original/tradução/tempos/palavras):
   nem substitui campo/arquivo existente (tradução humana existente vence
   qualquer derivação automática).
 
-Spans de palavra da fonte (TTML/LyricsPlus/LRC estendido) são preservados
-no modelo e no TTML mesmo quando o LRC principal sai só por linha
-(``lyrics_word_sync=false``): o sidecar não perde o que a fonte trouxe.
+Só letra sincronizada é aceita, em qualquer hipótese: plana/TTML sem
+tempos nunca vira principal, campo, ``LYRICS_TTML`` ou sidecar novo
+(``only_synced_lyrics=false`` antigo não reabre); existente plana não
+conta como completa e só sobe quando uma sincronizada a substitui com
+segurança, sem apagar nada antes disso.
+
+Word-by-word segue a configuração: ``lyrics_word_sync=false`` (padrão)
+converte LRC estendido/TTML por palavra para linha por linha,
+preservando o timestamp da linha e a tradução no mesmo timestamp;
+só ``true`` explícito mantém os spans de palavra no que é gravado.
 """
 
 from __future__ import annotations
@@ -182,24 +189,19 @@ class LetraEstruturada:
         return campo_traducao(self.idioma_traducao)
 
     def texto_traducao(self) -> str | None:
-        """Só a tradução, nos mesmos timestamps (ou plana, se completa).
+        """Só a tradução, nos mesmos timestamps da linha original.
 
         Sincronizada parcial mantém o alinhamento pelos timestamps.
-        Plana parcial não tem como alinhar no campo: devolve None (o
-        TTML, com ``for``, continua representando a parcial).
+        Sem sincronia não há campo: tradução plana nunca é gravada,
+        em nenhuma hipótese.
         """
-        if not self.bilingue or self.campo_traducao is None:
+        if not self.bilingue or self.campo_traducao is None or not self.sincronizada:
             return None
-        if self.sincronizada:
-            rows = [
-                f"{_marca_lrc(linha.inicio_ms or 0)}{linha.traducao}"
-                for linha in self.linhas
-                if linha.traducao and linha.inicio_ms is not None
-            ]
-            return "\n".join(rows) if rows else None
-        if any(linha.texto and not linha.traducao for linha in self.linhas):
-            return None
-        rows = [str(linha.traducao) for linha in self.linhas if linha.traducao]
+        rows = [
+            f"{_marca_lrc(linha.inicio_ms or 0)}{linha.traducao}"
+            for linha in self.linhas
+            if linha.traducao and linha.inicio_ms is not None
+        ]
         return "\n".join(rows) if rows else None
 
 
@@ -429,8 +431,92 @@ def remover_sincronizacao_palavra_lrc(texto: str) -> str:
     return _TAG_PALAVRA_RE.sub("", str(texto or ""))
 
 
+def sem_sincronizacao_palavra(letra: LetraEstruturada) -> LetraEstruturada:
+    """Mesma estruturada só por linha (``lyrics_word_sync=false``).
+
+    Spans de palavra saem; timestamp/fim da linha, tradução (no mesmo
+    timestamp), agente e seção ficam. Sem span temporizado, devolve a
+    própria letra (idempotente, sem cópia à toa).
+    """
+    if not any(palavra.inicio_ms is not None for linha in letra.linhas for palavra in linha.palavras):
+        return letra
+    return LetraEstruturada(
+        linhas=tuple(
+            LinhaLetra(
+                texto=linha.texto,
+                inicio_ms=linha.inicio_ms,
+                fim_ms=linha.fim_ms,
+                traducao=linha.traducao,
+                agente=linha.agente,
+                secao=linha.secao,
+            )
+            for linha in letra.linhas
+        ),
+        idioma_original=letra.idioma_original,
+        idioma_traducao=letra.idioma_traducao,
+        tipo_traducao=letra.tipo_traducao,
+        traducao_completa=letra.traducao_completa,
+        agentes=dict(letra.agentes),
+    )
+
+
+def texto_lrc_sincronizado_valido(texto: object) -> bool:
+    """LRC sincronizado de verdade: timestamp com verso (não só pausa).
+
+    Barreira compartilhada de gravação (tags/sessão/motor): plana,
+    timestamp vazio e só ``♪ ♪ ♪`` não são letra sincronizada.
+    """
+    for linha in str(texto or "").splitlines():
+        if not _TAG_LRC_RE.search(linha):
+            continue
+        resto = _TAG_PALAVRA_RE.sub("", _TAG_LRC_RE.sub("", linha)).strip()
+        if resto and resto != _PAUSA:
+            return True
+    return False
+
+
+def ttml_sincronizado_valido(texto: object) -> bool:
+    """TTML com tempos de linha e verso; sem tempos/ilegível é recusado."""
+    if not str(texto or "").strip():
+        return False
+    try:
+        estruturada = letra_de_ttml(str(texto))
+    except Exception:
+        return False
+    return bool(estruturada is not None and estruturada.sincronizada)
+
+
+def ttml_sem_sincronizacao_palavra(texto: object, fonte: str = "") -> str | None:
+    """TTML por palavra convertido p/ linha; None se sem tempos.
+
+    A marca de fonte gravada no XML (``ultra-core:fonte=``) é
+    preservada; ``fonte`` só entra quando o TTML não traz marca.
+    Tradução continua ligada à linha, no mesmo timestamp dela.
+    """
+    bruto = str(texto or "")
+    if not bruto.strip():
+        return None
+    try:
+        estruturada = letra_de_ttml(bruto)
+    except Exception:
+        return None
+    if estruturada is None or not estruturada.sincronizada:
+        return None
+    marca = re.search(r"<!--\s*ultra-core:fonte=(.*?)\s*-->", bruto)
+    return renderizar_ttml(
+        sem_sincronizacao_palavra(estruturada),
+        fonte=marca.group(1).strip() if marca else fonte,
+    )
+
+
 def texto_principal_lrc(letra: LetraEstruturada) -> str:
-    """Principal LRC intercalada: original e tradução no mesmo timestamp."""
+    """Principal LRC intercalada: original e tradução no mesmo timestamp.
+
+    Sem sincronia devolve vazio: principal plana nunca é produzida
+    para gravação.
+    """
+    if not letra.sincronizada:
+        return ""
     linhas: list[str] = []
     for linha in letra.linhas:
         marca = _marca_lrc(linha.inicio_ms) if linha.inicio_ms is not None else ""
@@ -752,6 +838,7 @@ def gravar_sidecar_ttml(
     substituir: bool = True,
     only_synced_lyrics: bool = True,
     fonte: str = "",
+    lyrics_word_sync: bool = False,
 ) -> bool:
     """Grava o ``.ttml`` ao lado do áudio (escrita atômica do núcleo).
 
@@ -759,13 +846,17 @@ def gravar_sidecar_ttml(
     apagado nem sobrescrito, devolve False sem tocar nele. Conteúdo
     idêntico também não reescreve (idempotência). Falha de disco
     devolve False -- sidecar opcional nunca derruba a letra principal.
-    ``only_synced_lyrics`` (padrão ligado, contrato compartilhado):
-    letra sem tempos não vira sidecar TTML e o existente fica;
-    ``False`` explícito preserva o comportamento anterior para quem
-    já tem a plana gravada e pede o derivado dela.
+    Só sincronizada, em qualquer hipótese: letra sem tempos não vira
+    sidecar TTML e o existente fica -- ``only_synced_lyrics=False``
+    antigo é aceito por compatibilidade e não reabre a plana.
+    ``lyrics_word_sync=False`` (padrão) grava por linha; só ``True``
+    mantém os spans de palavra.
     """
-    if only_synced_lyrics and not letra.sincronizada:
+    del only_synced_lyrics  # regra absoluta: parâmetro legado não libera plana
+    if not letra.sincronizada:
         return False
+    if not lyrics_word_sync:
+        letra = sem_sincronizacao_palavra(letra)
     destino = caminho_sidecar(caminho_audio)
     conteudo = renderizar_ttml(letra, fonte=fonte)
     try:
@@ -825,6 +916,30 @@ def derivar_de_principal(
         return None
     sincronizada = any(linha.inicio_ms is not None for linha in linhas)
     if traducao:
+        if sincronizada and not texto_lrc_sincronizado_valido(traducao):
+            # Campo plano não completa: com principal sincronizada e
+            # mesmo número de versos, pareia por posição e a tradução
+            # sobe para os timestamps do original (upgrade seguro).
+            # Contagem diferente é ambiguidade: nada casa.
+            if "+" in str(idioma or ""):
+                intercalada = _derivar_intercalada(linhas, original_idioma, traducao_idioma, tipo_traducao)
+                if intercalada is not None and intercalada.bilingue:
+                    campo_linhas, campo_offset = _analisar_lrc(traducao)
+                    if campo_offset:
+                        return None
+                    textos_campo = [linha.texto for linha in campo_linhas if linha.texto]
+                    esperado = [linha.traducao for linha in intercalada.linhas if linha.traducao]
+                    if textos_campo == esperado:
+                        return intercalada
+            candidata_plana = letra_de_lrcs(
+                principal,
+                traducao,
+                idioma_original=original_idioma,
+                idioma_traducao=traducao_idioma,
+                tipo_traducao=tipo_traducao,
+                parear_por_posicao=True,
+            )
+            return candidata_plana if candidata_plana is not None and candidata_plana.bilingue else None
         # Principal declarada bilíngue (en+pt) lê-se intercalada; o
         # campo existente precisa concordar com essa leitura.
         if "+" in str(idioma or "") and sincronizada:
@@ -833,11 +948,11 @@ def derivar_de_principal(
                 campo_linhas, campo_offset = _analisar_lrc(traducao)
                 if campo_offset:
                     return None
-                esperado = [
+                esperado_campo = [
                     (linha.inicio_ms, linha.traducao) for linha in intercalada.linhas if linha.traducao
                 ]
                 recebido = [(linha.inicio_ms, linha.texto) for linha in campo_linhas if linha.texto]
-                return intercalada if recebido == esperado else None
+                return intercalada if recebido == esperado_campo else None
         # Principal como original puro + campo: pareamento exato.
         candidata = letra_de_lrcs(
             principal,
@@ -952,7 +1067,7 @@ def lang_uslt_traducao(idioma: object) -> str:
 
 @dataclass(frozen=True)
 class ResultadoDerivadosLetra:
-    """O que o retroativo acrescentou (nunca o que ele apagou: nada)."""
+    """O que o retroativo acrescentou/subiu (sem rebaixar nada)."""
 
     campo_traducao: str | None = None  # campo presente ao fim (novo ou já existente)
     campo_acrescentado: bool = False
@@ -973,18 +1088,30 @@ class ResultadoDerivadosLetra:
     bilingue: bool = False  # estruturada usada é bilíngue completa
     sincronizada: bool = False
     fonte: str = ""  # fonte conhecida da estruturada usada
+    # Destino plano (ou por palavra com word-sync desligado) subido
+    # para sincronizado/linha a partir de fonte local sincronizada.
+    campo_atualizado: bool = False
+    ttml_atualizado: bool = False
+    ttml_embutido_atualizado: bool = False
+    # UNSYNCEDLYRICS removido só ao lado de principal sincronizada
+    # válida (upgrade seguro; sem sincronizada, o existente fica).
+    unsynced_removido: bool = False
 
     @property
     def alterou(self) -> bool:
         return bool(
             self.campo_acrescentado
+            or self.campo_atualizado
             or self.ttml_acrescentado
+            or self.ttml_atualizado
             or self.ttml_embutido_acrescentado
+            or self.ttml_embutido_atualizado
             or self.lrc_acrescentado
             or self.lrc_atualizado
             or self.principal_acrescentada
             or self.principal_atualizada
             or self.comentario_atualizado
+            or self.unsynced_removido
         )
 
 
@@ -1029,9 +1156,14 @@ def aplicar_derivados_letra(
 
     Regras de preservação:
 
-    - campo ``LYRICS-<LANG>`` existente nunca é substituído nem apagado
-      (humana existente vence derivação automática; na dúvida, fica);
-    - ``.ttml`` existente nunca é sobrescrito nem apagado;
+    - campo ``LYRICS-<LANG>`` sincronizado existente nunca é
+      substituído nem apagado (humana existente vence derivação
+      automática; na dúvida, fica); campo plano, ou por palavra com
+      ``lyrics_word_sync=False``, sobe para o sincronizado/linha
+      derivado quando o destino está na matriz;
+    - ``.ttml``/``LYRICS_TTML`` sincronizado existente nunca é
+      sobrescrito nem apagado; o plano (ou por palavra com word-sync
+      desligado) sobe do mesmo jeito, só no destino pedido;
     - COMMENT (fora o sufixo do slot 07) e demais tags ficam como
       estão; valor vazio nunca apaga valor existente;
     - segunda execução sobre o mesmo arquivo não altera nada
@@ -1041,15 +1173,17 @@ def aplicar_derivados_letra(
     campo de tradução é o padrão aprovado e só sai com
     ``campo_traducao_padrao=False`` explícito. Sem principal ou com
     derivação ambígua, devolve o motivo e não toca no arquivo.
-    ``only_synced_lyrics`` (padrão ligado): principal/TTML existente
-    sem tempos não gera derivado novo (TTML embutido/arquivo, campo
-    de tradução plano) e nada existente é apagado; ``False``
-    explícito preserva o comportamento anterior sobre a plana já
-    gravada.
+    Só sincronizada, em qualquer hipótese: principal/TTML existente
+    sem tempos não gera derivado novo e nada existente é apagado sem
+    substituto sincronizado; ``only_synced_lyrics=False`` antigo é
+    aceito por compatibilidade e não reabre a plana. Existente plana
+    não conta como completa (``sincronizada=False`` no resultado).
     """
     from ultra_core.letras import comentario as letra_comentario
     from ultra_core.letras.provedores import destinos_letra
-    from ultra_core.tags.escrita import gravar_tags, ler_tags
+    from ultra_core.tags.escrita import OpcoesTags, gravar_tags, ler_tags
+
+    del only_synced_lyrics  # regra absoluta: parâmetro legado não libera plana
 
     caminho = str(caminho_audio)
     destino_ttml = caminho_sidecar(caminho)
@@ -1315,30 +1449,27 @@ def aplicar_derivados_letra(
             or (not lyrics_word_sync and _TAG_PALAVRA_RE.search(principal))
         )
     )
-    # Só sincronizada (padrão): sem tempos, nenhum derivado novo de
+    # Só sincronizada, sempre: sem tempos, nenhum derivado novo de
     # TTML/campo nasce da plana já gravada -- e ela fica intacta.
     # Exceção por destino: copiar o TTML embutido sincronizado para
     # arquivo continua valendo mesmo com principal plana (a fonte
     # desse destino é o próprio TTML, que tem tempos).
-    embutido_sincronizado = False
-    if ttml_embutido_existente:
-        try:
-            doc_embutido = letra_de_ttml(ttml_embutido_existente)
-            embutido_sincronizado = bool(doc_embutido and doc_embutido.sincronizada)
-        except Exception:
-            embutido_sincronizado = False
+    ttml_embutido_valores = [v for v in tags.get("LYRICS_TTML", []) if v.strip()]
+    embutido_sincronizado = any(ttml_sincronizado_valido(v) for v in ttml_embutido_valores)
     derivados_bloqueados = bool(
-        only_synced_lyrics
-        and not estruturada.sincronizada
-        and (quer_campo or quer_ttml_arquivo or quer_ttml_embutido)
+        not estruturada.sincronizada and (quer_campo or quer_ttml_arquivo or quer_ttml_embutido)
     )
     if derivados_bloqueados:
         quer_campo = False
         quer_ttml_embutido = False
         if not embutido_sincronizado:
             quer_ttml_arquivo = False
+    # TTML gravado segue o word-sync da configuração: desligado, a
+    # estruturada vira linha por linha antes de renderizar.
+    estruturada_ttml = estruturada if lyrics_word_sync else sem_sincronizacao_palavra(estruturada)
     campo = campo_existente
     campo_acrescentado = False
+    campo_atualizado = False
     novas_tags: dict[str, str] = {}
     principal_acrescentada = False
     principal_atualizada = False
@@ -1357,10 +1488,35 @@ def aplicar_derivados_letra(
                 novas_tags["LYRICS_SOURCE"] = fonte_estruturada
     ttml_embutido = bool(ttml_embutido_existente)
     ttml_embutido_acrescentado = False
-    if quer_ttml_embutido and not ttml_embutido:
-        novas_tags["LYRICS_TTML"] = renderizar_ttml(estruturada)
-        ttml_embutido = True
-        ttml_embutido_acrescentado = True
+    ttml_embutido_atualizado = False
+    if quer_ttml_embutido and estruturada.sincronizada:
+        if not ttml_embutido:
+            novas_tags["LYRICS_TTML"] = renderizar_ttml(estruturada_ttml)
+            ttml_embutido = True
+            ttml_embutido_acrescentado = True
+        elif not embutido_sincronizado:
+            # Upgrade seguro: TTML embutido plano sobe para o
+            # sincronizado derivado; sincronizado existente fica.
+            novas_tags["LYRICS_TTML"] = renderizar_ttml(estruturada_ttml)
+            ttml_embutido_atualizado = True
+        elif not lyrics_word_sync and len(ttml_embutido_valores) == 1:
+            convertido = ttml_sem_sincronizacao_palavra(ttml_embutido_existente)
+            if convertido is not None and convertido != ttml_embutido_existente:
+                novas_tags["LYRICS_TTML"] = convertido
+                ttml_embutido_atualizado = True
+    # Campo existente plano não completa: sobe para a tradução
+    # sincronizada derivada (mesmo campo); campo por palavra com
+    # word-sync desligado vira linha, timestamps intactos. Campo
+    # sincronizado existente nunca é substituído.
+    if quer_campo and campo is not None and traducao_existente:
+        if not texto_lrc_sincronizado_valido(traducao_existente):
+            texto_campo_novo = estruturada.texto_traducao()
+            if texto_campo_novo and estruturada.campo_traducao == campo:
+                novas_tags[campo] = texto_campo_novo
+                campo_atualizado = True
+        elif not lyrics_word_sync and _TAG_PALAVRA_RE.search(traducao_existente):
+            novas_tags[campo] = remover_sincronizacao_palavra_lrc(traducao_existente)
+            campo_atualizado = True
     if quer_campo and campo is None:
         texto_traducao = estruturada.texto_traducao()
         if texto_traducao and novas_tags.get("LYRICS") and principal and lyrics_word_sync:
@@ -1394,28 +1550,61 @@ def aplicar_derivados_letra(
 
     ttml_presente = destino_ttml.is_file()
     ttml_acrescentado = False
-    if quer_ttml_arquivo and not ttml_presente:
-        try:
-            do_embutido = letra_de_ttml(ttml_embutido_existente) if ttml_embutido_existente else None
-            ttml_valido = bool(
-                do_embutido is not None and (do_embutido.sincronizada or not only_synced_lyrics)
+    ttml_atualizado = False
+    # Sidecar .ttml plano existente também sobe (upgrade seguro) e o
+    # por palavra vira linha com word-sync desligado; sincronizado
+    # por linha existente fica byte a byte.
+    sidecar_ttml_sincronizado = bool(sidecar_ttml_bruto.strip()) and ttml_sincronizado_valido(
+        sidecar_ttml_bruto
+    )
+    quer_subir_ttml = bool(
+        quer_ttml_arquivo
+        and ttml_presente
+        and estruturada.sincronizada
+        and (
+            not sidecar_ttml_sincronizado
+            or (
+                not lyrics_word_sync
+                and ttml_sem_sincronizacao_palavra(sidecar_ttml_bruto) not in (None, sidecar_ttml_bruto)
             )
-        except Exception:
-            ttml_valido = False
-        if ttml_valido:
-            # Reaproveita o TTML embutido válido byte a byte (spans
-            # de palavra que a LRC principal não carrega).
-            from ultra_core.auxiliares.arquivos import atomic_write_text
+        )
+    )
+    if quer_ttml_arquivo and (not ttml_presente or quer_subir_ttml):
+        from ultra_core.auxiliares.arquivos import atomic_write_text
 
+        if quer_subir_ttml and sidecar_ttml_sincronizado and not lyrics_word_sync:
+            convertido_sidecar = ttml_sem_sincronizacao_palavra(sidecar_ttml_bruto)
             try:
-                atomic_write_text(str(destino_ttml), ttml_embutido_existente)
+                if convertido_sidecar is None:
+                    raise OSError("TTML sem tempos")
+                atomic_write_text(str(destino_ttml), convertido_sidecar)
+                ttml_atualizado = True
+            except OSError:
+                ttml_atualizado = False
+        elif not ttml_presente and embutido_sincronizado:
+            # Reaproveita o TTML embutido sincronizado; com word-sync
+            # desligado, convertido para linha (tradução no mesmo
+            # timestamp da linha).
+            conteudo_embutido = ttml_embutido_existente
+            if not lyrics_word_sync:
+                conteudo_embutido = (
+                    ttml_sem_sincronizacao_palavra(ttml_embutido_existente) or conteudo_embutido
+                )
+            try:
+                atomic_write_text(str(destino_ttml), conteudo_embutido)
                 ttml_acrescentado = True
             except OSError:
                 ttml_acrescentado = False
         else:
-            ttml_acrescentado = gravar_sidecar_ttml(
-                caminho, estruturada, substituir=False, only_synced_lyrics=only_synced_lyrics
+            gravou_sidecar = gravar_sidecar_ttml(
+                caminho,
+                estruturada,
+                substituir=quer_subir_ttml,
+                fonte=fonte_estruturada if quer_subir_ttml else "",
+                lyrics_word_sync=lyrics_word_sync,
             )
+            ttml_acrescentado = bool(gravou_sidecar and not ttml_presente)
+            ttml_atualizado = bool(gravou_sidecar and ttml_presente)
         ttml_presente = ttml_presente or ttml_acrescentado
     lrc_presente = destino_lrc.is_file()
     lrc_acrescentado = False
@@ -1520,8 +1709,24 @@ def aplicar_derivados_letra(
         if linha not in letra_comentario.extract_flac_lines(comentario) and mesclado != atual:
             novas_tags["COMMENT"] = mesclado
             comentario_atualizado = True
-    if novas_tags:
-        gravar_tags(caminho, novas_tags)
+    # UNSYNCEDLYRICS ao lado de principal sincronizada válida sai no
+    # upgrade (player não pode escolher a plana); sem sincronizada,
+    # o existente fica intacto -- nada novo plano é gravado.
+    principal_final = novas_tags.get("LYRICS") or principal
+    unsynced_removido = bool(
+        any(v.strip() for v in tags.get("UNSYNCEDLYRICS", []))
+        and texto_lrc_sincronizado_valido(principal_final)
+        and (destinos is None or destinos.lrc_embutida)
+    )
+    if novas_tags or unsynced_removido:
+        gravar_tags(
+            caminho,
+            novas_tags,
+            opcoes=OpcoesTags(
+                remover_chaves={"UNSYNCEDLYRICS"} if unsynced_removido else frozenset(),
+                lyrics_word_sync=bool(lyrics_word_sync),
+            ),
+        )
     motivos = []
     if derivados_bloqueados:
         motivos.append("derivados sem tempos não gravados (only_synced_lyrics)")
@@ -1554,4 +1759,8 @@ def aplicar_derivados_letra(
         bilingue=estruturada.bilingue,
         sincronizada=estruturada.sincronizada,
         fonte=fonte_estruturada or fonte_tags,
+        campo_atualizado=campo_atualizado,
+        ttml_atualizado=ttml_atualizado,
+        ttml_embutido_atualizado=ttml_embutido_atualizado,
+        unsynced_removido=unsynced_removido,
     )

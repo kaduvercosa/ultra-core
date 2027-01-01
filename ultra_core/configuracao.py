@@ -286,16 +286,17 @@ CHAVES_COMUNS: tuple[ChaveConfig, ...] = (
         completavel=False,
         descricao="legada: deriva de lyrics_location (arquivo/ambos grava .lrc)",
     ),
-    # Só sincronizada é o padrão compartilhado (aprovado 2026-12-26):
-    # letra plana/TTML sem tempos é descartada e nunca apaga a existente.
-    # `false` explícito fica preservado (completar só acrescenta a chave
-    # faltante) e libera a plana nativa do programa que a tem; a cascata
-    # do núcleo continua só sincronizada mesmo com false.
+    # Só sincronizada, em qualquer hipótese: letra plana/TTML sem
+    # tempos é descartada e nunca apaga a existente sem substituto
+    # sincronizado. `false` antigo no config.ini é lido como `true`,
+    # o completar o corrige para `true` e definir `false` grava
+    # `true` -- a chave fica por compatibilidade, sem reabrir a plana
+    # (nem a nativa do programa).
     ChaveConfig(
         "only_synced_lyrics",
         "bool",
         "true",
-        descricao="só letra sincronizada (false libera plana nativa do programa)",
+        descricao="só letra sincronizada, sempre (false antigo é corrigido p/ true)",
     ),
     ChaveConfig(
         "lyrics_providers",
@@ -307,7 +308,10 @@ CHAVES_COMUNS: tuple[ChaveConfig, ...] = (
         "lyrics_word_sync",
         "bool",
         "false",
-        descricao="sincronização por palavra/letra na LRC (false = linha por linha, Neutron)",
+        descricao=(
+            "sincronização por palavra/letra em LRC/TTML "
+            "(false = padrão, linha por linha; true explícito mantém palavra)"
+        ),
     ),
     ChaveConfig(
         "lyrics_translation_lang",
@@ -522,6 +526,11 @@ def validar_valor(
         if encontrada is None:
             raise ErroConfig(f"opção desconhecida: '{chave}'")
         chave = encontrada
+    if chave.nome == "only_synced_lyrics":
+        # Regra absoluta: validar ainda exige booleano legível, mas o
+        # valor efetivo é sempre True (false não reabre a plana).
+        _converter(chave, _para_texto(chave, valor))
+        return True
     if isinstance(valor, bool) and chave.tipo == "bool":
         return valor
     return _converter(chave, _para_texto(chave, valor))
@@ -559,7 +568,12 @@ def valor_bruto(cfg: configparser.ConfigParser, secao: str, chave: ChaveConfig) 
         # lyrics_ttml=true legado migra local para ambos (superset).
         return "true", "lyrics_ttml"
     if cfg.has_option(secao, chave.nome):
-        return cfg.get(secao, chave.nome), chave.nome
+        bruto = cfg.get(secao, chave.nome)
+        # only_synced_lyrics false antigo é lido como true (valor
+        # inválido continua erro nomeado na conversão de quem lê).
+        if chave.nome == "only_synced_lyrics" and _BOOLEANOS.get(bruto.strip().lower()) is not None:
+            return "true", chave.nome
+        return bruto, chave.nome
     if chave.nome in ("lyrics_format", "lyrics_location"):
         migrado = _migrar_formato_local(cfg, secao, chave.nome)
         if migrado is not None:
@@ -1003,18 +1017,28 @@ def completar(
 
     Nunca muda comportamento: o valor acrescentado é o default que a
     leitura já usaria, e chave antiga presente conta como presente (não
-    cria a nova por cima dela). Devolve as chaves acrescentadas.
+    cria a nova por cima dela). Única correção: ``only_synced_lyrics``
+    ``false`` antigo vira ``true`` no arquivo (só sincronizada, sempre;
+    a leitura já o tratava como ``true``). Devolve as chaves
+    acrescentadas/corrigidas.
     """
     extras = list(extras)  # iterador não pode esgotar entre leituras
     cfg = ler_config(caminho)
     secao_real = secao_padrao(cfg, secao)
     ausentes = faltando(cfg, secao_real, extras=extras)
-    if not ausentes:
+    corrigir_only_synced = bool(
+        cfg.has_option(secao_real, "only_synced_lyrics")
+        and _BOOLEANOS.get(cfg.get(secao_real, "only_synced_lyrics").strip().lower()) is False
+    )
+    if not ausentes and not corrigir_only_synced:
         return []
     with open(caminho, encoding="utf-8") as arquivo:
         texto = arquivo.read()
     tabela = tabela_completa(extras)
     acrescentadas: list[str] = []
+    if corrigir_only_synced:
+        texto, _antigo = definir_no_texto(texto, secao_real, "only_synced_lyrics", "true")
+        acrescentadas.append("only_synced_lyrics")
     for nome, valor in ausentes.items():
         # Cada chave acrescentada leva a explicação da tabela como
         # comentário no próprio config.ini: é onde o usuário lê o

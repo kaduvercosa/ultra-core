@@ -36,6 +36,14 @@ Detalhes de ida-e-volta:
 - ``YEAR`` sem ``DATE`` vira TDRC/©day com o ano (e volta como ``DATE``);
   com ``DATE`` presente, ``YEAR`` é ignorado no MP3/M4A (a data completa
   já diz o ano). No FLAC os dois campos coexistem.
+- Letra só sincronizada, em qualquer hipótese: ``LYRICS``/campo
+  ``LYRICS-<LANG>`` planos, ``LYRICS_TTML`` sem tempos e
+  ``UNSYNCEDLYRICS`` novo nunca são gravados (filtrar não apaga o
+  existente correspondente); principal sincronizada gravada aposenta
+  o ``UNSYNCEDLYRICS`` existente ao lado dela (upgrade seguro), e
+  word-by-word só fica com ``lyrics_word_sync=True`` explícito
+  (``OpcoesTags``/``LetraEmbutida``; ausência = ``false``), senão
+  vira linha por linha.
 - ``LYRICS`` no MP3 substitui só o USLT principal (o primeiro que não
   é ``UNSYNCEDLYRICS``; o motor grava a origem na descrição dele). Os
   demais USLT são tradução de outro programa e não colapsam na leitura:
@@ -64,7 +72,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -76,7 +84,13 @@ from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
 from ultra_core.comentario import ordenar_comentario
 from ultra_core.letras import comentario as _letra_comentario
 from ultra_core.letras.idiomas import base_do_uslt, uslt_lang
-from ultra_core.letras.ttml import eh_campo_traducao
+from ultra_core.letras.ttml import (
+    eh_campo_traducao,
+    remover_sincronizacao_palavra_lrc,
+    texto_lrc_sincronizado_valido,
+    ttml_sem_sincronizacao_palavra,
+    ttml_sincronizado_valido,
+)
 from ultra_core.qualidade import QualidadeReal, qualidade_de_objeto
 from ultra_core.tags.capa import image_mime
 from ultra_core.tags.links import urls_do_comentario
@@ -775,6 +789,69 @@ def _sem_valores_vazios(novas: dict[str, list[str]], opcoes: OpcoesTags) -> dict
     return resultado
 
 
+def _chave_letra_efetiva(chave: str) -> str | None:
+    """Chave de letra por trás de ``©lyr``/freeform, ou None."""
+    if chave == "©lyr":
+        return "LYRICS"
+    nome = chave.rsplit(":", 1)[-1].upper() if chave.startswith("----:") else chave.upper()
+    if nome in ("LYRICS", "LYRICS_TTML", "UNSYNCEDLYRICS") or eh_campo_traducao(nome):
+        return nome
+    return None
+
+
+def _filtrar_letras_novas(
+    novas: dict[str, list[str]], opcoes: OpcoesTags
+) -> tuple[dict[str, list[str]], set[str]]:
+    """Barreira absoluta nas tags novas: só letra sincronizada entra.
+
+    Plana/TTML sem tempos/``UNSYNCEDLYRICS`` novo são descartados sem
+    apagar o existente correspondente (a chave volta em
+    ``bloqueadas`` para ``remover_chaves`` não ressuscitar a remoção
+    por cima da tentativa). Principal sincronizada válida agenda a
+    remoção do ``UNSYNCEDLYRICS`` existente (upgrade seguro).
+    Word-by-word só com ``opcoes.lyrics_word_sync`` explícito;
+    ausência/false converte LRC/campo/TTML para linha por linha.
+    """
+    resultado: dict[str, list[str]] = {}
+    bloqueadas: set[str] = set()
+    principal_valida = False
+    for chave, valores in novas.items():
+        efetiva = _chave_letra_efetiva(chave)
+        if efetiva is None:
+            resultado[chave] = valores
+            continue
+        if efetiva == "UNSYNCEDLYRICS":
+            if valores:
+                bloqueadas.update({chave, efetiva})
+            else:
+                resultado[chave] = []
+            continue
+        validos: list[str] = []
+        for valor in valores:
+            if efetiva == "LYRICS_TTML":
+                if not ttml_sincronizado_valido(valor):
+                    continue
+                if opcoes.lyrics_word_sync:
+                    validos.append(valor)
+                else:
+                    convertido = ttml_sem_sincronizacao_palavra(valor)
+                    if convertido:
+                        validos.append(convertido)
+            elif texto_lrc_sincronizado_valido(valor):
+                validos.append(valor if opcoes.lyrics_word_sync else remover_sincronizacao_palavra_lrc(valor))
+        if validos:
+            resultado[chave] = validos
+            principal_valida = principal_valida or efetiva == "LYRICS"
+        elif valores:
+            bloqueadas.update({chave, efetiva})
+        else:
+            resultado[chave] = []
+    if principal_valida:
+        resultado["UNSYNCEDLYRICS"] = []
+        bloqueadas.discard("UNSYNCEDLYRICS")
+    return resultado, bloqueadas
+
+
 def gravar_tags(
     caminho: str | os.PathLike[str],
     tags: Mapping[str, str | Sequence[str]],
@@ -788,10 +865,14 @@ def gravar_tags(
     ``opcoes.preservar_desconhecidas=False`` (limpeza total, opção
     destrutiva explícita). Valor vazio nunca apaga tag existente:
     remover é só via ``opcoes.remover_chaves`` (flag própria), para
-    ``--force`` pela configuração atual não apagar com vazio. ``capa`` são
-    os bytes da imagem (JPEG/PNG); ``None`` mantém a capa existente (ou a
-    apaga, na limpeza total). Levanta ``ValueError`` para extensão sem
-    suporte e propaga erros do mutagen -- quem chama decide.
+    ``--force`` pela configuração atual não apagar com vazio. Letra só
+    sincronizada: plana/TTML sem tempos/``UNSYNCEDLYRICS`` novo são
+    descartados sem apagar o existente; principal sincronizada
+    aposenta o ``UNSYNCEDLYRICS`` ao lado dela; word-by-word só com
+    ``opcoes.lyrics_word_sync=True`` explícito (ausência = false).
+    ``capa`` são os bytes da imagem (JPEG/PNG); ``None`` mantém a capa
+    existente (ou a apaga, na limpeza total). Levanta ``ValueError``
+    para extensão sem suporte e propaga erros do mutagen.
     """
     opcoes = opcoes or OpcoesTags()
     brutas = normalizar_tags(tags, opcoes)
@@ -805,12 +886,15 @@ def gravar_tags(
             valores_comentario[0] if len(valores_comentario) == 1 else valores_comentario
         )
         novas["COMMENT"] = [ordenado] if ordenado else []
+    novas, bloqueadas = _filtrar_letras_novas(novas, opcoes)
     # remover_chaves não ressuscita par número/total nem vence o dicionário.
     for chave in opcoes.remover_chaves:
-        if chave not in explicitas:
+        if chave not in explicitas and chave not in bloqueadas:
             novas.setdefault(chave, [])
     destino = str(caminho)
     formato = _formato(destino)
+    if capa is None and not novas and explicitas and all(_chave_letra_efetiva(chave) for chave in explicitas):
+        return  # só letra plana recusada: nada novo grava, arquivo intacto
     if formato == "flac":
         _gravar_flac(destino, novas, capa, opcoes, vocabulario, explicitas)
     elif formato == "mp3":
@@ -906,6 +990,10 @@ class LetraEmbutida:
     # principal/campo existentes; texto_ttml vazio nunca apaga o campo.
     texto_ttml: str | None = None
     ttml_arquivo_gravado: bool = False
+    # Word-by-word conforme a configuração: ausência/false (padrão)
+    # converte LRC estendido/TTML por palavra p/ linha; só True
+    # explícito mantém palavra.
+    lyrics_word_sync: bool = False
 
 
 @dataclass(frozen=True)
@@ -950,9 +1038,39 @@ def _letra_de(letra: LetraEmbutida | Mapping[str, Any] | str | None) -> LetraEmb
             ttml_gravado=bool(letra.get("ttml_gravado") or letra.get("ttml_saved")),
             texto_ttml=letra.get("texto_ttml") or letra.get("ttml_text"),
             ttml_arquivo_gravado=bool(letra.get("ttml_arquivo_gravado") or letra.get("ttml_file_saved")),
+            lyrics_word_sync=bool(letra.get("lyrics_word_sync") or letra.get("word_sync")),
         )
-    # Vazio nunca apaga: sem texto nem TTML, nenhuma letra é aplicada.
-    return pronta if (pronta.texto.strip() or (pronta.texto_ttml or "").strip()) else None
+    return _sanitizar_letra(pronta)
+
+
+def _sanitizar_letra(letra: LetraEmbutida) -> LetraEmbutida | None:
+    """Só sincronizada entra na sessão; plana é descartada, não gravada.
+
+    Texto/TTML/campo planos saem da letra pronta (o existente no
+    arquivo fica); sem nenhum destino sincronizado, nenhuma letra é
+    aplicada. Word-by-word só com ``lyrics_word_sync=True`` explícito.
+    """
+    texto = letra.texto if texto_lrc_sincronizado_valido(letra.texto) else ""
+    if texto and not letra.lyrics_word_sync:
+        texto = remover_sincronizacao_palavra_lrc(texto)
+    texto_ttml = letra.texto_ttml if ttml_sincronizado_valido(letra.texto_ttml) else None
+    if texto_ttml and not letra.lyrics_word_sync:
+        texto_ttml = ttml_sem_sincronizacao_palavra(texto_ttml, fonte=letra.fonte or "")
+    campo = letra.campo_traducao
+    texto_traducao = letra.texto_traducao
+    if not (texto and campo and eh_campo_traducao(campo) and texto_lrc_sincronizado_valido(texto_traducao)):
+        campo, texto_traducao = None, None
+    elif texto_traducao and not letra.lyrics_word_sync:
+        texto_traducao = remover_sincronizacao_palavra_lrc(texto_traducao)
+    if not texto and not texto_ttml:
+        return None
+    return replace(
+        letra,
+        texto=texto,
+        texto_ttml=texto_ttml,
+        campo_traducao=campo,
+        texto_traducao=texto_traducao,
+    )
 
 
 def _campo_traducao_efetivo(letra: LetraEmbutida) -> tuple[str | None, str | None]:
@@ -963,8 +1081,15 @@ def _campo_traducao_efetivo(letra: LetraEmbutida) -> tuple[str | None, str | Non
     """
     if not letra.texto.strip():
         return None, None
-    if letra.campo_traducao and letra.texto_traducao and eh_campo_traducao(letra.campo_traducao):
-        return str(letra.campo_traducao).strip().upper(), letra.texto_traducao
+    if (
+        letra.campo_traducao
+        and eh_campo_traducao(letra.campo_traducao)
+        and texto_lrc_sincronizado_valido(letra.texto_traducao)
+    ):
+        texto = str(letra.texto_traducao)
+        if not letra.lyrics_word_sync:
+            texto = remover_sincronizacao_palavra_lrc(texto)
+        return str(letra.campo_traducao).strip().upper(), texto
     if letra.bilingue:
         from ultra_core.letras.ttml import derivar_de_principal
 
@@ -974,7 +1099,9 @@ def _campo_traducao_efetivo(letra: LetraEmbutida) -> tuple[str | None, str | Non
             tipo_traducao=letra.tipo_traducao,
         )
         if estruturada is not None:
-            return estruturada.campo_traducao, estruturada.texto_traducao()
+            texto_derivado = estruturada.texto_traducao()
+            if texto_lrc_sincronizado_valido(texto_derivado):
+                return estruturada.campo_traducao, texto_derivado
     return None, None
 
 
@@ -1111,13 +1238,19 @@ class SessaoArquivo:
                 valores = novas["COMMENT"]
                 ordenado = ordenar_comentario(valores[0] if len(valores) == 1 else valores)
                 novas["COMMENT"] = [ordenado] if ordenado else []
+            novas, bloqueadas = _filtrar_letras_novas(novas, opcoes)
             for chave in opcoes.remover_chaves:
-                if chave not in explicitas:
+                if chave not in explicitas and chave not in bloqueadas:
                     novas.setdefault(chave, [])
-        # Só letra (sem tags nem capa): não passa pelo caminho de
-        # tags -- link tags e preservação ficam intocados, só a
-        # letra entra, num save.
-        so_letra = tags is None and capa is None
+        # Só letra (sem tags nem capa, ou tags só com letra plana
+        # recusada): não passa pelo caminho de tags -- link tags e
+        # preservação ficam intocados, só a letra entra, num save.
+        so_letra = capa is None and (
+            tags is None
+            or (not novas and bool(explicitas) and all(_chave_letra_efetiva(chave) for chave in explicitas))
+        )
+        if so_letra and letra_pronta is None:
+            return  # nada sincronizado p/ gravar: arquivo intacto
         # Só letra sem versão explícita: v2.4, como a injeção do
         # motor (ID3.save sem forçar v2.3). Forçar v2.3 achataria
         # campos multivalorados existentes (artistas separados
@@ -1181,7 +1314,7 @@ class SessaoArquivo:
         if letra.texto.strip():
             audio["LYRICS"] = letra.texto
             for chave in list(audio.keys()):
-                if eh_campo_traducao(chave) and chave.upper() != campo:
+                if chave.upper() == "UNSYNCEDLYRICS" or (eh_campo_traducao(chave) and chave.upper() != campo):
                     del audio[chave]
             if campo and texto_traducao:
                 audio[campo] = texto_traducao
@@ -1213,9 +1346,9 @@ class SessaoArquivo:
         assert audio is not None
         campo, texto_traducao = _campo_traducao_efetivo(letra)
         if letra.texto.strip():
+            # Principal sincronizada aposenta também o UNSYNCEDLYRICS.
             for frame in list(audio.getall("USLT")):
-                if frame.desc != "UNSYNCEDLYRICS":
-                    del audio[frame.HashKey]
+                del audio[frame.HashKey]
             for frame in list(audio.getall("TXXX")):
                 if eh_campo_traducao(frame.desc):
                     del audio[frame.HashKey]
@@ -1266,7 +1399,9 @@ class SessaoArquivo:
             for atomo in list((audio.tags or {}).keys()):
                 if atomo.startswith(_M4A_FREEFORM_PREFIXO):
                     chave = atomo[len(_M4A_FREEFORM_PREFIXO) :]
-                    if eh_campo_traducao(chave) and chave.upper() != campo:
+                    if chave.upper() == "UNSYNCEDLYRICS" or (
+                        eh_campo_traducao(chave) and chave.upper() != campo
+                    ):
                         del audio[atomo]
             if campo and texto_traducao:
                 _freeform(campo, texto_traducao)

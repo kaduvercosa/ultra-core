@@ -242,22 +242,29 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   `LYRICS_LANG`; bilíngue original e tradução separados; Qobuz sem
   `lang` é `unknown`, nunca chute `en`; sem evidência, `unknown`
   fica `unknown`).
-  Contrato `only_synced_lyrics=true` (aprovado 2026-12-26, incluído na 0.10.7 publicada no PyPI): chave comum na tabela +
-  `OpcoesLetra.only_synced_lyrics=True`, motor lê
-  `getattr(settings, "only_synced_lyrics", True)` (objeto antigo sem
-  o atributo = padrão ligado). `false` explícito no config nunca é
-  sobrescrito pelo `completar` (só acrescenta faltante com `true`) e
-  libera a plana nativa do programa que a tem; a cascata do núcleo
-  continua só sincronizada mesmo com `false` -- não inventar suporte
-  a plana no motor. TTML sem tempos não vira `LYRICS_TTML`, sidecar
-  nem derivado (`gravar_sidecar_ttml`/`aplicar_derivados_letra` com
-  `only_synced_lyrics=True` padrão; `False` explícito só para a
-  plana já gravada). Não achar sincronizada nunca apaga a existente.
+  Contrato absoluto (2027-01-01, `master` sem publicar; PyPI segue
+  anterior): só sincronizada em qualquer hipótese
+  (download/fila/retry/Atalho/delegado via núcleo,
+  `lyrics`/`tags`/`--force`/existente/sidecar/`UNSYNCEDLYRICS`;
+  LRCLIB plain, TTML sem tempos, nativa sem sincronia e Google
+  sobre plana recusados). `only_synced_lyrics=false` antigo não
+  reabre: leitura normaliza `true`, `completar` corrige p/ `true`,
+  `definir false` grava `true`, `OpcoesLetra(False)` vira `True`.
+  Sem sincronizada nada novo grava; existente plana não completa
+  (`kept_existing=False`) e fica intacta até upgrade seguro.
+  Matching LrcRed: identidade forte título/artista/álbum/ISRC
+  vence duração divergente (2:12 x 2:28); sem ela, tolerância
+  recusa homônimo. Word-by-word desativado por padrão em todos:
+  `lyrics_word_sync=false` na ausência, config exemplo/completar
+  e docs; explícito `true` preservado; desligado converte LRC
+  estendido/TTML palavra->linha preservando timestamp da linha e
+  tradução no mesmo timestamp.
   Regra do `--force` (2026-12-27, incluída na 0.10.7 publicada):
   `decidir_substituicao_letra`/`letra_sincronizada_valida` +
   `fetch_and_inject(forcar=True)` -- plana/vazia aceita sincronizada
   válida (verso + duração), sem sincronizada que sirva a existente
-  fica (`kept_existing=True`, sem erro), vazia/plana nunca apaga nem
+  plana fica intacta mas não completa (`kept_existing=False`),
+  vazia/plana nunca apaga nem
   rebaixa boa (rank/tipo piores fora, humana não vira automática,
   empate só no force, rank desconhecido = boa); sem `better_than`
   o teto deriva da gravada por destino (embutida/sidecar/TTML):
@@ -284,12 +291,15 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   onde a API aceita (Musixmatch `track_isrc`, LrcRed ISRC,
   LyricsPlus `isrc`, Bini seleção com UPC); resto é validação
   local, sem inventar campo.
-  Gravar a letra no MP3 apaga só os frames USLT alvo (letra antiga de
-  outra fonte); o frame `UNSYNCEDLYRICS` é preservado (mesma
-  semântica de `ultra_core.tags`).
+  Gravar principal sincronizada aposenta o `UNSYNCEDLYRICS` ao
+  lado dela (FLAC/MP3/M4A, motor/tags/sessão); sem principal
+  sincronizada nova, o existente fica intacto e nenhum novo é
+  gravado.
 - Formato/local das letras independentes (`lyrics_format=lrc|ttml|ambos`,
   `lyrics_location=embutida|arquivo|ambos`, padrão `lrc`+`embutida`;
-  `lyrics_word_sync` independente; `lyrics_ttml=true` legado migra
+  `lyrics_word_sync=false` padrão/independente (ausência, config
+  exemplo/completar e docs; `true` explícito preservado);
+  `lyrics_ttml=true` legado migra
   para ambos/ambos sem apagar): TTML embutido no campo `LYRICS_TTML`,
   arquivo é sidecar `.lrc`/`.ttml`, destino fora da matriz nunca apaga
   o existente; TTML a partir do modelo
@@ -297,8 +307,8 @@ Windows em push/PR, colado no workflow ativo em 2026-12-22 (main 8b2f1a4).
   `estruturada`), raiz `xml:lang` original, tradução no `<head>`
   `ttm:translation type="subtitle"` com `automaticallyCreated` só na
   automática (humana vence), `xml:id`/`for`, `end` só conhecido ou da
-  próxima linha/palavra, spans de palavra da fonte mesmo com LRC só
-  por linha. A principal continua o LRC intercalado duplicado
+  próxima linha/palavra, spans de palavra só com
+  `lyrics_word_sync=true` explícito. A principal continua o LRC intercalado duplicado
   (Neutron intocável); o campo `LYRICS-<LANG>` só da tradução é o
   padrão com tradução estruturada inequívoca (FLAC Vorbis, MP3 TXXX
   com principal único USLT, M4A freeform; vários USLT de outro
@@ -984,3 +994,4 @@ de release são as do changelog automático, sem descrição manual.
 | 2026-12-31 | **Auditoria semanal: novidades deduplicadas (sem publicar):** reutilizável + `tools/auditoria_semanal.py --novidades` relatam PyPI/OSV (faixa x versão nova, vulnerabilidade da versão nova, requires-python, wheel pura p/ a-Shell), Python (série nova/EOL 3.10–3.15, API depreciada no código), Actions (major nova, branch móvel, write-all, pin próprio atrasado) e a-Shell (release/commit recente Python/subprocesso/Atalho/pip) numa issue única por programa, criada/editada só quando o fingerprint muda, sem auto-update, item com mudança/impacto/risco/teste/recomendação; streaming sem fonte oficial automatizável = limitação registrada; manual `somente-relatorio` é dry-run; Ruff seguro/PR preservados, nunca merge automático; sem tag/release/PyPI/wiki | `.github/workflows/auditoria-*.yml`, `tools/auditoria_semanal.py`, `tests/test_auditoria_semanal.py`, `docs/ci-colavel/`, `README.md`, `CHANGELOG.md`, `skills/` |
 | 2027-01-01 | **Linha viva única etapa × demora (sem publicar):** etapa (`step_inline`, stdout) e demora (stderr) se terminavam mutuamente no a-Shell/iPad -- demora abria linha abaixo da etapa, etapa apagava avançando e repetia, branco a mais/salto a cada alternância (deezer MusicBrainz 5 s/7 s); slot físico único no núcleo (`assumir_linha_viva`/`limpar_slot_vivo`/`registrar_saida_permanente`/`estado_linha_viva`/`reiniciar_linha_viva` em `ultra_core.demora`, estado da tela desconhecido/conteúdo/branco/parcial/viva/slot limpo/permanente da demora), atualização no mesmo lugar, um branco antes, limpar sem avançar, permanente/separador/lead de caixa ocupando o slot sem duplicar respiro, fim da espera sem apagar etapa que assumiu, permanente da demora com respiro exato e redesenho um branco abaixo; largura viva do TTY vencendo `COLUMNS`/teto do boot maiores que a janela atual na demora e na etapa (linha quebrada duplicava a cada redesenho), etapa truncada à largura viva menos uma coluna; testes de tela simulada MusicBrainz 5 s/7 s, separador/caixa, permanente/redesenho, branco já impresso, etapa assumindo e largura viva; sem tag/release/PyPI/wiki, validação no aparelho pendente | `ultra_core/demora.py`, `ultra_core/ui/terminal.py`, `tests/test_demora.py`, `tests/test_ui_terminal.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `skills/ultra-compartilhado/references/design-e-superficies.md` |
 | 2027-01-01 | **Tags compartilhado: ajuda/perfil/Atalho (sem publicar):** Eduardo mandou corrigir as divergências do `tags` no `udl` -- `udl tags --help` sem destino abre a home (antes erro 2; com destino a ajuda do dono vai fiel), `--perfil` global (`--perfil NOME`/`--perfil=NOME`, partida sincronizada) repassado ao dono em todo modo compartilhado e não só no `login` (explícito digitado/`flags_<programa>` vence sem duplicar; Deezer antes do modo, outros antes do `--` preservado), modo que não baixa com `--atalho`/`--atalho-json` é recusa limpa pedindo o terminal (sem pergunta pendurada, canal sem banner nem progress falso; compartilhado que baixa continua no Atalho) e no repasse direto o canal do pai só abre em subcomando que baixa (`_partida.repasse_baixa` público, mesmo critério da partida), `--em` sem valor/vazio/inválido, `programa_padrao` inválido à mão e link no lugar da pasta do `tags` viram erro nomeado sem delegar; sem tag/release/PyPI/wiki, validação no aparelho pendente | `ultra_core/orquestrador/cli.py`, `ultra_core/orquestrador/home.py`, `ultra_core/_partida.py`, `tests/test_orquestrador.py`, `README.md`, `docs/ORQUESTRADOR.md`, `CHANGELOG.md`, `SKILL.md` |
+| 2027-01-01 | **Letras somente sincronizadas, sem exceção (master, sem publicar):** Eduardo mandou só aceitar sincronizada em qualquer hipótese (download/fila/retry/Atalho/delegado via núcleo, `lyrics`/`tags`/`--force`/existente/sidecar/`UNSYNCEDLYRICS`; LRCLIB plain, TTML sem tempos, nativa sem sincronia e Google sobre plana recusados), `only_synced_lyrics=false` antigo normalizado p/ `true` sem reabrir, sem sincronizada nada novo grava, existente plana não completa e só sobe com upgrade seguro (principal sincronizada aposenta `UNSYNCEDLYRICS`); matching LrcRed com identidade forte título/artista/álbum/ISRC vencendo duração divergente (PRISCILLA HIGH 2:12 x 2:28), sem ela tolerância recusa homônimo; word-by-word desativado por padrão em todos (`lyrics_word_sync=false` na ausência, config exemplo/completar e docs; explícito `true` preservado), desligado converte LRC estendido/TTML palavra->linha preservando timestamp da linha e tradução no mesmo timestamp; sem tag/release/PyPI/wiki, validação no aparelho/a-Shell pendente | `ultra_core/configuracao.py`, `ultra_core/letras/`, `ultra_core/tags/`, `tests/test_letras_somente_sincronizadas_absoluto.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `skills/` |

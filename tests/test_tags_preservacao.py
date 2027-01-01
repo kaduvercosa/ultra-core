@@ -137,20 +137,20 @@ class TestPreservacaoMp3:
         assert len(audio.getall("USLT")) == 1
         assert ler_tags(arquivo)["TPE4"] == ["Remixer"]
 
-    def test_lyrics_nova_substitui_uslt_antigo(self, tmp_path):
+    def test_lyrics_plana_e_unsynced_novos_recusados_existente_fica(self, tmp_path):
         arquivo = mp3_minimo(tmp_path / "a.mp3")
         audio = id3.ID3(arquivo)
         audio.add(id3.USLT(encoding=3, lang="por", desc="fonte-antiga", text="letra velha"))
         audio.save(arquivo)
+        # Plana nova e UNSYNCEDLYRICS novo nunca gravam; existente fica.
         gravar_tags(arquivo, {"LYRICS": "letra nova", "UNSYNCEDLYRICS": "plana"})
         frames = id3.ID3(arquivo).getall("USLT")
-        assert {(f.desc, str(f.text)) for f in frames} == {
-            ("", "letra nova"),
-            ("UNSYNCEDLYRICS", "plana"),
-        }
+        assert {(f.desc, str(f.text)) for f in frames} == {("fonte-antiga", "letra velha")}
+        # Sincronizada nova substitui e não cria UNSYNCEDLYRICS.
+        gravar_tags(arquivo, {"LYRICS": "[00:01.000]letra nova", "UNSYNCEDLYRICS": "plana"})
         lidas = ler_tags(arquivo)
-        assert lidas["LYRICS"] == ["letra nova"]
-        assert lidas["UNSYNCEDLYRICS"] == ["plana"]
+        assert lidas["LYRICS"] == ["[00:01.000]letra nova"]
+        assert "UNSYNCEDLYRICS" not in lidas
 
 
 class TestPreservacaoFlac:

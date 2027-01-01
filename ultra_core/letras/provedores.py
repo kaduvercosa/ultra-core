@@ -196,10 +196,11 @@ class OpcoesLetra:
     lyrics_providers: tuple[str, ...] = ()
     # Gravar sincronização por palavra quando a fonte a oferece.
     lyrics_word_sync: bool = False
-    # Só letra sincronizada (padrão compartilhado, aprovado 2026-12-26):
-    # plana/TTML sem tempos é descartada e nunca apaga a existente.
-    # False explícito libera a plana nativa do programa que a tem; a
-    # cascata do núcleo continua só sincronizada mesmo com False.
+    # Só letra sincronizada, em qualquer hipótese: plana/TTML sem
+    # tempos é descartada e nunca apaga a existente sem substituto
+    # sincronizado. False antigo é aceito por compatibilidade e
+    # normalizado para True em __post_init__ -- não reabre a plana
+    # (nem a nativa do programa).
     # kw_only: não desloca os argumentos posicionais já publicados
     # (o terceiro continua sendo lyrics_translation_lang).
     only_synced_lyrics: bool = field(default=True, kw_only=True)
@@ -229,6 +230,8 @@ class OpcoesLetra:
     diario_erros_env: str = field(default="ULTRA_DIARIO_ERROS", kw_only=True)
 
     def __post_init__(self) -> None:
+        # Regra absoluta: só sincronizada. False legado não reabre.
+        object.__setattr__(self, "only_synced_lyrics", True)
         formato = normalizar_formato_letra(self.lyrics_format)
         local = normalizar_local_letra(self.lyrics_location)
         if self.lyrics_ttml:

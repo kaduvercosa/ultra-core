@@ -1,10 +1,12 @@
-"""``only_synced_lyrics=true``: padrão compartilhado só sincronizada.
+"""Só letra sincronizada, em qualquer hipótese.
 
-Contrato aprovado em 2026-12-26: a chave comum nasce ligada, o
-``completar`` só acrescenta a faltante (``false`` explícito fica), a
-cascata do núcleo descarta plana/TTML sem tempos mesmo com ``false``
-(o false libera a plana nativa do programa) e não achar sincronizada
-nunca apaga letra já gravada.
+Regra absoluta (2027-01-01): ``only_synced_lyrics=false`` antigo não
+reabre a plana (nem a nativa), o ``completar`` o corrige para
+``true``, a cascata/entrega/sidecar/retroativo descartam
+plana/TTML sem tempos e não achar sincronizada nunca apaga letra já
+gravada -- existente plana não completa, só sobe com sincronizada.
+Word-by-word desativado por padrão (``lyrics_word_sync=false`` na
+ausência/config exemplo/docs); explícito ``true`` é preservado.
 """
 
 from __future__ import annotations
@@ -15,7 +17,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from ultra_core.configuracao import CHAVES_COMUNS, completar, ler_config, ler_valores, obter
+from ultra_core.configuracao import CHAVES_COMUNS, completar, definir, ler_config, ler_valores, obter
 from ultra_core.letras.engine import LyricsCandidate, LyricsEngine, LyricsQuery
 from ultra_core.letras.provedores import OpcoesLetra
 from ultra_core.letras.ttml import (
@@ -43,6 +45,16 @@ def flac_minimo(caminho):
     )
     caminho.write_bytes(b"fLaC" + bytes([0x80, 0, 0, 34]) + info)
     return str(caminho)
+
+
+def gravar_existente(arquivo, tags):
+    """Existente de outro programa, direto no mutagen (tags recusa plana)."""
+    from mutagen.flac import FLAC
+
+    audio = FLAC(arquivo)
+    for chave, valor in tags.items():
+        audio[chave] = valor
+    audio.save()
 
 
 def estruturada_plana():
@@ -77,27 +89,51 @@ def test_completar_acrescenta_faltante_com_true(tmp_path):
     assert "only_synced_lyrics = true" in caminho.read_text(encoding="utf-8")
 
 
-def test_completar_preserva_false_explicito(tmp_path):
+def test_false_antigo_nao_reabre_e_completar_corrige(tmp_path):
     caminho = tmp_path / "config.ini"
     caminho.write_text("[deezer]\nonly_synced_lyrics = false\n", encoding="utf-8")
+    # Leitura já trata como true antes de qualquer correção no arquivo.
+    assert ler_valores(ler_config(str(caminho)), "deezer")["only_synced_lyrics"] is True
+    assert obter(str(caminho), "deezer", "only_synced_lyrics") == "true"
     acrescentadas = completar(str(caminho), "deezer")
-    assert "only_synced_lyrics" not in acrescentadas
+    assert "only_synced_lyrics" in acrescentadas
     texto = caminho.read_text(encoding="utf-8")
-    assert "only_synced_lyrics = false" in texto
-    assert "only_synced_lyrics = true" not in texto
-    valores = ler_valores(ler_config(str(caminho)), "deezer")
-    assert valores["only_synced_lyrics"] is False
+    assert "only_synced_lyrics = true" in texto
+    assert "only_synced_lyrics = false" not in texto
+    # Definir false também grava true: a chave não reabre a plana.
+    definir(str(caminho), "deezer", "only_synced_lyrics", "false")
+    assert "only_synced_lyrics = true" in caminho.read_text(encoding="utf-8")
+    assert obter(str(caminho), "deezer", "only_synced_lyrics") == "true"
+
+
+def test_word_sync_false_na_ausencia_e_true_explicito_preservado(tmp_path):
+    caminho = tmp_path / "config.ini"
+    caminho.write_text("[qobuz]\n", encoding="utf-8")
+    chave = next(c for c in CHAVES_COMUNS if c.nome == "lyrics_word_sync")
+    assert (chave.tipo, chave.padrao) == ("bool", "false")
+    assert ler_valores(ler_config(str(caminho)), "qobuz")["lyrics_word_sync"] is False
+    assert obter(str(caminho), "qobuz", "lyrics_word_sync") == "false"
+    acrescentadas = completar(str(caminho), "qobuz")
+    assert "lyrics_word_sync" in acrescentadas
+    assert "lyrics_word_sync = false" in caminho.read_text(encoding="utf-8")
+    # Explícito true fica: completar não sobrescreve a escolha.
+    caminho.write_text("[qobuz]\nlyrics_word_sync = true\n", encoding="utf-8")
+    completar(str(caminho), "qobuz")
+    assert "lyrics_word_sync = true" in caminho.read_text(encoding="utf-8")
+    assert ler_valores(ler_config(str(caminho)), "qobuz")["lyrics_word_sync"] is True
+    assert obter(str(caminho), "qobuz", "lyrics_word_sync") == "true"
 
 
 # -------------------------------------------------------------- contrato
-def test_opcoes_letra_padrao_true_e_false_explicito():
+def test_opcoes_letra_false_antigo_normalizado_e_word_padrao_false():
     assert OpcoesLetra().only_synced_lyrics is True
-    assert OpcoesLetra(only_synced_lyrics=False).only_synced_lyrics is False
-    # Defaults vizinhos não mudam nesta fatia.
+    assert OpcoesLetra(only_synced_lyrics=False).only_synced_lyrics is True
     opcoes = OpcoesLetra()
     assert opcoes.lyrics_auto_translation is False
     assert (opcoes.lyrics_format, opcoes.lyrics_location) == ("lrc", "embutida")
+    # Word-by-word desativado por padrão; explícito true preservado.
     assert opcoes.lyrics_word_sync is False
+    assert OpcoesLetra(lyrics_word_sync=True).lyrics_word_sync is True
 
 
 def _engine(settings=None):
@@ -129,7 +165,7 @@ def test_settings_antigo_sem_atributo_cai_no_padrao_true():
 
 def test_false_explicito_nao_libera_plana_na_cascata_do_nucleo():
     engine = _engine(settings=OpcoesLetra(only_synced_lyrics=False))
-    assert engine._somente_sincronizadas() is False
+    assert engine._somente_sincronizadas() is True
     plana = LyricsCandidate(text=PLANA, source="Teste", synchronized=False)
     assert _consultar(engine, plana) is None
 
@@ -166,7 +202,7 @@ def test_candidata_so_plana_sem_estruturada_derivavel():
 
 def test_inject_ttml_sem_tempos_recusado_e_existente_preservado(tmp_path):
     arquivo = flac_minimo(tmp_path / "faixa.flac")
-    gravar_tags(arquivo, {"LYRICS": SINCRONIZADA, "LYRICS_TTML": "<tt>existente</tt>"})
+    gravar_existente(arquivo, {"LYRICS": SINCRONIZADA, "LYRICS_TTML": "<tt>existente</tt>"})
     engine = _engine()
     ttml_plano = renderizar_ttml(estruturada_plana())
     assert 'itunes:timing="None"' in ttml_plano
@@ -186,17 +222,16 @@ def test_inject_principal_sincronizada_com_ttml_plano_grava_so_principal(tmp_pat
     assert "LYRICS_TTML" not in tags
 
 
-def test_sidecar_ttml_plano_recusado_no_padrao_e_liberado_com_false(tmp_path):
+def test_sidecar_ttml_plano_recusado_sempre(tmp_path):
     arquivo = flac_minimo(tmp_path / "faixa.flac")
     assert gravar_sidecar_ttml(arquivo, estruturada_plana()) is False
+    assert gravar_sidecar_ttml(arquivo, estruturada_plana(), only_synced_lyrics=False) is False
     assert not (tmp_path / "faixa.ttml").exists()
-    assert gravar_sidecar_ttml(arquivo, estruturada_plana(), only_synced_lyrics=False) is True
-    assert (tmp_path / "faixa.ttml").exists()
 
 
 def test_retroativo_plana_nao_gera_derivados_e_preserva_existente(tmp_path):
     arquivo = flac_minimo(tmp_path / "faixa.flac")
-    gravar_tags(
+    gravar_existente(
         arquivo,
         {
             "LYRICS": PLANA,
@@ -215,9 +250,12 @@ def test_retroativo_plana_nao_gera_derivados_e_preserva_existente(tmp_path):
     assert tags["LYRICS"] == [PLANA]  # existente intacta
     assert tags["LYRICS-PT"] == ["Olá mundo\nDe novo"]
     assert "LYRICS_TTML" not in tags
-    # False explícito preserva o comportamento anterior sobre a plana.
+    # False antigo também não gera derivado plano nenhum.
     liberado = aplicar_derivados_letra(arquivo, formato="ambos", local="ambos", only_synced_lyrics=False)
-    assert liberado.ttml_embutido_acrescentado is True
+    assert liberado.ttml_embutido_acrescentado is False
+    assert liberado.ttml_acrescentado is False
+    assert "LYRICS_TTML" not in ler_tags(arquivo)
+    assert ler_tags(arquivo)["LYRICS"] == [PLANA]
 
 
 # ------------------------------------------------- existente nunca apaga

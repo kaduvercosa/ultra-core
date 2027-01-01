@@ -38,6 +38,7 @@ from ultra_core.http_resiliente import (
     tempo_restante_orcamento,
     tempo_restante_requisicao,
 )
+from ultra_core.letras.ttml import texto_lrc_sincronizado_valido
 
 logger = logging.getLogger(__name__)
 
@@ -278,8 +279,8 @@ def traduzir_lrc_automatico(
     resta e resposta que só chega depois do prazo é descartada.
     """
     destino = normalizar_idioma_destino(idioma_destino)
-    if not destino or not lrc_text:
-        return None
+    if not destino or not texto_lrc_sincronizado_valido(lrc_text):
+        return None  # Google sobre letra plana, nunca
     chave = _chave_cache(lrc_text, destino)
     em_cache = _cache_buscar(chave)
     if em_cache is not None:
