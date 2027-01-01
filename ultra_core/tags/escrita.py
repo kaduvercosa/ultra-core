@@ -65,6 +65,18 @@ Detalhes de ida-e-volta:
   tags de link são sincronizadas a partir do COMMENT já existente no
   arquivo; campo de link entregue explicitamente no dicionário vence a
   derivação.
+- Advisory de explícito é canônico nos três formatos, nas três
+  chaves dos programas (``EXPLICIT``/``ITUNESADVISORY``/``RATING``):
+  ``"true"/"sim"`` vira explícito, ``"false"/"0"`` continua nenhum
+  e ``"clean"/2`` continua limpo (no M4A, o ``rtng`` com o número
+  do iTunes; limpo/0 nunca vira 1). O ``TITLE``/``TITLESORT``
+  entregue só tem o marcador final dedup (repetidos colapsam num
+  ``🅴`` só): o núcleo não inventa nem tira marcador do título a
+  partir do advisory -- quem monta o título usa
+  ``titulo_com_marcador_explicito``. Remover o advisory
+  (``remover_chaves`` -- o ``no_explicit_tag`` dos programas) apaga
+  só as chaves de advisory: não tira o marcador do ``TITLE`` nem
+  mexe em outra tag.
 - COMMENT entregue sai na ordem canônica do registro único
   (``ultra_core.comentario``: categorias 01--08, duplicata do mesmo
   serviço fica com a primeira ocorrência, excedente de outro serviço
@@ -90,6 +102,12 @@ from mutagen.id3 import ID3NoHeaderError
 from mutagen.mp4 import MP4, AtomDataType, MP4Cover, MP4FreeForm
 
 from ultra_core.comentario import ordenar_comentario
+from ultra_core.explicito import (
+    CHAVES_ADVISORY,
+    advisory_canonico,
+    advisory_itunes,
+    titulo_com_marcador_explicito,
+)
 from ultra_core.letras import comentario as _letra_comentario
 from ultra_core.letras.idiomas import base_do_uslt, uslt_lang
 from ultra_core.letras.ttml import (
@@ -844,7 +862,15 @@ def _gravar_m4a(
         if atomo == "tmpo":
             audio[atomo] = [_inteiro(valores[0])]
         elif atomo == "rtng":
-            audio[atomo] = [_inteiro(valores[0], 1) or 1]
+            # Advisory canônico: 1 explícito, 2 limpo, 0 nenhum.
+            # Limpo/0 nunca vira 1 (o antigo ``or 1`` fazia isso) e
+            # código numérico desconhecido (rtng=4) fica como está.
+            canonico = advisory_canonico("ITUNESADVISORY", valores[0])
+            if canonico is not None and canonico.lstrip("-").isdigit():
+                audio[atomo] = [int(canonico)]
+            else:
+                advisory = advisory_itunes(valores[0])
+                audio[atomo] = [advisory if advisory is not None else 0]
         elif atomo == "cpil":
             audio[atomo] = [valores[0] not in ("0", "false", "False", "")]
         elif atomo.startswith("----:"):
@@ -1042,6 +1068,57 @@ def _aplicar_plano_campo_exato(
     return True
 
 
+def _canonicalizar_advisory_e_titulo(novas: dict[str, list[str]]) -> None:
+    """Advisory canônico nas três chaves e TITLE com um 🅴 só.
+
+    ``EXPLICIT``/``ITUNESADVISORY``/``RATING`` entregues saem na
+    forma canônica igual em FLAC/MP3/M4A (valor fora do vocabulário
+    conhecido fica como entregue). ``TITLE``/``TITLESORT`` só dedup:
+    marcador final repetido colapsa num 🅴 só, sem o núcleo inventar
+    ou tirar marcador a partir do advisory -- remover o advisory
+    (``no_explicit_tag``) apaga só o advisory.
+    """
+    for chave in CHAVES_ADVISORY:
+        if novas.get(chave):
+            # Valor a valor: lista entregue não perde item nenhum.
+            novas[chave] = [advisory_canonico(chave, valor) or valor for valor in novas[chave]]
+    for chave in ("TITLE", "TITLESORT"):
+        if novas.get(chave):
+            novas[chave] = [titulo_com_marcador_explicito(valor) for valor in novas[chave]]
+
+
+def _preparar_novas(
+    tags: Mapping[str, str | Sequence[str]],
+    opcoes: OpcoesTags,
+) -> tuple[dict[str, list[str]], set[str], dict[str, list[str]]]:
+    """Dicionário entregue -> (novas graváveis, explícitas, brutas).
+
+    Único caminho de ``gravar_tags`` e da sessão: vazio nunca apaga,
+    COMMENT ordenado, advisory/TITLE canônicos, barreira de letra só
+    sincronizada e ``remover_chaves`` sem ressuscitar par, vencer o
+    dicionário nem apagar letra existente por plana recusada.
+    """
+    brutas = normalizar_tags(tags, opcoes)
+    # Chave entregue vazia continua explícita: não apaga o gravado e
+    # também não libera a derivação de link do COMMENT por cima dele.
+    explicitas = set(brutas)
+    novas = _sem_valores_vazios(brutas, opcoes)
+    if novas.get("COMMENT"):
+        valores_comentario = novas["COMMENT"]
+        ordenado = ordenar_comentario(
+            valores_comentario[0] if len(valores_comentario) == 1 else valores_comentario
+        )
+        novas["COMMENT"] = [ordenado] if ordenado else []
+    _canonicalizar_advisory_e_titulo(novas)
+    novas, bloqueadas = _filtrar_letras_novas(novas, opcoes)
+    # remover_chaves não ressuscita par número/total nem vence o dicionário
+    # nem a barreira de letra plana recusada.
+    for chave in opcoes.remover_chaves:
+        if chave not in explicitas and chave not in bloqueadas:
+            novas.setdefault(chave, [])
+    return novas, explicitas, brutas
+
+
 def gravar_tags(
     caminho: str | os.PathLike[str],
     tags: Mapping[str, str | Sequence[str]],
@@ -1069,22 +1146,7 @@ def gravar_tags(
     para extensão sem suporte e propaga erros do mutagen.
     """
     opcoes = opcoes or OpcoesTags()
-    brutas = normalizar_tags(tags, opcoes)
-    # Chave entregue vazia continua explícita: não apaga o gravado e
-    # também não libera a derivação de link do COMMENT por cima dele.
-    explicitas = set(brutas)
-    novas = _sem_valores_vazios(brutas, opcoes)
-    if novas.get("COMMENT"):
-        valores_comentario = novas["COMMENT"]
-        ordenado = ordenar_comentario(
-            valores_comentario[0] if len(valores_comentario) == 1 else valores_comentario
-        )
-        novas["COMMENT"] = [ordenado] if ordenado else []
-    novas, bloqueadas = _filtrar_letras_novas(novas, opcoes)
-    # remover_chaves não ressuscita par número/total nem vence o dicionário.
-    for chave in opcoes.remover_chaves:
-        if chave not in explicitas and chave not in bloqueadas:
-            novas.setdefault(chave, [])
+    novas, explicitas, brutas = _preparar_novas(tags, opcoes)
     destino = str(caminho)
     formato = _formato(destino)
     if opcoes.forcar_letra and not opcoes.lyrics_separate_translation:
@@ -1104,6 +1166,26 @@ def gravar_tags(
         _gravar_m4a(destino, novas, capa, opcoes, vocabulario, explicitas)
 
 
+def _advisory_canonico(tags: dict[str, list[str]]) -> dict[str, list[str]]:
+    """Advisory lido na forma canônica, igual nos três formatos.
+
+    Arquivo gravado por outro programa com ``EXPLICIT="true"``,
+    ``ITUNESADVISORY="false"`` ou ``RATING="1"`` lê igual ao que o
+    núcleo grava; valor fora do vocabulário conhecido (um ``RATING``
+    de nota, por exemplo) e o resto das tags voltam como estão (o
+    TITLE lido é o do arquivo, sem dedup na leitura).
+    """
+    resultado = tags
+    for chave in CHAVES_ADVISORY:
+        valores = resultado.get(chave)
+        if valores:
+            # Valor a valor: lista lida não perde item nenhum.
+            canonicos = [advisory_canonico(chave, valor) or valor for valor in valores]
+            if canonicos != valores:
+                resultado = {**resultado, chave: canonicos}
+    return resultado
+
+
 def ler_tags(
     caminho: str | os.PathLike[str],
     vocabulario: VocabularioServico | None = None,
@@ -1118,14 +1200,14 @@ def ler_tags(
     origem = str(caminho)
     formato = _formato(origem)
     if formato == "flac":
-        return _ler_flac(FLAC(origem))
+        return _advisory_canonico(_ler_flac(FLAC(origem)))
     if formato == "mp3":
         try:
             audio = id3.ID3(origem)
         except ID3NoHeaderError:
             return {}
-        return _ler_id3(audio, vocabulario)
-    return _ler_m4a(MP4(origem))
+        return _advisory_canonico(_ler_id3(audio, vocabulario))
+    return _advisory_canonico(_ler_m4a(MP4(origem)))
 
 
 def ler_capa(caminho: str | os.PathLike[str]) -> bytes | None:
@@ -1413,7 +1495,7 @@ class SessaoArquivo:
         return LeituraArquivo(
             caminho=self.caminho,
             formato=self.formato,
-            tags=self._tags_atuais(),
+            tags=_advisory_canonico(self._tags_atuais()),
             qualidade=qualidade_de_objeto(self._audio) if self._audio is not None else None,
             duracao_s=float(duracao) if isinstance(duracao, (int, float)) and duracao > 0 else None,
             capa=self._capa_atual(),
@@ -1452,17 +1534,7 @@ class SessaoArquivo:
         novas: dict[str, list[str]] = {}
         explicitas: set[str] = set()
         if tags is not None:
-            brutas = normalizar_tags(tags, opcoes)
-            explicitas = set(brutas)  # vazio entregue continua explícito
-            novas = _sem_valores_vazios(brutas, opcoes)
-            if novas.get("COMMENT"):
-                valores = novas["COMMENT"]
-                ordenado = ordenar_comentario(valores[0] if len(valores) == 1 else valores)
-                novas["COMMENT"] = [ordenado] if ordenado else []
-            novas, bloqueadas = _filtrar_letras_novas(novas, opcoes)
-            for chave in opcoes.remover_chaves:
-                if chave not in explicitas and chave not in bloqueadas:
-                    novas.setdefault(chave, [])
+            novas, explicitas, brutas = _preparar_novas(tags, opcoes)
             if not (letra_pronta and letra_pronta.texto.strip()):
                 # Sem principal nova da letra, o --force das tags
                 # remove a duplicata exata sobre o estado final do

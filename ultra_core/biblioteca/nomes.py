@@ -20,6 +20,13 @@ import unicodedata
 from collections.abc import Iterable
 from typing import Any
 
+from ultra_core.explicito import (
+    MARCADOR_EXPLICITO,
+    eh_explicito,
+    tem_marcador_explicito,
+    titulo_com_marcador_explicito,
+    titulo_sem_marcador_explicito,
+)
 from ultra_core.plataforma import ajustar_caminho_total, truncar_componente_bytes
 from ultra_core.qualidade import QualidadeReal
 
@@ -51,8 +58,6 @@ MARK_INCOMPLETE = "[INCOMPLETE] "
 LIMITE_COMPONENTE_PASTA = 120
 LIMITE_NOME_FAIXA = 180
 OK_MAX_CHARACTER_LENGTH = LIMITE_NOME_FAIXA
-
-MARCADOR_EXPLICITO = "\U0001f174"
 
 # Placeholders aceitos: conjunto rico do qobuz + os do tidal, validados
 # (placeholder desconhecido é erro de configuração, não nome quebrado).
@@ -276,10 +281,14 @@ def sufixo_qualidade(
 
 
 def marcador_explicito(explicito: Any) -> str:
-    """Marcador de explícito do qobuz, ou vazio (o tidal usava "(Explicit)")."""
-    if isinstance(explicito, str):
-        return MARCADOR_EXPLICITO if explicito.strip() else ""
-    return MARCADOR_EXPLICITO if explicito else ""
+    """Marcador de explícito do qobuz, ou vazio (o tidal usava "(Explicit)").
+
+    Parsing robusto (``ultra_core.explicito``): ``"false"``/``"0"``/
+    ``"não"``/``2`` (clean do iTunes) em texto ou número são limpo e
+    não viram 🅴; ``true/1/yes/sim/on`` e o rótulo legado
+    ``"(Explicit)"`` viram.
+    """
+    return MARCADOR_EXPLICITO if eh_explicito(explicito) else ""
 
 
 @functools.lru_cache(maxsize=4096)
@@ -525,15 +534,120 @@ def renderizar_caminho(
 render_path = renderizar_caminho
 
 
-def _preparar_valores(valores: dict) -> dict:
-    """Normaliza valores comuns: explícito, números, quality_tag, release."""
+def _sem_marcador_antes_da_versao(titulo: str, versao: Any) -> str:
+    """Tira o marcador colado antes do sufixo de versão conhecido.
+
+    ``"X 🅴 (Remix)"`` com versão ``Remix`` vira ``"X (Remix)"`` --
+    quem recoloca o 🅴 canônico é o placeholder/título final, sem
+    duplicar. Marcador no meio sem versão conhecida fica (é texto).
+    """
+    texto_versao = str(versao or "").strip()
+    if not texto_versao:
+        return titulo
+    padrao = re.compile(
+        r"\s*(?:\U0001f174|\[\s*e\s*\])(\s*(?:\("
+        + re.escape(texto_versao)
+        + r"\)|\["
+        + re.escape(texto_versao)
+        + r"\]|-\s+"
+        + re.escape(texto_versao)
+        + r")\s*)$",
+        re.IGNORECASE,
+    )
+    return padrao.sub(r"\1", titulo)
+
+
+def _campos_template(template: str | None) -> set[str]:
+    if not template:
+        return set()
+    try:
+        return {
+            campo.split(".")[0].split("[")[0]
+            for _, campo, _, _ in string.Formatter().parse(template)
+            if campo
+        }
+    except ValueError:
+        return set()
+
+
+def _preparar_valores(
+    valores: dict,
+    template: str | None = None,
+    *,
+    faixa: bool = False,
+) -> dict:
+    """Normaliza valores comuns: explícito, números, quality_tag, release.
+
+    Na faixa (``faixa=True``), o marcador é dedup canônica
+    (``ultra_core.explicito``): título que já chega ``"X 🅴"``/
+    ``"X [E] [E]"`` não duplica com o ``{explicit}`` do template --
+    os marcadores finais saem do título e quem recoloca exatamente
+    um é o placeholder (explícito) ou ninguém (limpo, inclusive
+    ``explicit="false"``/``"0"``). Template sem placeholder de
+    explícito recoloca um 🅴 no próprio título. Sem ``explicit``
+    entregue, o marcador do título manda (dedup preservando a
+    presença). Pasta (``faixa=False``) não mexe em título nenhum:
+    só o parsing do ``{explicit}`` fica robusto.
+    """
     preparados = dict(valores)
+    campos = _campos_template(template)
+    usa_placeholder = bool(campos & {"explicit", "ExplicitFlag"})
+    # O estado que manda no título: o do placeholder que o template
+    # usa; sem placeholder, ``explicit`` e depois ``ExplicitFlag``.
+    chave_estado = next(
+        (chave for chave in ("explicit", "ExplicitFlag") if chave in campos and chave in preparados),
+        next((chave for chave in ("explicit", "ExplicitFlag") if chave in preparados), None),
+    )
+    estado_conhecido = chave_estado is not None
+    explicito = eh_explicito(preparados[chave_estado]) if chave_estado else False
+    if faixa:
+        if not estado_conhecido:
+            # Sem estado entregue, marcador em qualquer título de
+            # entrada é a informação (antes de derivar a base, que
+            # sai sem marcador): ele volta uma vez só, pelo
+            # placeholder ou no próprio título.
+            explicito = any(
+                tem_marcador_explicito(preparados.get(chave)) for chave in ("track_title_base", "track_title")
+            )
+            estado_conhecido = explicito
+        # Base deriva do título sem marcador: "X (Remix) 🅴" com
+        # versão Remix tem base "X", não "X (Remix) 🅴".
+        if not preparados.get("track_title_base") and preparados.get("track_title"):
+            preparados["track_title_base"] = titulo_sem_versao(
+                titulo_sem_marcador_explicito(preparados["track_title"]),
+                preparados.get("version"),
+            )
+            if not estado_conhecido:
+                # Marcador antes da versão ("X 🅴 (Remix)") só aparece
+                # no fim da base derivada ("X 🅴"): inferir dela também,
+                # senão {explicit} fica indefinido e cai no reserva.
+                explicito = tem_marcador_explicito(preparados["track_title_base"])
+                estado_conhecido = explicito
+        if estado_conhecido and isinstance(preparados.get("track_title"), str):
+            preparados["track_title"] = _sem_marcador_antes_da_versao(
+                preparados["track_title"], preparados.get("version")
+            )
+        for chave in ("track_title", "track_title_base"):
+            titulo = preparados.get(chave)
+            if not isinstance(titulo, str) or not titulo:
+                continue
+            if usa_placeholder:
+                preparados[chave] = titulo_sem_marcador_explicito(titulo)
+            elif estado_conhecido:
+                preparados[chave] = titulo_com_marcador_explicito(titulo, explicito)
+            else:
+                preparados[chave] = titulo_com_marcador_explicito(titulo)
     if "explicit" in preparados:
         preparados["explicit"] = marcador_explicito(preparados["explicit"])
     if "ExplicitFlag" in preparados:
         preparados["ExplicitFlag"] = marcador_explicito(preparados["ExplicitFlag"])
     elif "explicit" in preparados:
         preparados["ExplicitFlag"] = preparados["explicit"]
+    if faixa and usa_placeholder and estado_conhecido:
+        # Estado inferido do título alimenta o placeholder que faltava.
+        marcador = MARCADOR_EXPLICITO if explicito else ""
+        preparados.setdefault("explicit", marcador)
+        preparados.setdefault("ExplicitFlag", marcador)
     for chave in ("track_number", "disc_number"):
         valor = preparados.get(chave)
         if isinstance(valor, int):
@@ -547,7 +661,7 @@ def _preparar_valores(valores: dict) -> dict:
     tipo = preparados.get("release_type")
     if isinstance(tipo, str) and tipo and tipo == tipo.lower():
         preparados["release_type"] = "EP" if tipo == "ep" else tipo.title()
-    if not preparados.get("track_title_base") and preparados.get("track_title"):
+    if not faixa and not preparados.get("track_title_base") and preparados.get("track_title"):
         preparados["track_title_base"] = titulo_sem_versao(
             preparados["track_title"], preparados.get("version")
         )
@@ -564,9 +678,30 @@ def nome_pasta_album(
 
     Ex.: ``Album/Artista - Álbum (1979) [FLAC 24]``.
     """
-    preparados = _preparar_valores(valores)
+    preparados = _preparar_valores(valores, template)
     fallback = "{album_artist} - {album_title}"
     return renderizar_caminho(template, preparados, fallback, legacy_charmap=legacy_charmap)
+
+
+def _renderizar_faixa(valores: dict, template: str, fallback: str, *, playlist: bool = False) -> str:
+    """Template da faixa; faltando campo, o reserva é repreparado.
+
+    Os valores do template principal foram preparados supondo que
+    ele recolocaria o 🅴 pelo placeholder; o reserva (sem
+    placeholder) precisa dos valores originais repreparados para
+    não perder o marcador (devin #122).
+    """
+
+    def preparar(modelo: str) -> dict:
+        preparados = _preparar_valores(valores, modelo, faixa=True)
+        if playlist and not preparados.get("artist"):
+            preparados["artist"] = preparados.get("track_artist", "")
+        return preparados
+
+    try:
+        return renderizar_template(template, preparar(template))
+    except (KeyError, IndexError, ValueError):
+        return renderizar_template(fallback, preparar(fallback))
 
 
 def nome_faixa(
@@ -582,9 +717,8 @@ def nome_faixa(
     padrão; multi-disco usa o mesmo nome dentro da subpasta de
     :func:`pasta_disco`.
     """
-    preparados = _preparar_valores(valores)
     fallback = "{track_number}. {track_title_base}"
-    bruto = renderizar_template(template, preparados, fallback)
+    bruto = _renderizar_faixa(valores, template, fallback)
     nome = sanitizar_componente(bruto, legacy_charmap=legacy_charmap)
     return truncar_nome_faixa(nome, extensao=extensao)
 
@@ -622,10 +756,7 @@ def nome_faixa_playlist(
     legacy_charmap: bool = False,
 ) -> str:
     """Nome da faixa na playlist: ``artista - título``, SEM índice."""
-    preparados = _preparar_valores(valores)
-    if not preparados.get("artist"):
-        preparados["artist"] = preparados.get("track_artist", "")
-    bruto = renderizar_template(template, preparados, "{artist} - {track_title}")
+    bruto = _renderizar_faixa(valores, template, "{artist} - {track_title}", playlist=True)
     nome = sanitizar_componente(bruto, legacy_charmap=legacy_charmap)
     return truncar_nome_faixa(nome, extensao=extensao)
 
