@@ -124,7 +124,7 @@ class TestIdaEVolta:
         gravar_tags(arquivo, TAGS, vocabulario=VOCAB_QOBUZ)
         lidas = ler_tags(arquivo, VOCAB_QOBUZ)
         esperado = {
-            "TITLE": ["Faixa Teste"],
+            "TITLE": ["Faixa Teste 🅴"],  # advisory explícito: 🅴 no fim do TITLE
             "ARTIST": ["Tyler, The Creator", "Outro Artista"],
             "ALBUMARTIST": ["Artista do Álbum"],
             "ALBUM": ["Álbum Teste"],
@@ -235,7 +235,7 @@ class TestMp3:
         arquivo = mp3_minimo(tmp_path / "a.mp3")
         gravar_tags(arquivo, TAGS, vocabulario=VOCAB_QOBUZ)
         audio = id3.ID3(arquivo)
-        assert str(audio["TIT2"].text[0]) == "Faixa Teste"
+        assert str(audio["TIT2"].text[0]) == "Faixa Teste 🅴"
         assert str(audio["TRCK"].text[0]) == "3/10"
         assert str(audio["TPOS"].text[0]) == "1/2"
         assert str(audio["TSRC"].text[0]) == "US1234567890"
@@ -267,7 +267,7 @@ class TestM4a:
         arquivo = m4a_minimo(tmp_path / "a.m4a")
         gravar_tags(arquivo, TAGS, vocabulario=VOCAB_QOBUZ)
         audio = MP4(arquivo)
-        assert audio["\xa9nam"] == ["Faixa Teste"]
+        assert audio["\xa9nam"] == ["Faixa Teste 🅴"]
         assert audio["trkn"] == [(3, 10)]
         assert audio["disk"] == [(1, 2)]
         assert audio["tmpo"] == [120]

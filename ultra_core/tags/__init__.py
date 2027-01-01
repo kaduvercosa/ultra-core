@@ -10,7 +10,12 @@ modos (download, retroativo e parcial) -- ninguém anexa linha no fim
 à mão, slot vazio colapsa e nota do usuário fecha na categoria 08.
 """
 
-from ultra_core.explicito import advisory_itunes, eh_explicito, titulo_com_marcador_explicito
+from ultra_core.explicito import (
+    advisory_itunes,
+    eh_explicito,
+    nome_com_marcador_explicito,
+    titulo_com_marcador_explicito,
+)
 from ultra_core.tags.capa import dimensoes_imagem, image_mime, imagem_quadrada
 from ultra_core.tags.comentario import (
     CATEGORIAS_COMENTARIO,
@@ -111,6 +116,7 @@ __all__ = [
     "mesmo_conteudo_fora_de_ordem",
     "montar_comentario",
     "montar_linhas_comentario",
+    "nome_com_marcador_explicito",
     "normalizar_tags",
     "numero_e_total",
     "ordenar_comentario",

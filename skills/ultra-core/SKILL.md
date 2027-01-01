@@ -104,14 +104,21 @@ como lançado o que só está na `master`.
   no inventário). Só Ruff seguro é automático; nunca merge
   automático. Detalhe em ultra-compartilhado (entrega e release).
 
-- **Explícito 🅴** (`ultra_core/explicito.py`, master não lançado --
-  PyPI ainda sem ele, irmão usa detecção de recurso/reserva local):
-  parsing robusto e dedup canônica são do núcleo; programa não
-  recria `bool(texto)` nem concatena marcador à mão. Advisory é o
-  trio `EXPLICIT`/`ITUNESADVISORY`/`RATING` canônico nos três
-  formatos, `no_explicit_tag` remove só o trio e o `TITLE` só tem
-  dedup na gravação (marcador do título é decisão de quem monta,
-  via `titulo_com_marcador_explicito`).
+- **Explícito 🅴 sempre no final** (`ultra_core/explicito.py`,
+  master não lançado -- PyPI ainda sem ele, irmão usa detecção de
+  recurso/reserva local): parsing robusto e dedup canônica são do
+  núcleo; programa não recria `bool(texto)` nem concatena marcador
+  à mão. O 🅴 é o último token do nome de arquivo (antes da
+  extensão) e do `TITLE`/`TITLESORT`, independente do template
+  (`{explicit}` no meio renderiza vazio) e dos sufixos ativados
+  (versão/ISRC/qualidade/ano depois do título); marcador existente
+  em qualquer posição move para o fim e faixa limpa não tem
+  marcador em posição nenhuma. Advisory é o trio
+  `EXPLICIT`/`ITUNESADVISORY`/`RATING` canônico nos três formatos
+  e manda no `TITLE` na gravação (explícito põe no fim, limpo
+  tira); `no_explicit_tag` remove só o trio, sem tirar o 🅴 do
+  `TITLE`. Organize retroativo usa `nome_com_marcador_explicito`
+  sobre o nome já montado.
 
 ## Validar uma mudança no núcleo
 

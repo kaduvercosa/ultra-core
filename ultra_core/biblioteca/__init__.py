@@ -89,6 +89,7 @@ from ultra_core.biblioteca.nomes import (
     invalid_chars_to_fullwidth,
     limpar_nome,
     marcador_explicito,
+    nome_com_marcador_explicito,
     nome_faixa,
     nome_faixa_playlist,
     nome_pasta_album,
@@ -102,7 +103,6 @@ from ultra_core.biblioteca.nomes import (
     sanitize_component,
     sufixo_qualidade,
     tem_marcador_explicito,
-    titulo_com_marcador_explicito,
     titulo_sem_marcador_explicito,
     titulo_sem_versao,
     truncar_componente_pasta,
@@ -155,6 +155,7 @@ from ultra_core.biblioteca.sentinela import (
     validate_folder,
     write_sentinel,
 )
+from ultra_core.explicito import titulo_com_marcador_explicito
 
 __all__ = [
     "AUDIO_EXTENSIONS",
@@ -244,6 +245,7 @@ __all__ = [
     "mark_downloaded",
     "mark_downloaded_lote",
     "montar_qualidade",
+    "nome_com_marcador_explicito",
     "nome_faixa",
     "nome_faixa_playlist",
     "nome_pasta_album",

@@ -25,11 +25,12 @@ Sanitizar = Callable[[str], str]
 
 
 def _titulo_com_e(titulo: Any, dados: dict[str, Any]) -> str:
-    """Título do Tracklist com ``[E]`` único, sem duplicar marcador.
+    """Título do Tracklist com ``[E]`` único e sempre no fim.
 
     ``explicito`` passa pelo parsing robusto (``"false"``/``"0"``
-    não ganha ``[E]`` e tira o marcador que veio no título); sem
-    ``explicito`` informado, o marcador do próprio título manda.
+    não ganha ``[E]`` e tira o marcador de qualquer posição do
+    título); sem ``explicito`` informado, o marcador do próprio
+    título (qualquer posição) manda e move para o fim.
     """
     texto = str(titulo or "")
     informado = dados.get("explicito")
