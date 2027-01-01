@@ -984,32 +984,28 @@ def reconciliar_idiomas_ttml(doc: binilyrics.TTMLDocument) -> binilyrics.TTMLDoc
             translation_meta[idioma_final] = meta
         else:
             translation_meta.pop(idioma_final, None)
-    if language == doc.language and translations == doc.translations:
+    # Versos herdados de contêiner (raiz/body/div) são corrigidos por
+    # grupo de declaração: só troca o rótulo quando o texto daquele
+    # grupo sustenta outro idioma. Refrão PT declarado no div fica PT
+    # mesmo com o conjunto predominantemente EN; body inteiro com
+    # rótulo errado vira o idioma detectado. Declaração no próprio
+    # verso nunca é corrigida por grupo.
+    grupos: dict[str, list] = {}
+    for linha in doc.lines:
+        if linha.text and linha.idioma_origem and linha.idioma_origem != "verso":
+            grupos.setdefault(linha.idioma_origem, []).append(linha)
+    correcao: dict[str, str] = {}
+    for origem, linhas_grupo in grupos.items():
+        rotulo = linhas_grupo[0].idioma
+        detectado_grupo = mxm_traducao.detectar_idioma_confiante([linha.text for linha in linhas_grupo])
+        if detectado_grupo and mxm_traducao.lang_base(rotulo) != detectado_grupo:
+            correcao[origem] = detectado_grupo
+    linhas = [
+        replace(linha, idioma=correcao[linha.idioma_origem]) if linha.idioma_origem in correcao else linha
+        for linha in doc.lines
+    ]
+    if language == doc.language and translations == doc.translations and linhas == doc.lines:
         return doc
-    linhas = doc.lines
-    if language != doc.language:
-        # Verso que herdou o rótulo errado acompanha a reconciliação:
-        # da raiz sempre (mesmo com documento indefinido por versos
-        # divergentes); de contêiner (body/div) só quando unânime e
-        # igual ao idioma do documento, preservando seção de faixa
-        # multilíngue. Declaração no próprio verso fica sempre.
-
-        def _corrigir(linha) -> bool:
-            if linha.idioma_da_raiz:
-                return True
-            return bool(
-                linha.idioma_herdado
-                and doc.language
-                and (linha.idioma or "").strip().lower().replace("_", "-")
-                == doc.language.strip().lower().replace("_", "-")
-            )
-
-        linhas = [
-            replace(linha, idioma=language, idioma_da_raiz=False, idioma_herdado=False)
-            if _corrigir(linha)
-            else linha
-            for linha in doc.lines
-        ]
     return replace(
         doc, language=language, lines=linhas, translations=translations, translation_meta=translation_meta
     )

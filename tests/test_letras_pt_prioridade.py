@@ -1564,3 +1564,30 @@ def test_reconciliar_corpo_com_idioma_errado_traducao_real():
     assert doc.language == "en"
     assert [linha.idioma for linha in doc.lines] == ["en", "en"]
     assert binilyrics.pick_translation_lang(doc, "pt-BR") == "pt-BR"
+
+
+def test_reconciliar_refrao_pt_em_div_preservado():
+    from ultra_core.letras import binilyrics
+    from ultra_core.letras.ttml import reconciliar_idiomas_ttml
+
+    # body pt-BR, div pt-BR com refrão PT real e outro div com versos
+    # EN longos herdando pt-BR: conjunto detecta EN, mas o refrão
+    # fica PT e a legenda que só o repete não entra como tradução.
+    ttml = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal">'
+        "<head><metadata><iTunesMetadata><translations>"
+        '<translation type="subtitle" xml:lang="pt-BR">'
+        '<text for="L1">Eu amo você e quero você comigo</text></translation>'
+        "</translations></iTunesMetadata></metadata></head>"
+        '<body xml:lang="pt-BR">'
+        '<div xml:lang="pt-BR">'
+        '<p begin="1.000" end="4.000" itunes:key="L1">Eu amo você e quero você comigo</p>'
+        "</div><div>"
+        '<p begin="5.000" end="8.000" itunes:key="L2">I love you and I want you with me forever</p>'
+        '<p begin="9.000" end="12.000" itunes:key="L3">You are the one I waited for so long</p>'
+        "</div></body></tt>"
+    )
+    doc = reconciliar_idiomas_ttml(binilyrics.parse_ttml(ttml))
+    assert [linha.idioma for linha in doc.lines] == ["pt-BR", "en", "en"]
+    assert binilyrics.pick_translation_lang(doc, "pt-BR") is None

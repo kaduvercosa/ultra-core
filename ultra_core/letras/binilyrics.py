@@ -60,8 +60,7 @@ class TTMLLine:
     section: str | None = None
     spans: list[TTMLSpan] = field(default_factory=list)
     idioma: str | None = None  # xml:lang efetivo por herança
-    idioma_da_raiz: bool = False  # herdou da raiz, sem declaração próxima
-    idioma_herdado: bool = False  # herdou de contêiner, sem declaração no verso
+    idioma_origem: str = ""  # raiz/body/div:N/verso: quem declarou o idioma
 
 
 @dataclass
@@ -552,16 +551,19 @@ def parse_ttml(data) -> TTMLDocument:
 
     lines: list[TTMLLine] = []
 
-    def walk(node, section, idioma_herdado, da_raiz, herdado):
+    contador_div = 0
+
+    def walk(node, section, idioma_herdado, origem):
+        nonlocal contador_div
         for child in node:
             kind = _local(child)
             if kind == "div":
+                contador_div += 1
                 walk(
                     child,
                     _attr(child, "song-part", "songPart") or section,
                     child.get(xml_lang) or idioma_herdado,
-                    da_raiz and not child.get(xml_lang),
-                    herdado or bool(child.get(xml_lang)),
+                    f"div:{contador_div}" if child.get(xml_lang) else origem,
                 )
             elif kind == "p":
                 line_id = _attr(child, "key") or child.get(xml_id) or f"L{len(lines) + 1}"
@@ -581,8 +583,7 @@ def parse_ttml(data) -> TTMLDocument:
                         section=section,
                         spans=_collect_spans(child),
                         idioma=child.get(xml_lang) or idioma_herdado,
-                        idioma_da_raiz=da_raiz and not child.get(xml_lang),
-                        idioma_herdado=herdado and not child.get(xml_lang),
+                        idioma_origem="verso" if child.get(xml_lang) else origem,
                     )
                 )
 
@@ -596,8 +597,7 @@ def parse_ttml(data) -> TTMLDocument:
             body,
             None,
             body.get(xml_lang) or root.get(xml_lang),
-            not body.get(xml_lang) and bool(root.get(xml_lang)),
-            bool(body.get(xml_lang) or root.get(xml_lang)),
+            "body" if body.get(xml_lang) else ("raiz" if root.get(xml_lang) else ""),
         )
     idiomas_texto = [linha.idioma for linha in lines if linha.text]
 
