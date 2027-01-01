@@ -960,7 +960,14 @@ def reconciliar_idiomas_ttml(doc: binilyrics.TTMLDocument) -> binilyrics.TTMLDoc
     # antes de cobertura/rótulo (como o parser já faz com rótulos
     # iguais); depois maior cobertura, empate o rótulo certo.
     forca_escolhida: dict[str, tuple[bool, int, bool]] = {}
+    ids_linhas = {linha.id for linha in doc.lines if linha.text}
     for idioma_rotulo, textos in doc.translations.items():
+        # Bloco sem versos não vazios de linhas utilizáveis não
+        # elimina tradução preenchida na colisão (humana vazia não
+        # vence automática com versos).
+        textos = {chave: valor for chave, valor in textos.items() if valor.strip() and chave in ids_linhas}
+        if not textos:
+            continue
         detectado = mxm_traducao.detectar_idioma_confiante(list(textos.values()))
         idioma_final = idioma_rotulo
         if detectado and mxm_traducao.lang_base(idioma_rotulo) != detectado:
@@ -2099,6 +2106,7 @@ def aplicar_derivados_letra(
     sidecar_tipo = ""
     tipo_sidecar_efetivo = ""
     sidecar_pares_bilingue = False
+    sidecar_dueto = False
     if sidecar_lrc_bruto.strip():
         linhas_sidecar = []
         for linha in sidecar_lrc_bruto.splitlines():
@@ -2137,6 +2145,20 @@ def aplicar_derivados_letra(
             sidecar_pares_bilingue = bool(
                 base_sidecar is not None and base_sidecar.bilingue and "+" not in sidecar_idioma
             )
+            # Dueto monolíngue ([la:en] com pares nos dois conjuntos
+            # em EN): classificação é monolíngue, mas o destino fica
+            # protegido como incerta -- sobrescrever apagaria os
+            # versos exclusivos da segunda voz.
+            if (
+                base_sidecar is not None
+                and not base_sidecar.bilingue
+                and sidecar_idioma
+                and "+" not in sidecar_idioma
+            ):
+                linhas_dueto, offset_dueto = _analisar_lrc(sidecar_texto)
+                sidecar_dueto = bool(
+                    not offset_dueto and _derivar_intercalada(linhas_dueto, "", "", "") is not None
+                )
             if base_sidecar is not None and (base_sidecar.bilingue or not traducao_existente):
                 _acrescentar(base_sidecar, sidecar_fonte, False)
             else:
@@ -2518,7 +2540,7 @@ def aplicar_derivados_letra(
     _orig_sidecar, _, _trad_sidecar = sidecar_idioma.partition("+")
     # Pares sincronizados sem [la:] (ou só com o original): bilíngue
     # de classe incerta protegida, nunca monolíngue sobrescrevível.
-    _bilingue_sidecar = "+" in sidecar_idioma or sidecar_pares_bilingue
+    _bilingue_sidecar = "+" in sidecar_idioma or sidecar_pares_bilingue or sidecar_dueto
     classe_sidecar_lrc = _intervalo_classe_local(
         _orig_sidecar,
         _trad_sidecar,
@@ -2650,9 +2672,19 @@ def aplicar_derivados_letra(
     # detectável pelo texto (mesma resolução do renderizador) libera
     # a exportação sem promover a classe p/ outros destinos. Copiar o
     # TTML embutido já gravado continua valendo.
+    _reconciliada_ttml = reconciliar_idioma_estruturada(estruturada)
     ttml_sem_idioma_bloqueado = bool(
         estruturada.bilingue
-        and not reconciliar_idioma_estruturada(estruturada).idioma_traducao
+        and (
+            not _reconciliada_ttml.idioma_traducao
+            # Segunda voz no mesmo idioma do original (dueto sem
+            # [la:]): virar legenda omitiria a voz na leitura local.
+            or (
+                _reconciliada_ttml.idioma_original
+                and mxm_traducao.lang_base(_reconciliada_ttml.idioma_traducao)
+                == mxm_traducao.lang_base(_reconciliada_ttml.idioma_original)
+            )
+        )
         and (quer_ttml_arquivo or quer_ttml_embutido)
     )
     if ttml_sem_idioma_bloqueado:

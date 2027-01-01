@@ -4555,6 +4555,14 @@ class LyricsEngine:
                     bilingue = True
                     if "+" not in idioma_sidecar:
                         idioma_sidecar = f"{idioma_sidecar or 'unknown'}+unknown"
+                elif idioma_sidecar and derivada_pares is not None:
+                    # Dueto monolíngue ([la:en] com pares nos dois
+                    # conjuntos em EN): destino protegido como
+                    # incerta p/ não apagar a segunda voz ao gravar.
+                    derivada_dueto = derivar_de_principal(texto, idioma=f"{idioma_sidecar}+unknown")
+                    if derivada_dueto is not None and derivada_dueto.bilingue:
+                        bilingue = True
+                        idioma_sidecar = f"{idioma_sidecar}+unknown"
             if (
                 not tipo_sidecar
                 and bilingue

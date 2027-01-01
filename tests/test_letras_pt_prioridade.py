@@ -1215,12 +1215,12 @@ def test_local_ttml_exporta_traducao_sem_la_detectavel(tmp_path):
     assert "Eu amo você e quero você comigo" in conteudo
 
 
-def test_local_lrc_dueto_monolingue_nao_bloqueia_traducao(tmp_path):
+def test_local_lrc_dueto_monolingue_preserva_segunda_voz(tmp_path):
     from ultra_core.letras.ttml import aplicar_derivados_letra
 
-    # [la:en] com dois versos EN simultâneos (dueto): evidência dos
-    # dois conjuntos em EN descarta os pares como tradução incerta e
-    # o sidecar sobe p/ a en+pt da principal.
+    # [la:en] com dois versos EN simultâneos (dueto): classificação
+    # monolíngue, mas o destino fica protegido -- sobrescrever com a
+    # en+pt da principal apagaria os versos exclusivos da segunda voz.
     en_pt = (
         "[00:01.000]I love you and I want you with me\n"
         "[00:01.000]Eu amo você e quero você comigo\n"
@@ -1236,8 +1236,57 @@ def test_local_lrc_dueto_monolingue_nao_bloqueia_traducao(tmp_path):
         "[00:05.000]All that I want is to be with you\n",
         encoding="utf-8",
     )
+    conteudo_original = (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
     resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="ambos", idioma_alvo="pt-BR")
-    assert resultado.lrc_atualizado is True
-    conteudo = (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
-    assert "[la:en+pt]" in conteudo
-    assert "Eu amo você e quero você comigo" in conteudo
+    assert resultado.lrc_atualizado is False
+    assert (tmp_path / "faixa.lrc").read_text(encoding="utf-8") == conteudo_original
+    assert "And I will stay with you forever" in conteudo_original
+    assert ler_tags(arquivo)["LYRICS"] == [en_pt]
+
+
+def test_reconciliar_ttml_humana_vazia_nao_elimina_automatica():
+    from ultra_core.letras import binilyrics
+    from ultra_core.letras.ttml import reconciliar_idiomas_ttml
+
+    # Bloco humano pt vazio + automática rotulada es com versos PT:
+    # a automática reconciliada p/ pt fica disponível.
+    ttml = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" '
+        'xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xml:lang="en">'
+        "<head><metadata>"
+        '<ttm:translation type="subtitle" xml:lang="pt" automaticallyCreated="false">'
+        "</ttm:translation>"
+        '<ttm:translation type="subtitle" xml:lang="es" automaticallyCreated="true">'
+        '<text for="L1">Eu amo você e quero você comigo sempre</text>'
+        '<text for="L2">Você é quem eu esperei por tanto tempo</text>'
+        "</ttm:translation></metadata></head>"
+        "<body><div>"
+        '<p begin="1.000" end="4.000" itunes:key="L1">I love you and I want you with me</p>'
+        '<p begin="5.000" end="8.000" itunes:key="L2">You are the one I waited for</p>'
+        "</div></body></tt>"
+    )
+    doc = reconciliar_idiomas_ttml(binilyrics.parse_ttml(ttml))
+    assert list(doc.translations) == ["pt"]
+    assert doc.translations["pt"]["L1"] == "Eu amo você e quero você comigo sempre"
+    assert binilyrics.translation_is_automatic(doc, "pt") is True
+
+
+def test_local_ttml_dueto_sem_la_nao_vira_legenda(tmp_path):
+    from ultra_core.letras.ttml import aplicar_derivados_letra
+
+    # Dueto EN sem [la:]: segunda voz no mesmo idioma detectado do
+    # original não vira tradução TTML (a leitura local a omitiria);
+    # exportação bloqueada como classe incerta.
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    (tmp_path / "faixa.lrc").write_text(
+        "[00:01.000]I love you and I want you with me\n"
+        "[00:01.000]And I will stay with you forever\n"
+        "[00:05.000]You are the one I waited for\n"
+        "[00:05.000]All that I want is to be with you\n",
+        encoding="utf-8",
+    )
+    resultado = aplicar_derivados_letra(arquivo, formato="ttml", local="ambos", idioma_alvo="pt-BR")
+    assert resultado.ttml_acrescentado is False
+    assert not (tmp_path / "faixa.ttml").exists()
+    assert "classe incerta" in resultado.motivo
