@@ -1731,6 +1731,46 @@ def aplicar_derivados_letra(
         elif not lyrics_word_sync and _TAG_PALAVRA_RE.search(traducao_existente):
             novas_tags[campo] = remover_sincronizacao_palavra_lrc(traducao_existente)
             campo_atualizado = True
+        elif (
+            principal_atualizada
+            and duracao_s > 0
+            and max(
+                (
+                    (linha.inicio_ms or 0)
+                    for linha in _analisar_lrc(traducao_existente)[0]
+                    if linha.texto and linha.texto != _PAUSA
+                ),
+                default=0,
+            )
+            > (duracao_s + 5) * 1000
+            and estruturada.bilingue
+            and estruturada.campo_traducao == campo
+        ):
+            # Principal corrigida na mesma operação: campo com os
+            # mesmos textos traduzidos realinha p/ os tempos novos,
+            # sem trocar texto; divergente fica como está.
+            texto_campo_novo = estruturada.texto_traducao()
+            textos_campo = [
+                linha.texto
+                for linha in _analisar_lrc(traducao_existente)[0]
+                if linha.texto and linha.texto != _PAUSA
+            ]
+            textos_estruturada = [
+                linha.traducao
+                for linha in estruturada.linhas
+                if linha.texto and linha.texto != _PAUSA and linha.traducao
+            ]
+            if (
+                texto_campo_novo
+                and textos_campo == textos_estruturada
+                and texto_campo_novo != traducao_existente
+            ):
+                novas_tags[campo] = (
+                    texto_campo_novo
+                    if lyrics_word_sync
+                    else remover_sincronizacao_palavra_lrc(texto_campo_novo)
+                )
+                campo_atualizado = True
     if quer_campo and campo is None:
         texto_traducao = estruturada.texto_traducao()
         if texto_traducao and novas_tags.get("LYRICS") and principal and lyrics_word_sync:
