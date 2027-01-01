@@ -1505,12 +1505,13 @@ def aplicar_derivados_letra(
         ]
         saida: list[str] = []
         for bruta in texto_existente.splitlines():
-            marcas = list(_TAG_LRC_RE.finditer(bruta.strip()))
-            if not marcas or not bruta.strip().startswith("["):
-                if bruta.strip():
-                    saida.append(bruta)
+            linha_bruta = bruta.strip().lstrip("\ufeff").strip()
+            marcas = list(_TAG_LRC_RE.finditer(linha_bruta))
+            if not marcas or not linha_bruta.startswith("["):
+                if linha_bruta:
+                    saida.append(linha_bruta)
                 continue
-            resto = _TAG_LRC_RE.sub("", bruta.strip()).strip()
+            resto = _TAG_LRC_RE.sub("", linha_bruta).strip()
             visivel, _palavras = _palavras_de_lrc(resto)
             for tag in marcas:
                 tempo = _ms(tag.group(1), tag.group(2), tag.group(3))
@@ -1587,16 +1588,43 @@ def aplicar_derivados_letra(
     # Principal: completa a faltante e sobe a monolíngue/plana para a
     # bilíngue intercalada (ou sincronizada) derivada localmente, sem
     # rebaixar a que já está intercalada com timestamps iguais.
+    principal_cabe = bool(
+        duracao_s <= 0
+        or fonte_tags.lower() == "lrcred"
+        or (
+            texto_lrc_sincronizado_valido(principal)
+            and max(
+                (
+                    (linha.inicio_ms or 0)
+                    for linha in _analisar_lrc(principal)[0]
+                    if linha.texto and linha.texto != _PAUSA
+                ),
+                default=0,
+            )
+            <= (duracao_s + 5) * 1000
+        )
+    )
+    so_remover_palavra_possivel = bool(
+        principal and principal_cabe and not lyrics_word_sync and _TAG_PALAVRA_RE.search(principal)
+    )
     quer_principal = bool(
         destinos
         and destinos.lrc_embutida
         and estruturada.sincronizada
-        and not (principal_traducao_sem_par and fonte_tags.lower() != "lrcred")
+        and not (
+            principal_traducao_sem_par and fonte_tags.lower() != "lrcred" and not so_remover_palavra_possivel
+        )
         and (
             not principal
             or not _tem_verso_sincronizado(principal)
             or (estruturada.bilingue and not _intercalada_timestamps_iguais(principal))
             or (not lyrics_word_sync and _TAG_PALAVRA_RE.search(principal))
+            or (
+                principal
+                and _tem_verso_sincronizado(principal)
+                and not principal_cabe
+                and estruturada.bilingue
+            )
         )
     )
     # Só sincronizada, sempre: sem tempos, nenhum derivado novo de
@@ -1631,22 +1659,6 @@ def aplicar_derivados_letra(
     if quer_principal:
         principal_bilingue = bool(
             _intercalada_timestamps_iguais(principal) or "+" in idioma or campo_existente
-        )
-        principal_cabe = bool(
-            duracao_s <= 0
-            or fonte_tags.lower() == "lrcred"
-            or (
-                texto_lrc_sincronizado_valido(principal)
-                and max(
-                    (
-                        (linha.inicio_ms or 0)
-                        for linha in _analisar_lrc(principal)[0]
-                        if linha.texto and linha.texto != _PAUSA
-                    ),
-                    default=0,
-                )
-                <= (duracao_s + 5) * 1000
-            )
         )
         so_remover_palavra = bool(
             principal

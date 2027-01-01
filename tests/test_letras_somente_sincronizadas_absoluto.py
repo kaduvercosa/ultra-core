@@ -1008,3 +1008,86 @@ def test_retroativo_bom_na_principal_recupera_do_ttml(tmp_path):
     resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", duracao=120)
     assert resultado.principal_atualizada is True
     assert ler_tags(arquivo)["LYRICS"] == ["[00:01.000]Hello\n[00:05.000]"]
+
+
+def test_retroativo_bom_word_true_intercala_traducao_na_ordem(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    ttml_bilingue = renderizar_ttml(estruturada_word(), fonte="Teste")
+    gravar_existente(
+        arquivo,
+        "flac",
+        {
+            "LYRICS": "\ufeff[00:01.000]<00:01.000>Hello <00:01.300>world\n[00:03.000]Again",
+            "LYRICS_LANG": "en",
+            "LYRICS_TTML": ttml_bilingue,
+        },
+    )
+    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", lyrics_word_sync=True)
+    assert resultado.principal_atualizada is True
+    principal = ler_tags(arquivo)["LYRICS"][0]
+    assert principal.index("Hello") < principal.index("Olá mundo") < principal.index("Again")
+    assert principal.index("Again") < principal.index("De novo")
+    assert ler_tags(arquivo)["LYRICS-PT"] == [TRADUCAO]
+
+
+def test_retroativo_bilingue_linha_fora_da_duracao_corrige_principal_e_campo(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    ttml_valido = renderizar_ttml(
+        LetraEstruturada(
+            linhas=(
+                LinhaLetra(texto="Hello world", inicio_ms=1000),
+                LinhaLetra(texto="Again", inicio_ms=110000),
+            ),
+            idioma_original="en",
+        )
+    )
+    gravar_existente(
+        arquivo,
+        "flac",
+        {
+            "LYRICS": "[00:01.000]Hello world\n[00:01.000]Olá mundo\n[02:07.000]Again\n[02:07.000]De novo",
+            "LYRICS_SOURCE": "LRCLIB",
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_BILINGUAL": "1",
+            "LYRICS_TTML": ttml_valido,
+        },
+    )
+    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", duracao=120)
+    assert resultado.principal_atualizada is True
+    principal = ler_tags(arquivo)["LYRICS"][0]
+    assert "[01:50.000]Again" in principal
+    assert "[01:50.000]De novo" in principal
+    assert "02:07" not in principal
+    assert ler_tags(arquivo)["LYRICS-PT"] == ["[00:01.000]Olá mundo\n[01:50.000]De novo"]
+
+
+def test_retroativo_par_identico_remove_palavra_no_padrao(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    monolingue = renderizar_ttml(
+        LetraEstruturada(
+            linhas=(
+                LinhaLetra(texto="Hello", inicio_ms=1000),
+                LinhaLetra(texto="Again", inicio_ms=3000),
+            ),
+            idioma_original="en",
+        )
+    )
+    gravar_existente(
+        arquivo,
+        "flac",
+        {
+            "LYRICS": (
+                "[00:01.000]<00:01.000>Hello\n[00:01.000]Olá\n[00:03.000]<00:03.000>Again\n[00:03.000]Again"
+            ),
+            "LYRICS_SOURCE": "LRCLIB",
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_BILINGUAL": "1",
+            "LYRICS_TTML": monolingue,
+        },
+    )
+    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", duracao=120)
+    assert resultado.principal_atualizada is True
+    principal = ler_tags(arquivo)["LYRICS"][0]
+    assert "<00:" not in principal
+    assert "[00:01.000]Olá" in principal
+    assert principal.count("[00:03.000]Again") == 2
