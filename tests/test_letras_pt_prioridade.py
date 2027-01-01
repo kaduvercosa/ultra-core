@@ -1423,3 +1423,25 @@ def test_pick_romanizacao_idioma_so_no_corpo_ttml():
     doc_sem_idioma = binilyrics.parse_ttml(ttml.replace(' xml:lang="ja"', ""))
     assert doc_sem_idioma.language is None
     assert binilyrics.pick_translation_lang(doc_sem_idioma, "pt-BR") is None
+
+
+def test_pick_div_sobrescreve_idioma_do_corpo_ttml():
+    from ultra_core.letras import binilyrics
+
+    # body pt-BR + div es com todos os versos: idioma efetivo é es
+    # (herança, declaração mais próxima vence) e a tradução humana
+    # pt-BR continua selecionável no alvo padrão.
+    ttml = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal">'
+        "<head><metadata><iTunesMetadata><translations>"
+        '<translation type="subtitle" xml:lang="pt-BR">'
+        '<text for="L1">Eu te amo e quero você comigo</text></translation>'
+        "</translations></iTunesMetadata></metadata></head>"
+        '<body xml:lang="pt-BR"><div xml:lang="es">'
+        '<p begin="1.000" end="4.000" itunes:key="L1">Yo te quiero conmigo siempre</p>'
+        "</div></body></tt>"
+    )
+    doc = binilyrics.parse_ttml(ttml)
+    assert doc.language == "es"
+    assert binilyrics.pick_translation_lang(doc, "pt-BR") == "pt-BR"

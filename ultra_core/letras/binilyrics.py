@@ -548,13 +548,19 @@ def parse_ttml(data) -> TTMLDocument:
     inline: dict[str, dict[str, str]] = {}
 
     lines: list[TTMLLine] = []
+    idiomas_versos: list[str | None] = []
 
-    def walk(node, section):
+    def walk(node, section, idioma_herdado):
         for child in node:
             kind = _local(child)
             if kind == "div":
-                walk(child, _attr(child, "song-part", "songPart") or section)
+                walk(
+                    child,
+                    _attr(child, "song-part", "songPart") or section,
+                    child.get(xml_lang) or idioma_herdado,
+                )
             elif kind == "p":
+                idiomas_versos.append(child.get(xml_lang) or idioma_herdado)
                 line_id = _attr(child, "key") or child.get(xml_id) or f"L{len(lines) + 1}"
                 for span in child.iter():
                     if _local(span) == "span" and _attr(span, "role") == "x-translation":
@@ -574,17 +580,21 @@ def parse_ttml(data) -> TTMLDocument:
                     )
                 )
 
-    # Idioma efetivo dos versos: raiz, senão corpo/div/p que declara
-    # (TTML pode declarar só no <body>); sem ele, o seletor trataria
-    # romanização do original como tradução de idioma desconhecido.
-    idioma_corpo = None
+    # Idioma efetivo dos versos por herança xml:lang (raiz -> body ->
+    # div -> p, declaração mais próxima vence): só vira idioma do
+    # documento se todos os versos com texto concordam; declaração
+    # isolada ou versos divergentes não viram idioma global. Sem ele,
+    # o seletor trataria romanização do original como tradução.
     for body in (el for el in root if _local(el) == "body"):
-        if idioma_corpo is None:
-            idioma_corpo = body.get(xml_lang) or next(
-                (el.get(xml_lang) for el in body.iter() if _local(el) in ("div", "p") and el.get(xml_lang)),
-                None,
-            )
-        walk(body, None)
+        walk(body, None, body.get(xml_lang) or root.get(xml_lang))
+    idiomas_texto = [idioma for idioma, linha in zip(idiomas_versos, lines, strict=True) if linha.text]
+    idioma_documento = (
+        idiomas_texto[0]
+        if idiomas_texto and all(idioma == idiomas_texto[0] for idioma in idiomas_texto)
+        else None
+    )
+    if not idiomas_texto:
+        idioma_documento = root.get(xml_lang)
 
     # Tradução embutida na linha: o <head> manda; só entram idiomas que ele
     # não trouxe (misturar as duas formas poderia casar linhas erradas).
@@ -594,7 +604,7 @@ def parse_ttml(data) -> TTMLDocument:
             meta[idioma] = {"automatic": False}
 
     return TTMLDocument(
-        language=root.get(xml_lang) or idioma_corpo,
+        language=idioma_documento,
         declared_timing=_attr(root, "timing"),
         lines=lines,
         agents=agents,
