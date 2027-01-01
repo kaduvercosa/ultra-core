@@ -61,6 +61,7 @@ class TTMLLine:
     spans: list[TTMLSpan] = field(default_factory=list)
     idioma: str | None = None  # xml:lang efetivo por herança
     idioma_da_raiz: bool = False  # herdou da raiz, sem declaração próxima
+    idioma_herdado: bool = False  # herdou de contêiner, sem declaração no verso
 
 
 @dataclass
@@ -551,7 +552,7 @@ def parse_ttml(data) -> TTMLDocument:
 
     lines: list[TTMLLine] = []
 
-    def walk(node, section, idioma_herdado, da_raiz):
+    def walk(node, section, idioma_herdado, da_raiz, herdado):
         for child in node:
             kind = _local(child)
             if kind == "div":
@@ -560,6 +561,7 @@ def parse_ttml(data) -> TTMLDocument:
                     _attr(child, "song-part", "songPart") or section,
                     child.get(xml_lang) or idioma_herdado,
                     da_raiz and not child.get(xml_lang),
+                    herdado or bool(child.get(xml_lang)),
                 )
             elif kind == "p":
                 line_id = _attr(child, "key") or child.get(xml_id) or f"L{len(lines) + 1}"
@@ -580,6 +582,7 @@ def parse_ttml(data) -> TTMLDocument:
                         spans=_collect_spans(child),
                         idioma=child.get(xml_lang) or idioma_herdado,
                         idioma_da_raiz=da_raiz and not child.get(xml_lang),
+                        idioma_herdado=herdado and not child.get(xml_lang),
                     )
                 )
 
@@ -594,6 +597,7 @@ def parse_ttml(data) -> TTMLDocument:
             None,
             body.get(xml_lang) or root.get(xml_lang),
             not body.get(xml_lang) and bool(root.get(xml_lang)),
+            bool(body.get(xml_lang) or root.get(xml_lang)),
         )
     idiomas_texto = [linha.idioma for linha in lines if linha.text]
 
