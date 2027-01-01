@@ -1344,3 +1344,59 @@ class TestDevin127Rodada3:
         lidas = ler_tags(arquivo)
         assert lidas["LYRICS"] == [ORIGINAL]
         assert lidas["LYRICS-PT"] == [TRADUCAO]
+
+
+class TestDevin127Rodada4:
+    def test_parcial_local_outro_idioma_nao_mistura(self, tmp_path):
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        (tmp_path / "faixa.lrc").write_text(
+            "[by:Qobuz]\n[la:en+es]\n"
+            "[00:01.000]Hello world\n[00:01.000]Hola mundo\n"
+            "[00:03.000]Again\n[00:03.000]Otra vez\n",
+            encoding="utf-8",
+        )
+        gravar_tags(
+            arquivo,
+            {
+                "LYRICS": "[00:01.000]Hello world\n[00:01.000]Olá mundo\n[00:03.000]Again",
+                "LYRICS_LANG": "en+pt",
+                "LYRICS_BILINGUAL": "1",
+                "LYRICS_SOURCE": "Qobuz",
+            },
+        )
+        aplicar_derivados_letra(
+            arquivo,
+            formato="lrc",
+            local="embutida",
+            forcar=True,
+            lyrics_separate_translation=True,
+        )
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [ORIGINAL]
+        assert lidas["LYRICS-PT"] == ["[00:01.000]Olá mundo"]
+        assert "LYRICS-ES" not in lidas
+        assert lidas["LYRICS_LANG"] == ["en+pt"]
+
+    def test_espacos_extras_conversao_linha_separa(self, tmp_path):
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        principal_word = (
+            "[00:01.000]<00:01.000>Hello <00:01.300>world\n"
+            "[00:01.000]<00:01.000>Olá  <00:01.300>mundo\n"
+            "[00:03.000]Again\n[00:03.000]De novo"
+        )
+        gravar_tags(
+            arquivo,
+            {
+                "LYRICS": principal_word,
+                "LYRICS-PT": "[00:01.000]<00:01.000>Olá <00:01.300>mundo\n[00:03.000]De novo",
+                "LYRICS_LANG": "en+pt",
+                "LYRICS_BILINGUAL": "1",
+                "LYRICS_SOURCE": "Qobuz",
+                "COMMENT": COMENTARIO_CAMPO,
+            },
+            opcoes=OpcoesTags(lyrics_word_sync=True),
+        )
+        aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", lyrics_separate_translation=True)
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [ORIGINAL]
+        assert lidas["LYRICS-PT"] == [TRADUCAO]

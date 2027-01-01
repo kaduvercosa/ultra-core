@@ -2108,6 +2108,7 @@ def aplicar_derivados_letra(
     principal_atualizada = False
     principal_tempos_corrigidos = False
     traducao_separada_local: str | None = None
+    campo_separada_local: str | None = None
     if quer_principal:
         principal_bilingue = bool(
             _intercalada_timestamps_iguais(principal) or "+" in idioma or campo_existente
@@ -2139,20 +2140,29 @@ def aplicar_derivados_letra(
                 if lyrics_word_sync or not traducao_existente
                 else remover_sincronizacao_palavra_lrc(traducao_existente)
             )
-            separada_local = (
-                separar_principal_intercalada(
-                    principal_para_separar,
+            separada_local = None
+            if principal_intercalada and principal_cabe:
+                # Original primeiro (espaços normalizados pelo parser
+                # de palavras); sem marcas só como segunda tentativa.
+                separada_local = separar_principal_intercalada(
+                    principal,
                     idioma=idioma,
                     tipo_traducao=tipo,
                     campo_explicito=campo_existente,
-                    texto_traducao_explicito=traducao_para_separar,
+                    texto_traducao_explicito=traducao_existente,
                 )
-                if principal_intercalada and principal_cabe
-                else None
-            )
+                if separada_local is None and not lyrics_word_sync:
+                    separada_local = separar_principal_intercalada(
+                        principal_para_separar,
+                        idioma=idioma,
+                        tipo_traducao=tipo,
+                        campo_explicito=campo_existente,
+                        texto_traducao_explicito=traducao_para_separar,
+                    )
             if separada_local:
                 texto_principal = separada_local[0]
                 traducao_separada_local = separada_local[2]
+                campo_separada_local = separada_local[1]
             elif (
                 principal
                 and principal_cabe
@@ -2193,7 +2203,12 @@ def aplicar_derivados_letra(
             if not so_remover_palavra:
                 novas_tags["LYRICS_BILINGUAL"] = "1" if estruturada.bilingue else "0"
                 if estruturada.idioma_original and estruturada.idioma_traducao and estruturada.bilingue:
-                    novas_tags["LYRICS_LANG"] = f"{estruturada.idioma_original}+{estruturada.idioma_traducao}"
+                    idioma_traducao_final = (
+                        idioma_do_campo(campo_separada_local)
+                        if campo_separada_local and campo_separada_local != estruturada.campo_traducao
+                        else estruturada.idioma_traducao
+                    )
+                    novas_tags["LYRICS_LANG"] = f"{estruturada.idioma_original}+{idioma_traducao_final}"
                 elif estruturada.idioma_original and not idioma:
                     novas_tags["LYRICS_LANG"] = estruturada.idioma_original
                 if fonte_estruturada and not fonte_tags:
@@ -2393,7 +2408,11 @@ def aplicar_derivados_letra(
         # Separação local preserva word tags da tradução; sem
         # word-sync, vira linha como o resto.
         texto_traducao = traducao_separada_local or estruturada.texto_traducao()
-        if traducao_separada_local and estruturada.texto_traducao():
+        if (
+            traducao_separada_local
+            and estruturada.texto_traducao()
+            and estruturada.campo_traducao == campo_separada_local
+        ):
             # Intercalada parcial + fonte (TTML) completa: base é a
             # tradução LOCAL (versos/word dela ficam); lacunas só
             # preenchem com pareamento inequívoco de original, nos
@@ -2483,7 +2502,7 @@ def aplicar_derivados_letra(
                 ]
                 if linhas_campo:
                     texto_traducao = "\n".join(linhas_campo)
-        campo_novo = estruturada.campo_traducao
+        campo_novo = campo_separada_local or estruturada.campo_traducao
         if campo_novo and texto_traducao:
             novas_tags[campo_novo] = texto_traducao
             campo = campo_novo
