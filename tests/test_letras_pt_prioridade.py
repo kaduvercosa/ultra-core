@@ -1486,3 +1486,28 @@ def test_pick_caixa_do_idioma_e_legenda_do_proprio_verso():
 
     assert binilyrics.pick_translation_lang(doc_misto("L1"), "pt-BR") is None
     assert binilyrics.pick_translation_lang(doc_misto("L2"), "pt-BR") == "ja"
+
+
+def test_reconciliar_raiz_errada_verso_en_explicito_traducao_parcial():
+    from ultra_core.letras import binilyrics
+    from ultra_core.letras.ttml import reconciliar_idiomas_ttml
+
+    # Raiz pt-BR errada, versos EN (um herda, outro declara en) e
+    # tradução PT parcial só no verso herdado: reconciliação corrige
+    # o herdado p/ en e a tradução continua selecionável.
+    ttml = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xml:lang="pt-BR">'
+        "<head><metadata><iTunesMetadata><translations>"
+        '<translation type="subtitle" xml:lang="pt-BR">'
+        '<text for="L1">Eu amo você e quero você comigo</text></translation>'
+        "</translations></iTunesMetadata></metadata></head>"
+        "<body><div>"
+        '<p begin="1.000" end="4.000" itunes:key="L1">I love you and I want you with me</p>'
+        '<p begin="5.000" end="8.000" itunes:key="L2" xml:lang="en">You are the one I waited for</p>'
+        "</div></body></tt>"
+    )
+    doc = reconciliar_idiomas_ttml(binilyrics.parse_ttml(ttml))
+    assert doc.language == "en"
+    assert [linha.idioma for linha in doc.lines] == ["en", "en"]
+    assert binilyrics.pick_translation_lang(doc, "pt-BR") == "pt-BR"

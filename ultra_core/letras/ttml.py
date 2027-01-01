@@ -989,11 +989,14 @@ def reconciliar_idiomas_ttml(doc: binilyrics.TTMLDocument) -> binilyrics.TTMLDoc
     linhas = doc.lines
     if language != doc.language:
         # Verso que herdou o rótulo errado da raiz acompanha a
-        # reconciliação; declaração própria divergente fica.
+        # reconciliação (mesmo com idioma do documento indefinido
+        # por versos divergentes); declaração própria divergente fica.
+        origem = doc.idioma_raiz or doc.language
         linhas = [
             replace(linha, idioma=language)
-            if (linha.idioma or "").strip().lower().replace("_", "-")
-            == (doc.language or "").strip().lower().replace("_", "-")
+            if origem
+            and (linha.idioma or "").strip().lower().replace("_", "-")
+            == origem.strip().lower().replace("_", "-")
             else linha
             for linha in doc.lines
         ]

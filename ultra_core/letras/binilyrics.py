@@ -72,6 +72,7 @@ class TTMLDocument:
     raw: str  # TTML original, intacto (fonte de verdade)
     # idioma -> {"automatic": True se o TTML marca a tradução como automática}
     translation_meta: dict[str, dict[str, bool]] = field(default_factory=dict)
+    idioma_raiz: str | None = None  # xml:lang da raiz, origem do herdado
 
     @property
     def timing(self) -> str:
@@ -616,6 +617,7 @@ def parse_ttml(data) -> TTMLDocument:
         translations=translations,
         raw=raw,
         translation_meta=meta,
+        idioma_raiz=root.get(xml_lang),
     )
 
 
