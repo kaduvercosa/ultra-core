@@ -209,11 +209,11 @@ class TestAuxiliares:
         caminho = tracklist.gerar_tracklist(str(tmp_path), album)
         assert os.path.basename(caminho) == "Debut Album - Tracklist.txt"
         texto = Path(caminho).read_text(encoding="utf-8")
-        assert "ÁLBUM : Debut Album [E]" in texto
+        assert "ÁLBUM : Debut Album 🅴" in texto
         assert "COMPOSITOR" not in texto
         assert "QUALIDADE : FLAC (24-Bit / 96 kHz)" in texto
         assert "[01] Love Me" in texto and "[03:00]" in texto
-        assert "[02] Two [E]" in texto and "  * Producer: P" in texto
+        assert "[02] Two 🅴" in texto and "  * Producer: P" in texto
         # Segunda vez: já existe, não sobrescreve.
         assert tracklist.gerar_tracklist(str(tmp_path), album) is None
 
