@@ -1070,21 +1070,50 @@ def _aplicar_plano_campo_exato(
     return True
 
 
+def _estado_advisory_entregue(novas: dict[str, list[str]]) -> bool | None:
+    """Estado do advisory entregue: ``True``/``False``/``None``.
+
+    Só vocabulário conhecido conta (``RATING="5"``/``rtng=4`` de
+    outro programa não decide título nenhum). Evidência explícita
+    em qualquer chave vence limpo/nenhum em outra -- nunca rebaixa.
+    """
+    limpo = False
+    for chave in CHAVES_ADVISORY:
+        for valor in novas.get(chave) or []:
+            canonico = advisory_canonico(chave, valor)
+            if canonico in ("1", "Explicit"):
+                return True
+            if canonico in ("0", "2", "Clean", "Not Explicit"):
+                limpo = True
+    return False if limpo else None
+
+
 def _canonicalizar_advisory_e_titulo(novas: dict[str, list[str]]) -> None:
-    """Advisory canônico nas três chaves e TITLE com um 🅴 só.
+    """Advisory canônico nas três chaves e TITLE com 🅴 sempre no fim.
 
     ``EXPLICIT``/``ITUNESADVISORY``/``RATING`` entregues saem na
     forma canônica igual em FLAC/MP3/M4A (valor fora do vocabulário
-    conhecido fica como entregue). ``TITLE``/``TITLESORT`` só dedup:
-    marcador final repetido colapsa num 🅴 só, sem o núcleo inventar
-    ou tirar marcador a partir do advisory -- remover o advisory
-    (``no_explicit_tag``) apaga só o advisory.
+    conhecido fica como entregue). ``TITLE``/``TITLESORT``: com
+    advisory conhecido entregue, explícito põe exatamente um 🅴
+    como último token (mesmo se o título veio sem marcador ou com
+    ele antes da versão/sufixo) e limpo/nenhum tira o marcador de
+    qualquer posição; sem advisory, o marcador do próprio título
+    move para o fim e repetidos colapsam. Remover o advisory
+    (``no_explicit_tag``) apaga só o advisory -- sem advisory
+    entregue, o marcador do título fica, no fim.
     """
+    estado = _estado_advisory_entregue(novas)
     for chave in CHAVES_ADVISORY:
         if novas.get(chave):
             # Valor a valor: lista entregue não perde item nenhum.
             novas[chave] = [advisory_canonico(chave, valor) or valor for valor in novas[chave]]
     for chave in ("TITLE", "TITLESORT"):
+        if novas.get(chave):
+            novas[chave] = [titulo_com_marcador_explicito(valor, estado) for valor in novas[chave]]
+    # ALBUM/ALBUMSORT: marcador que já veio no texto move para o
+    # fim e ``[E]`` legado nunca sai; advisory da faixa não inventa
+    # marcador no álbum.
+    for chave in ("ALBUM", "ALBUMSORT"):
         if novas.get(chave):
             novas[chave] = [titulo_com_marcador_explicito(valor) for valor in novas[chave]]
 

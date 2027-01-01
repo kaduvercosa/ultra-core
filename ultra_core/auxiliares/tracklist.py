@@ -19,28 +19,76 @@ from typing import Any
 
 from ultra_core.auxiliares.arquivos import anexar_texto, atomic_writer
 from ultra_core.biblioteca.nomes import sanitizar_componente
-from ultra_core.explicito import eh_explicito, tem_marcador_explicito, titulo_sem_marcador_explicito
+from ultra_core.explicito import (
+    MARCADOR_EXPLICITO,
+    eh_explicito,
+    tem_marcador_explicito,
+    titulo_com_marcador_explicito,
+    titulo_sem_marcador_explicito,
+)
+from ultra_core.plataforma import truncar_componente_bytes
 
 Sanitizar = Callable[[str], str]
 
 
 def _titulo_com_e(titulo: Any, dados: dict[str, Any]) -> str:
-    """Título do Tracklist com ``[E]`` único, sem duplicar marcador.
+    """Título do Tracklist com ``🅴`` único e sempre no fim.
 
+    A saída é sempre o símbolo ``🅴``, nunca ``[E]`` (decisão do
+    dono: player que não aceita, ignora); ``[E]`` só entra como
+    marcador legado de entrada, para dedup/mover/remover.
     ``explicito`` passa pelo parsing robusto (``"false"``/``"0"``
-    não ganha ``[E]`` e tira o marcador que veio no título); sem
-    ``explicito`` informado, o marcador do próprio título manda.
+    não ganha ``🅴`` e tira o marcador de qualquer posição do
+    título); sem ``explicito`` informado, o marcador do próprio
+    título (qualquer posição) manda e move para o fim.
     """
     texto = str(titulo or "")
     informado = dados.get("explicito")
     explicito = eh_explicito(informado) if informado is not None else tem_marcador_explicito(texto)
     base = titulo_sem_marcador_explicito(texto)
-    return f"{base} [E]" if explicito and base else base
+    return f"{base} {MARCADOR_EXPLICITO}" if explicito and base else base
 
 
 def caminho_tracklist(dirn: str, titulo_album: str, sanitizar: Sanitizar = sanitizar_componente) -> str:
-    """``<pasta>/<Álbum> - Tracklist.txt`` (título sanitizado p/ nome de arquivo)."""
-    return os.path.join(dirn, f"{sanitizar(titulo_album)} - Tracklist.txt")
+    """``<pasta>/<Álbum> - Tracklist.txt`` (título sanitizado p/ nome de arquivo).
+
+    Marcador no título do álbum sai de qualquer posição e volta um
+    🅴 só no fim do título (antes do ``- Tracklist``); o nome do
+    arquivo nunca sai com ``[E]`` legado.
+    """
+    titulo = titulo_com_marcador_explicito(titulo_album)
+    nome_titulo = sanitizar(titulo)
+    sufixo = " - Tracklist.txt"
+    # Teto de 255 bytes do componente: trocar [E] por 🅴 não pode
+    # estourar o nome; trunca o título preservando o marcador.
+    orcamento = 255 - len(sufixo.encode("utf-8"))
+    if len(nome_titulo.encode("utf-8")) > orcamento:
+        if nome_titulo.endswith(f" {MARCADOR_EXPLICITO}"):
+            base = nome_titulo[: -len(MARCADOR_EXPLICITO) - 1]
+            reserva = len(f" {MARCADOR_EXPLICITO}".encode())
+            nome_titulo = f"{truncar_componente_bytes(base, orcamento - reserva)} {MARCADOR_EXPLICITO}"
+        else:
+            nome_titulo = truncar_componente_bytes(nome_titulo, orcamento)
+    return os.path.join(dirn, f"{nome_titulo}{sufixo}")
+
+
+def _caminho_tracklist_existente(
+    dirn: str, titulo_album: str, sanitizar: Sanitizar = sanitizar_componente
+) -> str | None:
+    """Tracklist já gravado: canônico primeiro, legado reconhecido.
+
+    Arquivo antigo com ``[E]``/🅴 no meio do título (nome de antes
+    da regra) continua sendo o Tracklist do álbum: gerar não cria
+    outro por cima e anexar letras usa o que existe, preservando
+    o conteúdo. Arquivo novo sempre nasce no nome canônico.
+    """
+    canonico = caminho_tracklist(dirn, titulo_album, sanitizar)
+    if os.path.isfile(canonico):
+        return canonico
+    legado = os.path.join(dirn, f"{sanitizar(str(titulo_album or ''))} - Tracklist.txt")
+    if legado != canonico and os.path.isfile(legado):
+        return legado
+    return None
 
 
 def _rotulo_faixa(numero: Any, disco: Any, total_discos: int) -> str:
@@ -76,9 +124,9 @@ def gerar_tracklist(
     créditos; vazio cai p/ ``artista`` da faixa).
     """
     titulo = str(album.get("titulo") or "")
-    tracklist_path = caminho_tracklist(dirn, titulo, sanitizar)
-    if os.path.isfile(tracklist_path):
+    if _caminho_tracklist_existente(dirn, titulo, sanitizar) is not None:
         return None
+    tracklist_path = caminho_tracklist(dirn, titulo, sanitizar)
 
     artista = album.get("artista") or "Unknown Artist"
     compositor = album.get("compositor") or "N/A"
@@ -148,8 +196,8 @@ def anexar_letras(
 
     Devolve True se anexou algo. Sem Tracklist ou sem letra, não mexe.
     """
-    tracklist_path = caminho_tracklist(dirn, titulo_album, sanitizar)
-    if not os.path.isfile(tracklist_path):
+    tracklist_path = _caminho_tracklist_existente(dirn, titulo_album, sanitizar)
+    if tracklist_path is None:
         return False
     exts = tuple(extensoes)
     audio_files = []

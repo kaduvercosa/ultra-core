@@ -717,7 +717,10 @@ def test_batimento_durante_delegacao(ambiente, monkeypatch):
 
     batidas = []
     codigo, saida, _erro = programas.executar_capturado(
-        [sys.executable, "-c", "import time; time.sleep(0.35); print('ok')"],
+        # Folga p/ o Windows/Python 3.10: communicate(timeout) pode
+        # acordar tarde e o filho terminar antes da 2ª batida com
+        # sono curto (falha real no CI cross-platform do #129).
+        [sys.executable, "-c", "import time; time.sleep(1.2); print('ok')"],
         timeout=10,
         batimento=lambda: batidas.append(time.time()),
         intervalo_batimento=0.1,

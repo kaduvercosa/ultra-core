@@ -10,19 +10,32 @@ booleano da API, texto de configuração/tag (``"false"``, ``"0"``,
 virava 🅴 por ser string não vazia e o ``rtng`` do M4A transformava
 ``"0"`` em ``1``.
 
-A forma canônica é uma só:
+A forma canônica é uma só (decisão do dono, 2027-01-01: o símbolo
+vai **sempre no final**, independente do que estiver ativado --
+versão, ISRC, qualidade, ano ou qualquer sufixo depois do título,
+e de onde o ``{explicit}`` estiver no template):
 
-- explícito: exatamente um ``🅴`` no fim do título/nome de arquivo;
-- limpo/nenhum: nenhum marcador no fim;
+- explícito: exatamente um ``🅴`` como último token do título/nome
+  de arquivo (antes da extensão), depois de qualquer sufixo;
+- limpo/nenhum: nenhum marcador em posição nenhuma;
 - advisory gravado igual em FLAC, MP3 e M4A, nas três chaves que os
   programas usam: ``EXPLICIT`` (``"1"``/``"0"``), ``ITUNESADVISORY``
   (``"1"``/``"2"``/``"0"``; no M4A, o átomo ``rtng`` com o mesmo
   número) e ``RATING`` (``"Explicit"``/``"Clean"``/
   ``"Not Explicit"``).
 
-Só o marcador FINAL é dedup: ``🅴``/``[E]`` no meio do título é texto
-do título e fica. Terminal, COMMENT, pasta e Atalho não passam por
-aqui -- esta fatia é arquivo/TITLE/advisory.
+Marcador existente em qualquer posição (``"X 🅴 (Remix)"``,
+``"X [E] - Live"``, repetido, dos dois lados do sufixo) é dedup e
+**mover para o fim**; em faixa limpa, sai de qualquer posição.
+A saída é sempre o símbolo ``🅴``, nunca ``[E]``: ``[E]`` só é
+reconhecido como marcador legado de entrada, para dedup/mover/
+remover. Marcador colado entre palavras (``"Faixa🅴Ao Vivo"``)
+não cola o título ao sair: entra um espaço no lugar dele. No
+núcleo a regra cobre nome de arquivo/pasta/playlist, ``TITLE``/
+``TITLESORT``/``ALBUM``/``ALBUMSORT``, advisory e Tracklist
+(conteúdo e nome do arquivo); busca/terminal/inspect/organize/
+retroativos dos programas usam estes helpers, sem concatenar
+marcador à mão nem sair com ``[E]``.
 """
 
 from __future__ import annotations
@@ -70,11 +83,23 @@ _NENHUM = frozenset(
     }
 )
 
-# Marcadores finais repetidos: "X 🅴", "X🅴🅴", "X [E] 🅴", "X [ e ]".
-_MARCADORES_FINAIS_RE = re.compile(
-    r"(?:\s*(?:\U0001f174|\[\s*e\s*\]|［\s*ｅ\s*］))+\s*$",
+# Marcador em qualquer posição: "X 🅴", "X🅴🅴", "X [E] (Remix)",
+# "X [ e ] - Live", largura cheia "［Ｅ］". Só o token marcador --
+# "[Encore]"/"(Explicit)" são texto e ficam.
+_MARCADOR_RE = re.compile(
+    r"\U0001f174|\[\s*e\s*\]|［\s*ｅ\s*］",
     re.IGNORECASE,
 )
+_MARCADOR = r"(?:\U0001f174|\[\s*e\s*\]|［\s*ｅ\s*］)"
+# Delimitador que só continha o marcador: "(🅴)"/"[ 🅴 ]" some junto.
+_DELIMITADOR_SO_MARCADOR_RE = re.compile(
+    r"\s*(?:\(\s*" + _MARCADOR + r"\s*\)|\[\s*" + _MARCADOR + r"\s*\]"
+    r"|\{\s*" + _MARCADOR + r"\s*\}|（\s*" + _MARCADOR + r"\s*）"
+    r"|［\s*" + _MARCADOR + r"\s*］)\s*",
+    re.IGNORECASE,
+)
+# Marcador entre traços: "X - 🅴 - Y" vira "X - Y" (um traço só).
+_ENTRE_TRACOS_RE = re.compile(r"\s+-\s*" + _MARCADOR + r"\s*-\s+", re.IGNORECASE)
 
 
 def _sem_acentos(texto: str) -> str:
@@ -226,27 +251,70 @@ def advisory_itunes(valor: Any) -> int | None:
 
 
 def tem_marcador_explicito(titulo: Any) -> bool:
-    """O título termina com marcador de explícito (``🅴`` ou ``[E]``)?"""
-    return bool(_MARCADORES_FINAIS_RE.search(str(titulo or "")))
+    """O título traz marcador de explícito (``🅴``/``[E]``) em qualquer posição?"""
+    return bool(_MARCADOR_RE.search(str(titulo or "")))
 
 
 def titulo_sem_marcador_explicito(titulo: Any) -> str:
-    """Título sem os marcadores finais repetidos (``🅴``/``[E]``).
+    """Título sem nenhum marcador ``🅴``/``[E]``, em qualquer posição.
 
-    Só o fim: marcador no meio é texto do título. Título que é só
+    ``"X 🅴 (Remix)"``/``"X [E] - Live"``/repetidos viram
+    ``"X (Remix)"``/``"X - Live"``. A limpeza é só no entorno do
+    marcador removido (espaço dobrado ali, delimitador que só o
+    continha, traço órfão encostado nele): pontuação independente
+    do marcador fica intacta -- ``"X -- Y 🅴"`` vira ``"X -- Y"``
+    e ``"X() 🅴"`` vira ``"X()"`` (devin #129). Título que é só
     marcador vira vazio -- quem chama decide o que fazer com ele.
+    Sem marcador, o título volta como entregue (só aparado nas
+    pontas).
     """
-    return _MARCADORES_FINAIS_RE.sub("", str(titulo or "")).rstrip()
+    texto = str(titulo or "")
+    if not _MARCADOR_RE.search(texto):
+        return texto.strip()
+    while True:
+        limpo = _DELIMITADOR_SO_MARCADOR_RE.sub(" ", texto)
+        limpo = _ENTRE_TRACOS_RE.sub(" - ", limpo)
+        if limpo == texto:
+            break
+        texto = limpo
+    while True:
+        encontrado = _MARCADOR_RE.search(texto)
+        if not encontrado:
+            break
+        antes, depois = texto[: encontrado.start()], texto[encontrado.end() :]
+        if antes[-1:].isalnum() and depois[:1].isalnum():
+            # Marcador colado entre palavras ("Faixa🅴Ao Vivo",
+            # "Faixa[E]Ao"): removê-lo não pode colar as palavras
+            # (devin #129) -- entra um espaço no lugar dele.
+            depois = " " + depois
+        elif depois[:1].isspace() and (antes[-1:].isspace() or antes[-1:] in "([{（［"):
+            depois = depois.lstrip()
+        elif antes[-1:].isspace() and depois[:1] in ",.;:!?%)]}）］":
+            antes = antes.rstrip()
+        texto = antes + depois
+        if not antes.strip():
+            # Separador órfão isolado no começo ("🅴 - Faixa") sai;
+            # traço colado à palavra ("--Faixa") é do título e fica.
+            texto = re.sub(r"^\s*[-–—]+\s+", "", texto)
+        if not depois.strip():
+            # Idem no fim: "Faixa - 🅴" perde o separador órfão,
+            # "No-- 🅴" mantém os traços do título.
+            texto = re.sub(r"\s+[-–—]+\s*$", "", texto)
+    return texto.strip()
 
 
 def titulo_com_marcador_explicito(titulo: Any, explicito: Any = None) -> str:
-    """Título na forma canônica: um ``🅴`` final se explícito, nenhum se limpo.
+    """Título na forma canônica: ``🅴`` último token, ou nenhum se limpo.
 
+    Marcador existente em qualquer posição (antes de versão/ISRC/
+    qualidade/ano ou de qualquer sufixo) sai e volta **uma vez só,
+    no fim**; limpo informado tira o marcador de qualquer posição.
     ``explicito`` passa pelo parsing de :func:`eh_explicito`
     (``"false"``/``"0"``/``2`` = limpo). Com ``explicito=None`` (sem
     informação), a presença do marcador no próprio título manda:
-    repetidos colapsam num só e título sem marcador fica sem -- é o
-    dedup de quem só tem o título (TITLE sem advisory, por exemplo).
+    repetidos/no meio colapsam num só no fim e título sem marcador
+    fica sem -- é o dedup de quem só tem o título (TITLE sem
+    advisory, nome de arquivo já montado, organize retroativo).
     """
     texto = str(titulo or "")
     base = titulo_sem_marcador_explicito(texto)
@@ -255,3 +323,10 @@ def titulo_com_marcador_explicito(titulo: Any, explicito: Any = None) -> str:
     if not eh_explicito(explicito):
         return base
     return f"{base} {MARCADOR_EXPLICITO}" if base else MARCADOR_EXPLICITO
+
+
+# Nome de arquivo (sem extensão) segue a mesma forma canônica do
+# título: o 🅴 é o último token do nome, antes da extensão que
+# quem chama acrescenta. Alias nomeado para o organize/retroativo
+# dos programas não reinventar a regra sobre o nome já montado.
+nome_com_marcador_explicito = titulo_com_marcador_explicito

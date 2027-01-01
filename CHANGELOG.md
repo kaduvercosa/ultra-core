@@ -2,6 +2,28 @@
 
 ## Em desenvolvimento
 
+- **🅴 sempre no final (sem publicar):** o símbolo explícito é o
+  último token do nome de arquivo (antes da extensão) e do
+  `TITLE`/`TITLESORT`, independente do que estiver ativado:
+  `{explicit}` no meio do template customizado, sufixo de
+  versão/ISRC/qualidade/ano depois do título e marcador existente
+  em qualquer posição (`"X 🅴 (Remix)"`) movem para o fim, uma vez
+  só; faixa limpa não tem marcador em posição nenhuma. Advisory
+  entregue manda no título na gravação (explícito põe o 🅴 no fim
+  mesmo se o título veio sem, limpo/nenhum tira; remover o
+  advisory continua apagando só ele) e o Tracklist mostra `🅴`
+  no fim com a mesma regra -- a saída é sempre o símbolo, nunca
+  `[E]`, que só entra como marcador legado para dedup/mover/
+  remover. Pasta de álbum/playlist idem (🅴 no fim do último
+  componente, depois de ano/qualidade; template sem `{explicit}`
+  e sem marcador de entrada não ganha 🅴 inventado), nome do
+  arquivo do Tracklist nunca sai com `[E]`, `ALBUM`/`ALBUMSORT`
+  movem o marcador que já veio no texto para o fim sem o advisory
+  da faixa inventar marcador no álbum, e marcador colado entre
+  palavras não cola o título ao sair. Sem tag/release/PyPI/wiki;
+  validação
+  no aparelho pendente.
+
 - **Tradução juntas ou separadas, sem duplicar (sem publicar):**
   `lyrics_separate_translation=false` (padrão, juntas) grava
   original+tradução intercalados em `LYRICS` com timestamps iguais
