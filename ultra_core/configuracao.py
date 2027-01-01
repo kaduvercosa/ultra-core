@@ -1037,7 +1037,9 @@ def completar(
     tabela = tabela_completa(extras)
     acrescentadas: list[str] = []
     if corrigir_only_synced:
-        texto, _antigo = definir_no_texto(texto, secao_real, "only_synced_lyrics", "true")
+        # criar=True: false herdado de [DEFAULT] ganha substituição
+        # explícita na seção ativa em vez de falhar a edição.
+        texto, _antigo = definir_no_texto(texto, secao_real, "only_synced_lyrics", "true", criar=True)
         acrescentadas.append("only_synced_lyrics")
     for nome, valor in ausentes.items():
         # Cada chave acrescentada leva a explicação da tabela como

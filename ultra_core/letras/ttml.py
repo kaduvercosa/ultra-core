@@ -38,6 +38,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
+from xml.etree import ElementTree as ET
 from xml.sax.saxutils import escape, quoteattr
 
 from ultra_core.letras import binilyrics, mxm_traducao
@@ -489,9 +490,11 @@ def ttml_sincronizado_valido(texto: object) -> bool:
 def ttml_sem_sincronizacao_palavra(texto: object, fonte: str = "") -> str | None:
     """TTML por palavra convertido p/ linha; None se sem tempos.
 
-    A marca de fonte gravada no XML (``ultra-core:fonte=``) é
-    preservada; ``fonte`` só entra quando o TTML não traz marca.
-    Tradução continua ligada à linha, no mesmo timestamp dela.
+    Sem tempos por palavra, o XML original volta byte a byte --
+    reconstruir pelo modelo apagaria traduções de outros idiomas.
+    Com palavra, só os spans temporizados saem do próprio XML:
+    traduções (todas), referências ``for``/``xml:id``, agentes e a
+    marca de fonte ficam. ``fonte`` só entra sem marca gravada.
     """
     bruto = str(texto or "")
     if not bruto.strip():
@@ -502,11 +505,54 @@ def ttml_sem_sincronizacao_palavra(texto: object, fonte: str = "") -> str | None
         return None
     if estruturada is None or not estruturada.sincronizada:
         return None
-    marca = re.search(r"<!--\s*ultra-core:fonte=(.*?)\s*-->", bruto)
-    return renderizar_ttml(
-        sem_sincronizacao_palavra(estruturada),
-        fonte=marca.group(1).strip() if marca else fonte,
+    tem_palavra = any(
+        palavra.inicio_ms is not None for linha in estruturada.linhas for palavra in linha.palavras
     )
+    marca = re.search(r"<!--\s*ultra-core:fonte=(.*?)\s*-->", bruto)
+    if not tem_palavra:
+        if marca or not fonte:
+            return bruto
+        return re.sub(
+            r"(<head><metadata>|<metadata>|<tt\b[^>]*>)",
+            lambda m: m.group(1) + f"<!-- ultra-core:fonte={fonte.replace('--', '-')} -->",
+            bruto,
+            count=1,
+        )
+    try:
+        import io
+
+        for _evento, (prefixo, uri) in ET.iterparse(io.StringIO(bruto), events=("start-ns",)):
+            ET.register_namespace(prefixo, uri)
+        raiz = ET.fromstring(bruto, parser=ET.XMLParser(target=ET.TreeBuilder(insert_comments=True)))
+    except Exception:
+        return None
+
+    def _local(tag: object) -> str:
+        return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
+
+    for elemento in raiz.iter():
+        for chave in list(elemento.attrib):
+            if chave.rsplit("}", 1)[-1] == "timing":
+                elemento.attrib[chave] = "Line"
+        if _local(elemento.tag) != "p":
+            continue
+        partes = [elemento.text or ""]
+        for filho in list(elemento):
+            if _local(filho.tag) == "span":
+                partes.append("".join(filho.itertext()))
+                partes.append(filho.tail or "")
+                elemento.remove(filho)
+        if len(elemento) == 0:
+            elemento.text = "".join(partes)
+    convertido = ET.tostring(raiz, encoding="unicode", xml_declaration=True)
+    if not marca and fonte:
+        convertido = re.sub(
+            r"(<head><metadata>|<metadata>|<tt\b[^>]*>)",
+            lambda m: m.group(1) + f"<!-- ultra-core:fonte={fonte.replace('--', '-')} -->",
+            convertido,
+            count=1,
+        )
+    return convertido + ("\n" if bruto.endswith("\n") else "")
 
 
 def texto_principal_lrc(letra: LetraEstruturada) -> str:
@@ -1200,7 +1246,13 @@ def aplicar_derivados_letra(
             ttml=ttml_existente, lrc=lrc_existente, motivo=f"tags ilegíveis: {erro}"
         )
     principal = next((v for v in tags.get("LYRICS", []) if v.strip()), "")
-    ttml_embutido_existente = next((v for v in tags.get("LYRICS_TTML", []) if v.strip()), "")
+    ttml_embutido_valores = [v for v in tags.get("LYRICS_TTML", []) if v.strip()]
+    # Multivalor: o sincronizado manda (plano na frente não esconde
+    # nem é exportado); sem sincronizado, o primeiro é o existente.
+    ttml_embutido_existente = next(
+        (v for v in ttml_embutido_valores if ttml_sincronizado_valido(v)),
+        ttml_embutido_valores[0] if ttml_embutido_valores else "",
+    )
 
     def _ler_sidecar(destino: Path) -> str:
         try:
@@ -1264,10 +1316,10 @@ def aplicar_derivados_letra(
                 fonte_tags,
                 True,
             )
-    for bruto_ttml, fonte_ttml in (
-        (ttml_embutido_existente, fonte_tags),
+    for bruto_ttml, fonte_ttml in [
+        *((valor, fonte_tags) for valor in ttml_embutido_valores),
         (sidecar_ttml_bruto, ""),
-    ):
+    ]:
         if not bruto_ttml.strip():
             continue
         marca_fonte = re.search(r"<!--\s*ultra-core:fonte=(.*?)\s*-->", bruto_ttml)
@@ -1454,7 +1506,6 @@ def aplicar_derivados_letra(
     # Exceção por destino: copiar o TTML embutido sincronizado para
     # arquivo continua valendo mesmo com principal plana (a fonte
     # desse destino é o próprio TTML, que tem tempos).
-    ttml_embutido_valores = [v for v in tags.get("LYRICS_TTML", []) if v.strip()]
     embutido_sincronizado = any(ttml_sincronizado_valido(v) for v in ttml_embutido_valores)
     derivados_bloqueados = bool(
         not estruturada.sincronizada and (quer_campo or quer_ttml_arquivo or quer_ttml_embutido)
@@ -1499,9 +1550,17 @@ def aplicar_derivados_letra(
             # sincronizado derivado; sincronizado existente fica.
             novas_tags["LYRICS_TTML"] = renderizar_ttml(estruturada_ttml)
             ttml_embutido_atualizado = True
-        elif not lyrics_word_sync and len(ttml_embutido_valores) == 1:
-            convertido = ttml_sem_sincronizacao_palavra(ttml_embutido_existente)
-            if convertido is not None and convertido != ttml_embutido_existente:
+        elif len(ttml_embutido_valores) > 1 or not lyrics_word_sync:
+            # Multivalor com plano/inválido ao lado do sincronizado:
+            # fica só o sincronizado (linha, se word desligado).
+            convertido = (
+                ttml_sem_sincronizacao_palavra(ttml_embutido_existente)
+                if not lyrics_word_sync
+                else ttml_embutido_existente
+            )
+            if convertido is not None and (
+                len(ttml_embutido_valores) > 1 or convertido != ttml_embutido_existente
+            ):
                 novas_tags["LYRICS_TTML"] = convertido
                 ttml_embutido_atualizado = True
     # Campo existente plano não completa: sobe para a tradução
@@ -1587,10 +1646,11 @@ def aplicar_derivados_letra(
             # timestamp da linha).
             conteudo_embutido = ttml_embutido_existente
             if not lyrics_word_sync:
-                conteudo_embutido = (
-                    ttml_sem_sincronizacao_palavra(ttml_embutido_existente) or conteudo_embutido
-                )
+                convertido_embutido = ttml_sem_sincronizacao_palavra(ttml_embutido_existente)
+                conteudo_embutido = "" if convertido_embutido is None else convertido_embutido
             try:
+                if not conteudo_embutido:
+                    raise OSError("TTML sem tempos")
                 atomic_write_text(str(destino_ttml), conteudo_embutido)
                 ttml_acrescentado = True
             except OSError:

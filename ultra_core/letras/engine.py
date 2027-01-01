@@ -2777,9 +2777,7 @@ class LyricsEngine:
             # protege o destino -- substituir apaga todas.
             versoes = (gravada or {}).get("versoes") or ([gravada] if gravada else [])
             sincronizadas = [
-                versao
-                for versao in versoes
-                if versao and letra_sincronizada_valida(versao["texto"], duration)
+                versao for versao in versoes if versao and self._existente_protegida(versao, duration)
             ]
             if not gravada or not gravada["texto"].strip():
                 teto_destino: Any = None  # vazio: preencher não rebaixa
@@ -3362,7 +3360,7 @@ class LyricsEngine:
         if (
             existente
             and existente["texto"].strip()
-            and letra_sincronizada_valida(existente["texto"], duration)
+            and self._existente_protegida(existente, duration)
             and (principal_no_destino or better_than is not None)
         ):
             # Nada que servisse: a existente SINCRONIZADA fica, sem
@@ -3679,8 +3677,26 @@ class LyricsEngine:
         return LyricsEngine._melhor_existente(por_destino, escrita)
 
     @staticmethod
+    def _existente_protegida(versao: dict[str, Any], duracao: Any = None) -> bool:
+        """Existente sincronizada que manda no teto do destino.
+
+        Verso além da duração local só protege com evidência de que
+        foi aceita: fonte gravada ou bilíngue (ex.: LrcRed por
+        identidade forte, arquivo 2:12 e último verso 2:20 -- a
+        próxima atualização não rebaixa a bilíngue). Sem fonte nem
+        tradução e fora da duração, é incompatível sem evidência:
+        sincronizada válida sobrescreve.
+        """
+        if letra_sincronizada_valida(versao["texto"], duracao):
+            return True
+        return bool(
+            letra_sincronizada_valida(versao["texto"])
+            and (str(versao.get("source") or "").strip() or versao.get("bilingual"))
+        )
+
+    @staticmethod
     def _chave_letra_existente(candidata: dict[str, Any], duracao: Any = None) -> tuple:
-        sincronizada = letra_sincronizada_valida(candidata["texto"], duracao)
+        sincronizada = LyricsEngine._existente_protegida(candidata, duracao)
         rank = lyrics_source_rank(
             candidata["source"],
             bilingual=candidata["bilingual"],

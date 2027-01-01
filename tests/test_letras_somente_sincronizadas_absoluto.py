@@ -643,3 +643,120 @@ def test_retroativo_ttml_campo_e_sidecar_planos_ou_word_sobem_por_destino(tmp_pa
     )
     assert derivada is not None and derivada.bilingue
     assert derivada.texto_traducao() == TRADUCAO
+
+
+def test_ttml_multilingue_linha_preservado_e_word_sem_apagar_traducoes(tmp_path):
+    from ultra_core.letras.ttml import aplicar_derivados_letra, ttml_sem_sincronizacao_palavra
+
+    cabeca = (
+        '<head><metadata><iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">'
+        "<translations>"
+        '<translation type="subtitle" xml:lang="pt"><text for="L1">Olá mundo</text></translation>'
+        '<translation type="subtitle" xml:lang="es"><text for="L1">Hola mundo</text></translation>'
+        "</translations></iTunesMetadata></metadata></head>"
+    )
+    linha = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" '
+        'itunes:timing="Line" xml:lang="en">'
+        + cabeca
+        + '<body><div><p begin="1.000" end="2.000" itunes:key="L1">Hello world</p></div></body></tt>'
+    )
+    # Sem palavra: byte a byte, traduções intactas.
+    assert ttml_sem_sincronizacao_palavra(linha) == linha
+    palavra = linha.replace('timing="Line"', 'timing="Word"').replace(
+        "Hello world",
+        '<span begin="1.000" end="1.300">Hello </span><span begin="1.300" end="2.000">world</span>',
+    )
+    convertido = ttml_sem_sincronizacao_palavra(palavra)
+    assert convertido is not None
+    assert "Olá mundo" in convertido and "Hola mundo" in convertido
+    assert "<span" not in convertido and "Hello world" in convertido
+    assert 'timing="Line"' in convertido
+    # Retroativo sidecar multilíngue por linha não reescreve.
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    gravar_existente(arquivo, "flac", {"LYRICS": SINCRONIZADA, "LYRICS_LANG": "en"})
+    (tmp_path / "faixa.ttml").write_text(linha, encoding="utf-8")
+    resultado = aplicar_derivados_letra(arquivo, formato="ttml", local="arquivo")
+    assert resultado.ttml_atualizado is False
+    assert (tmp_path / "faixa.ttml").read_text(encoding="utf-8") == linha
+
+
+def test_existente_lrcred_alem_da_duracao_nao_rebaixa_na_proxima(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    bilingue = "[00:01.000]Hello world\n[00:01.000]Olá mundo\n[02:20.000]Again\n[02:20.000]De novo"
+    gravar_tags(
+        arquivo,
+        {
+            "LYRICS": bilingue,
+            "LYRICS_SOURCE": "LrcRed",
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_BILINGUAL": "1",
+        },
+    )
+    monolingue = LyricsCandidate(text=SINCRONIZADA, source="LRCLIB", synchronized=True, language="en")
+    resultado = _engine(monolingue).fetch_and_inject(
+        arquivo, "Artista", "PRISCILLA HIGH", "Álbum", quiet=True, duration=132
+    )
+    assert resultado["kept_existing"] is True
+    assert resultado["bilingual"] is True
+    assert ler_tags(arquivo)["LYRICS"] == [bilingue]
+
+
+def test_lrcred_album_correto_vence_album_errado_com_duracao_exata():
+    adapter = _adapter()
+    busca = {
+        "hits": [
+            {
+                "isrc": "BRABC2600002",
+                "title": "PRISCILLA HIGH",
+                "artist": "Artista",
+                "album": "Outro Álbum",
+                "duration": 132,
+            },
+            {
+                "isrc": "BRABC2600001",
+                "title": "PRISCILLA HIGH",
+                "artist": "Artista",
+                "album": "Álbum",
+                "duration": 148,
+            },
+        ]
+    }
+    adapter._get = MagicMock(side_effect=[_Resposta(payload=busca), _Resposta(text=_ttml_priscilla())])
+    candidata = adapter.lrc_red(_query_priscilla())
+    assert candidata is not None
+    assert "[02:20.000]Again" in candidata.text
+
+
+def test_completar_false_herdado_de_default(tmp_path):
+    caminho = tmp_path / "config.ini"
+    caminho.write_text(
+        "[DEFAULT]\nonly_synced_lyrics = false\n\n[qobuz]\nmax_workers = 3\n",
+        encoding="utf-8",
+    )
+    acrescentadas = completar(str(caminho), "qobuz")
+    assert "only_synced_lyrics" in acrescentadas
+    texto = caminho.read_text(encoding="utf-8")
+    assert "[qobuz]" in texto and "only_synced_lyrics = true" in texto.split("[qobuz]", 1)[1]
+    assert ler_valores(ler_config(str(caminho)), "qobuz")["only_synced_lyrics"] is True
+    assert ler_valores(ler_config(str(caminho)), "qobuz")["lyrics_word_sync"] is False
+
+
+def test_export_ttml_multivalor_exporta_o_sincronizado(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    gravar_existente(
+        arquivo,
+        "flac",
+        {"LYRICS": SINCRONIZADA, "LYRICS_LANG": "en", "LYRICS_TTML": [ttml_plano(), ttml_word()]},
+    )
+    resultado = aplicar_derivados_letra(arquivo, formato="ttml", local="arquivo")
+    assert resultado.ttml_acrescentado is True
+    conteudo = (tmp_path / "faixa.ttml").read_text(encoding="utf-8")
+    assert 'timing="Line"' in conteudo
+    assert "Hello world" in conteudo
+    # No destino embutida, fica só o sincronizado (plano sai).
+    resultado = aplicar_derivados_letra(arquivo, formato="ttml", local="embutida")
+    assert resultado.ttml_embutido_atualizado is True
+    valores = ler_tags(arquivo)["LYRICS_TTML"]
+    assert len(valores) == 1 and 'timing="Line"' in valores[0]

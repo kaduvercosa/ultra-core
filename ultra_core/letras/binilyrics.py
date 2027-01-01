@@ -259,6 +259,14 @@ def select_candidate(
             continue
 
         cand_album = _normalize(r.get("album_name", ""))
+        if (
+            want_album
+            and cand_album
+            and cand_album != want_album
+            and not cand_album.startswith(want_album + " ")
+            and not want_album.startswith(cand_album + " ")
+        ):
+            continue  # álbum divergente: identidade não confere
         album_confere = bool(
             want_album
             and cand_album
