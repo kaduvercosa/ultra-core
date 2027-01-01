@@ -1574,9 +1574,23 @@ def aplicar_derivados_letra(
         principal_bilingue = bool(
             _intercalada_timestamps_iguais(principal) or "+" in idioma or campo_existente
         )
+        principal_cabe = bool(
+            duracao_s <= 0
+            or fonte_tags.lower() == "lrcred"
+            or (
+                texto_lrc_sincronizado_valido(principal)
+                and max(
+                    (linha.inicio_ms or 0)
+                    for linha in _analisar_lrc(principal)[0]
+                    if linha.texto and linha.texto != _PAUSA
+                )
+                <= (duracao_s + 5) * 1000
+            )
+        )
         so_remover_palavra = bool(
             principal
             and _tem_verso_sincronizado(principal)
+            and principal_cabe
             and not lyrics_word_sync
             and _TAG_PALAVRA_RE.search(principal)
             and (principal_bilingue or not estruturada.bilingue)

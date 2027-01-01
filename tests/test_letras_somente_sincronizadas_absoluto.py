@@ -927,3 +927,31 @@ def test_sidecar_ttml_sem_fonte_nao_herda_excecao_lrcred(tmp_path):
     resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="arquivo", duracao=120)
     assert resultado.lrc_acrescentado is False
     assert not (tmp_path / "faixa.lrc").exists()
+
+
+def test_retroativo_word_principal_fora_da_duracao_usa_ttml_valido(tmp_path):
+    arquivo = flac_minimo(tmp_path / "faixa.flac")
+    ttml_valido = renderizar_ttml(
+        LetraEstruturada(
+            linhas=(
+                LinhaLetra(texto="Hello world", inicio_ms=1000),
+                LinhaLetra(texto="Again", inicio_ms=110000),
+            ),
+            idioma_original="en",
+        )
+    )
+    gravar_existente(
+        arquivo,
+        "flac",
+        {
+            "LYRICS": "[00:01.000]<00:01.000>Hello <00:01.300>world\n[03:30.000]Again",
+            "LYRICS_SOURCE": "LRCLIB",
+            "LYRICS_LANG": "en",
+            "LYRICS_TTML": ttml_valido,
+        },
+    )
+    resultado = aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", duracao=120)
+    assert resultado.principal_atualizada is True
+    principal = ler_tags(arquivo)["LYRICS"][0]
+    assert "[01:50.000]Again" in principal
+    assert "03:30" not in principal and "<00:" not in principal
