@@ -1397,3 +1397,29 @@ def test_engine_sidecar_dueto_preserva_segunda_voz(tmp_path):
     )
     engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True)
     assert (tmp_path / "faixa.lrc").read_text(encoding="utf-8") == dueto
+
+
+def test_pick_romanizacao_idioma_so_no_corpo_ttml():
+    from ultra_core.letras import binilyrics
+
+    # Idioma só no <body>: ja-Latn é romanização do original ja,
+    # não reserva humana p/ o alvo pt-BR.
+    ttml = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal">'
+        "<head><metadata><iTunesMetadata><translations>"
+        '<translation type="subtitle" xml:lang="ja-Latn">'
+        '<text for="L1">Kimi ga suki</text></translation>'
+        "</translations></iTunesMetadata></metadata></head>"
+        '<body xml:lang="ja"><div>'
+        '<p begin="1.000" end="4.000" itunes:key="L1">君が好き</p>'
+        "</div></body></tt>"
+    )
+    doc = binilyrics.parse_ttml(ttml)
+    assert doc.language == "ja"
+    assert binilyrics.pick_translation_lang(doc, "pt-BR") is None
+    # Original desconhecido: legenda Latn fora do alvo pode ser
+    # romanização dele e não entra como reserva.
+    doc_sem_idioma = binilyrics.parse_ttml(ttml.replace(' xml:lang="ja"', ""))
+    assert doc_sem_idioma.language is None
+    assert binilyrics.pick_translation_lang(doc_sem_idioma, "pt-BR") is None

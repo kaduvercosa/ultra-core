@@ -574,7 +574,16 @@ def parse_ttml(data) -> TTMLDocument:
                     )
                 )
 
+    # Idioma efetivo dos versos: raiz, senão corpo/div/p que declara
+    # (TTML pode declarar só no <body>); sem ele, o seletor trataria
+    # romanização do original como tradução de idioma desconhecido.
+    idioma_corpo = None
     for body in (el for el in root if _local(el) == "body"):
+        if idioma_corpo is None:
+            idioma_corpo = body.get(xml_lang) or next(
+                (el.get(xml_lang) for el in body.iter() if _local(el) in ("div", "p") and el.get(xml_lang)),
+                None,
+            )
         walk(body, None)
 
     # Tradução embutida na linha: o <head> manda; só entram idiomas que ele
@@ -585,7 +594,7 @@ def parse_ttml(data) -> TTMLDocument:
             meta[idioma] = {"automatic": False}
 
     return TTMLDocument(
-        language=root.get(xml_lang),
+        language=root.get(xml_lang) or idioma_corpo,
         declared_timing=_attr(root, "timing"),
         lines=lines,
         agents=agents,
@@ -729,6 +738,9 @@ def pick_translation_lang(doc: TTMLDocument, target: str = "pt-br", *, automatic
             partes[0] in (base, "", "unknown", "translated", "und", "unk", "zxx")
             or mesma_base_original
             or _romanizacao(low.replace("_", "-"))
+            # Original desconhecido: legenda Latn fora do alvo pode
+            # ser romanização dele; como reserva, não entra.
+            or (not original and _escrita(low.replace("_", "-")) == "latn")
             or translation_is_automatic(doc, lang)
         ):
             continue
