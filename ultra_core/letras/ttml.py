@@ -1008,14 +1008,15 @@ def reconciliar_idiomas_ttml(doc: binilyrics.TTMLDocument) -> binilyrics.TTMLDoc
     # cuja evidência local já aponta p/ o rótulo declarado (refrão
     # PT curto) fica fora do agregado e preserva o rótulo.
     for base_rotulo, origens in inconclusivos.items():
-        candidatas = [
-            origem
-            for origem in origens
-            if mxm_traducao.detect_language(
-                [linha.text for linha in grupos[origem] if not mxm_traducao.is_vocable_only(linha.text)]
-            )[0]
-            != base_rotulo
-        ]
+        candidatas = []
+        for origem in origens:
+            # Seção só de vocalização não tem texto p/ sustentar
+            # troca de rótulo: preserva o declarado.
+            textos_grupo = [
+                linha.text for linha in grupos[origem] if not mxm_traducao.is_vocable_only(linha.text)
+            ]
+            if textos_grupo and mxm_traducao.detect_language(textos_grupo)[0] != base_rotulo:
+                candidatas.append(origem)
         if len(candidatas) < 2:
             continue
         detectado_agregado = mxm_traducao.detectar_idioma_confiante(
