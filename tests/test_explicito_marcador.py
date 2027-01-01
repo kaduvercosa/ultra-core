@@ -233,6 +233,17 @@ class TestNomeArquivo:
         template = "{track_number}. {track_title_base} {ExplicitFlag} {explicit}"
         assert nome_faixa(valores, template) == "01. X"
 
+    def test_sem_estado_alias_ausente_aciona_reserva(self):
+        # Sem alias entregue e sem marcador no título, o campo de
+        # explícito continua ausente e o template de reserva manda
+        # (devin #125); com marcador, o estado inferido mantém o
+        # template principal.
+        template = "{track_number}. {track_title} {explicit}"
+        valores = {"track_number": 1, "track_title": "X (Remix)", "version": "Remix"}
+        assert nome_faixa(valores, template) == "01. X"
+        valores["track_title"] = "X (Remix) 🅴"
+        assert nome_faixa(valores, template) == "01. X (Remix) 🅴"
+
     def test_marcador_antes_da_versao_repetido_largura_cheia_e_dois_lados(self):
         # Playlist: repetido, largura cheia e dos dois lados da
         # versão colapsam num 🅴 só no fim; limpo tira todos

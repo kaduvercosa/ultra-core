@@ -680,11 +680,13 @@ def _preparar_valores(
         marcador = MARCADOR_EXPLICITO if explicito else ""
         preparados.setdefault("explicit", marcador)
         preparados.setdefault("ExplicitFlag", marcador)
-    if faixa and usa_placeholder:
+    if faixa and usa_placeholder and estado_conhecido:
         # Alias que o template usa reflete o estado escolhido: o
         # primeiro marca (mesmo se chegou vazio e a informação veio
         # do outro alias) e o segundo sai vazio -- um 🅴 por nome,
-        # sem perder o marcador (devin #125).
+        # sem perder o marcador (devin #125). Sem estado conhecido
+        # o alias ausente continua ausente: é o erro de campo que
+        # aciona o template de reserva.
         aliases = [
             campo for campo in _ordem_campos_template(template) if campo in ("explicit", "ExplicitFlag")
         ]
