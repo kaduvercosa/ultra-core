@@ -874,3 +874,24 @@ class TestDevin123Rodada6:
         aplicar_derivados_letra(arquivo, formato="lrc", local="embutida")
         principal = ler_tags(arquivo)["LYRICS"][0]
         assert "De novo" in principal
+
+
+class TestDevin123Rodada7:
+    def test_force_preserva_alternativa_em_txxx_e_uslt(self, tmp_path):
+        arquivo = mp3_minimo(tmp_path / "faixa.mp3")
+        gravar_tags_e_letra(
+            arquivo,
+            letra=LetraEmbutida(
+                texto=PRINCIPAL, fonte="Qobuz", idioma="en+pt", bilingue=True, tipo_traducao="humana"
+            ),
+        )
+        tag = id3.ID3(arquivo)
+        tag.add(id3.TXXX(encoding=3, desc="LYRICS-PT", text=[TRADUCAO, ALTERNATIVA]))
+        tag.add(id3.USLT(encoding=3, lang="por", desc="", text=ALTERNATIVA))
+        tag.save(arquivo, v2_version=4)
+        gravar_tags(arquivo, {}, opcoes=OpcoesTags(forcar_letra=True))
+        frames = id3.ID3(arquivo)
+        txxx = [f for f in frames.getall("TXXX") if str(f.desc).strip().upper() == "LYRICS-PT"]
+        assert txxx and [str(v) for v in txxx[0].text] == [ALTERNATIVA]
+        assert any(str(f.text) == ALTERNATIVA for f in frames.getall("USLT"))
+        assert ler_tags(arquivo)["LYRICS-PT"] == [ALTERNATIVA]

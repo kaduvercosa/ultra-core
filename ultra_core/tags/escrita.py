@@ -498,6 +498,12 @@ def _filtrar_campo_id3(
     na ordem pedida (tradução escolhida primeiro na leitura).
     """
     pendentes = list(valores)
+    txxx_existentes = [
+        str(v)
+        for frame in audio.getall("TXXX")
+        if str(frame.desc or "").strip().upper() == chave
+        for v in frame.text
+    ]
     principal = _principal_uslt(audio)
     for frame in list(audio.getall("USLT")):
         if frame.desc == "UNSYNCEDLYRICS" or frame is principal:
@@ -514,7 +520,11 @@ def _filtrar_campo_id3(
             # leitores o usam); a leitura deduplica o texto repetido.
             pass
         elif texto in pendentes:
-            pendentes.remove(texto)
+            # Valor também no TXXX: as duas representações ficam
+            # (leitores diferentes); só consome o pendente quando o
+            # USLT é a única representação dele.
+            if texto not in txxx_existentes:
+                pendentes.remove(texto)
         else:
             del audio[frame.HashKey]
     for frame in list(audio.getall("TXXX")):
