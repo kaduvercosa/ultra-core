@@ -51,7 +51,9 @@ orquestrador (`rotear`, `doctor`, `config`, `fila`, `adicionar`,
 também abre esta home em vez de executar a ação — pedir ajuda nunca
 apaga a fila; argumento inesperado em `fila listar|baixar|limpar` é
 erro de uso. Nos comandos de repasse/compartilhados, `--help` é do
-programa irmão e vai fiel.
+programa irmão e vai fiel quando o destino é conhecido (`--em`,
+URL ou `programa_padrao`); sem destino, `udl tags --help` abre
+esta home em vez de erro de uso — pedir ajuda nunca é erro.
 
 ## Uso
 
@@ -81,9 +83,25 @@ digitar o termo na tela do Qobuz. Ao Deezer, `--type` vira
 aceita); flag só do Qobuz não vai aos outros.
 
 Flags depois das URLs são do programa do link e vão repassadas sem
-interpretação. Flags do orquestrador: `--em qobuz|tidal|deezer|ambos`,
+interpretação. Flags do orquestrador: `--em qobuz|tidal|deezer|ambos`
+(sem valor, vazio ou inválido é erro nomeado, sem delegar),
 `--simular` (imprime o comando que rodaria, sem executar) e
-`--perfil NOME` antes do comando. Depois de `--`, tudo é do programa.
+`--perfil NOME`/`--perfil=NOME` antes do comando — nos modos
+compartilhados (`tags` inclusive) o perfil também vai ao programa
+dono, p/ a sessão/config ser a do perfil; perfil explícito
+digitado ou nas `flags_<programa>` vence sem duplicar. Depois de
+`--`, tudo é posicional do programa (o `--perfil` repassado entra
+antes dele). Modo compartilhado que não baixa (`tags`, `lyrics`,
+`organize`, `login`...) não roda no Atalho: `--atalho`/
+`--atalho-json` nele é recusa limpa pedindo o terminal, sem
+pergunta pendurada no Long Command, sem canal de progresso aberto
+sem banner e sem progress falso; `--atalho` vale p/ `dl`,
+`fila baixar`, `retry` e os compartilhados que baixam
+(`sync-playlist`, `import-playlist`, `sync-favorites`, `lucky`).
+No repasse direto (`udl tidal tags pasta --atalho`) o canal do pai
+também não abre: repasse fiel, o dono recusa/responde como no
+direto dele. `udl tags` corrige pasta já baixada: link no lugar
+da pasta é recusa nomeada, não posicional repassado.
 
 ## Roteamento: só o inequívoco vai sozinho
 
