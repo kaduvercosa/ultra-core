@@ -503,6 +503,15 @@ E a **pilha de letras sincronizadas**, extraída do qobuz-dl-ultra:
   `unknown`, sem chute).
 - Traduções TTML associadas às linhas (BiniLyrics e afins) e tradução do
   Musixmatch com checagens de completude, versão e idioma.
+- **Prioridade do idioma alvo** (`lyrics_translation_lang`, padrão
+  `pt-BR` quando ausente; explícito preservado): PT humana > PT
+  automática opt-in > EN/outra humana > monolíngue, por classe de
+  idioma antes do rank da fonte, na cascata, no retroativo e no
+  `--force`. Bilíngue fora do alvo é reserva (não encerra a busca;
+  TTML EN rotulado PT idem), o Qobuz só entrega tradução no alvo,
+  existente es+en sobe p/ PT e PT gravada nunca é rebaixada. Ficou
+  fora do alvo, o resultado marca `translation_pending` e
+  `pendencia_traducao_letra()` sinaliza p/ o modo `tags`, sem rede.
 - Tradução automática **opt-in** (`lyrics_auto_translation`, desligada por
   padrão): sem tradução humana de nenhuma fonte, a melhor letra ganha
   tradução do Google Tradutor web não oficial -- as linhas da letra são
@@ -820,7 +829,7 @@ engine = LyricsEngine(
     # Só sincronizada, sempre: only_synced_lyrics=False antigo é
     # normalizado para True e não libera plana nenhuma.
     # lyrics_word_sync=False é o padrão; True explícito mantém palavra.
-    settings=OpcoesLetra(lyrics_translation_lang="pt"),
+    settings=OpcoesLetra(lyrics_translation_lang="pt-BR"),
     # fetch_and_inject(..., total_budget=45) põe um prazo total opcional
     # na cascata (provedores + tradução automática): timeout de cada
     # requisição limitado ao restante e reserva sincronizada entregue

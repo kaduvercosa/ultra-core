@@ -103,6 +103,27 @@ def campo_da_linha(text: str | Iterable[object] | None) -> str | None:
     return match.group(1) if match else None
 
 
+_IDIOMA_NA_LINHA_RE = re.compile(
+    r"\(sincronizada,\s*(?:bilíngue\s+)?([A-Za-z]{2,3}(?:-[A-Za-z]{2,4})?"
+    r"(?:\+[A-Za-z]{2,3}(?:-[A-Za-z]{2,4})?)?)\b"
+)
+
+
+def idioma_da_linha(text: str | Iterable[object] | None) -> str:
+    """Idioma nomeado na linha 07 (``en+pt``/``pt`` em minúsculas) ou ``""``.
+
+    É a prova de idioma da letra gravada quando não há ``LYRICS_LANG``:
+    o retroativo sabe se a existente já está no alvo (PT) ou fora dele
+    (es+en) sem chutar pelo texto.
+    """
+    if not text:
+        return ""
+    if not isinstance(text, str):
+        text = "\n".join(str(part) for part in text)
+    match = _IDIOMA_NA_LINHA_RE.search(text)
+    return match.group(1).lower() if match else ""
+
+
 def ttml_na_linha(text: str | Iterable[object] | None) -> bool:
     """True se a linha 07 já nomeia TTML (embutido, arquivo ou legado)."""
     if not text:

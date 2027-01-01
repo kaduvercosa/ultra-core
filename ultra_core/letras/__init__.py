@@ -4,8 +4,10 @@ from ultra_core.letras.engine import (
     LyricsCandidate,
     LyricsEngine,
     LyricsQuery,
+    classe_traducao,
     decidir_substituicao_letra,
     letra_sincronizada_valida,
+    pendencia_traducao_letra,
 )
 from ultra_core.letras.provedores import (
     ORDEM_PROVEDORES_LETRA,
@@ -62,6 +64,7 @@ __all__ = [
     "aplicar_derivados_letra",
     "caminho_sidecar",
     "campo_traducao",
+    "classe_traducao",
     "com_traducao",
     "decidir_substituicao_letra",
     "derivar_de_principal",
@@ -75,6 +78,7 @@ __all__ = [
     "normalizar_formato_letra",
     "normalizar_local_letra",
     "ordem_provedores_de_letra",
+    "pendencia_traducao_letra",
     "relacionados_letra",
     "remover_sincronizacao_palavra_lrc",
     "renderizar_ttml",

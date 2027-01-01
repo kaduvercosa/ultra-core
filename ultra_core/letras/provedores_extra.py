@@ -196,7 +196,7 @@ class ExtraLyricsProviders:
         original = binilyrics.to_word_lrc(doc) if use_words else binilyrics.to_line_lrc(doc)
         if not original:
             return None
-        target = getattr(self.settings, "lyrics_translation_lang", "pt") or ""
+        target = getattr(self.settings, "lyrics_translation_lang", "pt-BR") or ""
         trans_lang = binilyrics.pick_translation_lang(doc, target)
         bilingual = False
         if trans_lang:
