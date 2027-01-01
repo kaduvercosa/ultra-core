@@ -1454,6 +1454,7 @@ def aplicar_derivados_letra(
     # confirma contra a principal -- sincronizado divergente não
     # bloqueia o plano que confirma, e vice-versa.
     traducao_existente = None
+    melhor_forca = 0
     for valor_campo in valores_campo_existente:
         confirmada = derivar_de_principal(
             principal,
@@ -1463,9 +1464,25 @@ def aplicar_derivados_letra(
             idioma_traducao=idioma_do_campo(campo_existente or ""),
             parear_por_posicao=forcar,
         )
-        if confirmada is not None and confirmada.bilingue:
+        if confirmada is None or not confirmada.bilingue:
+            continue
+        # Força da evidência: concordância de conteúdo/tempos com a
+        # principal (3) > sincronizada pareada (2) > plana só por
+        # posição (1). Alternativa plana nunca toma o lugar da
+        # tradução já alinhada.
+        versos_valor = [linha.texto for linha in _analisar_lrc(valor_campo)[0] if linha.texto]
+        versos_confirmada = [linha.traducao for linha in confirmada.linhas if linha.traducao]
+        if versos_valor == versos_confirmada and (
+            texto_lrc_sincronizado_valido(valor_campo) or "+" in idioma
+        ):
+            forca = 3
+        elif texto_lrc_sincronizado_valido(valor_campo):
+            forca = 2
+        else:
+            forca = 1
+        if forca > melhor_forca:
+            melhor_forca = forca
             traducao_existente = valor_campo
-            break
     if traducao_existente is None:
         traducao_existente = (
             next((v for v in valores_campo_existente if texto_lrc_sincronizado_valido(v)), None)
@@ -1983,6 +2000,24 @@ def aplicar_derivados_letra(
                     for v in finais_campo
                 ]
             finais_campo.extend(planas_alternativas)
+            if finais_campo == valores_campo_existente and Path(caminho).suffix.lower() == ".mp3":
+                # Valores iguais podem viver só em USLT: com opt-in,
+                # o campo canônico é o TXXX -- sem ele, grava.
+                try:
+                    import mutagen.id3 as _id3
+
+                    tem_txxx = any(
+                        str(f.desc or "").strip().upper() == campo
+                        and [str(v) for v in f.text] == finais_campo[: len(f.text)]
+                        and str(f.text[0]) == finais_campo[0]
+                        for f in _id3.ID3(str(caminho)).getall("TXXX")
+                        if f.text
+                    )
+                except Exception:
+                    tem_txxx = True
+                if not tem_txxx:
+                    novas_tags[campo] = finais_campo[0] if len(finais_campo) == 1 else finais_campo
+                    campo_atualizado = True
             if finais_campo != valores_campo_existente:
                 novas_tags[campo] = finais_campo[0] if len(finais_campo) == 1 else finais_campo
                 campo_atualizado = True

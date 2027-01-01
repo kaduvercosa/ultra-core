@@ -799,3 +799,37 @@ class TestDevin123Rodada4:
         resultado = aplicar_derivados_letra(arquivo, formato="ttml", local="embutida")
         assert resultado.ttml_embutido_acrescentado is True
         assert "LYRICS_TTML" in ler_tags(arquivo)
+
+
+class TestDevin123Rodada5:
+    def test_monolingue_sync_alinhada_vence_plana_alternativa(self, tmp_path):
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        gravar_tags(
+            arquivo,
+            {
+                "LYRICS": ORIGINAL,
+                "LYRICS-PT": ["Saudações\nPlaneta", TRADUCAO],
+                "LYRICS_LANG": "en",
+                "LYRICS_SOURCE": "Qobuz",
+            },
+            opcoes=OpcoesTags(lyrics_preserve_field_values=True),
+        )
+        aplicar_derivados_letra(arquivo, formato="lrc", local="embutida")
+        assert ler_tags(arquivo)["LYRICS"] == [PRINCIPAL]
+
+    def test_mp3_opt_in_cria_txxx_quando_so_uslt(self, tmp_path):
+        arquivo = mp3_minimo(tmp_path / "faixa.mp3")
+        gravar_tags_e_letra(
+            arquivo,
+            letra=LetraEmbutida(
+                texto=PRINCIPAL, fonte="Qobuz", idioma="en+pt", bilingue=True, tipo_traducao="humana"
+            ),
+        )
+        tag = id3.ID3(arquivo)
+        tag.add(id3.USLT(encoding=3, lang="por", desc="LYRICS-PT", text=TRADUCAO))
+        tag.add(id3.USLT(encoding=3, lang="por", desc="", text="Saudações\nPlaneta"))
+        tag.save(arquivo, v2_version=4)
+        aplicar_derivados_letra(arquivo, formato="lrc", local="embutida", lyrics_separate_translation=True)
+        frames = [f for f in id3.ID3(arquivo).getall("TXXX") if str(f.desc).strip().upper() == "LYRICS-PT"]
+        assert frames and str(frames[0].text[0]) == TRADUCAO
+        assert "Saudações\nPlaneta" in ler_tags(arquivo)["LYRICS-PT"]
