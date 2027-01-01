@@ -59,7 +59,7 @@ def test_nada_ate_4s_linha_viva_aos_5s():
     assert saida[0] == "\n\r\033[K[*] Capa: Apple · 5s"
     assert "Álbum X" not in saida[0] and "buscando" not in saida[0]
     espera.concluir()
-    assert saida[-1] == "\r\033[K\n"  # limpa a viva, sem permanente
+    assert saida[-1] == "\r\033[K"  # limpa no lugar, sem avançar/saltar
 
 
 def test_espera_conhecida_avisa_de_imediato_com_regressiva():
@@ -503,7 +503,7 @@ def test_bytes_fluindo_nao_e_aguardando_so_stall():
     assert saida and saida[-1] == "\n\r\033[K[*] Download: Deezer · 26s"
     espera.registrar_bytes()  # voltou a fluir: linha some
     vigia.tick()
-    assert saida[-1] == "\r\033[K\n"
+    assert saida[-1] == "\r\033[K"  # apaga no lugar, sem avançar
     espera.concluir()
 
 
@@ -514,9 +514,10 @@ def test_limpar_linha_viva_antes_de_permanente_redesenha():
     relogio.avancar(6)
     vigia.tick()
     assert saida[-1] == "\n\r\033[K[*] Letra: LrcRed · 6s"
-    vigia.limpar_linha_viva()  # print permanente entra aqui
-    assert saida[-1] == "\r\033[K\n"
-    vigia.tick()  # redesenha já, abaixo da permanente
+    vigia.limpar_linha_viva()  # print permanente ocupa o slot aqui
+    assert saida[-1] == "\r\033[K"  # apaga no lugar, sem avançar
+    vigia.registrar_saida_permanente(ultima_vazia=False)
+    vigia.tick()  # redesenha já, um branco abaixo da permanente
     assert saida[-1] == "\n\r\033[K[*] Letra: LrcRed · 6s"
     espera.concluir()
 
@@ -605,7 +606,7 @@ def test_foto_20261227_agregado_curto_sem_repetir_titulo_etapa_provedor():
         assert saida[-1].count("MusicBrainz") == 1
         for espera in esperas:
             espera.concluir()
-        assert saida[-1] == "\r\033[K\n"  # viva some ao terminar, sem permanente
+        assert saida[-1] == "\r\033[K"  # viva some no lugar, sem permanente/salto
 
 
 def test_larguras_preservam_etapa_provedor_tempo_sem_ultima_coluna():
@@ -678,5 +679,263 @@ def test_linha_viva_flush_imediato_e_some_sem_residuo():
     vigia.tick()
     assert saida == ["\n\r\033[K[*] Capa: Apple · 16s"]
     espera.concluir()
-    assert saida[-1] == "\r\033[K\n"
+    assert saida[-1] == "\r\033[K"  # apaga no lugar, sem avançar
     assert not any(linha.startswith("[!]") for linha in saida)
+
+
+class _Tela:
+    """Terminal mínimo (a-Shell): \\r, \\n e apagar linha, sem cor."""
+
+    encoding = "utf-8"
+
+    def __init__(self) -> None:
+        self.linhas = [""]
+        self.linha = 0
+        self.coluna = 0
+
+    def isatty(self) -> bool:
+        return True
+
+    def flush(self) -> None:
+        pass
+
+    def write(self, texto: str) -> int:
+        import re
+
+        texto = re.sub(r"\x1b\[[0-9;]*m", "", texto)
+        indice = 0
+        while indice < len(texto):
+            caractere = texto[indice]
+            if caractere == "\r":
+                self.coluna = 0
+            elif caractere == "\n":
+                self.linha += 1
+                self.coluna = 0
+            elif caractere == "\x1b":
+                casamento = re.match(r"\x1b\[(\d*)K", texto[indice:])
+                assert casamento is not None, repr(texto[indice:])
+                atual = self.linhas[self.linha]
+                self.linhas[self.linha] = "" if casamento.group(1) == "2" else atual[: self.coluna]
+                indice += len(casamento.group(0))
+                continue
+            else:
+                atual = self.linhas[self.linha]
+                if self.coluna >= len(atual):
+                    atual = atual + " " * (self.coluna - len(atual)) + caractere
+                else:
+                    atual = atual[: self.coluna] + caractere + atual[self.coluna + 1 :]
+                self.linhas[self.linha] = atual
+                self.coluna += 1
+            indice += 1
+            while self.linha >= len(self.linhas):
+                self.linhas.append("")
+        return len(texto)
+
+    def visivel(self) -> list[str]:
+        linhas = [linha.rstrip() for linha in self.linhas]
+        while linhas and linhas[-1] == "":
+            linhas.pop()
+        return linhas
+
+
+def test_etapa_e_demora_dividem_slot_unico_musicbrainz_5_e_7s(monkeypatch):
+    # Foto/vídeo do deezer no a-Shell/iPad: etapa e demora se
+    # terminavam mutuamente -- "Aguardando: MusicBrainz · 5s", salto,
+    # etapa repetida, "· 7s" abaixo. Agora uma linha só atualiza no
+    # lugar, com um branco antes e a permanente ocupando o slot.
+    from ultra_core.ui import TerminalUI
+    from ultra_core.ui import terminal as terminal_mod
+
+    tela = _Tela()
+    monkeypatch.setattr(terminal_mod.sys, "stdout", tela)
+    relogio = Relogio()
+    configurar_demora(escrever=tela.write, tty=True, cor=False, unicode=True, largura=48, relogio=relogio)
+    ui = TerminalUI(cor=False, unicode=True, largura=48)
+    ui.emit("[02/12] Baixando: slide")
+    ui.step_inline("Etapa: consultando")
+    assert tela.visivel() == ["[02/12] Baixando: slide", "", "[*] Etapa: consultando"]
+
+    espera = vigia_padrao().iniciar(
+        "consultando MusicBrainz", servico="MusicBrainz", motivo="aguardando_vaga"
+    )
+    relogio.avancar(5)
+    vigia_padrao().tick()
+    assert tela.visivel() == [
+        "[02/12] Baixando: slide",
+        "",
+        "[*] Aguardando: MusicBrainz · 5s",
+    ]
+
+    ui.step_inline("Etapa: ainda consultando")
+    assert tela.visivel() == [
+        "[02/12] Baixando: slide",
+        "",
+        "[*] Etapa: ainda consultando",
+    ]
+
+    relogio.avancar(2)
+    vigia_padrao().tick()
+    assert tela.visivel() == [
+        "[02/12] Baixando: slide",
+        "",
+        "[*] Aguardando: MusicBrainz · 7s",
+    ]
+
+    espera.concluir()
+    ui.emit("[+] Concluído: slide")
+    assert tela.visivel() == ["[02/12] Baixando: slide", "", "[+] Concluído: slide"]
+
+
+def test_respiro_exato_separador_e_caixa_apos_linha_viva(monkeypatch):
+    from ultra_core.ui import TerminalUI
+    from ultra_core.ui import terminal as terminal_mod
+
+    tela = _Tela()
+    monkeypatch.setattr(terminal_mod.sys, "stdout", tela)
+    ui = TerminalUI(cor=False, unicode=True, largura=48)
+    ui.emit("antes")
+    ui.step_inline("aguardando")
+    ui.separator()
+    ui.emit("resultado")
+    assert tela.visivel() == ["antes", "", "resultado"]
+
+    ui.step_inline("aguardando de novo")
+    ui.header("ÁLBUM", [("Título", "X")])
+    visivel = tela.visivel()
+    assert visivel[:3] == ["antes", "", "resultado"]
+    assert visivel[3] == ""  # um branco antes da caixa, sem duplicar o lead
+    assert visivel[4].startswith("╭")
+    assert visivel.count("") == 2
+
+
+def test_permanente_da_demora_ocupa_slot_e_redesenha_com_um_branco():
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, largura=48)
+    vigia.registrar_saida_permanente(ultima_vazia=False)
+    espera = vigia.iniciar("consultando MusicBrainz", servico="MusicBrainz")
+    relogio.avancar(5)
+    vigia.tick()
+    relogio.avancar(25)
+    vigia.tick()
+    espera.concluir()
+    assert saida == [
+        "\n\r\033[K[*] Aguardando: MusicBrainz · 5s",
+        "\r\033[K",
+        "[!] Aguardando: MusicBrainz · 30s\n",
+        "\n\r\033[K[*] Aguardando: MusicBrainz · 30s",
+        "\r\033[K",
+        "[!] Encerrada: MusicBrainz · 30s\n",
+    ]
+
+
+def test_branco_ja_impresso_nao_duplica_antes_da_viva():
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, largura=48)
+    vigia.registrar_saida_permanente(ultima_vazia=True)
+    espera = vigia.iniciar("buscando capa", servico="Apple")
+    relogio.avancar(5)
+    vigia.tick()
+    assert saida == ["\r\033[K[*] Capa: Apple · 5s"]
+    espera.concluir()
+
+
+def test_fim_da_espera_nao_apaga_etapa_que_assumiu_o_slot():
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, largura=48)
+    espera = vigia.iniciar("consultando MusicBrainz", servico="MusicBrainz")
+    relogio.avancar(5)
+    vigia.tick()
+    assert vigia.assumir_linha_viva("etapa") == "\r\033[K"
+    saida.clear()
+    espera.concluir()
+    assert saida == []  # a linha na tela é da etapa, fica
+    assert vigia.estado_linha_viva() == "viva"
+
+
+def test_largura_viva_do_tty_vence_columns_e_teto_configurado(monkeypatch):
+    # COLUMNS velho (120) e teto do boot (100) maiores que a janela
+    # atual do iPad (37): a linha tem de caber em 36, senão quebra
+    # fisicamente e cada redesenho duplica no a-Shell.
+    from ultra_core import demora as demora_mod
+
+    class TTY:
+        encoding = "utf-8"
+
+        def isatty(self):
+            return True
+
+        def fileno(self):
+            return 2
+
+    monkeypatch.setenv("COLUMNS", "120")
+    monkeypatch.setattr(demora_mod.sys, "stderr", TTY())
+    monkeypatch.setattr(demora_mod.os, "get_terminal_size", lambda _fd: os.terminal_size((37, 24)))
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, largura=100)
+    espera = vigia.iniciar("consultando MusicBrainz", servico="MusicBrainz")
+    relogio.avancar(5)
+    vigia.tick()
+    visivel = saida[-1].removeprefix("\n").removeprefix("\r\033[K")
+    assert len(visivel) <= 36
+    assert "MusicBrainz" in visivel and visivel.endswith("5s")
+    espera.concluir()
+
+
+def test_bloco_da_faixa_sem_branco_interno_capa_salva_na_mesma_linha(monkeypatch):
+    # Caso qobuz: a viva deveria virar "Capa salva" na mesma linha,
+    # sem pular linha, e sem branco indevido entre "Baixando: nome"
+    # e "Concluído" -- respiro só entre blocos/painel.
+    from ultra_core.ui import TerminalUI
+    from ultra_core.ui import terminal as terminal_mod
+
+    tela = _Tela()
+    monkeypatch.setattr(terminal_mod.sys, "stdout", tela)
+    relogio = Relogio()
+    configurar_demora(escrever=tela.write, tty=True, cor=False, unicode=True, largura=60, relogio=relogio)
+    ui = TerminalUI(cor=False, unicode=True, largura=60)
+    ui.emit("Painel do álbum")
+    ui.separator()
+
+    token = ui.begin_track_view()
+    indice = ui.set_track_index("01/02")
+    ui.progress("Baixando: Nome")
+    ui.step_inline("Capa: buscando")
+    assert tela.visivel() == [
+        "Painel do álbum",
+        "",
+        "[01/02] Baixando: Nome",
+        "[01/02] Capa: buscando",
+    ]
+
+    espera = vigia_padrao().iniciar("buscando capa", servico="Apple")
+    relogio.avancar(5)
+    vigia_padrao().tick()
+    assert tela.visivel()[-1] == "[*] Capa: Apple · 5s"
+    assert tela.visivel().count("") == 1  # nenhum branco interno novo
+
+    espera.concluir()
+    ui.ok("Capa salva")
+    ui.separator()  # dentro do bloco: não entra
+    ui.finish_track_view("Nome", True)
+    ui.reset_track_index(indice)
+    ui.end_track_view(token)
+    assert tela.visivel() == [
+        "Painel do álbum",
+        "",
+        "[01/02] Baixando: Nome",
+        "[01/02] Capa salva",
+        "[01/02] └─ Concluído: Nome",
+    ]
+
+    # Próximo bloco: aí sim, um branco de respiro entre blocos.
+    token = ui.begin_track_view()
+    indice = ui.set_track_index("02/02")
+    ui.progress("Baixando: Outro")
+    ui.finish_track_view("Outro", True)
+    ui.reset_track_index(indice)
+    ui.end_track_view(token)
+    assert tela.visivel()[-3:] == [
+        "",
+        "[02/02] Baixando: Outro",
+        "[02/02] └─ Concluído: Outro",
+    ]

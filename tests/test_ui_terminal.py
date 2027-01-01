@@ -95,14 +95,14 @@ def test_step_inline_isola_primeira_linha_viva_e_nao_abre_novas_atualizacoes(mon
     ui = TerminalUI(cor=False, unicode=False, largura=80)
     ui.emit("antes")
     ui.step_inline("aguardando")
-    assert "antes\n\n[*] aguardando" in tty.texto
+    assert "antes\n\n\r\033[K[*] aguardando" in tty.texto  # um branco antes do slot
 
     ui.step_inline("ainda aguardando")
     assert tty.texto.count("ainda aguardando") == 1
     assert tty.texto.count("\n") == 2  # updates occupy the same physical line
 
     ui.emit("resultado")
-    assert "\r\033[2K\nresultado\n" in tty.texto
+    assert "\r\033[2Kresultado\n" in tty.texto  # permanente ocupa o slot, sem salto
 
 
 @pytest.mark.parametrize(
@@ -427,3 +427,42 @@ def test_texto_celulas_quebra_e_trunca():
     assert truncar("abcdefghij", 6) == "abc..."
     linhas = quebrar_linhas("uma palavra bem comprida aqui", 12)
     assert all(largura_celulas(linha) <= 12 for linha in linhas)
+
+
+def test_step_inline_cabe_na_largura_viva_e_primeira_saida_sem_branco_no_topo(monkeypatch):
+    # Janela atual de 37 colunas (iPad em Split View) com largura do
+    # boot em 100: a etapa viva cabe em 36, sem ocupar a última
+    # coluna nem quebrar fisicamente (quebra = duplicação no a-Shell).
+    import os
+
+    from ultra_core.ui import terminal as terminal_mod
+    from ultra_core.ui.texto import largura_celulas, sem_ansi
+
+    class TTY:
+        encoding = "utf-8"
+
+        def __init__(self):
+            self.texto = ""
+
+        def isatty(self):
+            return True
+
+        def fileno(self):
+            return 1
+
+        def write(self, texto):
+            self.texto += texto
+            return len(texto)
+
+        def flush(self):
+            pass
+
+    tty = TTY()
+    monkeypatch.setattr(terminal_mod.sys, "stdout", tty)
+    monkeypatch.setattr(terminal_mod.os, "get_terminal_size", lambda _fd: os.terminal_size((37, 24)))
+    ui = TerminalUI(cor=False, unicode=True, largura=100)
+    ui.step_inline("Etapa: consultando um serviço com nome bem longo demais")
+    assert not tty.texto.startswith("\n")
+    visivel = sem_ansi(tty.texto).removeprefix("\r")
+    assert "\n" not in visivel
+    assert largura_celulas(visivel) <= 36

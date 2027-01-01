@@ -738,7 +738,15 @@ publicada já inclui estas linhas curtas no PyPI:
 
 - 0–4 s: nada. Aos 5 s: linha viva transitória sobrescritível em
   TTY, 1x/s, com flush, some ao terminar; rótulo antes de `:` em
-  `accent_color`, resto na cor padrão.
+  `accent_color`, resto na cor padrão. Etapa (`step_inline`) e
+  demora dividem a mesma linha física: quem escreve depois
+  atualiza no mesmo lugar, com exatamente um branco antes e a
+  próxima saída permanente ocupando o lugar dela — sem duplicar,
+  saltar ou deixar branco a mais ao sair (a-Shell/iPad). Dentro
+  do bloco da faixa (`Baixando: nome` ... `Concluído: nome`) não
+  há branco interno: a viva nasce colada, vira a permanente
+  (`Capa salva`) na mesma linha e o respiro só volta entre
+  blocos/painel.
 - Espera conhecida >= 4 s (Retry-After/cooldown/pausa): aviso
   imediato com regressiva curta (`tenta em 20s`), sem somar o
   decorrido na mesma linha.
@@ -751,7 +759,10 @@ publicada já inclui estas linhas curtas no PyPI:
 - Qualquer largura, inclusive iPhone estreito: uma linha física
   só, sem ocupar a última coluna; truncamento por células
   contando o prefixo derruba motivo/tentativa primeiro e preserva
-  etapa, provedor e tempo. Não-TTY: só permanentes, sem ANSI.
+  etapa, provedor e tempo. A largura viva do terminal vence
+  `COLUMNS`/largura do boot maiores que a janela atual (Split
+  View/rotação no iPad), p/ a linha nunca quebrar e duplicar a
+  cada redesenho. Não-TTY: só permanentes, sem ANSI.
   JSON: stdout intocado, evento estruturado (item/motivo
   completos) só no canal de eventos. `quiet`: nada até 60 s.
   `NO_COLOR`/sem Unicode: ASCII. Login/QR: espera do usuário não
