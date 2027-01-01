@@ -688,10 +688,12 @@ class TestAlbumTags:
         nome = caminho_playlist("Mix", "Playlist/{playlist_title} [{creator}E]")
         assert nome.replace("\\", "/") == "Playlist/Mix 🅴"
         valores = {"album_artist": "A", "album_title": "Álbum", "creator": "", "explicit": False}
-        assert nome_pasta_album(valores, "Album/{album_title} [{creator}E]") == "Album/Álbum"
+        assert nome_pasta_album(valores, "Album/{album_title} [{creator}E]").replace("\\", "/") == (
+            "Album/Álbum"
+        )
         # Placeholder colado em pontuação não ganha espaço.
         valores = {"track_number": 1, "track_title": "Faixa", "explicit": True}
         assert nome_faixa(valores, "{track_number}{explicit}. {track_title}") == "01. Faixa 🅴"
         # Sequência de traços isolada é separador órfão.
         valores = {"album_artist": "A", "album_title": "Álbum", "explicit": False}
-        assert nome_pasta_album(valores, "Album/{album_title} -- [E]") == "Album/Álbum"
+        assert nome_pasta_album(valores, "Album/{album_title} -- [E]").replace("\\", "/") == ("Album/Álbum")
