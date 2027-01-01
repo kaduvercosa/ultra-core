@@ -1192,7 +1192,7 @@ def test_tags_atalho_recusa_limpa_sem_delegar_nem_perguntar(ambiente, capsys):
     assert chamadas(ambiente) == []
     # Simulação é prévia no terminal: mostra o comando, sem executar.
     assert main(["tags", "pasta", "--em", "tidal", "--atalho", "--simular"]) == 0
-    assert "tdl tags pasta --atalho" in capsys.readouterr().out
+    assert "tags pasta --atalho" in capsys.readouterr().out
     assert chamadas(ambiente) == []
     # Compartilhado que baixa continua valendo no Atalho.
     assert main(["sync-playlist", "https://tidal.com/playlist/x", "--atalho"]) == 0
@@ -1288,5 +1288,5 @@ def test_devin119_separador_flags_salvas_e_atalho_salvo(ambiente, capsys):
     assert len(chamadas(ambiente)) == total
     # Com --atalho salvo, simular continua mostrando a prévia.
     assert main(["tags", "--em", "tidal", "--simular", "pasta"]) == 0
-    assert "tdl tags pasta --atalho" in capsys.readouterr().out
+    assert "tags pasta --atalho" in capsys.readouterr().out
     assert len(chamadas(ambiente)) == total
