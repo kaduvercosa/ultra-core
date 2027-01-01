@@ -585,3 +585,105 @@ class TestCaminhosAdicionais:
         assert lidas["LYRICS"] == [PRINCIPAL]
         assert TRADUCAO in lidas["LYRICS-PT"]
         assert ALTERNATIVA in lidas["LYRICS-PT"]
+
+
+class TestDevin123:
+    def test_force_tags_word_sync_nao_apaga_campo_com_palavras(self, arquivo):
+        principal_word = (
+            "[00:01.000]<00:01.000>Hello <00:01.300>world\n"
+            "[00:01.000]<00:01.000>Olá <00:01.300>mundo\n"
+            "[00:03.000]Again\n[00:03.000]De novo"
+        )
+        campo_word = "[00:01.000]<00:01.000>Olá <00:01.300>mundo\n[00:03.000]De novo"
+        gravar_tags(arquivo, {"LYRICS-PT": campo_word}, opcoes=OpcoesTags(lyrics_word_sync=True))
+        gravar_tags(
+            arquivo,
+            {"LYRICS": principal_word, "LYRICS_LANG": "en+pt"},
+            opcoes=OpcoesTags(forcar_letra=True),
+        )
+        lidas = ler_tags(arquivo)
+        assert "<00:01.000>" not in lidas["LYRICS"][0]  # principal por linha
+        assert lidas["LYRICS-PT"] == [campo_word]  # palavras só no campo: fica
+
+    def test_exato_exige_idioma_confirmado_e_sem_verso_plano(self):
+        assert not campo_eh_traducao_exata_da_principal(PRINCIPAL, "LYRICS-PT", TRADUCAO, "en+unknown")
+        assert not campo_eh_traducao_exata_da_principal(PRINCIPAL, "LYRICS-PT", TRADUCAO, "")
+        assert not campo_eh_traducao_exata_da_principal(
+            PRINCIPAL, "LYRICS-PT", f"Minha introdução\n{TRADUCAO}", "en+pt"
+        )
+        assert not campo_eh_traducao_exata_da_principal(PRINCIPAL, "LYRICS-ES", TRADUCAO, "en+unknown")
+
+    def test_mp3_marcador_principal_fonte_do_comment(self, tmp_path):
+        arquivo = mp3_minimo(tmp_path / "faixa.mp3")
+        tag = id3.ID3(arquivo)
+        tag.add(id3.USLT(encoding=3, lang="por", desc="", text=ALTERNATIVA))
+        tag.save(arquivo, v2_version=4)
+        gravar_tags_e_letra(
+            arquivo,
+            letra=LetraEmbutida(
+                texto=PRINCIPAL,
+                fonte="Qobuz",
+                idioma="en+pt",
+                bilingue=True,
+                tipo_traducao="humana",
+            ),
+        )
+        existentes = LyricsEngine._letras_existentes(arquivo)
+        assert existentes["lrc_embutida"]["texto"] == PRINCIPAL
+        assert existentes["lrc_embutida"]["source"] == "Qobuz"
+
+    def test_m4a_alternativa_utf16_preservada_no_force(self, tmp_path):
+        from mutagen.mp4 import MP4, AtomDataType, MP4FreeForm
+
+        arquivo = m4a_minimo(tmp_path / "faixa.m4a")
+        audio = MP4(arquivo)
+        audio.add_tags()
+        audio["----:com.apple.iTunes:LYRICS-PT"] = [
+            MP4FreeForm(TRADUCAO.encode("utf-8")),
+            MP4FreeForm(ALTERNATIVA.encode("utf-16-be"), dataformat=AtomDataType.UTF16),
+        ]
+        audio.save()
+        gravar_tags(
+            arquivo,
+            {"LYRICS": PRINCIPAL, "LYRICS_LANG": "en+pt"},
+            opcoes=OpcoesTags(forcar_letra=True),
+        )
+        assert ler_tags(arquivo)["LYRICS-PT"] == [ALTERNATIVA]
+        objetos = MP4(arquivo)["----:com.apple.iTunes:LYRICS-PT"]
+        assert len(objetos) == 1
+        assert objetos[0].dataformat == AtomDataType.UTF16
+        assert bytes(objetos[0]) == ALTERNATIVA.encode("utf-16-be")
+
+    def test_entrega_parcial_force_limpa_duplicata_exata(self, tmp_path):
+        arquivo = flac_minimo(tmp_path / "faixa.flac")
+        gravar_tags(
+            arquivo,
+            {
+                "LYRICS": PRINCIPAL,
+                "LYRICS-PT": TRADUCAO,
+                "LYRICS_LANG": "en+pt",
+                "LYRICS_BILINGUAL": "1",
+                "LYRICS_SOURCE": "Qobuz",
+                "COMMENT": COMENTARIO_CAMPO,
+            },
+        )
+        monolingue = LyricsCandidate(
+            ORIGINAL,
+            "LrcRed",
+            True,
+            language="en",
+            estruturada=letra_de_lrcs(ORIGINAL, None, idioma_original="en"),
+        )
+        engine = LyricsEngine(
+            session=MagicMock(),
+            settings=OpcoesLetra(lyrics_format="ambos", lyrics_location="embutida"),
+        )
+        for provider in engine.PROVIDERS:
+            setattr(engine, provider, MagicMock(return_value=None))
+        engine._provider_qobuz = MagicMock(return_value=monolingue)
+        resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True, forcar=True)
+        assert resultado["success"] is True
+        lidas = ler_tags(arquivo)
+        assert lidas["LYRICS"] == [PRINCIPAL]  # principal protegida intacta
+        assert "LYRICS_TTML" in lidas  # destino parcial preenchido
+        assert "LYRICS-PT" not in lidas  # duplicata exata limpa no force

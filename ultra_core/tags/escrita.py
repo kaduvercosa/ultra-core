@@ -87,7 +87,7 @@ from typing import Any
 import mutagen.id3 as id3
 from mutagen.flac import FLAC, Picture
 from mutagen.id3 import ID3NoHeaderError
-from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
+from mutagen.mp4 import MP4, AtomDataType, MP4Cover, MP4FreeForm
 
 from ultra_core.comentario import ordenar_comentario
 from ultra_core.letras import comentario as _letra_comentario
@@ -635,6 +635,56 @@ def _aplicar_links_id3(
 # ---------------------------------------------------------------------------
 
 
+def _texto_freeform_m4a(valor: object) -> str:
+    """Texto de um freeform respeitando a codificação do átomo.
+
+    UTF-16 (BE sem BOM, BOM respeitado) decodifica como UTF-16, não
+    como UTF-8 com substituição; ilegível vira texto com substituição
+    só para leitura/comparação, sem tocar o objeto original.
+    """
+    if not isinstance(valor, (bytes, bytearray)):
+        return str(valor)
+    bruto = bytes(valor)
+    if getattr(valor, "dataformat", AtomDataType.UTF8) == AtomDataType.UTF16:
+        if bruto[:2] == b"\xff\xfe":
+            return bruto[2:].decode("utf-16-le", "replace")
+        if bruto[:2] == b"\xfe\xff":
+            return bruto[2:].decode("utf-16-be", "replace")
+        return bruto.decode("utf-16-be", "replace")
+    return bruto.decode("utf-8", "replace")
+
+
+def _filtrar_campo_m4a(audio: MP4, chave: str, restantes: list[str]) -> None:
+    """Deixa no campo só os objetos originais dos valores restantes.
+
+    Remoção por átomo/objeto: alternativa em UTF-16 ou noutro
+    namespace fica byte a byte como estava, nunca reconstruída a
+    partir de texto decodificado. Valor restante sem objeto original
+    correspondente entra como freeform UTF-8 no namespace iTunes.
+    """
+    pendentes = list(restantes)
+    tags_audio: Any = audio.tags or {}
+    for atomo in list(tags_audio.keys()):
+        if not (atomo.startswith("----:") and atomo.rsplit(":", 1)[-1].upper() == chave):
+            continue
+        bruto: Any = tags_audio.get(atomo) or []
+        objetos = bruto if isinstance(bruto, list) else [bruto]
+        mantidos = []
+        for objeto in objetos:
+            texto = _texto_freeform_m4a(objeto)
+            if texto in pendentes:
+                pendentes.remove(texto)
+                mantidos.append(objeto)
+        if mantidos:
+            audio[atomo] = mantidos
+        else:
+            del audio[atomo]
+    if pendentes:
+        atomo = f"{_M4A_FREEFORM_PREFIXO}{chave}"
+        atuais = list(tags_audio.get(atomo) or [])
+        audio[atomo] = [MP4FreeForm(v.encode("utf-8")) for v in pendentes] + atuais
+
+
 def _ler_m4a(audio: MP4) -> dict[str, list[str]]:
     resultado: dict[str, list[str]] = {}
     itens: Any = (audio.tags or {}).items()
@@ -658,7 +708,7 @@ def _ler_m4a(audio: MP4) -> dict[str, list[str]]:
             resultado["COMPILATION"] = ["1" if v else "0" for v in valores]
         elif atomo.startswith("----:"):
             chave = atomo.rsplit(":", 1)[-1].upper()
-            resultado[chave] = [bytes(v).decode("utf-8", "replace") for v in valores]
+            resultado[chave] = [_texto_freeform_m4a(v) for v in valores]
         elif atomo in _M4A_TEXTO_INVERSO:
             resultado[_M4A_TEXTO_INVERSO[atomo]] = [str(v) for v in valores]
         else:
@@ -724,6 +774,9 @@ def _gravar_m4a(
         if chave in ("TRACKNUMBER", "TRACKTOTAL", "DISCNUMBER", "DISCTOTAL", "YEAR"):
             continue
         atomo = _atomo_m4a(chave)
+        if eh_campo_traducao(chave):
+            _filtrar_campo_m4a(audio, chave.upper(), list(valores))
+            continue
         audio.pop(atomo, None)
         if not valores:
             continue
@@ -885,18 +938,28 @@ def _aplicar_plano_campo_exato(
         return False
 
     def _primeiro_valor(chave: str) -> str:
-        for fonte in (entregues, novas, existentes):
-            valores = [v for v in fonte.get(chave, []) if str(v).strip()]
+        # Estado FINAL: o filtrado que será gravado (word-sync já
+        # convertido p/ linha no padrão) vence o existente; o bruto
+        # entregue não prova duplicata do que vai ficar no arquivo.
+        # Chave filtrada vazia é remoção/recusa explícita: sem valor
+        # final, nada é duplicata dela.
+        if chave in novas:
+            valores = [v for v in novas.get(chave, []) if str(v).strip()]
             if valores:
                 return str(valores[0])
-        return ""
+            if not any(str(v).strip() for v in entregues.get(chave, [])):
+                return ""  # remoção explícita: sem valor final
+            # Entregue mas recusado no filtro (plana): o existente é
+            # o estado final e continua provando a duplicata.
+        valores = [v for v in existentes.get(chave, []) if str(v).strip()]
+        return str(valores[0]) if valores else ""
 
     principal = _primeiro_valor("LYRICS")
     if not principal:
         return False
     idioma = _primeiro_valor("LYRICS_LANG")
     campos_final: dict[str, list[str]] = {}
-    for fonte in (existentes, entregues):
+    for fonte in (existentes, novas):
         for chave, valores in fonte.items():
             if eh_campo_traducao(chave):
                 campos_final[chave.upper()] = [str(v) for v in valores if str(v).strip()]
@@ -1277,7 +1340,7 @@ class SessaoArquivo:
                 continue
             chave = atomo[len(_M4A_FREEFORM_PREFIXO) :].upper()
             valores = bruto if isinstance(bruto, list) else [bruto]
-            resultado[chave] = [bytes(v).decode("utf-8", "replace") for v in valores]
+            resultado[chave] = [_texto_freeform_m4a(v) for v in valores]
         return resultado
 
     def leitura(self) -> LeituraArquivo:
@@ -1671,17 +1734,12 @@ class SessaoArquivo:
             # Campo existente fica; --force sem opt-in só tira a
             # duplicata exata (qualquer namespace freeform).
             for chave, restantes in plano.items():
-                for atomo in list((audio.tags or {}).keys()):
-                    if atomo.startswith("----:") and atomo.rsplit(":", 1)[-1].upper() == chave:
-                        del audio[atomo]
-                if restantes:
-                    _freeform(chave, restantes)
+                _filtrar_campo_m4a(audio, chave, list(restantes))
             if campo and texto_traducao:
                 restantes = plano.get(campo, existentes.get(campo, []))
-                for atomo in list((audio.tags or {}).keys()):
-                    if atomo.startswith("----:") and atomo.rsplit(":", 1)[-1].upper() == campo:
-                        del audio[atomo]
-                _freeform(campo, [texto_traducao, *[v for v in restantes if v != texto_traducao]])
+                _filtrar_campo_m4a(
+                    audio, campo, [texto_traducao, *[v for v in restantes if v != texto_traducao]]
+                )
         if (letra.texto_ttml or "").strip():
             _freeform("LYRICS_TTML", letra.texto_ttml)
         if letra.fonte:

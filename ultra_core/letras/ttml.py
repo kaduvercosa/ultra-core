@@ -1147,16 +1147,20 @@ def campo_eh_traducao_exata_da_principal(
     if not eh_campo_traducao(nome):
         return False
     _original, idioma_traducao = _idiomas_da_principal(idioma)
-    if idioma_traducao and campo_traducao(idioma_traducao) != nome:
+    # Sem idioma de tradução confirmado na principal, coincidência de
+    # texto não prova duplicata: campo de outro idioma fica.
+    if campo_traducao(idioma_traducao) != nome:
         return False
     texto = str(texto_campo or "")
     if not texto.strip():
         return False
-    if any(
-        _OFFSET_RE.match(linha.strip()) or _METADADO_LRC_RE.match(linha.strip())
-        for linha in texto.splitlines()
-    ):
-        return False
+    # Toda linha não vazia do campo precisa ser verso sincronizado:
+    # verso plano/metadado que o parser descartaria é conteúdo a mais
+    # do campo (alternativa), nunca duplicata exata.
+    for bruta in texto.splitlines():
+        linha_campo = bruta.strip().lstrip("\ufeff").strip()
+        if linha_campo and not _TAG_LRC_RE.match(linha_campo):
+            return False
     linhas_campo, offset_campo = _analisar_lrc(texto)
     if offset_campo or not linhas_campo:
         return False

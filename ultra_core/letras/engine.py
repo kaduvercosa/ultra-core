@@ -2983,6 +2983,25 @@ class LyricsEngine:
                     bool(forcar),
                 ),
             )  # fmt: skip
+            if (
+                entregue is not None
+                and forcar
+                and not lyrics_separate_translation
+                and not dry_run
+                and file_path
+                and os.path.isfile(file_path)
+                and "lrc_embutida" not in permitidos
+                and (destinos is None or destinos.lrc_embutida)
+            ):
+                # Entrega parcial (só TTML/sidecar) não reescreve a
+                # principal protegida, mas o --force ainda limpa a
+                # duplicata exata do campo sobre ela.
+                try:
+                    from ultra_core.tags import OpcoesTags, gravar_tags
+
+                    gravar_tags(file_path, {}, opcoes=OpcoesTags(forcar_letra=True))
+                except Exception:
+                    logger.debug("limpeza do campo exato falhou em %s", file_path, exc_info=True)
             return entregue, permitidos, candidate
 
         def _agregar_indicadores(antes: dict[str, Any]) -> None:
@@ -3495,14 +3514,31 @@ class LyricsEngine:
             elif ext == ".mp3" and os.path.isfile(file_path):
                 audio_id3 = ID3(file_path)
                 frames = audio_id3.getall("USLT")
-                principal = next(
-                    (f for f in frames if f.desc != "UNSYNCEDLYRICS" and not eh_campo_traducao(f.desc)),
-                    None,
+
+                def _numero_main(desc: object) -> int:
+                    texto_desc = str(desc or "")
+                    if texto_desc == "LYRICS-MAIN":
+                        return 1
+                    if texto_desc.startswith("LYRICS-MAIN-") and texto_desc[12:].isdigit():
+                        return int(texto_desc[12:])
+                    return 0
+
+                # Marcador LYRICS-MAIN[-n] é a principal (maior n, a
+                # mais nova) e não é fonte: a fonte vem do
+                # TXXX:LYRICS_SOURCE/COMMENT abaixo.
+                marcadas = [f for f in frames if _numero_main(f.desc)]
+                principal = (
+                    max(marcadas, key=lambda f: _numero_main(f.desc))
+                    if marcadas
+                    else next(
+                        (f for f in frames if f.desc != "UNSYNCEDLYRICS" and not eh_campo_traducao(f.desc)),
+                        None,
+                    )
                 )
                 texto = ""
                 if principal is not None:
                     texto = str(principal.text or "")
-                    source = str(principal.desc or "")
+                    source = "" if _numero_main(principal.desc) else str(principal.desc or "")
                 elif frames:
                     texto = str(frames[0].text or "")  # plana de outro programa
                 for frame_uslt in frames:
@@ -4217,13 +4253,10 @@ class LyricsEngine:
                     audio_mp4[f"----:com.apple.iTunes:{chave}"] = [MP4FreeForm(str(valor).encode("utf-8"))]
 
                 def _ler_freeform_valores(chave: str) -> list[str]:
+                    from ultra_core.tags.escrita import _texto_freeform_m4a
+
                     valores = (audio_mp4.tags or {}).get(f"----:com.apple.iTunes:{chave}") or []
-                    return [
-                        bytes(valor).decode("utf-8", "replace")
-                        if isinstance(valor, (bytes, bytearray))
-                        else str(valor)
-                        for valor in valores
-                    ]
+                    return [_texto_freeform_m4a(valor) for valor in valores]
 
                 def _ler_freeform(chave: str) -> str:
                     valores = _ler_freeform_valores(chave)
@@ -4238,12 +4271,11 @@ class LyricsEngine:
                     if atomo.startswith("----:"):
                         chave_atomo = atomo.rsplit(":", 1)[-1].upper()
                         if eh_campo_traducao(chave_atomo):
+                            from ultra_core.tags.escrita import _texto_freeform_m4a
+
                             valores_atomo = bruto if isinstance(bruto, list) else [bruto]
                             campos_mp4.setdefault(chave_atomo, []).extend(
-                                bytes(v).decode("utf-8", "replace")
-                                if isinstance(v, (bytes, bytearray))
-                                else str(v)
-                                for v in valores_atomo
+                                _texto_freeform_m4a(v) for v in valores_atomo
                             )
                 campo_comentario = campo or next(
                     (chave for chave, valores in campos_mp4.items() if valores), None
@@ -4266,25 +4298,21 @@ class LyricsEngine:
                         ]
                         restantes_mp4[chave] = restantes
                         if restantes != valores:
-                            for atomo in list((audio_mp4.tags or {}).keys()):
-                                if atomo.startswith("----:") and atomo.rsplit(":", 1)[-1].upper() == chave:
-                                    del audio_mp4[atomo]
-                            if restantes:
-                                audio_mp4[f"----:com.apple.iTunes:{chave}"] = [
-                                    MP4FreeForm(v.encode("utf-8")) for v in restantes
-                                ]
+                            from ultra_core.tags.escrita import _filtrar_campo_m4a
+
+                            _filtrar_campo_m4a(audio_mp4, chave, restantes)
                     campo_comentario = campo or next(
                         (chave for chave, valores in restantes_mp4.items() if valores), None
                     )
                     if campo and texto_traducao:
+                        from ultra_core.tags.escrita import _filtrar_campo_m4a
+
                         restantes = restantes_mp4.get(campo, [])
-                        for atomo in list((audio_mp4.tags or {}).keys()):
-                            if atomo.startswith("----:") and atomo.rsplit(":", 1)[-1].upper() == campo:
-                                del audio_mp4[atomo]
-                        audio_mp4[f"----:com.apple.iTunes:{campo}"] = [
-                            MP4FreeForm(v.encode("utf-8"))
-                            for v in [texto_traducao, *[v for v in restantes if v != texto_traducao]]
-                        ]
+                        _filtrar_campo_m4a(
+                            audio_mp4,
+                            campo,
+                            [texto_traducao, *[v for v in restantes if v != texto_traducao]],
+                        )
                 if tem_ttml:
                     _freeform("LYRICS_TTML", texto_ttml)
                 elif tem_lrc and ttml_objetos_mp4:
