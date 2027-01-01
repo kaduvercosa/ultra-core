@@ -185,6 +185,46 @@ class TestNomeArquivo:
         valores["explicit"] = "false"
         assert nome_faixa(valores, template) == "01. X (Remix)"
 
+    def test_dois_campos_de_titulo_um_marcador_so(self):
+        # Template com base + completo sem {explicit}: só o último
+        # campo de título marca, o outro sai limpo (devin #125).
+        valores = {
+            "track_number": 1,
+            "track_title": "X (Remix)",
+            "track_title_base": "X",
+            "explicit": True,
+        }
+        template = "{track_number}. {track_title_base} - {track_title}"
+        assert nome_faixa(valores, template) == "01. X - X (Remix) 🅴"
+        template = "{track_number}. {track_title} - {track_title_base}"
+        assert nome_faixa(valores, template) == "01. X (Remix) - X 🅴"
+        # Sem estado: marcador vindo num título só volta uma vez.
+        valores = {"track_number": 1, "track_title": "X (Remix) 🅴", "track_title_base": "X 🅴"}
+        template = "{track_number}. {track_title_base} - {track_title}"
+        assert nome_faixa(valores, template) == "01. X - X (Remix) 🅴"
+        # Limpo: nenhum dos dois marca.
+        valores["explicit"] = "false"
+        assert nome_faixa(valores, template) == "01. X - X (Remix)"
+
+    def test_dois_aliases_de_explicito_um_marcador_so(self):
+        # {explicit} e {ExplicitFlag} juntos: só o primeiro marca
+        # (devin #125), em qualquer ordem.
+        valores = {"track_number": 1, "track_title_base": "X", "explicit": True}
+        template = "{track_number}. {track_title_base} {explicit} {ExplicitFlag}"
+        assert nome_faixa(valores, template) == "01. X 🅴"
+        template = "{track_number}. {track_title_base} {ExplicitFlag} {explicit}"
+        assert nome_faixa(valores, template) == "01. X 🅴"
+
+    def test_marcador_antes_da_versao_repetido_largura_cheia_e_dois_lados(self):
+        # Playlist: repetido, largura cheia e dos dois lados da
+        # versão colapsam num 🅴 só no fim; limpo tira todos
+        # (devin #125).
+        for titulo in ("X ［Ｅ］ (Remix)", "X 🅴 🅴 (Remix)", "X 🅴 (Remix) 🅴", "X [E] ［Ｅ］ (Remix) [E]"):
+            valores = {"artist": "A", "track_title": titulo, "version": "Remix"}
+            assert nome_faixa_playlist(valores) == "A - X (Remix) 🅴", titulo
+            valores["explicit"] = "false"
+            assert nome_faixa_playlist(valores) == "A - X (Remix)", titulo
+
     def test_fallback_do_template_nao_perde_marcador(self):
         # Campo faltando no template principal: o reserva reprepara
         # os valores e mantém o 🅴 (devin #122), faixa e playlist.

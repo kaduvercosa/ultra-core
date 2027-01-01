@@ -535,39 +535,50 @@ render_path = renderizar_caminho
 
 
 def _sem_marcador_antes_da_versao(titulo: str, versao: Any) -> str:
-    """Tira o marcador colado antes do sufixo de versão conhecido.
+    """Tira os marcadores em volta do sufixo de versão conhecido.
 
-    ``"X 🅴 (Remix)"`` com versão ``Remix`` vira ``"X (Remix)"`` --
-    quem recoloca o 🅴 canônico é o placeholder/título final, sem
-    duplicar. Marcador no meio sem versão conhecida fica (é texto).
+    ``"X 🅴 (Remix)"``, ``"X ［Ｅ］ (Remix)"``, repetidos e dos dois
+    lados (``"X 🅴 (Remix) 🅴"``) viram ``"X (Remix)"`` -- quem
+    recoloca o 🅴 canônico uma vez é o placeholder/título final,
+    sem duplicar; limpo informado também não deixa marcador antes
+    da versão. Marcador no meio sem versão conhecida fica (é texto).
+    A remoção antes da versão é a mesma dedup final do título
+    (``titulo_sem_marcador_explicito`` sobre o prefixo), para o
+    conjunto de marcadores reconhecidos ser um só.
     """
     texto_versao = str(versao or "").strip()
     if not texto_versao:
         return titulo
+    escapada = re.escape(texto_versao)
     padrao = re.compile(
-        r"\s*(?:\U0001f174|\[\s*e\s*\])(\s*(?:\("
-        + re.escape(texto_versao)
-        + r"\)|\["
-        + re.escape(texto_versao)
-        + r"\]|-\s+"
-        + re.escape(texto_versao)
-        + r")\s*)$",
+        r"^(.*?)\s*((?:\(" + escapada + r"\)|\[" + escapada + r"\]|-\s+" + escapada + r"))"
+        r"(?:\s*(?:\U0001f174|\[\s*e\s*\]|［\s*ｅ\s*］))*\s*$",
         re.IGNORECASE,
     )
-    return padrao.sub(r"\1", titulo)
+    encontrado = padrao.match(titulo)
+    if not encontrado:
+        return titulo
+    prefixo = titulo_sem_marcador_explicito(encontrado.group(1))
+    sufixo = encontrado.group(2)
+    return f"{prefixo} {sufixo}" if prefixo else sufixo
 
 
-def _campos_template(template: str | None) -> set[str]:
+def _ordem_campos_template(template: str | None) -> list[str]:
+    """Campos do template na ordem em que aparecem (com repetição)."""
     if not template:
-        return set()
+        return []
     try:
-        return {
+        return [
             campo.split(".")[0].split("[")[0]
             for _, campo, _, _ in string.Formatter().parse(template)
             if campo
-        }
+        ]
     except ValueError:
-        return set()
+        return []
+
+
+def _campos_template(template: str | None) -> set[str]:
+    return set(_ordem_campos_template(template))
 
 
 def _preparar_valores(
@@ -586,8 +597,12 @@ def _preparar_valores(
     ``explicit="false"``/``"0"``). Template sem placeholder de
     explícito recoloca um 🅴 no próprio título. Sem ``explicit``
     entregue, o marcador do título manda (dedup preservando a
-    presença). Pasta (``faixa=False``) não mexe em título nenhum:
-    só o parsing do ``{explicit}`` fica robusto.
+    presença). O marcador entra uma vez por nome: template com os
+    dois campos de título (base e completo) sem placeholder marca
+    só o último campo de título do template e limpa o outro, e os
+    dois aliases de explícito juntos marcam só o primeiro. Pasta
+    (``faixa=False``) não mexe em título nenhum: só o parsing do
+    ``{explicit}`` fica robusto.
     """
     preparados = dict(valores)
     campos = _campos_template(template)
@@ -627,11 +642,17 @@ def _preparar_valores(
             preparados["track_title"] = _sem_marcador_antes_da_versao(
                 preparados["track_title"], preparados.get("version")
             )
+        # Um marcador por nome: sem placeholder, só o último campo
+        # de título que o template usa recoloca o 🅴; o outro campo
+        # sai limpo (template com base + completo não duplica).
+        ordem = _ordem_campos_template(template)
+        titulos_usados = [campo for campo in ordem if campo in ("track_title", "track_title_base")]
+        campo_marcador = titulos_usados[-1] if titulos_usados else None
         for chave in ("track_title", "track_title_base"):
             titulo = preparados.get(chave)
             if not isinstance(titulo, str) or not titulo:
                 continue
-            if usa_placeholder:
+            if usa_placeholder or (template is not None and chave != campo_marcador):
                 preparados[chave] = titulo_sem_marcador_explicito(titulo)
             elif estado_conhecido:
                 preparados[chave] = titulo_com_marcador_explicito(titulo, explicito)
@@ -648,6 +669,15 @@ def _preparar_valores(
         marcador = MARCADOR_EXPLICITO if explicito else ""
         preparados.setdefault("explicit", marcador)
         preparados.setdefault("ExplicitFlag", marcador)
+    if faixa:
+        # Os dois aliases no mesmo template: só o primeiro marca,
+        # o outro sai vazio (um 🅴 por nome, devin #125).
+        aliases = [
+            campo for campo in _ordem_campos_template(template) if campo in ("explicit", "ExplicitFlag")
+        ]
+        for alias in dict.fromkeys(aliases[1:]):
+            if alias != aliases[0]:
+                preparados[alias] = ""
     for chave in ("track_number", "disc_number"):
         valor = preparados.get(chave)
         if isinstance(valor, int):
