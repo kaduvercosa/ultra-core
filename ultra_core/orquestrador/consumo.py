@@ -782,11 +782,16 @@ def resumo_texto(
         linhas.append("  " + " · ".join(_partes_contagem(detalhe)))
         faltaram = detalhe.get("faltaram")
         lista_faltaram = faltaram if isinstance(faltaram, list) else []
+        # Motivo repetido agrega: mesma causa em várias faixas sai
+        # uma vez só, nomes na ordem (resumo conciso, sem eco).
+        motivos_vistos: set[str] = set()
         for falta in lista_faltaram[:5]:
             if isinstance(falta, dict) and (falta.get("nome") or falta.get("rotulo")):
                 linhas.append(f"    falhou: {falta.get('nome') or falta.get('rotulo')}")
                 motivo_faixa = motivo_curto(falta.get("motivo") or detalhe.get("motivo"))
-                linhas.append(f"    motivo: {motivo_faixa}")
+                if motivo_faixa not in motivos_vistos:
+                    motivos_vistos.add(motivo_faixa)
+                    linhas.append(f"    motivo: {motivo_faixa}")
         if len(lista_faltaram) > 5:
             linhas.append(f"    … e mais {len(lista_faltaram) - 5}")
         parciais_detalhe = detalhe.get("parciais")
@@ -795,7 +800,9 @@ def resumo_texto(
             if isinstance(parcial, dict) and (parcial.get("nome") or parcial.get("rotulo")):
                 linhas.append(f"    incompleta: {parcial.get('nome') or parcial.get('rotulo')}")
                 motivo_faixa = motivo_curto(parcial.get("motivo") or detalhe.get("motivo"))
-                linhas.append(f"    motivo: {motivo_faixa}")
+                if motivo_faixa not in motivos_vistos:
+                    motivos_vistos.add(motivo_faixa)
+                    linhas.append(f"    motivo: {motivo_faixa}")
         if len(lista_parciais) > 5:
             linhas.append(f"    … e mais {len(lista_parciais) - 5} incompleta(s)")
         if not lista_faltaram and not lista_parciais:
