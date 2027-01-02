@@ -20,6 +20,7 @@ from typing import Any
 
 from ultra_core.ui.apresentacao import colorir_rotulo
 from ultra_core.ui.cor import CINZA, ESMAECIDO, NEGRITO, RESET
+from ultra_core.ui.renderer import Bloco, juntar_blocos
 from ultra_core.ui.terminal import BOX_RULE, TerminalUI
 from ultra_core.ui.texto import largura_celulas, preencher, quebrar_linhas, truncar
 
@@ -140,12 +141,9 @@ def _painel(
 
 
 def _juntar(paineis: list[list[str]], margem: str) -> str:
-    linhas: list[str] = []
-    for i, painel in enumerate(paineis):
-        if i:
-            linhas.append("")
-        linhas += painel
-    return "\n".join(margem + linha if linha else linha for linha in linhas)
+    # Respiro entre painéis é o do renderer (um branco), não regra local.
+    texto = juntar_blocos(*(Bloco.painel(painel) for painel in paineis))
+    return "\n".join(margem + linha if linha else linha for linha in texto.split("\n"))
 
 
 def _painel_comandos_largo(

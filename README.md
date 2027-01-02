@@ -138,24 +138,25 @@ A **UI/terminal compartilhada** (`ultra_core.ui`, desde a 0.4.0) e a **base de c
 
 ```python
 from ultra_core.configuracao import ler_config, ler_valores
-from ultra_core.ui import TerminalUI, escolher_accent
+from ultra_core.ui import Renderer, escolher_accent
 
 valores = ler_valores(ler_config("config.ini"), "meuservico")
-ui = TerminalUI(accent=valores["accent_color"], estilo_caixa="round")
-ui.header("ÁLBUM", [("Título", titulo), ("Qualidade", qualidade)])
-token = ui.begin_track_view(parallel=True)
-indice = ui.set_track_index(ui.format_index(1, 15))
-ui.progress(ui.tail("Baixando: Faixa", "57,4 MB"))
-ui.done(ui.tail("Concluído: Faixa", ui.stats_text(57_400_000, 3.7, 57_400_000)))
-ui.finish_track_view("Faixa", success=True)  # bloco Arquivo/Origem/Letras
-ui.reset_track_index(indice)
-ui.end_track_view(token)
+# Renderer é a API única dos três programas: blocos/painel/faixa/linha
+# viva com o espaçamento do núcleo (painel um branco antes/depois,
+# bloco de faixa sem branco interno/entre blocos, seção um respiro,
+# linha viva num slot só). Programa não emite branco/separator próprio.
+tela = Renderer(accent=valores["accent_color"], estilo_caixa="round")
+tela.cabecalho("ÁLBUM", [("Título", titulo), ("Qualidade", qualidade)])
+with tela.bloco_faixa("01/15", paralelo=True) as faixa:
+    faixa.baixando("Baixando: Faixa")
+    faixa.concluir("Faixa")  # bloco Arquivo/Origem/Letras
+ui = tela.terminal  # TerminalUI/Apresentacao seguem como compatibilidade
 # no assistente de configuração (os dois programas):
 accent_color = escolher_accent()  # presets + RGB/nome de cor, preview escuro/claro
 ```
 
 A **apresentação unificada** (`ultra_core.ui.apresentacao`, desde a 0.6.0): o desenho único de todos os modos dos dois programas --
-painel com conteúdo (título na borda, corpo dentro, teto único de 72 colunas; sem corpo, sem caixa), pares `rótulo: valor` com o rótulo em `accent_color` e valor/explicação na cor padrão, legenda de cores, bloco por item com status (`[+]`/`[-]`/`[!]`) e diff por campo, resumo explicado com conclusão e comando sugerido em accent, e respiros padronizados (uma linha em branco entre blocos, nenhuma no início; painel/caixa e resumo com exatamente uma antes e uma depois, sem duplicar branco já impresso -- a linha da capa após o painel não sai agarrada na borda).  
+painel com conteúdo (título na borda, corpo dentro, teto único de 72 colunas; sem corpo, sem caixa), pares `rótulo: valor` com o rótulo em `accent_color` e valor/explicação na cor padrão, legenda de cores, bloco por item com status (`[+]`/`[-]`/`[!]`) e diff por campo, resumo explicado com conclusão e comando sugerido em accent, e respiros padronizados pelo renderer (`ultra_core.ui.renderer`: `Bloco`/`TipoBloco`/`juntar_blocos`/`Renderer.emitir` -- uma linha em branco entre seções/painéis mesmo em chamadas separadas, nenhuma entre blocos de faixa nem dentro deles; painel/caixa e resumo com exatamente uma antes e uma depois, sem duplicar branco já impresso -- a linha da capa após o painel não sai agarrada na borda).  
 A heurística do `:` é única e não colore fragmento de explicação (`a 4; padrão:`, `socks5 exige:`).  
 Desde a 0.7.0 o **resumo final de download** também é esse desenho (`Apresentacao.resumo_download`, que `ui.summary_downloads` desenha): painel de até 72 colunas com pares `rótulo: valor`, itens resumidos (primeiros 5 + `… e mais N faixas`; falhas/puladas sempre todas), qualidade/diagnóstico em frase única e decimais com vírgula -- nada de caixa de 48 com notas em texto livre cinza.
 O **painel LINKS** (`Apresentacao.painel_links` + `LinkPainel`) mostra o rótulo legível em `accent_color` e, abaixo dele, cada URL dentro do retângulo, na largura única do painel (nunca alargado para caber): com clique (cor/TTY), a URL quebra só visualmente em segmentos que cabem na largura interna e cada segmento fecha/reabre o OSC 8 (terminador ST) com a URI inteira e o mesmo `id` derivado da URL -- um link só, sem vazar da borda; tocar qualquer trecho, inclusive a continuação no iPhone estreito, abre o endereço completo, e concatenar os trechos devolve a URL exata; com `NO_COLOR`/sem TTY/espelho do Atalho não há retângulo nem ANSI nenhum e a URL vai pura e íntegra numa linha só, fora da caixa, pronta para copiar. Esquema não-web nunca vira clique. O **COMMENT destrinchado e agrupado** (`partes_comentario` + `Apresentacao.linhas_comentario`) mostra o COMMENT técnico com cada parte na própria linha, agrupada pela categoria do registro único (`01 ORIGEM` ... `08 NOTAS`, cabeçalho só no painel), na ordem dos endereços fixos, rótulo em `accent_color` e coluna de valores fixa no maior rótulo canônico (sem `Máx.`, a coluna não anda) -- no painel de pares, no `Painel.kv` do inspect (OUTRAS TAGS) e no diff de tags, nunca como uma massa só; link do COMMENT segue a mesma regra de segmentos do painel LINKS, dentro do retângulo. O **painel OPÇÃO ALTERADA** (`Apresentacao.painel_opcao_alterada`) é o recibo do `config set`: pares `Opção`/`Antes`/`Agora` no mesmo desenho (valor vazio sai como `(vazio)`).

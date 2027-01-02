@@ -2,6 +2,28 @@
 
 ## Em desenvolvimento
 
+- **Renderer único no núcleo (sem publicar):** espaçamentos
+  iguais/corretos direto no ultra-core, p/ qobuz/tidal/deezer
+  consumirem a mesma API -- `ultra_core.ui.Renderer` (+ `Bloco`/
+  `TipoBloco`/`juntar_blocos`/`respiro_entre` em
+  `ultra_core/ui/renderer.py`): painel um branco antes/depois,
+  bloco de faixa sem branco interno/entre blocos (sequencial e
+  paralelo), seção um respiro mesmo em chamadas separadas, linha
+  comum colada, linha viva num slot só que vira permanente no
+  mesmo lugar. Duplicações divergentes do núcleo removidas:
+  `juntar_blocos` saiu da Apresentação p/ o renderer (re-exportado),
+  `emit_box`/`summary` dividem `TerminalUI.emitir_painel`,
+  `separator`/`blank` são o mesmo respiro, painéis home/doctor
+  juntam pelo renderer, estado vestigial de separação de bloco
+  apagado e `Apresentacao.emitir`/`EmissorOrdenado` (via
+  `Renderer.emissor_ordenado`) passam pelo mesmo caminho.
+  Compatibilidade total das portas antigas
+  (`TerminalUI`/`Apresentacao`/`Painel`/fachada) p/ clone
+  desencontrado; migração dos programas é trocar desenho/respiro
+  próprio pelo Renderer. Testes de contrato snapshot
+  estreito/largo/paralelo em `tests/test_ui_renderer.py`. Sem
+  tag/release/PyPI/wiki; validação no aparelho pendente.
+
 - **Terminal sem branco interno/entre blocos (sem publicar):**
   foto do deezer com branco entre `Baixando`/`Concluído` -- no
   paralelo, outra faixa concluindo no meio fazia o branco de

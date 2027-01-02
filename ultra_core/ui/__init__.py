@@ -12,19 +12,19 @@ Sem dependência nova: só stdlib + o ``tqdm`` que o núcleo já usa para
 escrever sem cortar barras. Nada de colorama/prompt_toolkit -- o tema do
 seletor sai como dict e quem chama monta o ``Style``.
 
-Uso::
+Uso (API única dos três programas; espaçamento é do núcleo)::
 
-    from ultra_core.ui import TerminalUI
+    from ultra_core.ui import Renderer
 
-    ui = TerminalUI(accent=settings.accent_color, estilo_caixa=env_do_programa)
-    ui.header("ÁLBUM", [("Título", titulo), ("Qualidade", qualidade)])
-    token = ui.begin_track_view(parallel=True)
-    indice = ui.set_track_index(ui.format_index(1, 15))
-    ui.progress(ui.tail("Baixando: Faixa", "57,4 MB"))
-    ui.done(ui.tail("Concluído: Faixa", ui.stats_text(57_400_000, 3.7, 57_400_000)))
-    ui.finish_track_view("Faixa", success=True)
-    ui.reset_track_index(indice)
-    ui.end_track_view(token)
+    tela = Renderer(accent=settings.accent_color, estilo_caixa=env_do_programa)
+    tela.cabecalho("ÁLBUM", [("Título", titulo), ("Qualidade", qualidade)])
+    with tela.bloco_faixa("01/15", paralelo=True) as faixa:
+        faixa.baixando("Baixando: Faixa")
+        faixa.concluir("Faixa", sucesso=True)
+
+``TerminalUI``/``Apresentacao``/``Painel`` e a fachada de módulo
+continuam como compatibilidade para clone desencontrado; código novo
+e a migração dos programas vão pelo ``Renderer``.
 
 A apresentação de uma operação (painel com conteúdo, pares
 ``rótulo: valor``, legenda de cores, bloco por item, resumo explicado e
@@ -85,6 +85,7 @@ from ultra_core.ui.paineis import (
     render_doctor,
     render_home,
 )
+from ultra_core.ui.renderer import Bloco, FaixaRenderer, Renderer, TipoBloco, respiro_entre
 from ultra_core.ui.seletor import (
     HistoricoBusca,
     degrau_qualidade,
@@ -153,6 +154,12 @@ __all__ = [  # noqa: RUF022 -- agrupado por seção, na ordem das fases
     "juntar_blocos",
     "EmissorOrdenado",
     "GrupoEmissao",
+    # renderer único (blocos/painel/faixa/linha viva/espaçamento)
+    "Bloco",
+    "FaixaRenderer",
+    "Renderer",
+    "TipoBloco",
+    "respiro_entre",
     "parece_rotulo",
     "partes_comentario",
     # cor/accent
