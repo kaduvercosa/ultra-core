@@ -460,3 +460,23 @@ def test_saida_padrao_flush_imediato(monkeypatch):
     _saida_padrao("[01/01] Baixando: A", "\n")
     assert "Baixando: A" in fluxo.texto
     assert fluxo.flushes >= 1
+
+
+def test_vigia_nao_conta_silencio_anterior_a_abertura_da_faixa(monkeypatch):
+    # Devin #137: silêncio antes da faixa não dispara a viva na
+    # largada nem infla a espera exibida.
+    renderer, _saida = tela(80)
+    relogio = [1000.0]
+    renderer.terminal.relogio = lambda: relogio[0]
+    renderer.terminal._ultima_permanente_em = 0.0  # silêncio antigo
+    monkeypatch.setattr(renderer.terminal, "suporta_linha_viva", lambda: True)
+    vivas: list[str] = []
+    monkeypatch.setattr(renderer.terminal, "step_inline", lambda msg: vivas.append(str(msg)))
+    with renderer.bloco_faixa("01/01", paralelo=True, titulo="A") as faixa:
+        faixa.baixando("Baixando: A")
+        renderer.terminal._ultima_permanente_em = 0.0
+        assert renderer.terminal.verificar_linha_viva_faixa() is False
+        relogio[0] += 6.0
+        assert renderer.terminal.verificar_linha_viva_faixa() is True
+        assert vivas[-1].endswith("há 6s")
+        faixa.concluir("A")

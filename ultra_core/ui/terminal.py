@@ -212,7 +212,9 @@ class _VistaFaixa:
         "titulo",
     )
 
-    def __init__(self, paralelo: bool, titulo: str = "", indice: str = "") -> None:
+    def __init__(
+        self, paralelo: bool, titulo: str = "", indice: str = "", inicio: float | None = None
+    ) -> None:
         self.paralelo = bool(paralelo)
         self.audio = ""
         self.letras: list[str] = []
@@ -227,7 +229,7 @@ class _VistaFaixa:
         self.concluido_emitido = False
         self.titulo = str(titulo or "")
         self.indice = str(indice or "")
-        self.inicio = time.monotonic()
+        self.inicio = time.monotonic() if inicio is None else float(inicio)
         self.erro = False  # erro de letra: o bloco sai mesmo em --quiet
         self.ramos: dict[str, list[str]] = {}  # ramos extras anotados
 
@@ -899,7 +901,9 @@ class TerminalUI:
         nem ordena nada: no paralelo cada faixa imprime à medida
         que acontece; só a coerência da mesma faixa é garantida.
         """
-        vista = _VistaFaixa(parallel, titulo=str(titulo or ""), indice=self._indice.get())
+        vista = _VistaFaixa(
+            parallel, titulo=str(titulo or ""), indice=self._indice.get(), inicio=self.relogio()
+        )
         token = self._vista.set(vista)
         with self.print_lock:
             self._faixas_abertas[id(vista)] = vista
@@ -976,13 +980,17 @@ class TerminalUI:
         if self.quiet or self.atalho or not self.suporta_linha_viva():
             return False
         agora = self.relogio()
-        if agora - self._ultima_permanente_em < LIMIAR_VIVA_FAIXA_S:
-            return False
         if agora - self._ultima_viva_faixa_em < 0.9 and self._viva_faixa_ativa:
             return False
         with self.print_lock:
             abertas = [v for v in self._faixas_abertas.values() if not v.concluido_emitido]
         if not abertas:
+            return False
+        # A espera conta da abertura da faixa mais antiga ou da
+        # última permanente, o que for depois (devin #137): silêncio
+        # anterior à faixa não dispara a viva na largada.
+        referencia = max(self._ultima_permanente_em, min(v.inicio for v in abertas))
+        if agora - referencia < LIMIAR_VIVA_FAIXA_S:
             return False
         try:
             from ultra_core.demora import dono_linha_viva
@@ -997,7 +1005,7 @@ class TerminalUI:
             nome = f"[{mais_antiga.indice}] {nome}"
         if len(abertas) > 1:
             nome = f"{len(abertas)} faixas · {nome}"
-        espera = int(agora - self._ultima_permanente_em)
+        espera = int(agora - referencia)
         self._ultima_viva_faixa_em = agora
         self.step_inline(f"Aguardando: {nome} · sem atualização há {espera}s")
         self._viva_faixa_ativa = True

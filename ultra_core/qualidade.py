@@ -613,11 +613,17 @@ def qualidade_de_registro(
     )
 
 
-def _khz_texto(taxa_hz: int | None) -> str:
-    """``48000`` -> ``"48"``; ``44100`` -> ``"44.1"`` (``{sampling_rate}``)."""
+def _khz_numero(taxa_hz: int | None) -> int | float | str:
+    """``48000`` -> ``48``; ``44100`` -> ``44.1`` (``{sampling_rate}``).
+
+    Numérico de verdade (devin #137): template com especificação
+    ``{sampling_rate:.1f}`` funciona e o padrão renderiza ``48``
+    sem zero à direita; desconhecida sai vazia.
+    """
     if not taxa_hz:
         return ""
-    return f"{taxa_hz / 1000:g}"
+    khz = taxa_hz / 1000
+    return int(khz) if khz.is_integer() else khz
 
 
 def valores_template_faixa(qualidade: QualidadeReal | None) -> dict[str, Any]:
@@ -639,7 +645,7 @@ def valores_template_faixa(qualidade: QualidadeReal | None) -> dict[str, Any]:
         "quality_tag": qualidade.rotulo_pasta,
         "format": qualidade.formato or "",
         "bit_depth": qualidade.bits if qualidade.bits is not None else "",
-        "sampling_rate": _khz_texto(qualidade.taxa_hz),
+        "sampling_rate": _khz_numero(qualidade.taxa_hz),
         "bitrate_kbps": qualidade.bitrate_kbps if qualidade.bitrate_kbps is not None else "",
     }
 
@@ -668,7 +674,7 @@ def valores_template_agregado(agregado: AgregadoQualidade) -> dict[str, Any]:
         "quality_tag": agregado.quality_tag,
         "format": agregado.formato_comum or "",
         "bit_depth": agregado.bit_depth if agregado.bit_depth is not None else "",
-        "sampling_rate": _khz_texto(agregado.taxa_hz),
+        "sampling_rate": _khz_numero(agregado.taxa_hz),
         "bitrate_kbps": agregado.bitrate_kbps if agregado.bitrate_kbps is not None else "",
     }
 

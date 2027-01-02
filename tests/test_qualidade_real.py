@@ -7,6 +7,7 @@ qualidade falsa. Arquivos sintéticos mínimos como nos testes de tags
 sem ffmpeg e sem rede.
 """
 
+import os
 import struct
 from typing import ClassVar
 
@@ -459,7 +460,7 @@ class TestPastaPadraoCentralizada:
 
     def test_nome_pasta_uniforme_misto_e_sem_promessa(self):
         pasta = nome_pasta_album({**self.BASE, "format": "FLAC", "bit_depth": 24, "sampling_rate": 48})
-        assert pasta.replace("／", "/") == "Album/Artista - Disco (2024) [FLAC 24/48]"
+        assert pasta.replace("／", "/").replace(os.sep, "/") == "Album/Artista - Disco (2024) [FLAC 24/48]"
         pasta = nome_pasta_album({**self.BASE, "format": "AAC", "bitrate_kbps": 320})
         assert pasta.endswith("[AAC 320]")
         # Qualidades reais vencem quality_tag velho/teto configurado.
@@ -493,7 +494,7 @@ class TestPastaPadraoCentralizada:
             "quality_tag": "FLAC 24/48",
             "format": "FLAC",
             "bit_depth": 24,
-            "sampling_rate": "48",
+            "sampling_rate": 48,
             "bitrate_kbps": "",
         }
         assert valores_template_faixa(None)["quality_tag"] == ""
@@ -509,3 +510,16 @@ class TestPastaPadraoCentralizada:
         c = flac_minimo(tmp_path / "03.flac", taxa_hz=44100, bits=16)
         pasta = nome_pasta_album_de_arquivos(self.BASE, [a, c])
         assert pasta.replace("／", "/").endswith("[FLAC 24/48 · 16/44.1]")
+
+    def test_sampling_rate_numerico_aceita_formato_do_template(self):
+        # Devin #137: {sampling_rate:.1f} não pode derrubar a pasta
+        # p/ o caminho de reserva; padrão renderiza 48 sem zero.
+        template = "{release_type}/{album_artist} - {album_title} ({year}) [{sampling_rate:.1f}]"
+        pasta = nome_pasta_album_de_arquivos(
+            self.BASE,
+            ["a.flac"],
+            template,
+            sondar=lambda _c: QualidadeReal("FLAC", 24, 48000),
+        )
+        assert pasta.replace(os.sep, "/") == "Album/Artista - Disco (2026) [48.0]".replace("2026", "2024")
+        assert valores_template_faixa(QualidadeReal("FLAC", 16, 44100))["sampling_rate"] == 44.1
