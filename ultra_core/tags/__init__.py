@@ -16,7 +16,12 @@ from ultra_core.explicito import (
     nome_com_marcador_explicito,
     titulo_com_marcador_explicito,
 )
-from ultra_core.tags.capa import dimensoes_imagem, image_mime, imagem_quadrada
+from ultra_core.tags.capa import (
+    capa_candidata_substitui,
+    dimensoes_imagem,
+    image_mime,
+    imagem_quadrada,
+)
 from ultra_core.tags.comentario import (
     CATEGORIAS_COMENTARIO,
     CHAVES_SLOTS_COMENTARIO,
@@ -95,6 +100,7 @@ __all__ = [
     "agrupar_comentario",
     "analisar_comentario",
     "atualizar_comentario",
+    "capa_candidata_substitui",
     "comentarios_equivalentes",
     "comparar_comentarios",
     "dimensoes_imagem",

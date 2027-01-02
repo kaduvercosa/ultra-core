@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections import deque
 from collections.abc import Callable, Hashable, Sequence
 from typing import Any
 
@@ -53,7 +54,12 @@ class EmissorOrdenado:
         self._texto_viva = texto_viva or (lambda: "processando…")
         self._espera_viva_s = espera_viva_s
         self._relogio = relogio
-        self._buffer: dict[Hashable, Any] = {}
+        # Fila por item: a mesma identidade pode repetir no plano
+        # (mesma faixa em dois álbuns/playlist, item repetido no
+        # grupo) e cada ocorrência conclui/emite uma vez, na ordem
+        # de conclusão -- chave única sobrescrevia a 1ª ocorrência e
+        # a 2ª nunca destravava (painel do grupo seguinte sumia).
+        self._buffer: dict[Hashable, deque[Any]] = {}
         self._grupo_atual = 0
         self._item_atual = 0
         self._painel_emitido = False
@@ -70,7 +76,7 @@ class EmissorOrdenado:
         """Registra o bloco do item concluído e emite o que destravou."""
         if self._cancelado:
             return
-        self._buffer[item] = bloco
+        self._buffer.setdefault(item, deque()).append(bloco)
         self._destravar()
 
     def _destravar(self) -> None:
@@ -82,9 +88,12 @@ class EmissorOrdenado:
                 self._painel_emitido = False
                 continue
             item = itens[self._item_atual]
-            if item not in self._buffer:
+            fila_item = self._buffer.get(item)
+            if not fila_item:
                 return
-            bloco = self._buffer.pop(item)
+            bloco = fila_item.popleft()
+            if not fila_item:
+                del self._buffer[item]
             self._apagar_viva()
             if painel is not None and not self._painel_emitido:
                 self._emitir(painel)

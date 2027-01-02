@@ -583,8 +583,10 @@ def eh_parcial(detalhe: dict[str, object]) -> bool:
     inferior sozinho, sem falta conhecida, não prova parcial.
     """
     prontas = _inteiro_json(detalhe.get("prontas"))
-    total = _inteiro_json(detalhe.get("total"))
-    return prontas > 0 and total > prontas and detalhe_incompleto(detalhe)
+    # Todas presentes mas incompletas (tags/capa/letra por
+    # completar) também é parcial: prontas == total não apaga a
+    # falta registrável de ``detalhe_incompleto``.
+    return prontas > 0 and detalhe_incompleto(detalhe)
 
 
 def _nome_resolvido(item: Item, fila: FilaCompartilhada, detalhe: dict[str, object] | None) -> str:
@@ -787,7 +789,16 @@ def resumo_texto(
                 linhas.append(f"    motivo: {motivo_faixa}")
         if len(lista_faltaram) > 5:
             linhas.append(f"    … e mais {len(lista_faltaram) - 5}")
-        if not lista_faltaram:
+        parciais_detalhe = detalhe.get("parciais")
+        lista_parciais = parciais_detalhe if isinstance(parciais_detalhe, list) else []
+        for parcial in lista_parciais[:5]:
+            if isinstance(parcial, dict) and (parcial.get("nome") or parcial.get("rotulo")):
+                linhas.append(f"    incompleta: {parcial.get('nome') or parcial.get('rotulo')}")
+                motivo_faixa = motivo_curto(parcial.get("motivo") or detalhe.get("motivo"))
+                linhas.append(f"    motivo: {motivo_faixa}")
+        if len(lista_parciais) > 5:
+            linhas.append(f"    … e mais {len(lista_parciais) - 5} incompleta(s)")
+        if not lista_faltaram and not lista_parciais:
             linhas.append(f"    motivo: {motivo_curto(detalhe.get('motivo'))}")
         # Instrução acionável (login/reparo) do motivo E do erro
         # gravado, login antes do retry do fim do resumo.

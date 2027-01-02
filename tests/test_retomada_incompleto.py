@@ -171,3 +171,21 @@ def test_retry_so_parcial_e_force_sem_duplicar(tmp_path):
         "02. Faixa 2.flac",
     ]
     assert (final / "01. Faixa 1.flac").read_bytes() == b"audio1-force"
+
+
+def test_pasta_existente_prefere_incompleta_e_reconhece_variante(tmp_path):
+    # Limpa + incompleta ao mesmo tempo: a incompleta é a retomada,
+    # senão o áudio já entregue fica órfão e o download duplica/pula.
+    (tmp_path / "Álbum [FLAC 24-96]").mkdir()
+    incompleta = tmp_path / "[INCOMPLETE] Álbum [FLAC 24-96]"
+    incompleta.mkdir()
+    assert pasta_existente_estado(str(tmp_path), "Álbum [FLAC 24-96]") == str(incompleta)
+
+    # Variante caixa/espaço do marcador em disco é o mesmo álbum.
+    outro = tmp_path / "outro"
+    outro.mkdir()
+    variante = outro / "[incomplete]Álbum [FLAC 24-96]"
+    variante.mkdir()
+    assert pasta_existente_estado(str(outro), "Álbum [FLAC 24-96]") == str(variante)
+    # Sem variante nenhuma, None (não inventa pasta).
+    assert pasta_existente_estado(str(outro), "Outro Álbum") is None

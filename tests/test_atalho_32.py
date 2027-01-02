@@ -928,3 +928,35 @@ def test_atual_nunca_maior_que_total_nas_primitivas():
     assert all("08/01" not in tela and "8/1" not in tela for tela in telas)
     assert "08 · Blue Moon" in telas
     assert "Buscando letra · faixa 08" in telas
+
+
+def test_detalhe_incompleto_explicito_e_estado_parcial_do_pipeline():
+    # Todas presentes, mas por completar: incompleto explícito do
+    # dono não pode ser apagado pela normalização (prontas == total
+    # virava sucesso e o retry perdia o item).
+    detalhe = detalhe_do_json(
+        {"total": 2, "prontas": 2, "ja_estavam": 2, "incompleto": True, "motivo": "tags por completar"}
+    )
+    assert detalhe_incompleto(detalhe) and eh_parcial(detalhe)
+    assert detalhe["ok"] is False and detalhe["incompleto"] is True
+
+    # Estados do pipeline por faixa: ja_existia/pronta contam e
+    # parcial é lista própria (presente por completar), não falha
+    # nem faixa faltando -- total não infla.
+    detalhe = detalhe_do_json(
+        {
+            "total": 3,
+            "itens": [
+                {"nome": "Artista — Um", "estado": "ja_existia"},
+                {"nome": "Artista — Dois", "estado": "parcial", "motivo": "letra não gravada"},
+                {"nome": "Artista — Três", "estado": "pronta"},
+            ],
+        }
+    )
+    assert detalhe["novas"] == 1 and detalhe["ja_estavam"] == 1
+    assert detalhe["prontas"] == 3 and detalhe["total"] == 3
+    assert detalhe["falhas"] == 0 and detalhe["faltaram"] == []
+    assert detalhe["parciais"] == [
+        {"nome": "Artista — Dois", "rotulo": "Artista — Dois", "motivo": "letra não gravada"}
+    ]
+    assert detalhe_incompleto(detalhe) and eh_parcial(detalhe)

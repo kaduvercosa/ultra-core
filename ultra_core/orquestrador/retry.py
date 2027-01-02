@@ -155,6 +155,8 @@ def _linha_item(
     total = _inteiro(detalhe, "total")
     faltaram_bruto = detalhe.get("faltaram")
     faltaram: list[object] = faltaram_bruto if isinstance(faltaram_bruto, list) else []
+    parciais_bruto = detalhe.get("parciais")
+    parciais: list[object] = parciais_bruto if isinstance(parciais_bruto, list) else []
     chave_item = chave_do_link(item.link)
     instrucoes = (
         []
@@ -196,6 +198,8 @@ def _linha_item(
                 if falta_contagem == 1
                 else f"faltam {pelo_menos}{falta_contagem} faixas"
             )
+        if parciais:
+            partes.append(f"{len(parciais)} por completar")
         if novas:
             partes.append(f"{novas} nova" if novas == 1 else f"{novas} novas")
         if ja_estavam:
@@ -248,6 +252,19 @@ def _linha_item(
         linhas.append(f"  {texto}")
     if len(faltaram) > 10:
         linhas.append(f"  e mais {len(faltaram) - 10} faixa(s) que faltaram")
+    for parcial in parciais[:10]:
+        if not isinstance(parcial, dict):
+            continue
+        rotulo_faixa = str(parcial.get("rotulo") or parcial.get("nome") or "").strip()
+        motivo = str(parcial.get("motivo") or "").strip()
+        texto = "incompleta"
+        if rotulo_faixa:
+            texto += f": {rotulo_faixa}"
+        if motivo:
+            texto += f" — {motivo}"
+        linhas.append(f"  {texto}")
+    if len(parciais) > 10:
+        linhas.append(f"  e mais {len(parciais) - 10} faixa(s) por completar")
     if not completo:
         # Comando de reparo/login inteiro, do motivo do JSON E do
         # erro gravado sem duplicar, login antes do retry final.

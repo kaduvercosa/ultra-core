@@ -92,11 +92,46 @@ def variantes_pasta_estado(base: str, nome: str) -> list[str]:
 
 
 def pasta_existente_estado(base: str, nome: str) -> str | None:
-    """Variante que já existe em disco (final/incompleta/em curso)."""
-    for variante in variantes_pasta_estado(base, nome):
-        if os.path.isdir(variante):
-            return variante
-    return None
+    """Variante que já existe em disco, preferindo a retomada.
+
+    Reconhece as variantes que :func:`estado_marcador_pasta` aceita
+    (caixa/espaço do marcador), não só o nome canônico: pasta
+    ``[incomplete]Álbum`` em disco é o mesmo álbum incompleto.
+    Existindo a incompleta/em curso E a limpa ao mesmo tempo, a
+    incompleta é a retomada (a limpa não é mesclada nem adotada no
+    lugar dela, senão o áudio já entregue fica órfão e o download
+    duplica/pula por cima). Quem chama confere identidade
+    (sentinela/tag) antes de adotar, como nas variantes.
+    """
+    limpo = nome_sem_marcador_estado(nome).strip()
+    if not limpo:
+        return None
+    try:
+        entradas = os.listdir(base)
+    except OSError:
+        entradas = []
+    candidatas = [
+        os.path.join(base, entrada)
+        for entrada in entradas
+        if nome_sem_marcador_estado(entrada).strip() == limpo and os.path.isdir(os.path.join(base, entrada))
+    ]
+    if not candidatas:
+        # Base ilegível p/ listdir mas caminho canônico acessível.
+        for variante in variantes_pasta_estado(base, nome):
+            if os.path.isdir(variante):
+                candidatas.append(variante)
+    if not candidatas:
+        return None
+    ordem_estado = {"incomplete": 0, "in_progress": 1, "ok": 2}
+    canonicas = {f"{MARK_INCOMPLETE}{limpo}", f"{MARK_IN_PROGRESS}{limpo}", limpo}
+    candidatas.sort(
+        key=lambda caminho: (
+            ordem_estado[estado_marcador_pasta(os.path.basename(caminho))],
+            0 if os.path.basename(caminho) in canonicas else 1,
+            os.path.basename(caminho),
+        )
+    )
+    return candidatas[0]
 
 
 def renomear_pasta_sem_marcador(pasta: str) -> str:
