@@ -304,7 +304,7 @@ def test_arvore_paralela_bloco_atomico_snapshot():
     )
 
 
-def test_blocos_sequenciais_separados_sem_linha_vazia_inicial():
+def test_blocos_sequenciais_sem_branco_entre_blocos():
     ui, saida = terminal()
     for indice, titulo in ((1, "Primeira"), (2, "Segunda")):
         token = ui.begin_track_view(parallel=False)
@@ -318,11 +318,13 @@ def test_blocos_sequenciais_separados_sem_linha_vazia_inicial():
 
     texto = "".join(saida)
     assert not texto.startswith("\n")
-    assert texto.count("\n\n") == 1
-    assert "Concluído: Primeira\n\n[02/02] Baixando: Segunda" in texto
+    # Regra do Eduardo (foto deezer): sem branco entre blocos de
+    # faixa; respiro só o do painel.
+    assert "\n\n" not in texto
+    assert "Concluído: Primeira\n[02/02] Baixando: Segunda" in texto
 
 
-def test_blocos_paralelos_separados_mesmo_se_as_tarefas_ja_comecaram():
+def test_blocos_paralelos_sem_branco_mesmo_se_as_tarefas_ja_comecaram():
     ui, saida = terminal()
     primeira = copy_context()
     segunda = copy_context()
@@ -342,8 +344,8 @@ def test_blocos_paralelos_separados_mesmo_se_as_tarefas_ja_comecaram():
 
     texto = "".join(saida)
     assert not texto.startswith("\n")
-    assert texto.count("\n\n") == 1
-    assert "\n\n[02/02] └─ Concluído: Segunda\n" in texto
+    assert "\n\n" not in texto
+    assert "Concluído: Primeira\n[02/02] └─ Concluído: Segunda\n" in texto
 
 
 def test_arvore_paralela_erro_de_letra_sai_no_quiet():
@@ -488,3 +490,51 @@ def test_step_inline_cabe_na_largura_viva_e_primeira_saida_sem_branco_no_topo(mo
     visivel = sem_ansi(tty.texto).removeprefix("\r")
     assert "\n" not in visivel
     assert largura_celulas(visivel) <= 36
+
+
+def test_paralelo_sem_branco_entre_baixando_e_concluido_nem_entre_blocos():
+    # Foto do deezer: branco entre Baixando/Concluído. No paralelo,
+    # outra faixa conclui no meio e o branco de separação caía
+    # dentro do bloco da primeira. Respiro só o do painel.
+    ui, saida = terminal()
+    ctx_a, ctx_b = copy_context(), copy_context()
+
+    def larga(titulo, indice):
+        ui.begin_track_view(parallel=True)
+        ui.set_track_index(indice)
+        ui.progress(f"Baixando: {titulo}")
+        ui.separator()
+        ui.blank()
+        ui.emit("")
+
+    ctx_a.run(larga, "A", "01/02")
+    ctx_b.run(larga, "B", "02/02")
+    ctx_b.run(ui.finish_track_view, "B", True)
+    ctx_a.run(ui.finish_track_view, "A", True)
+    texto = "".join(saida)
+    assert "\n\n" not in texto
+    assert texto == (
+        "[01/02] Baixando: A\n[02/02] Baixando: B\n[02/02] └─ Concluído: B\n[01/02] └─ Concluído: A\n"
+    )
+
+    # Sequencial: branco interno de texto multilinha colapsa e
+    # separator/blank/emit("") dentro da vista não entram.
+    ui, saida = terminal()
+    ui.begin_track_view(parallel=False)
+    ui.set_track_index("01/01")
+    ui.progress("Baixando: A")
+    ui.emit("detalhe\n\noutro detalhe")
+    ui.separator()
+    ui.finish_track_view("A", True)
+    texto = "".join(saida)
+    assert "\n\n" not in texto
+    assert "detalhe\noutro detalhe\n" in texto
+
+    # Painel mantém exatamente um branco antes/depois.
+    ui, saida = terminal()
+    ui.emit("antes")
+    ui.header("ÁLBUM", [("Título", "X")])
+    ui.emit("depois")
+    texto = "".join(saida)
+    assert "antes\n\n╭" in texto and "╯\n\ndepois\n" in texto
+    assert "\n\n\n" not in texto

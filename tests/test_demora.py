@@ -927,7 +927,8 @@ def test_bloco_da_faixa_sem_branco_interno_capa_salva_na_mesma_linha(monkeypatch
         "[01/02] └─ Concluído: Nome",
     ]
 
-    # Próximo bloco: aí sim, um branco de respiro entre blocos.
+    # Próximo bloco: sem branco entre blocos (regra do Eduardo,
+    # foto deezer); respiro só o do painel.
     token = ui.begin_track_view()
     indice = ui.set_track_index("02/02")
     ui.progress("Baixando: Outro")
@@ -935,10 +936,11 @@ def test_bloco_da_faixa_sem_branco_interno_capa_salva_na_mesma_linha(monkeypatch
     ui.reset_track_index(indice)
     ui.end_track_view(token)
     assert tela.visivel()[-3:] == [
-        "",
+        "[01/02] └─ Concluído: Nome",
         "[02/02] Baixando: Outro",
         "[02/02] └─ Concluído: Outro",
     ]
+    assert tela.visivel().count("") == 1  # só o respiro do painel
 
 
 def test_stdout_redirecionado_sem_ansi_e_aviso_some_do_terminal(monkeypatch):

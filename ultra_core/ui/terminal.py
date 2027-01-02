@@ -468,14 +468,18 @@ class TerminalUI:
         self._teve_saida = self._teve_saida or bool(str(texto)) or bool(fim)
 
     def _prefixo_inicial_faixa(self, texto: Any) -> str:
-        """Separa a primeira saída da faixa do bloco concluído anterior."""
+        """Primeira saída da faixa: sem branco entre blocos.
+
+        Respiro é só o do painel (um antes/um depois); bloco de
+        faixa nasce colado no anterior -- branco entre
+        ``Baixando``/``Concluído`` ou entre blocos de faixa é o
+        defeito da foto do deezer, em nenhum programa.
+        """
         vista = self._vista.get()
         if vista is None or vista.saida_iniciada or not str(texto):
             return ""
         vista.saida_iniciada = True
-        if self._blocos_faixa_emitidos and not vista.separada_do_anterior:
-            vista.separada_do_anterior = True
-            return "" if self._ultima_linha_vazia else "\n"
+        vista.separada_do_anterior = True
         return ""
 
     def _em_bloco_aberto(self) -> bool:
@@ -500,11 +504,16 @@ class TerminalUI:
                 # A permanente (ex.: "Capa salva") fica na mesma
                 # linha da viva, sem "\n" extra na transição.
                 texto_saida = texto_saida.removeprefix("\n")
-            elif self._em_bloco_aberto():
+            elif self._vista.get() is not None:
                 if texto_saida == "" and end == "\n":
-                    return  # sem branco interno no bloco da faixa
+                    return  # sem branco interno/entre blocos de faixa
                 if not prefixo_faixa:
                     texto_saida = texto_saida.removeprefix("\n")
+                # Branco interno de texto multilinha do chamador
+                # colapsa dentro da vista da faixa (painel tem o
+                # respiro próprio, fora da vista).
+                while "\n\n" in texto_saida:
+                    texto_saida = texto_saida.replace("\n\n", "\n")
             if self._em_bloco_aberto() and end == "\n":
                 # Painel/resumo dentro do bloco não deixa branco
                 # interno no fim: o respiro é só entre blocos/painel.
@@ -550,18 +559,20 @@ class TerminalUI:
         self.emit_always(json.dumps(dados, ensure_ascii=False, indent=2, default=str))
 
     def separator(self) -> None:
-        """Linha em branco entre seções/blocos, nunca duas seguidas.
+        """Linha em branco entre seções, nunca duas seguidas.
 
-        Dentro do bloco aberto da faixa (``Baixando``...``Concluído``)
-        não entra: respiro só entre blocos/painel.
+        Com vista de faixa aberta (``Baixando``...``Concluído``,
+        sequencial ou paralelo) não entra: branco interno/entre
+        blocos de faixa não existe em nenhum programa; respiro é
+        só o do painel.
         """
-        if self._em_bloco_aberto():
+        if self._vista.get() is not None:
             return
         if not self._ultima_linha_vazia:
             self.emit("")
 
     def blank(self) -> None:
-        if self._em_bloco_aberto():
+        if self._vista.get() is not None or self._ultima_linha_vazia:
             return
         self.emit("")
 
@@ -1052,14 +1063,13 @@ class TerminalUI:
         if self.quiet and not sempre:
             return
         with self.print_lock:
-            prefixo = ""
             dentro_da_vista = self._vista.get() is vista
-            if dentro_da_vista and self._blocos_faixa_emitidos and not vista.separada_do_anterior:
-                if not self._ultima_linha_vazia:
-                    prefixo = "\n"
-                vista.separada_do_anterior = True
+            # Sem prefixo em branco: no paralelo, outra faixa pode
+            # concluir entre o Baixando e o Concluído desta -- o
+            # branco de separação caía dentro do bloco dela (foto
+            # do deezer). Respiro só o do painel.
             escrever = self.emit_always if sempre else self.emit
-            escrever(prefixo + texto)
+            escrever(texto)
             if dentro_da_vista:
                 self._blocos_faixa_emitidos = True
                 vista.separada_do_anterior = True

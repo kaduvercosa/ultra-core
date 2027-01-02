@@ -1022,3 +1022,28 @@ def test_completo_agregado_novas_e_estado_so_existentes_nao_vai_p_retry_devin_13
         }
     )
     assert detalhe["prontas"] == 3 and detalhe["total"] == 4 and detalhe["falhas"] == 1
+
+
+def test_resumo_motivo_repetido_agrega_uma_vez(tmp_path):
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    item = Item(
+        nome="",
+        caminho="",
+        link="https://tidal.com/album/152663613/u",
+        programa="tidal",
+        estado="falhou",
+    )
+    detalhe = detalhe_do_json(
+        {
+            "total": 3,
+            "itens": [
+                {"nome": "Artista — Um", "estado": "parcial", "motivo": "letra não gravada"},
+                {"nome": "Artista — Dois", "estado": "parcial", "motivo": "letra não gravada"},
+                {"nome": "Artista — Três", "estado": "falha", "motivo": "rede caiu"},
+            ],
+        }
+    )
+    texto = resumo_texto(Resultado(links=1, falharam=[item], codigo=1), fila, {id(item): detalhe})
+    assert texto.count("motivo: letra não gravada") == 1
+    assert texto.count("motivo: falha de rede") == 1
+    assert texto.index("incompleta: Artista — Um") < texto.index("incompleta: Artista — Dois")

@@ -2,6 +2,18 @@
 
 ## Em desenvolvimento
 
+- **Terminal sem branco interno/entre blocos (sem publicar):**
+  foto do deezer com branco entre `Baixando`/`Concluído` -- no
+  paralelo, outra faixa concluindo no meio fazia o branco de
+  separação cair dentro do bloco da primeira; sequencial também
+  separava blocos de faixa com branco. Regra única dos três:
+  respiro só o do painel (exatamente um antes/um depois);
+  `separator`/`blank`/`emit("")` com vista de faixa aberta não
+  entram, branco interno de texto multilinha colapsa na vista e
+  bloco de faixa nasce colado no anterior, na ordem. Resumo do
+  Atalho agrega motivo repetido (mesma causa em várias faixas sai
+  uma vez, nomes na ordem). Sem tag/release/PyPI/wiki; validação
+  no aparelho pendente.
 - **`_deliver` legado do tidal + erro de letras incompleto (sem
   publicar):** foto do Eduardo -- `_EngineTidal._deliver` com
   `unexpected keyword argument lyrics_separate_translation`, erro
