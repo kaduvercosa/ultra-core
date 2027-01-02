@@ -206,3 +206,33 @@ def test_renderer_superficie_completa_sem_branco_extra():
     assert "Baixando: X" in texto and "Concluído: X" in texto
     assert Bloco.secao(["a"]).texto == "a" and not Bloco.secao([])
     assert renderer.apresentacao is not None
+
+
+def test_gate_atalho_comum_buffer_resumo_e_erro_fatal():
+    # Gate antes duplicado em cada programa: intermediário não sai,
+    # resumo é o resultado; sem resumo, buffer sai inteiro no fim.
+    espelhado: list[str] = []
+    renderer, saida = tela(80)
+    renderer.terminal.espelho = lambda texto: espelhado.append(str(texto))
+    renderer.definir_atalho(True)
+    renderer.aviso("aviso intermediário")
+    renderer.erro("erro intermediário")
+    assert saida == []
+    assert espelhado  # banner do Atalho continua recebendo
+    renderer.resultado_atalho("resumo total")
+    renderer.aviso("tardio")
+    renderer.encerrar_atalho()
+    assert "".join(saida) == "resumo total\n"
+
+    renderer, saida = tela(80)
+    renderer.terminal.definir_atalho(True)
+    renderer.terminal.emit_always("erro fatal sem resumo")
+    renderer.encerrar_atalho()
+    assert "".join(saida) == "erro fatal sem resumo\n"
+
+    # Desligar antes do resumo descarrega (comando que não baixa).
+    renderer, saida = tela(80)
+    renderer.terminal.configure(atalho=True)
+    renderer.terminal.emit_always("listagem")
+    renderer.terminal.configure(atalho=False)
+    assert "".join(saida) == "listagem\n"

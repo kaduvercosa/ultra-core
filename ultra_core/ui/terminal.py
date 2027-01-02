@@ -249,6 +249,14 @@ class TerminalUI:
         self.ui_mode = ui_mode
         self.layout_interativo = layout_interativo
         self.print_lock = threading.RLock()
+        # Gate do Atalho (comum aos três, antes duplicado em cada
+        # programa): ligado, aviso/erro/log intermediário
+        # (emit_always) não imprime -- espelha p/ o banner e espera
+        # no buffer, descartado quando o resumo total sai e
+        # descarregado se o processo morrer antes dele.
+        self.atalho = False
+        self._atalho_buffer: list[tuple[str, str]] = []
+        self._atalho_resumo_emitido = False
         self._pending_status = False
         self._ultima_linha_vazia = False
         self._teve_saida = False
@@ -273,10 +281,14 @@ class TerminalUI:
         saida: Saida | None = None,
         ui_mode: str | None = None,
         layout_interativo: str | None = None,
+        espelho: Callable[[Any], None] | None = None,
+        atalho: bool | None = None,
     ) -> None:
         """Ajuste único no boot da CLI; ``None`` mantém o valor atual.
 
         ``color`` é o nome que o qobuz já usa; ``cor`` é o mesmo parâmetro.
+        ``espelho``/``atalho`` são o gate do Atalho comum aos três
+        (antes cada programa mantinha o seu fora do núcleo).
         """
         self._pending_status = False
         self._ultima_linha_vazia = False
@@ -315,6 +327,10 @@ class TerminalUI:
             if layout_interativo not in LAYOUTS_INTERATIVOS:
                 raise ValueError(f"layout interativo inválido: {layout_interativo}")
             self.layout_interativo = layout_interativo
+        if espelho is not None:
+            self.espelho = espelho
+        if atalho is not None:
+            self.definir_atalho(bool(atalho))
 
     @property
     def cor_ligada(self) -> bool:
@@ -529,9 +545,79 @@ class TerminalUI:
         self._emit_permanente(texto, end)
 
     def emit_always(self, texto: Any = "", end: str = "\n") -> None:
-        """Igual a :meth:`emit`, ignorando ``--quiet`` (erros, prompts)."""
+        """Igual a :meth:`emit`, ignorando ``--quiet`` (erros, prompts).
+
+        Com o gate do Atalho ligado, não imprime: espelha p/ o
+        banner e guarda no buffer (ver :meth:`definir_atalho`).
+        """
         self._espelhar(texto)
+        if self.atalho:
+            self._atalho_buffer.append((str(texto), end))
+            return
         self._emit_permanente(texto, end)
+
+    # -- gate do Atalho (comum aos três programas) ------------------------------
+    def definir_atalho(self, ligado: bool) -> None:
+        """Liga/desliga o gate sem perder linha guardada.
+
+        Ligar começa um resultado novo. Desligar antes do resumo
+        (comando que não baixa, ex.: ``fila listar --atalho``)
+        descarrega o buffer: aquilo era saída de verdade.
+        """
+        if ligado and not self.atalho:
+            self._atalho_buffer.clear()
+            self._atalho_resumo_emitido = False
+        elif not ligado and self.atalho and not self._atalho_resumo_emitido:
+            self._descarregar_buffer_atalho()
+        self.atalho = bool(ligado)
+
+    def _descarregar_buffer_atalho(self) -> None:
+        linhas = list(self._atalho_buffer)
+        self._atalho_buffer.clear()
+        with self.print_lock:
+            for texto, fim in linhas:
+                self._saida(texto, fim)
+                self._registrar(texto, fim)
+
+    def emitir_resultado_atalho(self, texto: Any = "", end: str = "\n") -> None:
+        """Imprime O resultado do Atalho (resumo total/texto final).
+
+        Descarta o buffer intermediário e marca o resumo emitido:
+        nada depois entra no resultado. Fora do Atalho, é um
+        ``emit_always`` comum.
+        """
+        self._atalho_buffer.clear()
+        self._atalho_resumo_emitido = True
+        estava = self.atalho
+        self.atalho = False
+        try:
+            self.emit_always(texto, end=end)
+        finally:
+            self.atalho = estava
+
+    def encerrar_saida_atalho(self) -> None:
+        """Fecha a saída do Atalho no fim do processo.
+
+        Resumo emitido: buffer tardio descartado. Sem resumo (erro
+        fatal, uso errado, login): o buffer é o resultado e sai
+        inteiro, em vez de resultado vazio.
+        """
+        if self.atalho and not self._atalho_resumo_emitido:
+            self._descarregar_buffer_atalho()
+        else:
+            self._atalho_buffer.clear()
+        self.atalho = False
+        self._atalho_resumo_emitido = False
+
+    def garantir_logging_atalho(self) -> None:
+        """Handler de log com gate instalado na raiz, nível preservado.
+
+        Sem ele o logging cai no ``lastResort`` do stdlib e escreve
+        direto no stderr, vazando do resultado do Atalho.
+        """
+        raiz = logging.getLogger()
+        if not any(isinstance(h, _HandlerTerminal) for h in raiz.handlers):
+            self.install_logging(level=raiz.level or None)
 
     def emit_json(self, dados: Any) -> None:
         """JSON (UTF-8, recuo 2) no stdout, mesmo com ``--quiet``."""
@@ -2192,6 +2278,22 @@ def limpar_linha_viva() -> None:
 def renderer() -> Any:
     """Renderer único da instância padrão (ver TerminalUI.renderer)."""
     return padrao.renderer()
+
+
+def definir_atalho(ligado: bool) -> None:
+    padrao.definir_atalho(ligado)
+
+
+def emitir_resultado_atalho(texto: Any = "", end: str = "\n") -> None:
+    padrao.emitir_resultado_atalho(texto, end=end)
+
+
+def encerrar_saida_atalho() -> None:
+    padrao.encerrar_saida_atalho()
+
+
+def garantir_logging_atalho() -> None:
+    padrao.garantir_logging_atalho()
 
 
 def run_in_executor(loop: Any, executor: Any, fn: Callable[..., Any], *args: Any) -> Any:

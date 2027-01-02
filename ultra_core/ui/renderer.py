@@ -271,6 +271,19 @@ class Renderer:
     def resumo_downloads(self, kind: Any, name: Any, success: int, total: int, **kwargs: Any) -> None:
         self.terminal.summary_downloads(kind, name, success, total, **kwargs)
 
+    # -- gate do Atalho (comum aos três) -----------------------------------------
+    def definir_atalho(self, ligado: bool) -> None:
+        """Liga o gate: intermediário espelha/bufferiza, só o resumo sai."""
+        self.terminal.definir_atalho(ligado)
+        if ligado:
+            self.terminal.garantir_logging_atalho()
+
+    def resultado_atalho(self, texto: Any = "") -> None:
+        self.terminal.emitir_resultado_atalho(texto)
+
+    def encerrar_atalho(self) -> None:
+        self.terminal.encerrar_saida_atalho()
+
     def separador(self) -> None:
         """Respiro de seção: um branco, nunca dois, nunca dentro da faixa."""
         self.terminal.separator()

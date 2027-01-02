@@ -17,7 +17,14 @@
   juntam pelo renderer, estado vestigial de separação de bloco
   apagado e `Apresentacao.emitir`/`EmissorOrdenado` (via
   `Renderer.emissor_ordenado`) passam pelo mesmo caminho.
-  Compatibilidade total das portas antigas
+  Gate do Atalho comum centralizado no núcleo
+  (`TerminalUI.definir_atalho/emitir_resultado_atalho/
+  encerrar_saida_atalho/garantir_logging_atalho`, `configure
+  (espelho=, atalho=)`, `Renderer.definir_atalho/resultado_atalho/
+  encerrar_atalho`): intermediário espelha e bufferiza, resumo é
+  o resultado, sem resumo o buffer sai inteiro -- antes duplicado
+  em qobuz (`EstadoUI`/`_definir_atalho`) e tidal
+  (`_suprimir_atalho`). Compatibilidade total das portas antigas
   (`TerminalUI`/`Apresentacao`/`Painel`/fachada) p/ clone
   desencontrado; migração dos programas é trocar desenho/respiro
   próprio pelo Renderer. Testes de contrato snapshot
