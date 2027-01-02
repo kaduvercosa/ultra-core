@@ -157,6 +157,29 @@ def test_descendente_com_subpasta_de_disco_renomeia(tmp_path):
         assert (destino / nome / "01.flac").is_file()
 
 
+def test_descendente_rotulo_disco_com_texto_recusa(tmp_path):
+    # "DVD 1 - Ao vivo" é coleção independente, não disco do álbum:
+    # o scan agrupa por prefixo, o renomeio exige rótulo estrito.
+    origem = _pasta(tmp_path, "Disco")
+    _pasta(tmp_path, "Disco", "DVD 1 - Ao vivo", arquivo="video.mp4")
+    destino = origem / "24"
+    assert renomear_pasta_seguro(str(origem), str(destino)) == str(origem)
+    assert (origem / "DVD 1 - Ao vivo" / "video.mp4").is_file()
+    assert not destino.exists()
+
+
+def test_aninhado_com_symlink_no_ultimo_componente_recusa(tmp_path):
+    # Origem symlink p/ dentro do destino: trocar no alvo real
+    # quebraria o link; recusa sem tocar em nada.
+    destino = tmp_path / "Album" / "16"
+    alvo = _pasta(destino, "Faixas")
+    origem = tmp_path / "Album" / "24"
+    origem.symlink_to(alvo, target_is_directory=True)
+    assert renomear_pasta_seguro(str(origem), str(destino)) == str(origem)
+    assert origem.is_symlink()
+    assert (alvo / "01.flac").is_file()
+
+
 def test_descendente_makedirs_falho_restaura_origem(tmp_path, monkeypatch):
     origem = _pasta(tmp_path, "Disco")
     destino = origem / "24" / "FLAC"

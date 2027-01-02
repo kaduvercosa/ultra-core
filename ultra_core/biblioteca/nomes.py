@@ -72,8 +72,16 @@ _MARCADOR_ESTADO_RE = re.compile(r"^\s*\[(IN PROGRESS|INCOMPLETE)\]\s*", re.IGNO
 _PASTA_DISCO_RE = re.compile(r"^(?:cd|dis[ck]o?|dvd)[\s._-]*\d+\b", re.IGNORECASE)
 
 
-def eh_pasta_disco(nome: str) -> bool:
-    """Subpasta de multi-disco pelo nome (``CD 01``, ``DVD 1``...)."""
+def eh_pasta_disco(nome: str, *, estrito: bool = False) -> bool:
+    """Subpasta de multi-disco pelo nome (``CD 01``, ``DVD 1``...).
+
+    ``estrito`` exige o nome inteiro só o rótulo de disco: o scan
+    agrupa por prefixo (``DVD 1 - Ao vivo`` entra no álbum), mas o
+    renomeio seguro não pode tratar coleção independente com esse
+    nome como disco e deslocá-la junto (Devin qobuz #178).
+    """
+    if estrito:
+        return bool(re.fullmatch(r"(?i)(?:cd|dis[ck]o?|dvd)[\s._-]*\d+", str(nome or "")))
     return bool(_PASTA_DISCO_RE.match(str(nome or "")))
 
 
@@ -231,7 +239,7 @@ def _renomear_pasta_aninhada(
                 for nome in os.listdir(_origem_abs)
                 if os.path.isdir(os.path.join(_origem_abs, nome))
                 and nome != _rel_destino[0]
-                and not eh_pasta_disco(nome)
+                and not eh_pasta_disco(nome, estrito=True)
             ]
         except OSError:
             return origem
@@ -367,6 +375,17 @@ def renomear_pasta_seguro(
         return origem
     _ancestral = _origem_real.startswith(_destino_real + os.sep)
     _descendente = _destino_real.startswith(_origem_real + os.sep)
+    if (_ancestral or _descendente) and (os.path.islink(origem) or os.path.islink(destino)):
+        # Troca aninhada no alvo real quebraria o link do último
+        # componente (origem/destino symlink p/ dentro do outro):
+        # recusa sem tocar; renomear o link em si é o caminho irmão.
+        if avisar is not None:
+            avisar(
+                "Pasta de destino já existe e não foi sobrescrita: "
+                f"{os.path.basename(destino)} (mantida "
+                f"{os.path.basename(origem)})"
+            )
+        return origem
     if _ancestral or _descendente:
         _final = _renomear_pasta_aninhada(_origem_real, _destino_real, ancestral=_ancestral, avisar=avisar)
         if _final == _destino_real:
