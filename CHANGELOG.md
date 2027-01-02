@@ -13,7 +13,11 @@
   de destino existente) e renomeava a raiz inteira; deezer varria
   conteúdo alheio p/ dentro do destino aninhado. Irmãos consomem
   via `getattr` (núcleo antigo mantém o comportamento anterior até
-  o pin subir). Sem tag/release/PyPI/wiki.
+  o pin subir). Revisão do espelho no qobuz (Devin #178) apertou:
+  subpasta de disco no renomeio é rótulo estrito (`DVD 1 - Ao vivo`
+  é coleção independente, não disco) e troca aninhada com symlink
+  no último componente recusa sem quebrar o link. Sem
+  tag/release/PyPI/wiki.
 - **Pasta padrão formato+qualidade centralizada (sem publicar):**
   pastas igual ao qobuz (`[FLAC 24/48]`) nos três, cálculo só no
   núcleo -- `qualidade_de_registro`/`taxa_para_hz` (taxa kHz ou Hz,
