@@ -104,6 +104,12 @@ class Bloco:
     linhas: tuple[str, ...]
     tipo: TipoBloco = TipoBloco.SECAO
 
+    def __post_init__(self) -> None:
+        if self.tipo is TipoBloco.FAIXA:
+            # Bloco de faixa pronto também não tem branco interno:
+            # nem composto fora da vista ele chega ao terminal.
+            object.__setattr__(self, "linhas", tuple(linha for linha in self.linhas if linha.strip()))
+
     @classmethod
     def painel(cls, conteudo: Any) -> Bloco:
         return cls(_linhas_de(conteudo), TipoBloco.PAINEL)
@@ -140,8 +146,11 @@ def respiro_entre(anterior: TipoBloco, seguinte: TipoBloco) -> bool:
     """Há linha em branco entre dois blocos vizinhos?
 
     Só não há entre blocos de faixa (colados, na ordem) nem colado
-    em linha comum; painel e seção sempre respiram um branco.
+    em linha comum; painel sempre respira um branco, inclusive
+    junto de linha comum no mesmo lote.
     """
+    if TipoBloco.PAINEL in (anterior, seguinte):
+        return True
     if TipoBloco.LINHA in (anterior, seguinte):
         return False
     return not (anterior is TipoBloco.FAIXA and seguinte is TipoBloco.FAIXA)
@@ -354,10 +363,13 @@ class Renderer:
 
         from ultra_core.ui.emissor import EmissorOrdenado
 
+        # Linha viva só com superfície apagável: saída redirecionada
+        # não grava aviso temporário como linha permanente no arquivo.
+        viva = self.linha_viva if self.terminal.suporta_linha_viva() else None
         return EmissorOrdenado(
             grupos,
             emitir=lambda bloco: self.emitir(bloco),
-            linha_viva=self.linha_viva,
+            linha_viva=viva,
             limpar_viva=self.limpar_linha_viva,
             texto_viva=texto_viva,
             espera_viva_s=espera_viva_s,

@@ -623,6 +623,13 @@ class TerminalUI:
         """JSON (UTF-8, recuo 2) no stdout, mesmo com ``--quiet``."""
         self.emit_always(json.dumps(dados, ensure_ascii=False, indent=2, default=str))
 
+    def suporta_linha_viva(self) -> bool:
+        """Há superfície interativa apagável p/ o slot vivo?"""
+        try:
+            return bool(sys.stdout.isatty())
+        except Exception:
+            return False
+
     def limpar_linha_viva(self) -> None:
         """Apaga o slot vivo (etapa/demora) sem avançar linha."""
         with self.print_lock:

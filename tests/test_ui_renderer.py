@@ -35,6 +35,16 @@ def test_respiro_entre_tipos_de_bloco():
     assert respiro_entre(secao, secao) and respiro_entre(painel, painel)
     assert not respiro_entre(faixa, faixa)
     assert not respiro_entre(linha, secao) and not respiro_entre(secao, linha)
+    # Painel respira até junto de linha comum no mesmo lote (devin #136).
+    assert respiro_entre(painel, linha) and respiro_entre(linha, painel)
+    assert juntar_blocos(Bloco.painel(["╭─ P ─╮", "╰─────╯"]), Bloco.linha("depois")) == (
+        "╭─ P ─╮\n╰─────╯\n\ndepois"
+    )
+    # Bloco de faixa pronto: branco interno some (devin #136).
+    assert Bloco.faixa(["Baixando: A", "", "Concluído: A"]).linhas == (
+        "Baixando: A",
+        "Concluído: A",
+    )
 
 
 def test_juntar_blocos_por_tipo_sem_branco_nas_pontas():
@@ -130,8 +140,9 @@ def test_emitir_chamadas_separadas_respira_uma_vez():
     )
 
 
-def test_emissor_ordenado_ligado_ao_renderer():
+def test_emissor_ordenado_ligado_ao_renderer(monkeypatch):
     renderer, saida = tela(80)
+    monkeypatch.setattr(renderer.terminal, "suporta_linha_viva", lambda: True)
     relogio = [0.0]
     emissor = renderer.emissor_ordenado(
         [("album", Bloco.painel(["╭─ ÁLBUM ─╮", "╰─────────╯"]), ["a", "b"])],
@@ -236,3 +247,19 @@ def test_gate_atalho_comum_buffer_resumo_e_erro_fatal():
     renderer.terminal.emit_always("listagem")
     renderer.terminal.configure(atalho=False)
     assert "".join(saida) == "listagem\n"
+
+
+def test_emissor_sem_tty_nao_grava_aviso_temporario():
+    # Saída redirecionada: nada de "[*] processando…" no arquivo (devin #136).
+    renderer, saida = tela(80)
+    relogio = [0.0]
+    emissor = renderer.emissor_ordenado(
+        [("album", None, ["a"])],
+        texto_viva=lambda: "processando…",
+        relogio=lambda: relogio[0],
+    )
+    relogio[0] = 6.0
+    assert emissor.verificar_linha_viva() is False
+    emissor.concluir("a", Bloco.secao(["item a"]))
+    assert "".join(saida) == "item a\n"
+    emissor.finalizar()
