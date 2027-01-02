@@ -831,7 +831,7 @@ pytest com cobertura sempre medida (`pytest-cov` no extra `dev`,
 `--cov=ultra_core` no `addopts`, piso de 74% em
 `[tool.coverage.report]` logo abaixo dos 75,63% medidos em
 2026-12-20 -- cair abaixo derruba a suíte; subir o piso quando a
-cobertura subir, nunca baixar para acomodar queda), Ruff
+cobertura subir, nunca baixar para acomodar queda). Instrumento fixo `core = "ctrace"` + piso explícito do coverage no extra `dev` (`>=7.18.1` no 3.11+, `>=7.16.2,<7.17` no 3.10, fora do iOS): sysmon do 3.14+ diverge do ctrace que calibrou o piso (coveragepy #2303) e release do coverage não muda o número sozinho; meta intacta. Ruff
 `E,W,F,I,B,SIM,C4,RET,PIE,RUF,UP` (fora só RUF001-003, unicode pt-BR
 intencional, SIM905 das stopwords e E501 por arquivo nas
 strings-conteúdo HTML/TTML; baseline zerado em 2026-12-20; piso

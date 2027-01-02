@@ -50,7 +50,7 @@ jobs:
       # dev; se ele ganhar dependência de teste nova, replicar aqui.
       # Sem --upgrade pip: o pip do setup-python já basta.
       - name: Instala o pacote e só as dependências de teste
-        run: python -m pip install -e . "pytest>=9,<10" pytest-cov
+        run: python -m pip install -e . "pytest>=9,<10" pytest-cov "coverage>=7.18.1; python_version >= '3.11' and sys_platform != 'ios'" "coverage>=7.16.2,<7.17; python_version < '3.11' and sys_platform != 'ios'"
 
       - name: Testes
         if: matrix.python-version != '3.12'

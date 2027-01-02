@@ -30,6 +30,22 @@
   sondam os arquivos da pasta e nomeiam pelo disco, sem dividir o
   álbum misto. Irmãos consomem o contrato; clone antigo sem as
   chaves novas continua igual. Sem tag/release/PyPI/wiki.
+- **Cobertura: instrumento fixo ctrace + piso explícito (sem
+  publicar):** `core = "ctrace"` em `[tool.coverage.run]` -- mesmo
+  instrumento em toda perna/local que o da perna Linux 3.12 que
+  sobe pro Codecov e calibrou o piso; sem isto o Python 3.14+
+  media com sysmon (padrão novo), que diverge do ctrace (linha
+  após `async for` que levanta conta como executada, coveragepy
+  #2303; com branch, parcial falso na saída por raise). Piso de
+  versão explícito do coverage no extra `dev`
+  (`coverage>=7.18.1` no Python 3.11+; no 3.10
+  `coverage>=7.16.2,<7.17`, última linha que ainda o suporta;
+  fora do iOS p/ não forçar wheel compilada no a-Shell, onde sem
+  extensão C cai p/ pytrace com aviso), p/ um release do coverage
+  não mudar o número sem mudança de código. Meta intacta
+  (74% project / 60% patch, `fail_under` igual): subir com
+  testes reais, nunca baixar p/ fechar check. Contrato em
+  `tests/test_cobertura_ctrace.py`. Sem tag/release/PyPI/wiki.
 - **Renderer: respiro do Booklet, coerência da faixa e viva de
   espera (sem publicar):** fotos do qobuz -- faltava branco entre
   `Concluído: Digital Booklet` e o primeiro `Baixando`, o paralelo
