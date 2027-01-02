@@ -8,6 +8,7 @@ qobuz-dl-ultra, de onde esta leitura veio).
 from __future__ import annotations
 
 import struct
+from collections.abc import Iterable
 
 
 def image_mime(data: bytes) -> str:
@@ -107,3 +108,48 @@ def imagem_quadrada(
     if largura <= 0 or altura <= 0:
         return False
     return abs(largura - altura) <= tolerancia * max(largura, altura)
+
+
+def capa_candidata_substitui(
+    existentes: Iterable[bytes | None] | bytes | None,
+    candidata: bytes | None,
+) -> tuple[bool, str]:
+    """``(deve_trocar, motivo)`` da capa embutida, sem rebaixar.
+
+    Regra única dos irmãos (referência: qobuz-dl-ultra
+    ``should_replace_embedded_cover``), p/ completar existente/
+    retroativo: sem capa atual a candidata entra; com capa atual,
+    só substitui se tiver mais pixels que TODAS as embutidas e não
+    trocar uma quadrada por uma cortada/esticada. Dimensão ilegível
+    (candidata ou atual) preserva a atual -- completar nunca
+    rebaixa o embed que já estava entregue. ``motivo`` é ``""``
+    quando a comparação foi decisiva, ``"unreadable"`` ou
+    ``"not_square"`` quando ela barrou a troca, p/ o relato não
+    dizer que a atual "já é melhor" sem prova. Tamanho de embed
+    configurado/``--force`` explícito é decisão de quem chama:
+    este helper é a guarda do completar, não do pedido explícito.
+    """
+    if not candidata:
+        return False, "unreadable"
+    dimensoes_candidata = dimensoes_imagem(candidata)
+    if not dimensoes_candidata:
+        return False, "unreadable"
+    if existentes is None:
+        atuais: list[bytes] = []
+    elif isinstance(existentes, (bytes, bytearray)):
+        atuais = [bytes(existentes)] if existentes else []
+    else:
+        atuais = [bytes(atual) for atual in existentes if atual]
+    if not atuais:
+        return True, ""
+    areas: list[int] = []
+    alguma_quadrada = False
+    for atual in atuais:
+        dimensoes = dimensoes_imagem(atual)
+        if not dimensoes:
+            return False, "unreadable"
+        areas.append(dimensoes[0] * dimensoes[1])
+        alguma_quadrada = alguma_quadrada or imagem_quadrada(dimensoes)
+    if alguma_quadrada and not imagem_quadrada(dimensoes_candidata):
+        return False, "not_square"
+    return dimensoes_candidata[0] * dimensoes_candidata[1] > max(areas), ""

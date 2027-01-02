@@ -1155,6 +1155,13 @@ _CHAVES_FALTARAM = ("faltaram", "faixas_que_faltaram", "faixas_faltaram", "falha
 _CHAVES_MOTIVO = ("motivo", "erro", "mensagem", "detalhe")
 _CHAVES_TIPO = ("tipo", "type")
 _CHAVES_DURACAO = ("duracao_s", "duracao_segundos", "tempo_s")
+# Estados por faixa dos irmãos e do pipeline compartilhado
+# (pronta/ja_existia/parcial/falha): o mesmo desfecho com outro
+# nome não pode sumir da contagem nem do retry.
+_ESTADOS_NOVAS = ("baixada", "baixado", "pronta", "pronto", "concluida", "concluída")
+_ESTADOS_JA_ESTAVAM = ("existente", "existentes", "ja_existia", "já existia", "existing")
+_ESTADOS_FALHA = ("falha", "falhou", "erro", "failed", "error")
+_ESTADOS_PARCIAL = ("parcial", "incompleta", "incompleto", "partial")
 
 
 def _primeiro_inteiro(dados: Mapping[str, Any], chaves: Iterable[str]) -> int:
@@ -1339,11 +1346,27 @@ def detalhe_incompleto(detalhe: Mapping[str, Any] | None) -> bool:
     """
     if not isinstance(detalhe, Mapping) or not detalhe:
         return False
-    if detalhe.get("ok") is False or _inteiro(detalhe.get("falhas")) or detalhe.get("faltaram"):
+    if (
+        detalhe.get("ok") is False
+        or _inteiro(detalhe.get("falhas"))
+        or detalhe.get("faltaram")
+        or detalhe.get("parciais")
+    ):
+        return True
+    # Incompleto explícito do dono (todas as faixas presentes, mas
+    # tags/capa/letra por completar) é registrável mesmo com
+    # prontas == total: sem isto a normalização apagava a marca e
+    # fila/Atalho/retry tratavam o incompleto como sucesso.
+    if detalhe.get("incompleto") is True or detalhe.get("parcial") is True:
         return True
     itens = detalhe.get("itens")
     if isinstance(itens, list) and any(
-        _falta_provada_da_fonte(item) for item in itens if isinstance(item, Mapping)
+        _falta_provada_da_fonte(item)
+        or item.get("incompleto") is True
+        or item.get("parcial") is True
+        or str(item.get("estado") or item.get("status") or "").strip().lower() in _ESTADOS_PARCIAL
+        for item in itens
+        if isinstance(item, Mapping)
     ):
         return True
     if "incompleto" in detalhe:
@@ -1407,6 +1430,7 @@ def detalhe_do_resultado(dados: Mapping[str, Any] | None, *, tipo_link: str = ""
         "prontas": 0,
         "total": 0,
         "faltaram": [],
+        "parciais": [],
         "motivo": "",
         "login_expirado": False,
         "duracao_s": 0.0,
@@ -1464,13 +1488,24 @@ def detalhe_do_resultado(dados: Mapping[str, Any] | None, *, tipo_link: str = ""
             _primeiro_inteiro(dados, sinonimos),
             sum(_primeiro_inteiro(item, sinonimos) for item in com_itens),
         )
-    # Item por faixa com ``estado`` (Deezer) também conta: baixada é
-    # nova, existente já estava -- vale a maior leitura, sem dobrar
-    # com a raiz que já somou as mesmas faixas.
-    estados = [str(item.get("estado") or "").strip().lower() for item in com_itens]
-    detalhe["novas"] = max(detalhe["novas"], estados.count("baixada") + estados.count("baixado"))
-    detalhe["ja_estavam"] = max(
-        detalhe["ja_estavam"], estados.count("existente") + estados.count("existentes")
+    # Item por faixa com ``estado``/``status`` também conta: baixada/
+    # pronta é nova, existente/ja_existia já estava, parcial é falta
+    # registrável (áudio presente, completar pendente) -- vale a
+    # maior leitura, sem dobrar com a raiz que já somou as faixas.
+    estados = [str(item.get("estado") or item.get("status") or "").strip().lower() for item in com_itens]
+    novas_estado = sum(estados.count(estado) for estado in _ESTADOS_NOVAS)
+    ja_estado = sum(estados.count(estado) for estado in _ESTADOS_JA_ESTAVAM)
+    falhas_estado = sum(estados.count(estado) for estado in _ESTADOS_FALHA)
+    parciais_estado = sum(estados.count(estado) for estado in _ESTADOS_PARCIAL)
+    # Presença provada pelos estados, separada dos agregados: o
+    # agregado ``novas``/``ja_estavam`` do dono pode já incluir o
+    # áudio parcial, e somar parcial por cima contava a mesma
+    # faixa duas vezes (total 2 virava 3/3 -- devin #133).
+    presentes_estado = novas_estado + ja_estado + parciais_estado
+    detalhe["novas"] = max(detalhe["novas"], novas_estado)
+    detalhe["ja_estavam"] = max(detalhe["ja_estavam"], ja_estado)
+    incompleto_explicito = any(
+        fonte.get("incompleto") is True or fonte.get("parcial") is True for fonte in [dados, *com_itens]
     )
     # Prontas por fonte: exatas são prontas explícitas OU
     # novas+ja_estavam; só novas (ou só ja_estavam) informadas são
@@ -1487,12 +1522,21 @@ def detalhe_do_resultado(dados: Mapping[str, Any] | None, *, tipo_link: str = ""
         bool(prontas_itens) and all(exata for _valor, exata in prontas_itens)
     )
     if any(estados):
-        # Estado por faixa é contagem real: prontas cobre novas +
-        # já estavam mesmo sem a raiz informar; todos os itens com
-        # estado conhecido fecham a contagem.
+        # Estado por faixa é contagem real de presença (pronta +
+        # já existia + parcial presente), reconciliada com o
+        # agregado pela maior leitura -- nunca somando as duas
+        # fontes das mesmas faixas. Todos os itens com estado
+        # conhecido fecham a contagem.
+        detalhe["prontas"] = max(detalhe["prontas"], presentes_estado)
+        # Novas e já-estavam reconciliadas são categorias distintas:
+        # a soma é piso de presença mesmo quando a lista por estado
+        # detalha só parte do álbum (agregado novas=2 + item
+        # ja_existia de total 3 = 3 presentes, não falta inventada
+        # p/ retry -- devin #133). Parcial fora do piso: o agregado
+        # pode já incluí-la.
         detalhe["prontas"] = max(detalhe["prontas"], detalhe["novas"] + detalhe["ja_estavam"])
         if all(
-            estado in ("baixada", "baixado", "existente", "existentes", "falha", "falhou", "erro")
+            estado in _ESTADOS_NOVAS + _ESTADOS_JA_ESTAVAM + _ESTADOS_FALHA + _ESTADOS_PARCIAL
             for estado in estados
         ):
             detalhe["contagem_completa"] = True
@@ -1509,19 +1553,31 @@ def detalhe_do_resultado(dados: Mapping[str, Any] | None, *, tipo_link: str = ""
     )
     faltaram: list[dict[str, str]] = []
     vistos: set[tuple[str, str]] = set()
-    # Dono que detalha por faixa (Deezer): item ``estado: falha`` com
-    # nome/erro é a faixa que faltou, mesmo sem lista ``faltaram``.
-    for item in com_itens:
-        if str(item.get("estado") or "").strip().lower() in ("falha", "falhou", "erro"):
+    # Dono que detalha por faixa: item ``estado: falha`` com nome/
+    # erro é a faixa que faltou, mesmo sem lista ``faltaram``;
+    # ``estado: parcial`` é faixa presente por completar -- lista
+    # própria (``parciais``), nunca faixa faltando nem falha, p/
+    # total/resumo não inflarem nem chamarem o áudio entregue de
+    # ausente.
+    parciais: list[dict[str, str]] = []
+    vistos_parciais: set[tuple[str, str]] = set()
+    for item, estado in zip(com_itens, estados, strict=True):
+        if estado in _ESTADOS_FALHA or estado in _ESTADOS_PARCIAL:
             rotulo = _nome_do_detalhe(item)
             motivo_item = _texto_seguro(
                 next((item[chave] for chave in _CHAVES_MOTIVO if _texto(item.get(chave))), ""), 300
             )
-            if rotulo or motivo_item:
-                chave_falta = (rotulo, motivo_item)
-                if chave_falta not in vistos:
-                    vistos.add(chave_falta)
-                    faltaram.append({"nome": rotulo, "rotulo": rotulo, "motivo": motivo_item})
+            if not (rotulo or motivo_item):
+                continue
+            chave_falta = (rotulo, motivo_item)
+            if estado in _ESTADOS_PARCIAL:
+                if chave_falta not in vistos_parciais:
+                    vistos_parciais.add(chave_falta)
+                    parciais.append({"nome": rotulo, "rotulo": rotulo, "motivo": motivo_item})
+            elif chave_falta not in vistos:
+                vistos.add(chave_falta)
+                faltaram.append({"nome": rotulo, "rotulo": rotulo, "motivo": motivo_item})
+    detalhe["parciais"] = parciais
     for fonte in [*com_itens, dados]:
         for falta in _faltaram_do_detalhe(fonte):
             chave_falta = (falta["rotulo"], falta["motivo"])
@@ -1555,6 +1611,15 @@ def detalhe_do_resultado(dados: Mapping[str, Any] | None, *, tipo_link: str = ""
         _falta_provada_da_fonte(dados),
         sum(_falta_provada_da_fonte(item) for item in com_itens),
     )
+    if parciais_estado and detalhe["total"]:
+        # ``prontas`` agregada pode contar só as finalizadas: a
+        # diferença p/ o total inclui a parcial PRESENTE, que não
+        # é áudio ausente. Ausente provado é no máximo o que sobra
+        # do total depois da presença/falha por estado (devin
+        # #133: total 2, prontas 1, pronta+parcial = 2/2, sem
+        # falha inventada nem total inflado).
+        ausente_maximo = max(detalhe["total"] - presentes_estado - falhas_estado, 0)
+        falta_provada = min(falta_provada, ausente_maximo)
     if falta_provada:
         detalhe["falhas"] = max(detalhe["falhas"], falta_provada)
         detalhe["ok"] = False
@@ -1600,7 +1665,19 @@ def detalhe_do_resultado(dados: Mapping[str, Any] | None, *, tipo_link: str = ""
     if detalhe["contagem_completa"] and total_conhecido and detalhe["prontas"] < detalhe["total"]:
         detalhe["falhas"] = max(detalhe["falhas"], detalhe["total"] - detalhe["prontas"])
         detalhe["ok"] = False
-    detalhe["incompleto"] = bool(detalhe["ok"] is False or detalhe["falhas"] or detalhe["faltaram"])
+    if incompleto_explicito or parciais_estado or detalhe["parciais"]:
+        # Dono declarou incompleto/parcial: vence até um ``ok: true``
+        # contraditório da mesma fonte -- retry completa o que falta
+        # em vez de a fila apagar o item como sucesso.
+        detalhe["ok"] = False
+    detalhe["incompleto"] = bool(
+        detalhe["ok"] is False
+        or detalhe["falhas"]
+        or detalhe["faltaram"]
+        or detalhe["parciais"]
+        or incompleto_explicito
+        or parciais_estado
+    )
     motivo_minusculo = str(detalhe["motivo"]).lower()
     if any(
         marca in motivo_minusculo
@@ -1618,6 +1695,7 @@ def motivo_do_detalhe(detalhe: Mapping[str, Any], programa_nome: str = "") -> st
     de saída sozinho não é motivo para quem lê a fila depois.
     """
     faltaram = detalhe.get("faltaram") if isinstance(detalhe.get("faltaram"), list) else []
+    parciais = detalhe.get("parciais") if isinstance(detalhe.get("parciais"), list) else []
     prontas = _inteiro(detalhe.get("prontas"))
     total = _inteiro(detalhe.get("total"))
     motivo = _texto(detalhe.get("motivo"))
@@ -1642,6 +1720,39 @@ def motivo_do_detalhe(detalhe: Mapping[str, Any], programa_nome: str = "") -> st
         if motivo_faixa:
             falta += f": {motivo_faixa}"
         partes.append(falta)
+        if parciais:
+            partes.append(
+                f"falta completar {len(parciais)} faixa"
+                if len(parciais) == 1
+                else f"faltam completar {len(parciais)} faixas"
+            )
+        return "; ".join(partes)
+    if parciais or (detalhe_incompleto(detalhe) and total and total <= prontas):
+        # Todas as faixas presentes, mas incompletas (tags/capa/
+        # letra por completar): motivo diz isso, nunca "não baixou".
+        partes = []
+        if total and prontas and detalhe.get("contagem_completa") is not False:
+            partes.append(f"parcial: {prontas}/{total} faixas presentes")
+        elif prontas:
+            partes.append(f"parcial: pelo menos {prontas} faixa(s) presente(s)")
+        if parciais:
+            primeira = parciais[0] if isinstance(parciais[0], dict) else {}
+            rotulo = _texto(primeira.get("rotulo") or primeira.get("nome"))
+            motivo_faixa = _texto(primeira.get("motivo")) or motivo
+            completar = (
+                f"falta completar {len(parciais)} faixa"
+                if len(parciais) == 1
+                else f"faltam completar {len(parciais)} faixas"
+            )
+            if rotulo:
+                completar += f" ({rotulo})"
+            if motivo_faixa:
+                completar += f": {motivo_faixa}"
+            partes.append(completar)
+        elif motivo:
+            partes.append(motivo)
+        else:
+            partes.append("download incompleto; rode udl retry para completar")
         return "; ".join(partes)
     if detalhe_incompleto(detalhe) and total > prontas:
         # Incompleto só com contagens (sem lista do que faltou): o

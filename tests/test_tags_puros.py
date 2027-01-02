@@ -6,6 +6,7 @@ from test_tags_escrita import VOCAB_QOBUZ, jpeg_minimo, png_minimo
 from ultra_core.tags import (
     OpcoesTags,
     VocabularioServico,
+    capa_candidata_substitui,
     dimensoes_imagem,
     dividir_multi,
     image_mime,
@@ -116,6 +117,26 @@ class TestCapa:
         assert imagem_quadrada(png_minimo(600, 600))
         assert not imagem_quadrada(b"lixo")
         assert not imagem_quadrada(None)
+
+    def test_capa_candidata_nunca_rebaixa_embed(self):
+        # Completar existente: candidata menor/igual não troca a
+        # embutida entregue; maior troca; sem atual entra.
+        assert capa_candidata_substitui(png_minimo(3000, 3000), png_minimo(600, 600)) == (False, "")
+        assert capa_candidata_substitui(png_minimo(600, 600), png_minimo(600, 600)) == (False, "")
+        assert capa_candidata_substitui(png_minimo(600, 600), png_minimo(3000, 3000)) == (True, "")
+        assert capa_candidata_substitui(None, png_minimo(600, 600)) == (True, "")
+        # Quadrada atual não vira cortada com mais pixels; ilegível
+        # preserva a atual com motivo nomeado.
+        assert capa_candidata_substitui(png_minimo(600, 600), png_minimo(2000, 1000)) == (
+            False,
+            "not_square",
+        )
+        assert capa_candidata_substitui(b"lixo", png_minimo(3000, 3000)) == (False, "unreadable")
+        assert capa_candidata_substitui(png_minimo(600, 600), b"lixo") == (False, "unreadable")
+        # Várias embutidas: precisa superar todas.
+        assert capa_candidata_substitui(
+            [png_minimo(600, 600), png_minimo(3000, 3000)], png_minimo(1000, 1000)
+        ) == (False, "")
 
 
 class TestLinks:

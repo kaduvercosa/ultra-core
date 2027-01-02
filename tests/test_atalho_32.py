@@ -928,3 +928,97 @@ def test_atual_nunca_maior_que_total_nas_primitivas():
     assert all("08/01" not in tela and "8/1" not in tela for tela in telas)
     assert "08 · Blue Moon" in telas
     assert "Buscando letra · faixa 08" in telas
+
+
+def test_detalhe_incompleto_explicito_e_estado_parcial_do_pipeline():
+    # Todas presentes, mas por completar: incompleto explícito do
+    # dono não pode ser apagado pela normalização (prontas == total
+    # virava sucesso e o retry perdia o item).
+    detalhe = detalhe_do_json(
+        {"total": 2, "prontas": 2, "ja_estavam": 2, "incompleto": True, "motivo": "tags por completar"}
+    )
+    assert detalhe_incompleto(detalhe) and eh_parcial(detalhe)
+    assert detalhe["ok"] is False and detalhe["incompleto"] is True
+
+    # Estados do pipeline por faixa: ja_existia/pronta contam e
+    # parcial é lista própria (presente por completar), não falha
+    # nem faixa faltando -- total não infla.
+    detalhe = detalhe_do_json(
+        {
+            "total": 3,
+            "itens": [
+                {"nome": "Artista — Um", "estado": "ja_existia"},
+                {"nome": "Artista — Dois", "estado": "parcial", "motivo": "letra não gravada"},
+                {"nome": "Artista — Três", "estado": "pronta"},
+            ],
+        }
+    )
+    assert detalhe["novas"] == 1 and detalhe["ja_estavam"] == 1
+    assert detalhe["prontas"] == 3 and detalhe["total"] == 3
+    assert detalhe["falhas"] == 0 and detalhe["faltaram"] == []
+    assert detalhe["parciais"] == [
+        {"nome": "Artista — Dois", "rotulo": "Artista — Dois", "motivo": "letra não gravada"}
+    ]
+    assert detalhe_incompleto(detalhe) and eh_parcial(detalhe)
+
+
+def test_parcial_com_agregado_nao_infla_total_devin_133(tmp_path):
+    # Devin #133: agregado + estados das MESMAS faixas não somam.
+    # novas já incluindo a parcial, ou prontas só das finalizadas:
+    # nos dois formatos são 2 presentes, 1 por completar, 0 ausente.
+    itens = [
+        {"nome": "Artista — Um", "estado": "pronta"},
+        {"nome": "Artista — Dois", "estado": "parcial", "motivo": "letra não gravada"},
+    ]
+    for agregado in ({"novas": 2}, {"prontas": 1}):
+        detalhe = detalhe_do_json({"total": 2, "itens": itens, **agregado})
+        assert detalhe["prontas"] == 2 and detalhe["total"] == 2
+        assert detalhe["falhas"] == 0 and detalhe["faltaram"] == []
+        assert len(detalhe["parciais"]) == 1 and eh_parcial(detalhe)
+    # Com uma terceira ausente de verdade, ela continua falta.
+    detalhe = detalhe_do_json({"total": 3, "prontas": 1, "itens": itens})
+    assert detalhe["prontas"] == 2 and detalhe["total"] == 3 and detalhe["falhas"] == 1
+
+    # Resumo do Atalho: bloco parcial com a incompleta nomeada,
+    # sem cair em LINKS QUE FALHARAM.
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    item = Item(
+        nome="",
+        caminho="",
+        link="https://tidal.com/album/152663613/u",
+        programa="tidal",
+        estado="falhou",
+    )
+    detalhe = detalhe_do_json({"total": 2, "prontas": 1, "itens": itens})
+    texto = resumo_texto(Resultado(links=1, falharam=[item], codigo=1), fila, {id(item): detalhe})
+    assert texto.splitlines()[0] == "⚠ Parcial · 2/2 faixas"
+    assert "    incompleta: Artista — Dois" in texto
+    assert "letra não gravada" in texto
+    assert "[ LINKS QUE FALHARAM ]" not in texto
+
+
+def test_completo_agregado_novas_e_estado_so_existentes_nao_vai_p_retry_devin_133():
+    # Devin #133 (2ª rodada): agregado conta as novas e a lista por
+    # estado detalha só a existente -- categorias distintas somam
+    # como piso de presença; álbum completo não vira falta/retry.
+    detalhe = detalhe_do_json(
+        {
+            "ok": True,
+            "total": 3,
+            "novas": 2,
+            "itens": [{"nome": "Artista — Um", "estado": "ja_existia"}],
+        }
+    )
+    assert detalhe["prontas"] == 3 and detalhe["total"] == 3
+    assert detalhe["falhas"] == 0 and detalhe["ok"] is True
+    assert not detalhe["incompleto"] and not eh_parcial(detalhe)
+    # Falta de verdade continua falta: total 4, mesmas contagens.
+    detalhe = detalhe_do_json(
+        {
+            "ok": True,
+            "total": 4,
+            "novas": 2,
+            "itens": [{"nome": "Artista — Um", "estado": "ja_existia"}],
+        }
+    )
+    assert detalhe["prontas"] == 3 and detalhe["total"] == 4 and detalhe["falhas"] == 1

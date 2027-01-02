@@ -994,3 +994,22 @@ def test_comment_legado_nota_apos_link_e_pipe_literal():
         ("Nota", "edição remasterizada | Faixa bônus"),
         ("Capa", "Qobuz"),
     ]
+
+
+def test_resumo_download_status_do_pipeline_parcial_nao_some():
+    # Estados do pipeline direto no resumo: parcial é atenção
+    # (nunca resumida no "… e mais N" como ok), ja_existia é
+    # existente e pronta é baixada.
+    ap = _ap(largura=80)
+    itens = [
+        ItemResumo("Faixa 1", status="pronta"),
+        ItemResumo("Faixa 2", status="ja_existia", detalhe="já existia"),
+        ItemResumo("Faixa 3", status="parcial", detalhe="letra não gravada"),
+        ItemResumo("Faixa 4", status="falha", detalhe="rede"),
+        ItemResumo("Faixa 5", status="pronta"),
+        ItemResumo("Faixa 6", status="pronta"),
+    ]
+    texto = "\n".join(ap.resumo_download("RESUMO", itens=itens, max_itens=2))
+    assert "↷ [3/6] Faixa 3 — letra não gravada" in texto
+    assert "✖ [4/6] Faixa 4 — rede" in texto
+    assert "• … e mais 2 faixas" in texto

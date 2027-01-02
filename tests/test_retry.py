@@ -1061,3 +1061,26 @@ def test_retry_um_com_dois_falhos_envia_executados_um_de_um(ambiente, capsys):
     assert regs[0]["posicao"] == "1/2"
     assert regs[0]["executados"] == "1/1"
     assert regs[0]["modo"] == "retry"
+
+
+def test_resumo_retry_incompleta_por_completar(tmp_path):
+    from ultra_core.fila import Resultado
+
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    falho(fila, T_PARCIAL)
+    item = fila.falhos()[0]
+    detalhe = detalhe_do_resultado(
+        {
+            "total": 2,
+            "prontas": 1,
+            "itens": [
+                {"nome": "Artista — Um", "estado": "ja_existia"},
+                {"nome": "Artista — Dois", "estado": "parcial", "motivo": "tags não gravadas"},
+            ],
+        }
+    )
+    assert detalhe["prontas"] == 2 and detalhe["total"] == 2 and detalhe["falhas"] == 0
+    assert "falta completar 1 faixa" in motivo_do_detalhe(detalhe)
+    texto = resumo_retry_texto(Resultado(links=1, falharam=[item], codigo=1), fila, {id(item): detalhe})
+    assert "1 por completar" in texto
+    assert "incompleta: Artista — Dois — tags não gravadas" in texto

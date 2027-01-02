@@ -245,22 +245,53 @@ _STATUS_ITEM_RESUMO: dict[str, tuple[str, str, str]] = {
     "ok": ("•", "-", ""),
     "baixada": ("•", "-", ""),
     "baixado": ("•", "-", ""),
+    # Estados do pipeline compartilhado (ultra_core.pipeline):
+    # quem passa o estado direto não pode ver parcial como "ok"
+    # nem já-existia sem o amarelo de atenção.
+    "pronta": ("•", "-", ""),
+    "pronto": ("•", "-", ""),
+    "completada": ("•", "-", ""),
     "existente": ("•", "-", AMARELO),
     "ja_existente": ("•", "-", AMARELO),
+    "ja_existia": ("•", "-", AMARELO),
+    "já existia": ("•", "-", AMARELO),
+    "existing": ("•", "-", AMARELO),
     "pulada": ("↷", "-", AMARELO),
     "pulado": ("↷", "-", AMARELO),
     "skip": ("↷", "-", AMARELO),
+    "skipped": ("↷", "-", AMARELO),
     "indisponivel": ("↷", "-", AMARELO),
     "indisponível": ("↷", "-", AMARELO),
+    "parcial": ("↷", "-", AMARELO),
+    "incompleta": ("↷", "-", AMARELO),
+    "incompleto": ("↷", "-", AMARELO),
     "falha": ("✖", "!", VERMELHO),
+    "falhou": ("✖", "!", VERMELHO),
+    "failed": ("✖", "!", VERMELHO),
     "erro": ("✖", "!", VERMELHO),
     "error": ("✖", "!", VERMELHO),
 }
 
-# Status que NUNCA são resumidos fora da lista: falha e pulada saem
-# todas, mesmo com max_itens pequeno.
+# Status que NUNCA são resumidos fora da lista: falha, pulada e
+# parcial/incompleta saem todas, mesmo com max_itens pequeno --
+# parcial escondida no "… e mais N" era o incompleto virando ok.
 _STATUS_ATENCAO = frozenset(
-    {"pulada", "pulado", "skip", "indisponivel", "indisponível", "falha", "erro", "error"}
+    {
+        "pulada",
+        "pulado",
+        "skip",
+        "skipped",
+        "indisponivel",
+        "indisponível",
+        "parcial",
+        "incompleta",
+        "incompleto",
+        "falha",
+        "falhou",
+        "failed",
+        "erro",
+        "error",
+    }
 )
 
 

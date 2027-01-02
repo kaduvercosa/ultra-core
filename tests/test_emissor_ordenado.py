@@ -76,3 +76,30 @@ def test_cancelar_sem_fantasma():
     emissor.concluir("a1", "a1")  # depois do Ctrl+C nada sai
     assert saida == []
     assert limpezas == [True]
+
+
+def test_item_repetido_entre_grupos_e_no_grupo_nao_trava_ordem():
+    # Mesma identidade em dois álbuns (playlist) e repetida no
+    # grupo: cada ocorrência conclui/emite uma vez, painel do grupo
+    # seguinte não some atrás da ocorrência já emitida.
+    saida: list[str] = []
+    emissor = EmissorOrdenado(
+        [("a", "PAINEL A", [1, 2]), ("b", "PAINEL B", [1, 3])],
+        emitir=saida.append,
+    )
+    emissor.concluir(2, "a2")
+    emissor.concluir(1, "a1")
+    emissor.concluir(3, "b3")
+    assert saida == ["PAINEL A", "a1", "a2"]
+    emissor.concluir(1, "b1")
+    assert saida == ["PAINEL A", "a1", "a2", "PAINEL B", "b1", "b3"]
+    assert emissor.concluido
+
+    saida = []
+    emissor = EmissorOrdenado([("a", None, [1, 1, 2])], emitir=saida.append)
+    emissor.concluir(1, "um")
+    emissor.concluir(2, "dois")
+    assert saida == ["um"]
+    emissor.concluir(1, "um-bis")
+    assert saida == ["um", "um-bis", "dois"]
+    assert emissor.concluido
