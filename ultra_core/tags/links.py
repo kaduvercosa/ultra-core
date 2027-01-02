@@ -50,7 +50,7 @@ def _links_de(
 
 
 def urls_do_comentario(
-    comentario: object,
+    comentario: str | Iterable[object] | None,
     vocabulario: VocabularioServico | Iterable[LinkServico] | None = None,
 ) -> dict[str, str]:
     """``{campo: url}`` dos links do vocabulário presentes no COMMENT.
@@ -101,7 +101,7 @@ def urls_do_comentario(
                     achadas[campo] = url
                     break
             continue
-        for trecho in _comentario.split_segments(comentario):  # type: ignore[arg-type]
+        for trecho in _comentario.split_segments(comentario):
             url_legado = url_da_linha(trecho, prefixo)
             if url_legado:
                 achadas.setdefault(campo, url_legado)

@@ -243,8 +243,11 @@ def _fundir_pares(novas: dict[str, list[str]], existentes: dict[str, list[str]])
 
 def _ler_flac(audio: FLAC) -> dict[str, list[str]]:
     resultado: dict[str, list[str]] = {}
-    itens: Any = (audio.tags or {}).items()
-    for chave, valores in itens:
+    # mutagen não traz tipos: audio.tags é o dict de comentários ou
+    # None; ligar como Any antes do .items() (o mypy com
+    # check_untyped_defs infere a união interna do mutagen).
+    tags_flac: Any = audio.tags or {}
+    for chave, valores in tags_flac.items():
         resultado[chave.upper()] = [str(v) for v in valores]
     return resultado
 

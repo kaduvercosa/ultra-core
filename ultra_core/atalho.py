@@ -384,9 +384,16 @@ def etapa_curta(
     return cortar_meio(base)
 
 
-def tela_etapa(fase: object = "", **kwargs: object) -> str:
+def tela_etapa(
+    fase: object = "",
+    *,
+    faixa: int = 0,
+    feitas: int = 0,
+    total: int = 0,
+    programa: str = "",
+) -> str:
     """Tela de etapa (mapa curto), já no limite do banner."""
-    return etapa_curta(fase, **kwargs)  # type: ignore[arg-type]
+    return etapa_curta(fase, faixa=faixa, feitas=feitas, total=total, programa=programa)
 
 
 def tela_espera(

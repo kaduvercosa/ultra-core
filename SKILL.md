@@ -839,10 +839,12 @@ strings-conteúdo HTML/TTML; baseline zerado em 2026-12-20; piso
 rev do `.pre-commit-config.yaml` -- hooks locais `ruff-check
 --fix` + `ruff-format`, `pre-commit` também no extra `dev`, teste
 de contrato cobrando a sincronia; CI segue com Ruff mais novo sem
-pin), mypy com
-baseline (`engine`, `provedores_extra`, `http_resiliente` fora até
-serem tipados; extras opcionais Pillow/rapidfuzz com
-`ignore_missing_imports`) e Vulture `--min-confidence 80`, tudo
+pin), mypy completo sem baseline desde 2027-01-01 (nenhum módulo
+fora via `ignore_errors`, `check_untyped_defs` ligado, zero
+`type: ignore` em `ultra_core/` com teste-guarda
+`tests/test_mypy_completo.py`; extras opcionais Pillow/rapidfuzz com
+`ignore_missing_imports`, stubs do tqdm via `types-tqdm` no extra
+`dev` e no `qualidade.yml`) e Vulture `--min-confidence 80`, tudo
 configurado no `pyproject.toml` e **bloqueante** no CI (sem
 `continue-on-error`). Teste de sincronia de versão
 (`tests/test_sincronia_versao.py`): `__version__` x título do README

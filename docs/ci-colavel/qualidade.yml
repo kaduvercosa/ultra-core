@@ -46,16 +46,16 @@ jobs:
       # httpx/mutagen/tqdm ficam: são os imports que o mypy precisa
       # resolver (aiolimiter/filelock/wcwidth/Pillow/rapidfuzz já têm
       # ignore_missing_imports no pyproject e não são instalados).
+      # types-tqdm: stubs do tqdm, que não traz py.typed.
       - name: Instala as ferramentas
-        run: pip install mypy "vulture>=2.11,<3" httpx mutagen tqdm
+        run: pip install mypy "vulture>=2.11,<3" httpx mutagen tqdm types-tqdm
 
       # Ruff (lint + formatação) mora no ruff.yml unificado desde
       # 2026-12-24; aqui ficam só mypy e Vulture.
 
-      # Bloqueante: erro novo derruba o job. A baseline conhecida
-      # (engine/provedores_extra/http_resiliente sem tipagem estrita)
-      # fica declarada no pyproject.toml ([tool.mypy.overrides]
-      # ignore_errors), não escondida atrás de continue-on-error.
+      # Bloqueante: erro novo derruba o job. Sem baseline desde
+      # 2027-01-01: nenhum módulo fora via ignore_errors e nenhum
+      # type: ignore em ultra_core/ (warn_unused_ignores cobra).
       - name: mypy
         run: mypy ultra_core
 

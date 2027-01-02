@@ -543,10 +543,10 @@ def executar_ffmpeg(comando: list[str] | str, *, timeout: float) -> subprocess.C
     relançar: o filho em sessão/grupo próprio não recebe o sinal
     do terminal e ficaria rodando em segundo plano.
     """
-    windows = sys.platform.startswith("win")
+    windows = sys.platform == "win32"
     opcoes: dict[str, Any] = {}
-    if windows:
-        opcoes["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
+    if sys.platform == "win32":
+        opcoes["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
     else:
         opcoes["start_new_session"] = True
     processo = subprocess.Popen(

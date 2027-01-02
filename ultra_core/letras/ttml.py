@@ -708,8 +708,9 @@ def separar_principal_intercalada(
         linha = bruta.strip().lstrip("\ufeff").strip()
         if not linha:
             continue
-        if _METADADO_LRC_RE.match(linha) or _OFFSET_RE.match(linha):
-            if _OFFSET_RE.match(linha) and int(_OFFSET_RE.match(linha).group(1)) != 0:  # type: ignore[union-attr]
+        offset = _OFFSET_RE.match(linha)
+        if _METADADO_LRC_RE.match(linha) or offset:
+            if offset is not None and int(offset.group(1)) != 0:
                 return None
             metadados.append(linha)
             continue
@@ -1371,11 +1372,12 @@ def derivar_de_principal(
         # Só com contagem par, todos os versos úteis e tempos em ordem.
         uteis = [linha for linha in linhas if linha.texto and linha.texto != _PAUSA]
         tempos = [linha.inicio_ms for linha in uteis]
+        tempos_validos = [tempo for tempo in tempos if tempo is not None]
         if (
             len(uteis) >= 2
             and len(uteis) % 2 == 0
-            and all(tempo is not None for tempo in tempos)
-            and tempos == sorted(tempos)  # type: ignore[type-var]
+            and len(tempos_validos) == len(tempos)
+            and tempos_validos == sorted(tempos_validos)
             and all(uteis[i].texto != uteis[i + 1].texto for i in range(0, len(uteis), 2))
         ):
             return LetraEstruturada(
@@ -1768,7 +1770,7 @@ def aplicar_derivados_letra(
     forcar: bool = False,
     destinos_exatos: DestinosLetra | None = None,
     lyrics_word_sync: bool = False,
-    duracao: object = None,
+    duracao: float | int | str | None = None,
     idioma_alvo: object = "pt-BR",
     traducao_automatica: bool = False,
 ) -> ResultadoDerivadosLetra:
@@ -1887,7 +1889,7 @@ def aplicar_derivados_letra(
     # Multivalor: o sincronizado manda (plano na frente não esconde
     # nem é exportado); sem sincronizado, o primeiro é o existente.
     try:
-        _duracao_s = float(duracao) if duracao is not None else 0.0  # type: ignore[arg-type]
+        _duracao_s = float(duracao) if duracao is not None else 0.0
     except (TypeError, ValueError):
         _duracao_s = 0.0
 
