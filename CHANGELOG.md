@@ -34,7 +34,14 @@
   `EmissorOrdenado` aceita identidade repetida entre grupos/no
   grupo sem travar a ordem nem perder o painel seguinte; novo
   `capa_candidata_substitui` (regra do qobuz) p/ completar/
-  retroativo nunca rebaixar a capa embutida entregue. Sem
+  retroativo nunca rebaixar a capa embutida entregue;
+  `CompletudeAlbum`/`finalizar_pasta_album`/`marcar_pasta_incompleta`:
+  o marcador só sai após auditoria completa provada de
+  letras/tags/capa/booklet -- qualquer parte faltando ou não
+  conferida mantém/restaura o `[INCOMPLETE]` (pasta limpa e
+  `[IN PROGRESS]` inclusos) e o desfecho é parcial honesto p/
+  resumo/retry, nunca sucesso limpo; colisão com destino com
+  conteúdo idem, sem mesclar/apagar. Sem
   tag/release/PyPI/wiki; validação no aparelho pendente.
 
 - **Contrato de letras com clone antigo + respiro do painel (sem

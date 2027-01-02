@@ -17,7 +17,8 @@ import os
 import re
 import string
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 from ultra_core.explicito import (
@@ -134,18 +135,17 @@ def pasta_existente_estado(base: str, nome: str) -> str | None:
     return candidatas[0]
 
 
-def renomear_pasta_sem_marcador(pasta: str) -> str:
-    """Remove o marcador de estado renomeando, sem duplicar nem perder.
+def _renomear_pasta_para(pasta: str, nome_destino: str) -> str:
+    """Renomeia p/ ``nome_destino`` sem duplicar nem perder conteúdo.
 
-    Álbum completado na retomada: ``[INCOMPLETE] X`` vira ``X`` uma
-    vez só. Destino já existente vazio é removido; destino com
-    conteúdo NÃO é mesclado nem sobrescrito -- mantém a origem e
-    devolve ela (quem chama avisa), para retry/force nunca gerar
-    cópia nem apagar a pasta que já estava lá.
+    Destino já existente vazio é removido; destino com conteúdo NÃO
+    é mesclado nem sobrescrito -- mantém a origem e devolve ela
+    (quem chama avisa), para retry/force nunca gerar cópia nem
+    apagar a pasta que já estava lá.
     """
-    if not pasta or estado_marcador_pasta(os.path.basename(pasta)) == "ok":
+    if not pasta or not nome_destino:
         return pasta
-    destino = os.path.join(os.path.dirname(pasta), nome_sem_marcador_estado(os.path.basename(pasta)))
+    destino = os.path.join(os.path.dirname(pasta), nome_destino)
     if os.path.abspath(destino) == os.path.abspath(pasta) or not os.path.isdir(pasta):
         return pasta
     if os.path.exists(destino):
@@ -161,6 +161,113 @@ def renomear_pasta_sem_marcador(pasta: str) -> str:
     except OSError:
         return pasta
     return destino
+
+
+def renomear_pasta_sem_marcador(pasta: str) -> str:
+    """Remove o marcador renomeando -- primitiva, sem auditar nada.
+
+    ``[INCOMPLETE] X`` vira ``X`` uma vez só. Quem decide se pode
+    é a auditoria de completude: o caminho dos programas é
+    :func:`finalizar_pasta_album`, que só chama isto com
+    letras/tags/capa/booklet provados. Chamar direto sem auditar
+    foi o erro de tirar o ``INCOMPLETE`` de álbum incompleto.
+    """
+    if not pasta or estado_marcador_pasta(os.path.basename(pasta)) == "ok":
+        return pasta
+    return _renomear_pasta_para(pasta, nome_sem_marcador_estado(os.path.basename(pasta)))
+
+
+@dataclass(frozen=True)
+class CompletudeAlbum:
+    """Auditoria de completude do álbum, parte por parte provada.
+
+    Cada campo é ``True`` só quando a parte foi CONFERIDA e está
+    completa: ``letras`` (sincronizada entregue ou ausência provada
+    na cascata), ``tags`` (tags/COMMENT gravados e relidos),
+    ``capa`` (salva e embutida, ou ausência provada) e ``booklet``
+    (Digital Booklet/Tracklist gravado, ou inexistência provada no
+    catálogo). ``False``/``None`` = faltando ou não conferido --
+    nos dois casos o álbum NÃO está provado completo e o marcador
+    fica. Áudio presente sozinho nunca prova completude.
+    """
+
+    letras: bool | None = None
+    tags: bool | None = None
+    capa: bool | None = None
+    booklet: bool | None = None
+
+    @property
+    def completo(self) -> bool:
+        return all(parte is True for parte in (self.letras, self.tags, self.capa, self.booklet))
+
+    @property
+    def faltando(self) -> tuple[str, ...]:
+        """Partes não provadas, na ordem letras/tags/capa/booklet."""
+        return tuple(
+            nome
+            for nome, parte in (
+                ("letras", self.letras),
+                ("tags", self.tags),
+                ("capa", self.capa),
+                ("booklet", self.booklet),
+            )
+            if parte is not True
+        )
+
+
+def _completude_de(completude: CompletudeAlbum | Mapping[str, Any] | None) -> CompletudeAlbum:
+    if isinstance(completude, CompletudeAlbum):
+        return completude
+    if isinstance(completude, Mapping):
+        return CompletudeAlbum(
+            letras=completude.get("letras") is True or None,
+            tags=completude.get("tags") is True or None,
+            capa=completude.get("capa") is True or None,
+            booklet=completude.get("booklet") is True or None,
+        )
+    return CompletudeAlbum()
+
+
+def marcar_pasta_incompleta(pasta: str) -> str:
+    """Mantém/restaura o ``[INCOMPLETE]`` da pasta, sem duplicar.
+
+    Pasta limpa volta a ``[INCOMPLETE] X`` (marcador tirado antes
+    da hora é restaurado), ``[IN PROGRESS]`` de rodada que terminou
+    incompleta vira ``[INCOMPLETE]`` e incompleta fica como está.
+    Destino com conteúdo não é mesclado/apagado: mantém a origem.
+    """
+    if not pasta or not os.path.isdir(pasta):
+        return pasta
+    nome = os.path.basename(pasta)
+    if estado_marcador_pasta(nome) == "incomplete":
+        return pasta
+    return _renomear_pasta_para(pasta, f"{MARK_INCOMPLETE}{nome_sem_marcador_estado(nome)}")
+
+
+def finalizar_pasta_album(
+    pasta: str,
+    completude: CompletudeAlbum | Mapping[str, Any] | None,
+) -> tuple[str, bool]:
+    """``(pasta_final, completo)``: marcador só sai com auditoria completa.
+
+    Contrato único dos irmãos no fim do download/retomada/retry:
+    letras, tags, capa E booklet provados (:class:`CompletudeAlbum`)
+    removem o marcador uma vez só; qualquer parte faltando ou não
+    conferida mantém/restaura o ``[INCOMPLETE]`` e devolve
+    ``completo=False`` p/ o resumo sair parcial honesto e o retry
+    completar depois -- nunca sucesso limpo de álbum incompleto.
+    Colisão com destino com conteúdo mantém a origem marcada e
+    ``completo=False`` mesmo com auditoria completa (não provou a
+    promoção), sem mesclar nem apagar nada.
+    """
+    auditoria = _completude_de(completude)
+    if not auditoria.completo:
+        return marcar_pasta_incompleta(pasta), False
+    final = renomear_pasta_sem_marcador(pasta)
+    promovido = estado_marcador_pasta(os.path.basename(final)) == "ok" and os.path.isdir(final)
+    if not promovido:
+        return marcar_pasta_incompleta(final), False
+    return final, True
 
 
 # Limites do qobuz: componente de pasta e nome de faixa (sem extensão).
