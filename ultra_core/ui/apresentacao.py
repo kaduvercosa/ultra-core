@@ -126,6 +126,7 @@ from ultra_core.comentario import (
     slot_por_rotulo_comentario,
 )
 from ultra_core.ui.cor import AMARELO, CINZA, NEGRITO, RESET, VERDE, VERMELHO
+from ultra_core.ui.renderer import juntar_blocos
 from ultra_core.ui.terminal import BOX_RULE, LinhaLogica, TerminalUI
 from ultra_core.ui.texto import (
     _largura_caractere,
@@ -778,24 +779,6 @@ def _servico_das_partes(
         ):
             return str(parte.valor).strip()
     return None
-
-
-def juntar_blocos(*blocos: Any) -> str:
-    """Junta blocos com exatamente UMA linha em branco entre eles.
-
-    Aceita ``list[str]``, texto com ``\\n``, ``None`` e bloco vazio
-    (ignorados). O resultado nunca começa nem termina com linha em
-    branco -- o respiro inicial variável entre modos acaba aqui.
-    """
-    partes: list[str] = []
-    for bloco in blocos:
-        if bloco is None:
-            continue
-        texto = "\n".join(str(linha) for linha in bloco) if isinstance(bloco, (list, tuple)) else str(bloco)
-        texto = texto.strip("\n")
-        if texto.strip():
-            partes.append(texto)
-    return "\n\n".join(partes)
 
 
 class Apresentacao:
@@ -1834,15 +1817,14 @@ class Apresentacao:
         return juntar_blocos(*blocos)
 
     def emitir(self, *blocos: Any, sempre: bool = False) -> None:
-        """Escreve os blocos de uma vez: um respiro entre eles, nenhum antes.
+        """Escreve os blocos pelo renderer: respiro do contrato único.
 
-        Respeita o ``--quiet`` do terminal (``sempre=True`` ignora, para
-        erro/aviso). Bloco vazio não escreve nem deixa linha em branco.
+        Um branco entre seções/painéis (também contra o que já saiu
+        em chamada anterior, sem duplicar), um depois de painel e
+        nenhum dentro de bloco de faixa. Respeita o ``--quiet`` do
+        terminal (``sempre=True`` ignora, para erro/aviso). Bloco
+        vazio não escreve nem deixa linha em branco. Painel desenhado
+        aqui entra como ``Bloco.painel(ap.painel(...))`` para o
+        respiro de painel valer também na chamada separada.
         """
-        texto = juntar_blocos(*blocos)
-        if not texto:
-            return
-        if sempre:
-            self.terminal.emit_always(texto)
-        else:
-            self.terminal.emit(texto)
+        self.terminal.emitir_blocos(*blocos, sempre=sempre)

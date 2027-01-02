@@ -194,8 +194,6 @@ class _VistaFaixa:
         "letras",
         "paralelo",
         "ramos",
-        "saida_iniciada",
-        "separada_do_anterior",
     )
 
     def __init__(self, paralelo: bool) -> None:
@@ -207,8 +205,6 @@ class _VistaFaixa:
         self.bloco_aberto = False  # Baixando na tela, Concluído ainda não
         self.erro = False  # erro de letra: o bloco sai mesmo em --quiet
         self.ramos: dict[str, list[str]] = {}  # ramos extras anotados
-        self.saida_iniciada = False
-        self.separada_do_anterior = False
 
 
 class TerminalUI:
@@ -253,10 +249,17 @@ class TerminalUI:
         self.ui_mode = ui_mode
         self.layout_interativo = layout_interativo
         self.print_lock = threading.RLock()
+        # Gate do Atalho (comum aos três, antes duplicado em cada
+        # programa): ligado, aviso/erro/log intermediário
+        # (emit_always) não imprime -- espelha p/ o banner e espera
+        # no buffer, descartado quando o resumo total sai e
+        # descarregado se o processo morrer antes dele.
+        self.atalho = False
+        self._atalho_buffer: list[tuple[str, str]] = []
+        self._atalho_resumo_emitido = False
         self._pending_status = False
         self._ultima_linha_vazia = False
         self._teve_saida = False
-        self._blocos_faixa_emitidos = False
         self._indice = contextvars.ContextVar("ui_indice_faixa", default="")
         self._vista: contextvars.ContextVar[_VistaFaixa | None] = contextvars.ContextVar(
             "ui_vista_faixa", default=None
@@ -278,15 +281,18 @@ class TerminalUI:
         saida: Saida | None = None,
         ui_mode: str | None = None,
         layout_interativo: str | None = None,
+        espelho: Callable[[Any], None] | None = None,
+        atalho: bool | None = None,
     ) -> None:
         """Ajuste único no boot da CLI; ``None`` mantém o valor atual.
 
         ``color`` é o nome que o qobuz já usa; ``cor`` é o mesmo parâmetro.
+        ``espelho``/``atalho`` são o gate do Atalho comum aos três
+        (antes cada programa mantinha o seu fora do núcleo).
         """
         self._pending_status = False
         self._ultima_linha_vazia = False
         self._teve_saida = False
-        self._blocos_faixa_emitidos = False
         try:
             from ultra_core.demora import reiniciar_linha_viva
 
@@ -321,6 +327,10 @@ class TerminalUI:
             if layout_interativo not in LAYOUTS_INTERATIVOS:
                 raise ValueError(f"layout interativo inválido: {layout_interativo}")
             self.layout_interativo = layout_interativo
+        if espelho is not None:
+            self.espelho = espelho
+        if atalho is not None:
+            self.definir_atalho(bool(atalho))
 
     @property
     def cor_ligada(self) -> bool:
@@ -467,21 +477,6 @@ class TerminalUI:
         self._ultima_linha_vazia = fim == "\n" and (str(texto) == "" or str(texto).endswith("\n"))
         self._teve_saida = self._teve_saida or bool(str(texto)) or bool(fim)
 
-    def _prefixo_inicial_faixa(self, texto: Any) -> str:
-        """Primeira saída da faixa: sem branco entre blocos.
-
-        Respiro é só o do painel (um antes/um depois); bloco de
-        faixa nasce colado no anterior -- branco entre
-        ``Baixando``/``Concluído`` ou entre blocos de faixa é o
-        defeito da foto do deezer, em nenhum programa.
-        """
-        vista = self._vista.get()
-        if vista is None or vista.saida_iniciada or not str(texto):
-            return ""
-        vista.saida_iniciada = True
-        vista.separada_do_anterior = True
-        return ""
-
     def _em_bloco_aberto(self) -> bool:
         vista = self._vista.get()
         return bool(vista is not None and vista.bloco_aberto)
@@ -489,8 +484,9 @@ class TerminalUI:
     def _emit_permanente(self, texto: Any, end: str) -> None:
         with self.print_lock:
             havia_slot = self._limpar_pendente()
-            prefixo_faixa = self._prefixo_inicial_faixa(texto)
-            texto_saida = prefixo_faixa + str(texto)
+            # Bloco de faixa nasce colado no anterior: respiro é só o
+            # do painel/seção (contrato em ultra_core.ui.renderer).
+            texto_saida = str(texto)
             if havia_slot:
                 if texto_saida == "" and end == "\n":
                     # Branco/separador com slot limpo: o respiro já
@@ -507,8 +503,7 @@ class TerminalUI:
             elif self._vista.get() is not None:
                 if texto_saida == "" and end == "\n":
                     return  # sem branco interno/entre blocos de faixa
-                if not prefixo_faixa:
-                    texto_saida = texto_saida.removeprefix("\n")
+                texto_saida = texto_saida.removeprefix("\n")
                 # Branco interno de texto multilinha do chamador
                 # colapsa dentro da vista da faixa (painel tem o
                 # respiro próprio, fora da vista).
@@ -550,13 +545,147 @@ class TerminalUI:
         self._emit_permanente(texto, end)
 
     def emit_always(self, texto: Any = "", end: str = "\n") -> None:
-        """Igual a :meth:`emit`, ignorando ``--quiet`` (erros, prompts)."""
+        """Igual a :meth:`emit`, ignorando ``--quiet`` (erros, prompts).
+
+        Com o gate do Atalho ligado, não imprime: espelha p/ o
+        banner e guarda no buffer (ver :meth:`definir_atalho`).
+        """
         self._espelhar(texto)
+        if self.atalho:
+            self._atalho_buffer.append((str(texto), end))
+            return
         self._emit_permanente(texto, end)
+
+    # -- gate do Atalho (comum aos três programas) ------------------------------
+    def definir_atalho(self, ligado: bool) -> None:
+        """Liga/desliga o gate sem perder linha guardada.
+
+        Ligar começa um resultado novo. Desligar antes do resumo
+        (comando que não baixa, ex.: ``fila listar --atalho``)
+        descarrega o buffer: aquilo era saída de verdade.
+        """
+        if ligado and not self.atalho:
+            self._atalho_buffer.clear()
+            self._atalho_resumo_emitido = False
+        elif not ligado and self.atalho and not self._atalho_resumo_emitido:
+            self._descarregar_buffer_atalho()
+        self.atalho = bool(ligado)
+
+    def _descarregar_buffer_atalho(self) -> None:
+        linhas = list(self._atalho_buffer)
+        self._atalho_buffer.clear()
+        with self.print_lock:
+            for texto, fim in linhas:
+                self._saida(texto, fim)
+                self._registrar(texto, fim)
+
+    def emitir_resultado_atalho(self, texto: Any = "", end: str = "\n") -> None:
+        """Imprime O resultado do Atalho (resumo total/texto final).
+
+        Descarta o buffer intermediário e marca o resumo emitido:
+        nada depois entra no resultado. Fora do Atalho, é um
+        ``emit_always`` comum.
+        """
+        self._atalho_buffer.clear()
+        self._atalho_resumo_emitido = True
+        estava = self.atalho
+        self.atalho = False
+        try:
+            self.emit_always(texto, end=end)
+        finally:
+            self.atalho = estava
+
+    def encerrar_saida_atalho(self) -> None:
+        """Fecha a saída do Atalho no fim do processo.
+
+        Resumo emitido: buffer tardio descartado. Sem resumo (erro
+        fatal, uso errado, login): o buffer é o resultado e sai
+        inteiro, em vez de resultado vazio.
+        """
+        if self.atalho and not self._atalho_resumo_emitido:
+            self._descarregar_buffer_atalho()
+        else:
+            self._atalho_buffer.clear()
+        self.atalho = False
+        self._atalho_resumo_emitido = False
+
+    def garantir_logging_atalho(self) -> None:
+        """Handler de log com gate instalado na raiz, nível preservado.
+
+        Sem ele o logging cai no ``lastResort`` do stdlib e escreve
+        direto no stderr, vazando do resultado do Atalho.
+        """
+        raiz = logging.getLogger()
+        if not any(isinstance(h, _HandlerTerminal) for h in raiz.handlers):
+            self.install_logging(level=raiz.level or None)
 
     def emit_json(self, dados: Any) -> None:
         """JSON (UTF-8, recuo 2) no stdout, mesmo com ``--quiet``."""
         self.emit_always(json.dumps(dados, ensure_ascii=False, indent=2, default=str))
+
+    def suporta_linha_viva(self) -> bool:
+        """Há superfície interativa apagável p/ o slot vivo?"""
+        try:
+            return bool(sys.stdout.isatty())
+        except Exception:
+            return False
+
+    def limpar_linha_viva(self) -> None:
+        """Apaga o slot vivo (etapa/demora) sem avançar linha."""
+        with self.print_lock:
+            self._limpar_pendente()
+
+    def emitir_painel(self, linhas: Iterable[Any], *, lead: bool = True, sempre: bool = False) -> None:
+        """Painel já desenhado na tela, com o respiro exato do contrato.
+
+        Exatamente UMA linha em branco antes (``lead``; branco já
+        impresso não duplica) e UMA depois -- a linha seguinte (ex.:
+        a informação da capa logo após o painel do álbum) nunca sai
+        agarrada na borda de baixo, e separator/blank/lead do bloco
+        seguinte não soma o segundo branco. É o caminho único de
+        ``emit_box``/``header``/``summary``/``Painel``/renderer.
+        """
+        escrever = self.emit_always if sempre else self.emit
+        inicio = "\n" if lead and not self._ultima_linha_vazia else ""
+        escrever(inicio + "\n".join(str(linha) for linha in linhas) + "\n")
+
+    def emitir_blocos(self, *blocos: Any, sempre: bool = False) -> None:
+        """Blocos (``Bloco``/lista/texto) com o respiro do renderer.
+
+        Um branco entre blocos conforme o tipo, um antes da primeira
+        seção/painel se já saiu algo (sem duplicar branco impresso) e
+        um depois de painel no fim; dentro de vista de faixa nenhum
+        branco entra. Lista/texto solto é seção, como sempre foi em
+        ``Apresentacao.emitir`` -- quem chama não põe respiro próprio.
+        """
+        from ultra_core.ui.renderer import TipoBloco, _como_bloco, juntar_blocos
+
+        uteis = [bloco for bloco in (_como_bloco(b) for b in blocos) if bloco]
+        if not uteis:
+            return
+        texto = juntar_blocos(*uteis)
+        if self._vista.get() is None:
+            # Painel respira antes mesmo sendo a primeira saída (igual
+            # ao header/emit_box); seção só respira contra saída anterior.
+            if not self._ultima_linha_vazia and (
+                uteis[0].tipo is TipoBloco.PAINEL or (self._teve_saida and uteis[0].tipo is TipoBloco.SECAO)
+            ):
+                texto = "\n" + texto
+            if uteis[-1].tipo is TipoBloco.PAINEL:
+                texto += "\n"
+        if sempre:
+            self.emit_always(texto)
+        else:
+            self.emit(texto)
+
+    def renderer(self) -> Any:
+        """O renderer único ligado a este terminal (ver
+        :mod:`ultra_core.ui.renderer`): blocos, painel, faixa e
+        linha viva com o espaçamento do núcleo, p/ os três programas
+        consumirem a mesma API."""
+        from ultra_core.ui.renderer import Renderer
+
+        return Renderer(self)
 
     def separator(self) -> None:
         """Linha em branco entre seções, nunca duas seguidas.
@@ -572,9 +701,8 @@ class TerminalUI:
             self.emit("")
 
     def blank(self) -> None:
-        if self._vista.get() is not None or self._ultima_linha_vazia:
-            return
-        self.emit("")
+        """Nome histórico do mesmo respiro de :meth:`separator`."""
+        self.separator()
 
     def step_inline(self, mensagem: Any) -> None:
         """Etapa viva no slot único: atualiza no lugar, 1 branco antes.
@@ -606,7 +734,6 @@ class TerminalUI:
                     texto += self.c(RESET)
             # Primeira saída da faixa: o respiro vem do slot (branco
             # já existente ou um "\n" do assumir), sem prefixo extra.
-            self._prefixo_inicial_faixa(texto)
             try:
                 from ultra_core.demora import assumir_linha_viva, estado_linha_viva
 
@@ -1059,20 +1186,16 @@ class TerminalUI:
         return linhas
 
     def _emit_bloco_faixa(self, texto: str, vista: _VistaFaixa, sempre: bool = False) -> None:
-        """Emite uma faixa inteira sem misturar workers e separa blocos."""
+        """Emite uma faixa inteira sem misturar workers, colada na anterior."""
         if self.quiet and not sempre:
             return
         with self.print_lock:
-            dentro_da_vista = self._vista.get() is vista
             # Sem prefixo em branco: no paralelo, outra faixa pode
             # concluir entre o Baixando e o Concluído desta -- o
             # branco de separação caía dentro do bloco dela (foto
-            # do deezer). Respiro só o do painel.
+            # do deezer). Respiro só o do painel/seção.
             escrever = self.emit_always if sempre else self.emit
             escrever(texto)
-            if dentro_da_vista:
-                self._blocos_faixa_emitidos = True
-                vista.separada_do_anterior = True
 
     def _emit_bloco(self, titulo: Any, vista: _VistaFaixa, concluida: bool = True) -> None:
         # Uma escrita só: faixas em paralelo não misturam linhas. Com erro
@@ -1105,15 +1228,9 @@ class TerminalUI:
             return
         if success:
             self._emit_kind("done", self.tail(f"{self.tree_last()} Concluído: {title}", ""))
-            if not self.quiet:
-                self._blocos_faixa_emitidos = True
-            vista.separada_do_anterior = True
             vista.aberto = False
         elif vista.aberto:
             self._emit_kind("warn", self.tail(f"{self.tree_last()} Não concluída: {title}", ""))
-            if not self.quiet:
-                self._blocos_faixa_emitidos = True
-            vista.separada_do_anterior = True
             vista.aberto = False
 
     # -- caixas/painéis ---------------------------------------------------------
@@ -1211,9 +1328,7 @@ class TerminalUI:
         agarrada na borda de baixo, e separator/blank/lead do bloco
         seguinte não soma o segundo branco.
         """
-        escrever = self.emit_always if always else self.emit
-        inicio = "\n" if lead and not self._ultima_linha_vazia else ""
-        escrever(inicio + "\n".join(self.box(title, lines, cols=cols, color=color)) + "\n")
+        self.emitir_painel(self.box(title, lines, cols=cols, color=color), lead=lead, sempre=always)
 
     def _linhas_kv(
         self,
@@ -1362,10 +1477,7 @@ class TerminalUI:
             notas=[n for n in notas if n and isinstance(n, str)],
         )
         if linhas:
-            # Mesmo respiro exato do painel: um branco antes (sem
-            # duplicar o já impresso) e um depois.
-            inicio = "\n" if lead and not self._ultima_linha_vazia else ""
-            self.emit(inicio + "\n".join(linhas) + "\n")
+            self.emitir_painel(linhas, lead=lead)
 
     def summary_downloads(
         self,
@@ -2159,6 +2271,36 @@ def install_logging(level: int | None = None) -> logging.Handler:
 def apresentacao(largura: int | None = None) -> Any:
     """Apresentação unificada da instância padrão (ver TerminalUI.apresentacao)."""
     return padrao.apresentacao(largura=largura)
+
+
+def emitir_blocos(*blocos: Any, sempre: bool = False) -> None:
+    """Blocos com o respiro do renderer (ver TerminalUI.emitir_blocos)."""
+    padrao.emitir_blocos(*blocos, sempre=sempre)
+
+
+def limpar_linha_viva() -> None:
+    padrao.limpar_linha_viva()
+
+
+def renderer() -> Any:
+    """Renderer único da instância padrão (ver TerminalUI.renderer)."""
+    return padrao.renderer()
+
+
+def definir_atalho(ligado: bool) -> None:
+    padrao.definir_atalho(ligado)
+
+
+def emitir_resultado_atalho(texto: Any = "", end: str = "\n") -> None:
+    padrao.emitir_resultado_atalho(texto, end=end)
+
+
+def encerrar_saida_atalho() -> None:
+    padrao.encerrar_saida_atalho()
+
+
+def garantir_logging_atalho() -> None:
+    padrao.garantir_logging_atalho()
 
 
 def run_in_executor(loop: Any, executor: Any, fn: Callable[..., Any], *args: Any) -> Any:
