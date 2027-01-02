@@ -1528,6 +1528,13 @@ def detalhe_do_resultado(dados: Mapping[str, Any] | None, *, tipo_link: str = ""
         # fontes das mesmas faixas. Todos os itens com estado
         # conhecido fecham a contagem.
         detalhe["prontas"] = max(detalhe["prontas"], presentes_estado)
+        # Novas e já-estavam reconciliadas são categorias distintas:
+        # a soma é piso de presença mesmo quando a lista por estado
+        # detalha só parte do álbum (agregado novas=2 + item
+        # ja_existia de total 3 = 3 presentes, não falta inventada
+        # p/ retry -- devin #133). Parcial fora do piso: o agregado
+        # pode já incluí-la.
+        detalhe["prontas"] = max(detalhe["prontas"], detalhe["novas"] + detalhe["ja_estavam"])
         if all(
             estado in _ESTADOS_NOVAS + _ESTADOS_JA_ESTAVAM + _ESTADOS_FALHA + _ESTADOS_PARCIAL
             for estado in estados

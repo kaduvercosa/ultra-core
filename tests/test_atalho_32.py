@@ -995,3 +995,30 @@ def test_parcial_com_agregado_nao_infla_total_devin_133(tmp_path):
     assert "    incompleta: Artista — Dois" in texto
     assert "letra não gravada" in texto
     assert "[ LINKS QUE FALHARAM ]" not in texto
+
+
+def test_completo_agregado_novas_e_estado_so_existentes_nao_vai_p_retry_devin_133():
+    # Devin #133 (2ª rodada): agregado conta as novas e a lista por
+    # estado detalha só a existente -- categorias distintas somam
+    # como piso de presença; álbum completo não vira falta/retry.
+    detalhe = detalhe_do_json(
+        {
+            "ok": True,
+            "total": 3,
+            "novas": 2,
+            "itens": [{"nome": "Artista — Um", "estado": "ja_existia"}],
+        }
+    )
+    assert detalhe["prontas"] == 3 and detalhe["total"] == 3
+    assert detalhe["falhas"] == 0 and detalhe["ok"] is True
+    assert not detalhe["incompleto"] and not eh_parcial(detalhe)
+    # Falta de verdade continua falta: total 4, mesmas contagens.
+    detalhe = detalhe_do_json(
+        {
+            "ok": True,
+            "total": 4,
+            "novas": 2,
+            "itens": [{"nome": "Artista — Um", "estado": "ja_existia"}],
+        }
+    )
+    assert detalhe["prontas"] == 3 and detalhe["total"] == 4 and detalhe["falhas"] == 1
