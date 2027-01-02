@@ -53,7 +53,11 @@ from typing import Any
 
 from ultra_core.biblioteca.catalogo import STATUS_INCOMPLETE, LibraryDB
 from ultra_core.biblioteca.modelo import VocabularioBiblioteca
-from ultra_core.biblioteca.nomes import estado_marcador_pasta, nome_sem_marcador_estado
+from ultra_core.biblioteca.nomes import (
+    eh_pasta_disco,
+    estado_marcador_pasta,
+    nome_sem_marcador_estado,
+)
 from ultra_core.biblioteca.sentinela import (
     AUDIO_EXTENSIONS,
     _eh_dir_sem_seguir,
@@ -137,8 +141,6 @@ logger = logging.getLogger(__name__)
 _PAREN_SUFFIX_RE = re.compile(r"\s*[\(\[][^\)\]]*[\)\]]\s*$")
 _LEADING_THE_RE = re.compile(r"^the\s+", re.IGNORECASE)
 _WHITESPACE_RE = re.compile(r"\s+")
-# "CD 01", "Disc 2", "Disco 3", "Disk 1", "DVD 1"
-_DISC_DIR_RE = re.compile(r"^(?:cd|dis[ck]o?|dvd)[\s._-]*\d+\b", re.IGNORECASE)
 
 
 @functools.lru_cache(maxsize=16384)
@@ -173,7 +175,8 @@ def folder_state(name: str) -> str:
 
 
 def is_disc_folder(name: str) -> bool:
-    return bool(_DISC_DIR_RE.match(name or ""))
+    # Regra única em nomes.eh_pasta_disco (scan e renomeio iguais).
+    return eh_pasta_disco(name or "")
 
 
 # ---------------------------------------------------------------------------

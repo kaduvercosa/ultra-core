@@ -12,12 +12,13 @@ caracteres de controle). O sufixo de qualidade é um só e nunca sai
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import os
 import re
 import string
 import unicodedata
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -64,6 +65,16 @@ MARK_IN_PROGRESS = "[IN PROGRESS] "
 MARK_INCOMPLETE = "[INCOMPLETE] "
 
 _MARCADOR_ESTADO_RE = re.compile(r"^\s*\[(IN PROGRESS|INCOMPLETE)\]\s*", re.IGNORECASE)
+
+# "CD 01", "CD-01", "Disc 2", "Disco 3", "Disk 1", "DVD 1": regra
+# única de subpasta de disco (scan da biblioteca e renomeio seguro
+# reconhecem o mesmo conjunto; divergir recusava álbum válido).
+_PASTA_DISCO_RE = re.compile(r"^(?:cd|dis[ck]o?|dvd)[\s._-]*\d+\b", re.IGNORECASE)
+
+
+def eh_pasta_disco(nome: str) -> bool:
+    """Subpasta de multi-disco pelo nome (``CD 01``, ``DVD 1``...)."""
+    return bool(_PASTA_DISCO_RE.match(str(nome or "")))
 
 
 def estado_marcador_pasta(nome: str) -> str:
@@ -169,6 +180,233 @@ def _renomear_pasta_para(pasta: str, nome_destino: str) -> str:
     except OSError:
         return pasta
     return destino
+
+
+def _renomear_pasta_aninhada(
+    origem: str,
+    destino: str,
+    *,
+    ancestral: bool,
+    avisar: Callable[[str], None] | None,
+) -> str:
+    """Troca origem/destino aninhados via temporária irmã (ver abaixo)."""
+    _origem_abs = os.path.abspath(origem)
+    _destino_abs = os.path.abspath(destino)
+    if ancestral:
+        # Cadeia destino -> ... -> pai da origem: cada nível só pode
+        # conter o próximo, senão há conteúdo alheio no destino.
+        _rel = os.path.relpath(_origem_abs, _destino_abs).split(os.sep)
+        _nivel = _destino_abs
+        for _parte in _rel:
+            try:
+                if os.listdir(_nivel) != [_parte]:
+                    if avisar is not None:
+                        avisar(
+                            "Pasta de destino já existe e não foi sobrescrita: "
+                            f"{os.path.basename(destino)} (mantida "
+                            f"{os.path.basename(origem)})"
+                        )
+                    return origem
+            except OSError:
+                return origem
+            _nivel = os.path.join(_nivel, _parte)
+        _base_temp = os.path.dirname(_destino_abs)
+    else:
+        if os.path.exists(destino) and (not os.path.isdir(destino) or os.listdir(destino)):
+            if avisar is not None:
+                avisar(
+                    "Pasta de destino já existe e não foi sobrescrita: "
+                    f"{os.path.basename(destino)} (mantida "
+                    f"{os.path.basename(origem)})"
+                )
+            return origem
+        # Subpasta da origem que não é de disco (CD 01) nem o próprio
+        # destino vazio é conteúdo de outra edição/coleção morando
+        # na pasta: a troca inteira o deslocaria p/ dentro do álbum.
+        # Recusa sem tocar; quem chama move só o que é dele.
+        _rel_destino = os.path.relpath(_destino_abs, _origem_abs).split(os.sep)
+        try:
+            _subpastas = [
+                nome
+                for nome in os.listdir(_origem_abs)
+                if os.path.isdir(os.path.join(_origem_abs, nome))
+                and nome != _rel_destino[0]
+                and not eh_pasta_disco(nome)
+            ]
+        except OSError:
+            return origem
+        if _subpastas:
+            if avisar is not None:
+                avisar(
+                    "Pasta de destino já existe e não foi sobrescrita: "
+                    f"{os.path.basename(destino)} (mantida "
+                    f"{os.path.basename(origem)})"
+                )
+            return origem
+        _base_temp = os.path.dirname(_origem_abs)
+    if not _base_temp or _base_temp == os.sep:
+        return origem
+    # Nome temporário curto e independente do álbum (nome de 250
+    # bytes + sufixo estouraria o limite do volume), reservado de
+    # forma exclusiva com mkdir antes da troca.
+    _temp = ""
+    for _n in range(1, 100):
+        _candidato = os.path.join(_base_temp, f".renomeando-{os.getpid()}-{_n}")
+        try:
+            os.mkdir(_candidato)
+        except FileExistsError:
+            continue
+        except OSError:
+            return origem
+        _temp = _candidato
+        break
+    if not _temp:
+        return origem
+    _movido = False
+    try:
+        os.rmdir(_temp)
+        os.rename(_origem_abs, _temp)
+        _movido = True
+        if ancestral:
+            _nivel = os.path.dirname(_origem_abs)
+            while True:
+                os.rmdir(_nivel)
+                if _nivel == _destino_abs:
+                    break
+                _nivel = os.path.dirname(_nivel)
+        else:
+            os.makedirs(os.path.dirname(_destino_abs), exist_ok=True)
+        os.rename(_temp, _destino_abs)
+    except OSError as e:
+        # Recuperação: conteúdo nunca fica na temporária sem aviso.
+        # No descendente a origem foi recriada vazia como pai do
+        # destino: remove a cadeia vazia recriada (só rmdir, de
+        # baixo p/ cima) antes de restaurar; se algo não sair com
+        # segurança, devolve a temporária nomeada.
+        if _movido and os.path.isdir(_temp):
+            try:
+                if not ancestral:
+                    # Nível que o makedirs falho nem criou não pode
+                    # travar a restauração: rmdir só no que existe,
+                    # subindo até a origem mesmo com buraco no meio.
+                    _nivel = os.path.dirname(_destino_abs)
+                    while True:
+                        with contextlib.suppress(OSError):
+                            os.rmdir(_nivel)
+                        if _nivel == _origem_abs:
+                            break
+                        _nivel = os.path.dirname(_nivel)
+                if not os.path.exists(_origem_abs):
+                    os.makedirs(os.path.dirname(_origem_abs), exist_ok=True)
+                    os.rename(_temp, _origem_abs)
+                else:
+                    raise OSError("origem recriada com conteúdo")
+            except OSError:
+                if os.path.isdir(_temp):
+                    if avisar is not None:
+                        avisar(
+                            f"Não foi possível corrigir o nome da pasta; conteúdo preservado em {_temp} ({e})"
+                        )
+                    return _temp
+        if not _movido:
+            with contextlib.suppress(OSError):
+                os.rmdir(_temp)
+        if avisar is not None:
+            avisar(f"Não foi possível corrigir o nome da pasta ({e})")
+        return origem
+    return destino
+
+
+def renomear_pasta_seguro(
+    origem: str,
+    destino: str,
+    *,
+    raiz: str | None = None,
+    avisar: Callable[[str], None] | None = None,
+) -> str:
+    """Renomeia a pasta sem sobrescrever destino; devolve o caminho final.
+
+    Contrato único dos irmãos (nasceu no qobuz #176; tidal recusava
+    aninhado e renomeava a raiz inteira, deezer varria conteúdo
+    alheio p/ dentro do destino). Destino igual à origem: nada a
+    fazer. Destino existente vazio: remove e renomeia. Destino
+    existente com conteúdo: NÃO mescla nem apaga -- mantém a origem
+    e avisa via ``avisar`` (quem chama decide a tela; sem callback,
+    silêncio e o retorno diz o que ficou).
+
+    Destino ancestral da origem (ex.: ``{album_title}/{format}``
+    provisório ``Álbum/FLAC``, final misto ``Álbum``) ou descendente
+    dela (``{album_title}/{bit_depth:02}`` provisório ``Álbum``,
+    final ``Álbum/24``): troca via pasta temporária irmã curta, só
+    quando a cadeia entre os dois contém apenas a própria origem --
+    conteúdo alheio no caminho recusa sem tocar em nada. Falha no
+    meio tenta restaurar a origem no lugar; se não der, devolve a
+    temporária nomeada (conteúdo nunca some sem aviso).
+
+    ``raiz`` é a raiz da biblioteca: origem ou destino igual a ela
+    nunca renomeia (template sem componente põe o álbum na raiz;
+    renomear a raiz moveria os outros álbuns junto).
+    """
+    if not origem or not destino or os.path.abspath(origem) == os.path.abspath(destino):
+        return origem
+    if not os.path.isdir(origem):
+        return origem
+    _origem_abs = os.path.abspath(origem)
+    _destino_abs = os.path.abspath(destino)
+    # Identidade, não texto: raiz configurada por caminho com pai
+    # symlink e origem pelo caminho real são a mesma pasta -- comparar
+    # só abspath deixava renomear a biblioteca inteira (Devin #138).
+    _origem_real = os.path.realpath(origem)
+    _destino_real = os.path.realpath(destino)
+    if raiz and os.path.realpath(str(raiz)) in (_origem_real, _destino_real):
+        if avisar is not None:
+            avisar(
+                "Pasta é a raiz da biblioteca e não foi renomeada: "
+                f"{os.path.basename(origem) or origem} (mantida)"
+            )
+        return origem
+    _ancestral = _origem_real.startswith(_destino_real + os.sep)
+    _descendente = _destino_real.startswith(_origem_real + os.sep)
+    if _ancestral or _descendente:
+        _final = _renomear_pasta_aninhada(_origem_real, _destino_real, ancestral=_ancestral, avisar=avisar)
+        if _final == _destino_real:
+            return destino
+        if _final == _origem_real:
+            return origem
+        return _final
+    if os.path.exists(destino):
+        try:
+            if os.path.isdir(destino) and not os.listdir(destino):
+                os.rmdir(destino)
+            else:
+                if avisar is not None:
+                    avisar(
+                        "Pasta de destino já existe e não foi sobrescrita: "
+                        f"{os.path.basename(destino)} (mantida "
+                        f"{os.path.basename(origem)})"
+                    )
+                return origem
+        except OSError:
+            return origem
+    try:
+        os.makedirs(os.path.dirname(destino) or ".", exist_ok=True)
+        os.rename(origem, destino)
+        # Destino irmão de um ancestral da origem (ex.: final
+        # [INCOMPLETE] ao lado de Álbum/, trabalho em Álbum/24):
+        # a cadeia que só continha a origem não fica vazia p/ trás.
+        _pai_destino = os.path.dirname(_destino_abs)
+        _nivel = os.path.dirname(_origem_abs)
+        while _nivel != _pai_destino and _nivel.startswith(_pai_destino + os.sep):
+            try:
+                os.rmdir(_nivel)
+            except OSError:
+                break
+            _nivel = os.path.dirname(_nivel)
+        return destino
+    except OSError as e:
+        if avisar is not None:
+            avisar(f"Não foi possível corrigir o nome da pasta ({e})")
+        return origem
 
 
 def renomear_pasta_sem_marcador(pasta: str) -> str:
