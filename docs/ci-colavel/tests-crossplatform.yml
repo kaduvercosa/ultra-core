@@ -78,7 +78,7 @@ jobs:
       # (e nos outros dois jobs deste arquivo). Sem --upgrade pip:
       # o pip do setup-python já basta.
       - name: Instala o pacote e só as dependências de teste
-        run: python -m pip install -e . "pytest>=9,<10" pytest-cov
+        run: python -m pip install -e . "pytest>=9,<10" pytest-cov "coverage>=7.18.1; python_version >= '3.11' and sys_platform != 'ios'" "coverage>=7.16.2,<7.17; python_version < '3.11' and sys_platform != 'ios'"
 
       - name: Testes
         # -ra/--tb=short: nome e erro de cada falha no log (o -q puro
@@ -133,7 +133,7 @@ jobs:
       # (e nos outros dois jobs deste arquivo). Sem --upgrade pip:
       # o pip do setup-python já basta.
       - name: Instala o pacote e só as dependências de teste
-        run: python -m pip install -e . "pytest>=9,<10" pytest-cov
+        run: python -m pip install -e . "pytest>=9,<10" pytest-cov "coverage>=7.18.1; python_version >= '3.11' and sys_platform != 'ios'" "coverage>=7.16.2,<7.17; python_version < '3.11' and sys_platform != 'ios'"
 
       - name: Testes
         run: python -m pytest -q -ra --tb=short --junitxml=test-results.xml
@@ -171,7 +171,7 @@ jobs:
       # (e nos outros dois jobs deste arquivo). Sem --upgrade pip:
       # o pip do setup-python já basta.
       - name: Instala o pacote e só as dependências de teste
-        run: python -m pip install -e . "pytest>=9,<10" pytest-cov
+        run: python -m pip install -e . "pytest>=9,<10" pytest-cov "coverage>=7.18.1; python_version >= '3.11' and sys_platform != 'ios'" "coverage>=7.16.2,<7.17; python_version < '3.11' and sys_platform != 'ios'"
 
       - name: Testes
         run: python -m pytest -q -ra --tb=short --junitxml=test-results.xml
