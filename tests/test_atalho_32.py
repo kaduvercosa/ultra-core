@@ -960,3 +960,38 @@ def test_detalhe_incompleto_explicito_e_estado_parcial_do_pipeline():
         {"nome": "Artista — Dois", "rotulo": "Artista — Dois", "motivo": "letra não gravada"}
     ]
     assert detalhe_incompleto(detalhe) and eh_parcial(detalhe)
+
+
+def test_parcial_com_agregado_nao_infla_total_devin_133(tmp_path):
+    # Devin #133: agregado + estados das MESMAS faixas não somam.
+    # novas já incluindo a parcial, ou prontas só das finalizadas:
+    # nos dois formatos são 2 presentes, 1 por completar, 0 ausente.
+    itens = [
+        {"nome": "Artista — Um", "estado": "pronta"},
+        {"nome": "Artista — Dois", "estado": "parcial", "motivo": "letra não gravada"},
+    ]
+    for agregado in ({"novas": 2}, {"prontas": 1}):
+        detalhe = detalhe_do_json({"total": 2, "itens": itens, **agregado})
+        assert detalhe["prontas"] == 2 and detalhe["total"] == 2
+        assert detalhe["falhas"] == 0 and detalhe["faltaram"] == []
+        assert len(detalhe["parciais"]) == 1 and eh_parcial(detalhe)
+    # Com uma terceira ausente de verdade, ela continua falta.
+    detalhe = detalhe_do_json({"total": 3, "prontas": 1, "itens": itens})
+    assert detalhe["prontas"] == 2 and detalhe["total"] == 3 and detalhe["falhas"] == 1
+
+    # Resumo do Atalho: bloco parcial com a incompleta nomeada,
+    # sem cair em LINKS QUE FALHARAM.
+    fila = FilaCompartilhada(str(tmp_path / "fila"))
+    item = Item(
+        nome="",
+        caminho="",
+        link="https://tidal.com/album/152663613/u",
+        programa="tidal",
+        estado="falhou",
+    )
+    detalhe = detalhe_do_json({"total": 2, "prontas": 1, "itens": itens})
+    texto = resumo_texto(Resultado(links=1, falharam=[item], codigo=1), fila, {id(item): detalhe})
+    assert texto.splitlines()[0] == "⚠ Parcial · 2/2 faixas"
+    assert "    incompleta: Artista — Dois" in texto
+    assert "letra não gravada" in texto
+    assert "[ LINKS QUE FALHARAM ]" not in texto

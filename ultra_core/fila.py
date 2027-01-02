@@ -1493,11 +1493,17 @@ def detalhe_do_resultado(dados: Mapping[str, Any] | None, *, tipo_link: str = ""
     # registrável (áudio presente, completar pendente) -- vale a
     # maior leitura, sem dobrar com a raiz que já somou as faixas.
     estados = [str(item.get("estado") or item.get("status") or "").strip().lower() for item in com_itens]
-    detalhe["novas"] = max(detalhe["novas"], sum(estados.count(estado) for estado in _ESTADOS_NOVAS))
-    detalhe["ja_estavam"] = max(
-        detalhe["ja_estavam"], sum(estados.count(estado) for estado in _ESTADOS_JA_ESTAVAM)
-    )
+    novas_estado = sum(estados.count(estado) for estado in _ESTADOS_NOVAS)
+    ja_estado = sum(estados.count(estado) for estado in _ESTADOS_JA_ESTAVAM)
+    falhas_estado = sum(estados.count(estado) for estado in _ESTADOS_FALHA)
     parciais_estado = sum(estados.count(estado) for estado in _ESTADOS_PARCIAL)
+    # Presença provada pelos estados, separada dos agregados: o
+    # agregado ``novas``/``ja_estavam`` do dono pode já incluir o
+    # áudio parcial, e somar parcial por cima contava a mesma
+    # faixa duas vezes (total 2 virava 3/3 -- devin #133).
+    presentes_estado = novas_estado + ja_estado + parciais_estado
+    detalhe["novas"] = max(detalhe["novas"], novas_estado)
+    detalhe["ja_estavam"] = max(detalhe["ja_estavam"], ja_estado)
     incompleto_explicito = any(
         fonte.get("incompleto") is True or fonte.get("parcial") is True for fonte in [dados, *com_itens]
     )
@@ -1516,13 +1522,12 @@ def detalhe_do_resultado(dados: Mapping[str, Any] | None, *, tipo_link: str = ""
         bool(prontas_itens) and all(exata for _valor, exata in prontas_itens)
     )
     if any(estados):
-        # Estado por faixa é contagem real: prontas cobre novas +
-        # já estavam + parciais (áudio presente, completar pendente)
-        # mesmo sem a raiz informar; todos os itens com estado
+        # Estado por faixa é contagem real de presença (pronta +
+        # já existia + parcial presente), reconciliada com o
+        # agregado pela maior leitura -- nunca somando as duas
+        # fontes das mesmas faixas. Todos os itens com estado
         # conhecido fecham a contagem.
-        detalhe["prontas"] = max(
-            detalhe["prontas"], detalhe["novas"] + detalhe["ja_estavam"] + parciais_estado
-        )
+        detalhe["prontas"] = max(detalhe["prontas"], presentes_estado)
         if all(
             estado in _ESTADOS_NOVAS + _ESTADOS_JA_ESTAVAM + _ESTADOS_FALHA + _ESTADOS_PARCIAL
             for estado in estados
@@ -1599,6 +1604,15 @@ def detalhe_do_resultado(dados: Mapping[str, Any] | None, *, tipo_link: str = ""
         _falta_provada_da_fonte(dados),
         sum(_falta_provada_da_fonte(item) for item in com_itens),
     )
+    if parciais_estado and detalhe["total"]:
+        # ``prontas`` agregada pode contar só as finalizadas: a
+        # diferença p/ o total inclui a parcial PRESENTE, que não
+        # é áudio ausente. Ausente provado é no máximo o que sobra
+        # do total depois da presença/falha por estado (devin
+        # #133: total 2, prontas 1, pronta+parcial = 2/2, sem
+        # falha inventada nem total inflado).
+        ausente_maximo = max(detalhe["total"] - presentes_estado - falhas_estado, 0)
+        falta_provada = min(falta_provada, ausente_maximo)
     if falta_provada:
         detalhe["falhas"] = max(detalhe["falhas"], falta_provada)
         detalhe["ok"] = False
