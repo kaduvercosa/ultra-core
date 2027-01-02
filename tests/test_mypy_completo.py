@@ -42,3 +42,30 @@ def test_qualidade_instala_stubs_do_tqdm():
         texto = (RAIZ / rel).read_text(encoding="utf-8")
         assert "types-tqdm" in texto, rel
         assert "mypy ultra_core" in texto, rel
+
+
+def test_comportamento_das_linhas_que_perderam_ignore():
+    # Regressão das correções de tipo: o comportamento é o de antes.
+    from ultra_core.atalho import tela_etapa
+    from ultra_core.letras.ttml import separar_principal_intercalada
+    from ultra_core.plataforma import _habilitar_vt_windows
+    from ultra_core.tags import VocabularioServico, urls_do_comentario
+
+    assert tela_etapa("letra", faixa=7) == "Buscando letra · faixa 07"
+    assert tela_etapa("esperando", programa="tidal") == "⚠ Tidal lento"
+    # Offset não-zero no LRC intercalado continua ambíguo: None.
+    assert separar_principal_intercalada("[offset:500]\n[00:01.00]ola\n[00:02.00]mundo") is None
+    # Fora do Windows, ligar VT degrada para False sem levantar.
+    import sys
+
+    if sys.platform != "win32":
+        assert _habilitar_vt_windows() is False
+    # Rótulo legado sem slot do registro: URL sai pelo trecho cru,
+    # com o comentário em texto ou em lista de valores.
+    vocabulario = VocabularioServico(nome_fonte="Loja", links=(("Loja:", "LOJA_URL", "Loja"),))
+    assert urls_do_comentario("Loja: https://loja.exemplo/x", vocabulario) == {
+        "LOJA_URL": "https://loja.exemplo/x"
+    }
+    assert urls_do_comentario(["Loja: https://loja.exemplo/y"], vocabulario) == {
+        "LOJA_URL": "https://loja.exemplo/y"
+    }
