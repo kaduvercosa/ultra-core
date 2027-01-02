@@ -311,16 +311,17 @@ def test_deliver_legado_via_mixin_e_forcar_sem_separate_nao_quebra_nem_perde_lay
 
     engine = _instancia(LegadoForcarSemSeparate)
     resultado = {}
+    destinos = SimpleNamespace(lrc_embutida=True)
     assert engine._deliver(
         "faixa.flac",
         _cand(),
         resultado,
         save_ttml=True,
-        destinos="destinos",
+        destinos=destinos,
         lyrics_separate_translation=True,
         forcar=True,
     )
-    assert engine.visto == (True, "destinos", True)  # forcar certo
+    assert engine.visto == (True, destinos, True)  # forcar certo
     assert resultado["layout_pendente"] is True and resultado["incompleto"] is True
 
     # Juntas pedidas = padrão legado: layout preservado, sem pendência.
@@ -407,3 +408,81 @@ def test_tidal_legado_existente_en_sobe_pt_sem_cair_no_deliver(tmp_path):
     assert resultado["error"] is None
     assert resultado["success"] is True
     assert engine.capturada[0].language == "es+pt"
+
+
+class DeliverEstatico(LyricsEngine):
+    @staticmethod
+    def _deliver(file_path, candidate, result):
+        result["visto"] = file_path
+        result["success"] = True
+        return True
+
+
+class _MixinDeliverClasse:
+    @classmethod
+    def _deliver(cls, file_path, candidate, result):
+        result["visto"] = (cls.__name__, file_path)
+        result["success"] = True
+        return True
+
+
+class DeliverDeClasse(_MixinDeliverClasse, LyricsEngine):
+    pass
+
+
+def test_deliver_estatico_e_de_classe_recebem_vinculo_certo_devin_134():
+    resultado = {}
+    assert _instancia(DeliverEstatico)._deliver("faixa.flac", _cand(), resultado)
+    assert resultado["visto"] == "faixa.flac"
+    resultado = {}
+    assert _instancia(DeliverDeClasse)._deliver("faixa.flac", _cand(), resultado)
+    assert resultado["visto"] == ("DeliverDeClasse", "faixa.flac")
+
+
+def test_deliver_renomeado_com_kwargs_e_arquivo_sem_pendencia_devin_134():
+    engine = _instancia(Novo)
+    recebidos = {}
+
+    def deliver_legado(_file_path, candidate, result, _dry_run=False, **kwargs):
+        recebidos.update(file_path=_file_path, dry_run=_dry_run, kwargs=kwargs)
+        result["success"] = True
+        return True
+
+    engine._deliver = deliver_legado
+    valores = {
+        "file_path": "faixa.flac",
+        "candidate": _cand(),
+        "result": {},
+        "embed_lyrics": True,
+        "save_lrc": False,
+        "dry_run": True,
+        "save_ttml": False,
+        "destinos": None,
+        "lyrics_separate_translation": True,
+        "forcar": False,
+    }
+    resultado = valores["result"]
+    assert engine._chamar_deliver(valores, resultado)
+    assert recebidos["file_path"] == "faixa.flac" and recebidos["dry_run"] is True
+    assert recebidos["kwargs"]["lyrics_separate_translation"] is True
+    assert not resultado.get("layout_pendente")
+
+    # Só arquivo (.lrc externo sempre intercalado): separadas
+    # pedidas sem LRC embutida não é pendência nem parcial.
+    engine = _instancia(LegadoForcarSemSeparate)
+    resultado = {}
+    assert engine._deliver(
+        "faixa.flac",
+        _cand(),
+        resultado,
+        embed_lyrics=False,
+        save_lrc=True,
+        lyrics_separate_translation=True,
+    )
+    assert not resultado.get("layout_pendente") and not resultado.get("incompleto")
+    # Com LRC embutida, a pendência continua valendo.
+    resultado = {}
+    assert engine._deliver(
+        "faixa.flac", _cand(), resultado, embed_lyrics=True, lyrics_separate_translation=True
+    )
+    assert resultado["layout_pendente"] is True

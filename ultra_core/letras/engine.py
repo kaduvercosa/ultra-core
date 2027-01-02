@@ -1000,8 +1000,9 @@ class LyricsEngine:
                 if nome in base.__dict__:
                     original = base.__dict__[nome]
                     break
-            if isinstance(original, (staticmethod, classmethod)):
-                original = original.__func__
+            descritor = original if isinstance(original, (staticmethod, classmethod)) else None
+            if descritor is not None:
+                original = descritor.__func__
             if not inspect.isfunction(original) or getattr(original, "_ultra_hook_legado", False):
                 continue
             try:
@@ -1019,10 +1020,12 @@ class LyricsEngine:
                     continue
             elif "classe_atual" in parametros and ("forcar" in parametros or absorve_kwargs):
                 continue
-            setattr(cls, nome, LyricsEngine._adaptar_hook_legado(nome, original, parametros))
+            setattr(cls, nome, LyricsEngine._adaptar_hook_legado(nome, original, parametros, descritor))
 
     @staticmethod
-    def _chamar_hook_legado(original: Any, parametros: Any, instancia: Any, valores: dict) -> Any:
+    def _chamar_hook_legado(
+        original: Any, parametros: Any, instancia: Any, valores: dict, descritor: Any = None
+    ) -> Any:
         """Chama o override legado só com o que ele declara.
 
         Parâmetro posicional recebe pelo lugar no contrato (nome pode
@@ -1034,7 +1037,18 @@ class LyricsEngine:
         args: list[Any] = []
         kwargs: dict[str, Any] = {}
         consumidos: set[str] = set()
-        for parametro in list(parametros.values())[1:]:  # o primeiro é o self
+        # Descritor preservado até a chamada: estático não recebe
+        # instância, de classe recebe a classe efetiva; função comum
+        # recebe a instância (devin #134).
+        if descritor is not None:
+            vinculado = descritor.__get__(instancia, type(instancia))
+            lista = list(parametros.values())
+            if isinstance(descritor, classmethod):
+                lista = lista[1:]
+        else:
+            vinculado = None
+            lista = list(parametros.values())[1:]  # o primeiro é o self
+        for parametro in lista:
             if parametro.kind in (
                 inspect.Parameter.POSITIONAL_ONLY,
                 inspect.Parameter.POSITIONAL_OR_KEYWORD,
@@ -1063,12 +1077,16 @@ class LyricsEngine:
                 for nome_valor, valor in itens:
                     if nome_valor not in consumidos:
                         kwargs.setdefault(nome_valor, valor)
+        if vinculado is not None:
+            return vinculado(*args, **kwargs)
         return original(instancia, *args, **kwargs)
 
     @staticmethod
-    def _adaptar_hook_legado(nome: str, original: Any, parametros: Any) -> Any:
+    def _adaptar_hook_legado(nome: str, original: Any, parametros: Any, descritor: Any = None) -> Any:
         aceita_classe = "classe_atual" in parametros
-        chamar = LyricsEngine._chamar_hook_legado
+
+        def chamar(orig: Any, params: Any, instancia: Any, valores: dict) -> Any:
+            return LyricsEngine._chamar_hook_legado(orig, params, instancia, valores, descritor)
 
         def decisao_classe(instancia: Any, candidate: Any, classe_atual: Any, assumida: bool) -> Any:
             # None = quem decide é o legado (mesma classe, sem classe
@@ -1193,11 +1211,19 @@ class LyricsEngine:
                 # entrega no padrão dele, mas pendente/incompleto p/
                 # resumo/retry/marcador não fecharem como concluído.
                 absorve = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in parametros.values())
+                # Separadas só mudam a LRC embutida: só arquivo
+                # (.lrc externo sempre intercalado) não é pendência.
+                lrc_embutida = (
+                    bool(getattr(destinos, "lrc_embutida", False))
+                    if destinos is not None
+                    else bool(embed_lyrics)
+                )
                 pendentes = []
                 if (
                     not absorve
                     and "lyrics_separate_translation" not in parametros
-                    and (lyrics_separate_translation)
+                    and lyrics_separate_translation
+                    and lrc_embutida
                 ):
                     pendentes.append("tradução separada pedida, clone legado entregou juntas")
                 if not absorve and "forcar" not in parametros and forcar:
@@ -3416,32 +3442,58 @@ class LyricsEngine:
         except (TypeError, ValueError):
             parametros = {}
         absorve = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in parametros.values())
-        posicionais = [
-            nome
-            for nome, p in parametros.items()
-            if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-        ]
         args: list[Any] = []
         kwargs: dict[str, Any] = {}
         consumidos: set[str] = set()
-        for nome, valor in valores.items():
-            if absorve or nome in parametros:
-                if parametros.get(nome) is not None and (
-                    parametros[nome].kind is inspect.Parameter.POSITIONAL_ONLY
-                ):
-                    args.append(valor)
+        # Parâmetros explícitos primeiro, inclusive renomeados
+        # (_file_path/_dry_run): **kwargs só recebe o restante --
+        # aceitar opções extras não satisfaz parâmetro explícito
+        # (devin #134).
+        for parametro in parametros.values():
+            if parametro.kind in (
+                inspect.Parameter.POSITIONAL_ONLY,
+                inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            ):
+                if parametro.name in valores:
+                    nome_valor = parametro.name
                 else:
-                    kwargs[nome] = valor
-                consumidos.add(nome)
-            elif posicionais and len(args) + len([k for k in kwargs if k in posicionais]) < len(posicionais):
-                # Parâmetro renomeado no clone (ex.: _dry_run): recebe
-                # pelo lugar no contrato, sem duplicar nome aceito.
-                destino = next((p for p in posicionais if p not in kwargs and p not in valores), None)
-                if destino is not None:
-                    kwargs[destino] = valor
-                    consumidos.add(nome)
+                    nome_valor = next(
+                        (n for n in valores if n not in consumidos and n not in parametros),
+                        None,
+                    )
+                if nome_valor is None:
+                    continue
+                consumidos.add(nome_valor)
+                if parametro.kind is inspect.Parameter.POSITIONAL_ONLY:
+                    args.append(valores[nome_valor])
+                else:
+                    kwargs[parametro.name] = valores[nome_valor]
+            elif parametro.kind is inspect.Parameter.KEYWORD_ONLY:
+                if parametro.name in valores:
+                    kwargs[parametro.name] = valores[parametro.name]
+                    consumidos.add(parametro.name)
+            elif parametro.kind is inspect.Parameter.VAR_POSITIONAL:
+                for nome_valor, valor in valores.items():
+                    if nome_valor not in consumidos and nome_valor not in parametros:
+                        args.append(valor)
+                        consumidos.add(nome_valor)
+        if absorve:
+            for nome_valor, valor in valores.items():
+                if nome_valor not in consumidos:
+                    kwargs.setdefault(nome_valor, valor)
+                    consumidos.add(nome_valor)
+        destinos = valores.get("destinos")
+        lrc_embutida = (
+            bool(getattr(destinos, "lrc_embutida", False))
+            if destinos is not None
+            else bool(valores.get("embed_lyrics"))
+        )
         pendentes = []
-        if "lyrics_separate_translation" not in consumidos and valores.get("lyrics_separate_translation"):
+        if (
+            "lyrics_separate_translation" not in consumidos
+            and valores.get("lyrics_separate_translation")
+            and lrc_embutida
+        ):
             pendentes.append("tradução separada pedida, clone legado entregou juntas")
             result["lyrics_separate_translation"] = True
         if "forcar" not in consumidos and valores.get("forcar"):
