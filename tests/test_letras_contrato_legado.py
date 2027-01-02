@@ -261,3 +261,228 @@ def test_cascata_completa_com_legado_sobe_para_pt(tmp_path):
     engine._provider_musixmatch.assert_called()
     assert resultado["success"] is True
     assert engine.capturada[0].language == "en+pt"
+
+
+class _MixinLegadoTidal:
+    """_deliver legado vindo de mixin, não do __dict__ da classe final."""
+
+    def _deliver(self, file_path, candidate, result, embed_lyrics=True, save_lrc=False, dry_run=False):
+        self.capturada = (candidate, embed_lyrics, save_lrc, dry_run)
+        result["success"] = True
+        return True
+
+
+class ViaMixin(_MixinLegadoTidal, LyricsEngine):
+    pass
+
+
+class LegadoForcarSemSeparate(LyricsEngine):
+    """Tem forcar, não tem lyrics_separate_translation (clone tidal)."""
+
+    def _deliver(
+        self,
+        file_path,
+        candidate,
+        result,
+        embed_lyrics=True,
+        save_lrc=False,
+        dry_run=False,
+        save_ttml=False,
+        destinos=None,
+        forcar=False,
+    ):
+        self.visto = (save_ttml, destinos, forcar)
+        result["success"] = True
+        return True
+
+
+def test_deliver_legado_via_mixin_e_forcar_sem_separate_nao_quebra_nem_perde_layout():
+    # Foto do tidal: _EngineTidal._deliver unexpected
+    # lyrics_separate_translation. Via mixin adapta igual; forcar
+    # recebe o valor certo (não o layout deslocado) e o layout
+    # separadas pedido fica pendente/incompleto, sem sumir.
+    engine = _instancia(ViaMixin)
+    resultado = {}
+    assert engine._deliver("faixa.flac", _cand(), resultado, lyrics_separate_translation=True, forcar=True)
+    assert resultado["success"] is True
+    assert resultado["layout_pendente"] is True
+    assert resultado["incompleto"] is True and resultado["parcial"] is True
+    assert resultado["lyrics_separate_translation"] is True
+
+    engine = _instancia(LegadoForcarSemSeparate)
+    resultado = {}
+    destinos = SimpleNamespace(lrc_embutida=True)
+    assert engine._deliver(
+        "faixa.flac",
+        _cand(),
+        resultado,
+        save_ttml=True,
+        destinos=destinos,
+        lyrics_separate_translation=True,
+        forcar=True,
+    )
+    assert engine.visto == (True, destinos, True)  # forcar certo
+    assert resultado["layout_pendente"] is True and resultado["incompleto"] is True
+
+    # Juntas pedidas = padrão legado: layout preservado, sem pendência.
+    resultado = {}
+    assert engine._deliver("faixa.flac", _cand(), resultado, lyrics_separate_translation=False)
+    assert not resultado.get("layout_pendente")
+
+
+def test_deliver_atribuido_dinamicamente_filtra_kwargs_sem_perder_layout():
+    # Clone desencontrado com _deliver trocado após a definição da
+    # classe: a chamada do núcleo filtra o que a assinatura não
+    # aceita em vez de derrubar com unexpected keyword argument.
+    engine = _instancia(Novo)
+    recebidos = {}
+
+    def deliver_legado(file_path, candidate, result, embed_lyrics=True):
+        recebidos.update(file_path=file_path, embed_lyrics=embed_lyrics)
+        result["success"] = True
+        return True
+
+    engine._deliver = deliver_legado
+    resultado = {}
+    ok = engine._chamar_deliver(
+        {
+            "file_path": "faixa.flac",
+            "candidate": _cand(),
+            "result": resultado,
+            "embed_lyrics": True,
+            "save_lrc": False,
+            "dry_run": False,
+            "save_ttml": False,
+            "destinos": None,
+            "lyrics_separate_translation": True,
+            "forcar": False,
+        },
+        resultado,
+    )
+    assert ok and recebidos == {"file_path": "faixa.flac", "embed_lyrics": True}
+    assert resultado["layout_pendente"] is True and resultado["incompleto"] is True
+
+
+class ErroDeliver(LyricsEngine):
+    def _deliver(self, *args, **kwargs):
+        raise RuntimeError("disco cheio ao gravar letra")
+
+
+def test_erro_na_entrega_da_letra_e_incompleto_nunca_concluido(tmp_path):
+    arquivo = _flac_minimo(tmp_path / "faixa.flac")
+    engine = ErroDeliver(session=MagicMock(), settings=OpcoesLetra())
+    for provider in engine.PROVIDERS:
+        setattr(engine, provider, MagicMock(return_value=None))
+    engine._provider_musixmatch = MagicMock(return_value=_cand("en+pt"))
+    resultado = engine.fetch_and_inject(arquivo, "Artista", "Faixa", "Álbum", quiet=True)
+    assert resultado["success"] is False
+    assert resultado["incompleto"] is True and resultado["parcial"] is True
+    assert "disco cheio" in resultado["error"]
+
+
+def test_tidal_legado_existente_en_sobe_pt_sem_cair_no_deliver(tmp_path):
+    # Revelación no tidal: existente es+en, candidata PT humana --
+    # o _deliver legado (via mixin, sem lyrics_separate_translation)
+    # não pode derrubar a entrega e deixar a EN gravada como se
+    # fosse o desfecho. Alvo ausente nas settings = pt-BR.
+    arquivo = _flac_minimo(tmp_path / "faixa.flac")
+    engine = ViaMixin(session=MagicMock(), settings=OpcoesLetra())
+    for provider in engine.PROVIDERS:
+        setattr(engine, provider, MagicMock(return_value=None))
+    engine._provider_musixmatch = MagicMock(
+        return_value=_cand(
+            "es+pt",
+            texto="[00:01.000]Yo te quiero conmigo siempre\n[00:01.000]Eu amo você e quero você comigo",
+        )
+    )
+    resultado = engine.fetch_and_inject(
+        arquivo,
+        "Artista",
+        "Faixa",
+        "Revelación",
+        quiet=True,
+        better_than=1,
+        current_translation_kind="humana",
+        current_language="es+en",
+    )
+    assert resultado["error"] is None
+    assert resultado["success"] is True
+    assert engine.capturada[0].language == "es+pt"
+
+
+class DeliverEstatico(LyricsEngine):
+    @staticmethod
+    def _deliver(file_path, candidate, result):
+        result["visto"] = file_path
+        result["success"] = True
+        return True
+
+
+class _MixinDeliverClasse:
+    @classmethod
+    def _deliver(cls, file_path, candidate, result):
+        result["visto"] = (cls.__name__, file_path)
+        result["success"] = True
+        return True
+
+
+class DeliverDeClasse(_MixinDeliverClasse, LyricsEngine):
+    pass
+
+
+def test_deliver_estatico_e_de_classe_recebem_vinculo_certo_devin_134():
+    resultado = {}
+    assert _instancia(DeliverEstatico)._deliver("faixa.flac", _cand(), resultado)
+    assert resultado["visto"] == "faixa.flac"
+    resultado = {}
+    assert _instancia(DeliverDeClasse)._deliver("faixa.flac", _cand(), resultado)
+    assert resultado["visto"] == ("DeliverDeClasse", "faixa.flac")
+
+
+def test_deliver_renomeado_com_kwargs_e_arquivo_sem_pendencia_devin_134():
+    engine = _instancia(Novo)
+    recebidos = {}
+
+    def deliver_legado(_file_path, candidate, result, _dry_run=False, **kwargs):
+        recebidos.update(file_path=_file_path, dry_run=_dry_run, kwargs=kwargs)
+        result["success"] = True
+        return True
+
+    engine._deliver = deliver_legado
+    valores = {
+        "file_path": "faixa.flac",
+        "candidate": _cand(),
+        "result": {},
+        "embed_lyrics": True,
+        "save_lrc": False,
+        "dry_run": True,
+        "save_ttml": False,
+        "destinos": None,
+        "lyrics_separate_translation": True,
+        "forcar": False,
+    }
+    resultado = valores["result"]
+    assert engine._chamar_deliver(valores, resultado)
+    assert recebidos["file_path"] == "faixa.flac" and recebidos["dry_run"] is True
+    assert recebidos["kwargs"]["lyrics_separate_translation"] is True
+    assert not resultado.get("layout_pendente")
+
+    # Só arquivo (.lrc externo sempre intercalado): separadas
+    # pedidas sem LRC embutida não é pendência nem parcial.
+    engine = _instancia(LegadoForcarSemSeparate)
+    resultado = {}
+    assert engine._deliver(
+        "faixa.flac",
+        _cand(),
+        resultado,
+        embed_lyrics=False,
+        save_lrc=True,
+        lyrics_separate_translation=True,
+    )
+    assert not resultado.get("layout_pendente") and not resultado.get("incompleto")
+    # Com LRC embutida, a pendência continua valendo.
+    resultado = {}
+    assert engine._deliver(
+        "faixa.flac", _cand(), resultado, embed_lyrics=True, lyrics_separate_translation=True
+    )
+    assert resultado["layout_pendente"] is True

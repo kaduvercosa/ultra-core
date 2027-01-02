@@ -719,3 +719,35 @@ def test_capa_grupo_prazo_aviso_unico():
     avisos = [a for r in resultados for a in r.avisos if "demorou" in a]
     assert len(avisos) == 1
     assert [r.capa for r in resultados] == [b"capa"] * 3
+
+
+def test_gancho_que_devolve_erro_sem_levantar_e_parcial_nunca_pronta():
+    # Erro de letras devolvido no resultado (sem exceção) não pode
+    # sair como pronta/concluída: parcial p/ resumo e retry.
+    async def cenario():
+        async def baixar(item):
+            return None
+
+        async def pre_letra(item):
+            return {"provedor": "Musixmatch", "sincronizada": True}
+
+        async def entregar_letra(item, letra):
+            return {
+                "success": False,
+                "error": "_deliver: unexpected keyword argument",
+                "incompleto": True,
+                "parcial": True,
+            }
+
+        plano = [ItemPlano(indice=0, nome="Faixa")]
+        resultados = await executar_pipeline(
+            plano,
+            GanchosPipeline(baixar=baixar, pre_letra=pre_letra, entregar_letra=entregar_letra),
+            workers=1,
+        )
+        assert resultados[0].estado == "parcial"
+        assert resultados[0].tentavel_retry
+        assert "unexpected keyword" in (resultados[0].erro or "")
+        assert resumir_pipeline(resultados)["parcial"] == 1
+
+    asyncio.run(cenario())

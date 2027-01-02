@@ -2,6 +2,30 @@
 
 ## Em desenvolvimento
 
+- **`_deliver` legado do tidal + erro de letras incompleto (sem
+  publicar):** foto do Eduardo -- `_EngineTidal._deliver` com
+  `unexpected keyword argument lyrics_separate_translation`, erro
+  de letras na tela mas álbum "Concluído" e tradução EN em vez de
+  PT (Revelación). Causa no contrato do núcleo: a adaptação de
+  hook legado só olhava o `__dict__` da classe final (override via
+  mixin/intermediária ou embrulhado escapava) e o mapeamento
+  posicional deslocava `forcar` quando o legado não tinha
+  `lyrics_separate_translation`. Agora a adaptação procura no MRO
+  até o núcleo, desembrulha static/classmethod e mapeia por nome
+  do contrato (renomeado pelo lugar); a chamada de entrega filtra
+  kwarg que a assinatura do clone não aceita (inclusive `_deliver`
+  trocado dinamicamente) sem derrubar, e layout separadas/`--force`
+  pedidos que não couberam viram `layout_pendente` +
+  `incompleto`/`parcial` no resultado -- layout não some em
+  silêncio nem fecha como concluído. Erro de entrega/busca/prazo
+  de letras marca `success=False` + `incompleto`/`parcial`; gancho
+  do pipeline que devolve erro/incompleto sem levantar marca o
+  item `parcial` (resumo por completar, retry refaz, marcador
+  fica pela auditoria de completude). Hierarquia PT conferida sem
+  mudança: PT humana > PT automática opt-in > EN/outra humana,
+  alvo ausente pt-BR, existente es+en sobe p/ PT -- com o
+  `_deliver` legado entregando a PT em vez de cair e deixar a EN.
+  Sem tag/release/PyPI/wiki; validação no aparelho pendente.
 - **mypy completo, sem baseline e sem `type: ignore` (sem
   publicar):** `letras.engine`, `letras.provedores_extra` e
   `http_resiliente` saíram do `ignore_errors` que os mantinha fora

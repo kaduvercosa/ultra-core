@@ -842,6 +842,16 @@ class LyricsResult(TypedDict):
     # ou monolíngue) e um retroativo ainda pode subir p/ o alvo.
     translation_pending: bool
     translation_pending_reason: str
+    # Erro de entrega/busca NÃO é conclusão: incompleto/parcial
+    # mandam resumo/retry/marcador tratarem como por completar
+    # (nunca "Concluído" limpo com erro de letras na tela).
+    incompleto: bool
+    parcial: bool
+    # Layout pedido (separadas) que o override legado não aceita:
+    # entregue em juntas, pendente de completar no layout certo --
+    # o layout não some em silêncio.
+    layout_pendente: bool
+    layout_pendente_reason: str
 
 
 @dataclass(frozen=True)
@@ -977,7 +987,22 @@ class LyricsEngine:
             "_candidata_final_melhor",
             "_deliver",
         ):
-            original = cls.__dict__.get(nome)
+            # Override pode vir de mixin/intermediária entre o clone e
+            # o núcleo (não só do __dict__ da classe final) e pode
+            # estar embrulhado em staticmethod/classmethod: procura
+            # no MRO até o núcleo, desembrulha e adapta na classe
+            # final. Sem isto o _deliver legado do tidal via mixin
+            # recebia lyrics_separate_translation e derrubava.
+            original = None
+            for base in cls.__mro__:
+                if base is LyricsEngine:
+                    break
+                if nome in base.__dict__:
+                    original = base.__dict__[nome]
+                    break
+            descritor = original if isinstance(original, (staticmethod, classmethod)) else None
+            if descritor is not None:
+                original = descritor.__func__
             if not inspect.isfunction(original) or getattr(original, "_ultra_hook_legado", False):
                 continue
             try:
@@ -995,10 +1020,12 @@ class LyricsEngine:
                     continue
             elif "classe_atual" in parametros and ("forcar" in parametros or absorve_kwargs):
                 continue
-            setattr(cls, nome, LyricsEngine._adaptar_hook_legado(nome, original, parametros))
+            setattr(cls, nome, LyricsEngine._adaptar_hook_legado(nome, original, parametros, descritor))
 
     @staticmethod
-    def _chamar_hook_legado(original: Any, parametros: Any, instancia: Any, valores: dict) -> Any:
+    def _chamar_hook_legado(
+        original: Any, parametros: Any, instancia: Any, valores: dict, descritor: Any = None
+    ) -> Any:
         """Chama o override legado só com o que ele declara.
 
         Parâmetro posicional recebe pelo lugar no contrato (nome pode
@@ -1009,30 +1036,57 @@ class LyricsEngine:
         itens = list(valores.items())
         args: list[Any] = []
         kwargs: dict[str, Any] = {}
-        indice = 0
-        for parametro in list(parametros.values())[1:]:  # o primeiro é o self
+        consumidos: set[str] = set()
+        # Descritor preservado até a chamada: estático não recebe
+        # instância, de classe recebe a classe efetiva; função comum
+        # recebe a instância (devin #134).
+        if descritor is not None:
+            vinculado = descritor.__get__(instancia, type(instancia))
+            lista = list(parametros.values())
+            if isinstance(descritor, classmethod):
+                lista = lista[1:]
+        else:
+            vinculado = None
+            lista = list(parametros.values())[1:]  # o primeiro é o self
+        for parametro in lista:
             if parametro.kind in (
                 inspect.Parameter.POSITIONAL_ONLY,
                 inspect.Parameter.POSITIONAL_OR_KEYWORD,
             ):
-                if indice < len(itens):
-                    args.append(itens[indice][1])
-                    indice += 1
+                if parametro.name in valores:
+                    # Nome do contrato manda: legado com `forcar` sem
+                    # `lyrics_separate_translation` recebe o forcar
+                    # certo, não o layout deslocado p/ o lugar dele.
+                    args.append(valores[parametro.name])
+                    consumidos.add(parametro.name)
+                else:
+                    # Nome renomeado (_dry_run): próximo valor do
+                    # contrato ainda não consumido, na ordem.
+                    proximo = next(((n, v) for n, v in itens if n not in consumidos), None)
+                    if proximo is not None:
+                        args.append(proximo[1])
+                        consumidos.add(proximo[0])
             elif parametro.kind is inspect.Parameter.VAR_POSITIONAL:
-                args.extend(valor for _nome, valor in itens[indice:])
-                indice = len(itens)
+                args.extend(valor for nome_valor, valor in itens if nome_valor not in consumidos)
+                consumidos.update(nome_valor for nome_valor, _valor in itens)
             elif parametro.kind is inspect.Parameter.KEYWORD_ONLY:
                 if parametro.name in valores:
                     kwargs[parametro.name] = valores[parametro.name]
+                    consumidos.add(parametro.name)
             elif parametro.kind is inspect.Parameter.VAR_KEYWORD:
-                for nome_valor, valor in itens[indice:]:
-                    kwargs.setdefault(nome_valor, valor)
+                for nome_valor, valor in itens:
+                    if nome_valor not in consumidos:
+                        kwargs.setdefault(nome_valor, valor)
+        if vinculado is not None:
+            return vinculado(*args, **kwargs)
         return original(instancia, *args, **kwargs)
 
     @staticmethod
-    def _adaptar_hook_legado(nome: str, original: Any, parametros: Any) -> Any:
+    def _adaptar_hook_legado(nome: str, original: Any, parametros: Any, descritor: Any = None) -> Any:
         aceita_classe = "classe_atual" in parametros
-        chamar = LyricsEngine._chamar_hook_legado
+
+        def chamar(orig: Any, params: Any, instancia: Any, valores: dict) -> Any:
+            return LyricsEngine._chamar_hook_legado(orig, params, instancia, valores, descritor)
 
         def decisao_classe(instancia: Any, candidate: Any, classe_atual: Any, assumida: bool) -> Any:
             # None = quem decide é o legado (mesma classe, sem classe
@@ -1153,6 +1207,34 @@ class LyricsEngine:
                 lyrics_separate_translation: Any = None,
                 forcar: bool = False,
             ) -> Any:
+                # Layout/forcar que o legado não declara não somem:
+                # entrega no padrão dele, mas pendente/incompleto p/
+                # resumo/retry/marcador não fecharem como concluído.
+                absorve = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in parametros.values())
+                # Separadas só mudam a LRC embutida: só arquivo
+                # (.lrc externo sempre intercalado) não é pendência.
+                lrc_embutida = (
+                    bool(getattr(destinos, "lrc_embutida", False))
+                    if destinos is not None
+                    else bool(embed_lyrics)
+                )
+                pendentes = []
+                if (
+                    not absorve
+                    and "lyrics_separate_translation" not in parametros
+                    and lyrics_separate_translation
+                    and lrc_embutida
+                ):
+                    pendentes.append("tradução separada pedida, clone legado entregou juntas")
+                if not absorve and "forcar" not in parametros and forcar:
+                    pendentes.append("--force pedido, clone legado não aceita forcar")
+                if pendentes and isinstance(result, dict):
+                    result["layout_pendente"] = True
+                    result["layout_pendente_reason"] = "; ".join(pendentes)
+                    result["incompleto"] = True
+                    result["parcial"] = True
+                    if lyrics_separate_translation:
+                        result["lyrics_separate_translation"] = True
                 return chamar(
                     original,
                     parametros,
@@ -3334,6 +3416,95 @@ class LyricsEngine:
             album=getattr(candidate, "album", ""),
         )
 
+    @staticmethod
+    def _marcar_erro_letra(result: Any, mensagem: str) -> None:
+        """Erro de letras = incompleto/parcial, nunca concluído limpo."""
+        result["error"] = mensagem
+        result["success"] = False
+        result["incompleto"] = True
+        result["parcial"] = True
+
+    def _chamar_deliver(self, valores: dict, result: Any) -> Any:
+        """Chama ``_deliver`` filtrando kwarg que o clone não aceita.
+
+        Clone desencontrado (override legado via mixin, atribuição
+        dinâmica ou núcleo/clone em versões diferentes) não derruba
+        a entrega com ``unexpected keyword argument``: só vai o que
+        a assinatura aceita. Layout pedido que não coube não some:
+        separadas pedidas e não aceitas viram ``layout_pendente`` +
+        incompleto/parcial (entregue em juntas, por completar);
+        juntas pedidas são o padrão legado, layout preservado.
+        ``forcar`` pedido e não aceito idem pendente.
+        """
+        metodo = self._deliver
+        try:
+            parametros: Any = inspect.signature(metodo).parameters
+        except (TypeError, ValueError):
+            parametros = {}
+        absorve = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in parametros.values())
+        args: list[Any] = []
+        kwargs: dict[str, Any] = {}
+        consumidos: set[str] = set()
+        # Parâmetros explícitos primeiro, inclusive renomeados
+        # (_file_path/_dry_run): **kwargs só recebe o restante --
+        # aceitar opções extras não satisfaz parâmetro explícito
+        # (devin #134).
+        for parametro in parametros.values():
+            if parametro.kind in (
+                inspect.Parameter.POSITIONAL_ONLY,
+                inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            ):
+                if parametro.name in valores:
+                    nome_valor = parametro.name
+                else:
+                    nome_valor = next(
+                        (n for n in valores if n not in consumidos and n not in parametros),
+                        None,
+                    )
+                if nome_valor is None:
+                    continue
+                consumidos.add(nome_valor)
+                if parametro.kind is inspect.Parameter.POSITIONAL_ONLY:
+                    args.append(valores[nome_valor])
+                else:
+                    kwargs[parametro.name] = valores[nome_valor]
+            elif parametro.kind is inspect.Parameter.KEYWORD_ONLY:
+                if parametro.name in valores:
+                    kwargs[parametro.name] = valores[parametro.name]
+                    consumidos.add(parametro.name)
+            elif parametro.kind is inspect.Parameter.VAR_POSITIONAL:
+                for nome_valor, valor in valores.items():
+                    if nome_valor not in consumidos and nome_valor not in parametros:
+                        args.append(valor)
+                        consumidos.add(nome_valor)
+        if absorve:
+            for nome_valor, valor in valores.items():
+                if nome_valor not in consumidos:
+                    kwargs.setdefault(nome_valor, valor)
+                    consumidos.add(nome_valor)
+        destinos = valores.get("destinos")
+        lrc_embutida = (
+            bool(getattr(destinos, "lrc_embutida", False))
+            if destinos is not None
+            else bool(valores.get("embed_lyrics"))
+        )
+        pendentes = []
+        if (
+            "lyrics_separate_translation" not in consumidos
+            and valores.get("lyrics_separate_translation")
+            and lrc_embutida
+        ):
+            pendentes.append("tradução separada pedida, clone legado entregou juntas")
+            result["lyrics_separate_translation"] = True
+        if "forcar" not in consumidos and valores.get("forcar"):
+            pendentes.append("--force pedido, clone legado não aceita forcar")
+        if pendentes:
+            result["layout_pendente"] = True
+            result["layout_pendente_reason"] = "; ".join(pendentes)
+            result["incompleto"] = True
+            result["parcial"] = True
+        return metodo(*args, **kwargs)
+
     def _entregar_letra(
         self,
         candidate: Any,
@@ -3364,17 +3535,20 @@ class LyricsEngine:
                 ),
             )
         try:
-            ok = self._deliver(
-                file_path,
-                candidate,
+            ok = self._chamar_deliver(
+                {
+                    "file_path": file_path,
+                    "candidate": candidate,
+                    "result": result,
+                    "embed_lyrics": embed_lyrics,
+                    "save_lrc": save_lrc,
+                    "dry_run": dry_run,
+                    "save_ttml": save_ttml,
+                    "destinos": destinos,
+                    "lyrics_separate_translation": separate_entrega,
+                    "forcar": forcar_entrega,
+                },
                 result,
-                embed_lyrics,
-                save_lrc,
-                dry_run,
-                save_ttml=save_ttml,
-                destinos=destinos,
-                lyrics_separate_translation=separate_entrega,
-                forcar=forcar_entrega,
             )
             _tw(
                 *self._delivery_message(
@@ -3397,7 +3571,7 @@ class LyricsEngine:
                 ),
             )
             logger.debug(f"gravacao falhou para {track}: {e}", exc_info=True)
-            result["error"] = str(e)
+            self._marcar_erro_letra(result, str(e))
         return result
 
     def _provedores_ativos(self) -> tuple[str, ...]:
@@ -3433,7 +3607,7 @@ class LyricsEngine:
                     str(last_error),
                 ),
             )
-            result["error"] = str(last_error)
+            self._marcar_erro_letra(result, str(last_error))
         elif limitadas:
             # Nao achou E houve fonte pulada: pode existir letra la. Avisa para
             # rodar de novo depois (o comando `lyrics` refaz so' as faltantes).
@@ -3575,6 +3749,10 @@ class LyricsEngine:
             "kept_existing": False,
             "translation_pending": False,
             "translation_pending_reason": "",
+            "incompleto": False,
+            "parcial": False,
+            "layout_pendente": False,
+            "layout_pendente_reason": "",
         }
 
         if destinos is not None:
@@ -4537,7 +4715,7 @@ class LyricsEngine:
         if prazo_vencido:
             # Sem reserva para entregar: o motivo é o prazo total, não
             # erro/limite de uma fonte isolada.
-            result["error"] = f"letra: tempo esgotado ({total_budget:g}s)"
+            self._marcar_erro_letra(result, f"letra: tempo esgotado ({total_budget:g}s)")
             _tw(
                 "warn",
                 self.terminal.tail(

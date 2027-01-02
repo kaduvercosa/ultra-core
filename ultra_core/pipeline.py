@@ -411,7 +411,24 @@ async def executar_pipeline(
             evento(item, etapa)
             resultado.etapas.append(etapa)
             try:
-                await passo()
+                retorno = await passo()
+                # Gancho que devolve erro/incompleto sem levantar
+                # (ex.: resultado de letras com error/layout
+                # pendente) é parcial, nunca pronta/concluída: o
+                # resumo mostra por completar e o retry refaz.
+                if isinstance(retorno, dict) and (
+                    retorno.get("incompleto")
+                    or retorno.get("parcial")
+                    or retorno.get("layout_pendente")
+                    or retorno.get("error")
+                ):
+                    resultado.estado = "parcial"
+                    motivo = str(
+                        retorno.get("error") or retorno.get("layout_pendente_reason") or "incompleto"
+                    )
+                    if resultado.erro is None:
+                        resultado.erro = f"{etapa}: {motivo}"
+                    resultado.avisos.append(f"{etapa}: {motivo}")
             except asyncio.CancelledError:
                 raise
             except Exception as erro:
