@@ -2,6 +2,18 @@
 
 ## Em desenvolvimento
 
+- **Renomeio seguro de pasta centralizado (sem publicar):**
+  `renomear_pasta_seguro(origem, destino, raiz=, avisar=)` em
+  `biblioteca/nomes.py`, contrato único da classe do qobuz #176 --
+  destino ancestral/descendente troca via temporária irmã curta só
+  com a cadeia limpa (conteúdo alheio recusa sem tocar), raiz da
+  biblioteca nunca renomeia, destino ocupado não mescla/apaga,
+  falha no meio restaura a origem ou devolve a temporária nomeada.
+  Tidal recusava aninhado (pasta ficava provisória com aviso falso
+  de destino existente) e renomeava a raiz inteira; deezer varria
+  conteúdo alheio p/ dentro do destino aninhado. Irmãos consomem
+  via `getattr` (núcleo antigo mantém o comportamento anterior até
+  o pin subir). Sem tag/release/PyPI/wiki.
 - **Pasta padrão formato+qualidade centralizada (sem publicar):**
   pastas igual ao qobuz (`[FLAC 24/48]`) nos três, cálculo só no
   núcleo -- `qualidade_de_registro`/`taxa_para_hz` (taxa kHz ou Hz,
