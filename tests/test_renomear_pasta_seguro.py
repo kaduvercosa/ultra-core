@@ -123,6 +123,56 @@ def test_ancestral_nome_longo(tmp_path):
     assert (destino / "01.flac").is_file()
 
 
+def test_raiz_por_caminho_symlink_nunca_renomeia(tmp_path):
+    # Raiz configurada via pai symlink, origem pelo caminho real:
+    # mesma pasta, guarda por identidade (Devin #138).
+    real = tmp_path / "ssd"
+    raiz = _pasta(real, "Musica")
+    _pasta(real, "Musica", "OutroAlbum", arquivo="outro.flac")
+    disco = tmp_path / "disco"
+    disco.symlink_to(real, target_is_directory=True)
+    destino = real / "Musica [FLAC]"
+    resultado = renomear_pasta_seguro(str(raiz), str(destino), raiz=str(disco / "Musica"))
+    assert resultado == str(raiz)
+    assert (raiz / "OutroAlbum" / "outro.flac").is_file()
+    assert not destino.exists()
+
+
+def test_descendente_com_subpasta_alheia_recusa(tmp_path):
+    origem = _pasta(tmp_path, "Disco")
+    _pasta(tmp_path, "Disco", "OutraEdicao", arquivo="alheia.flac")
+    destino = origem / "24"
+    assert renomear_pasta_seguro(str(origem), str(destino)) == str(origem)
+    assert (origem / "01.flac").is_file()
+    assert (origem / "OutraEdicao" / "alheia.flac").is_file()
+    assert not destino.exists()
+
+
+def test_descendente_com_subpasta_de_disco_renomeia(tmp_path):
+    origem = _pasta(tmp_path, "Disco", "CD 01")
+    destino = tmp_path / "Disco" / "24"
+    assert renomear_pasta_seguro(str(origem.parent), str(destino)) == str(destino)
+    assert (destino / "CD 01" / "01.flac").is_file()
+
+
+def test_descendente_makedirs_falho_restaura_origem(tmp_path, monkeypatch):
+    origem = _pasta(tmp_path, "Disco")
+    destino = origem / "24" / "FLAC"
+    makedirs_real = os.makedirs
+
+    def makedirs_falho(caminho, exist_ok=False):
+        # Cria só o primeiro nível recriado e falha no resto: a
+        # recuperação não pode travar no nível inexistente.
+        if os.path.basename(str(caminho)) == "24":
+            makedirs_real(os.path.dirname(str(caminho)), exist_ok=True)
+            raise OSError("falha simulada")
+        return makedirs_real(caminho, exist_ok=exist_ok)
+
+    monkeypatch.setattr(nomes.os, "makedirs", makedirs_falho)
+    assert renomear_pasta_seguro(str(origem), str(destino)) == str(origem)
+    assert (origem / "01.flac").is_file()
+
+
 def test_destino_irmao_de_ancestral_nao_deixa_cadeia_vazia(tmp_path):
     origem = _pasta(tmp_path, "Disco", "24")
     destino = tmp_path / "[INCOMPLETE] Disco"
