@@ -737,6 +737,15 @@ class VigiaDemora:
         """Estado da tela p/ o respiro (ver ``_estado_tela`` no init)."""
         return self._estado_tela
 
+    def dono_linha_viva(self) -> str:
+        """Quem ocupa o slot vivo (``demora``/``etapa``/``""``).
+
+        A vigia de faixa aberta da UI cede o slot quando a demora
+        já nomeia espera/motivo: uma linha viva só, nunca duas
+        disputando a mesma linha física.
+        """
+        return self._slot_dono or ""
+
     def assumir_linha_viva(self, dono: str = "etapa", *, em_bloco: bool | None = None) -> str:
         """Ocupa o slot vivo e devolve o prefixo a escrever antes do texto.
 
@@ -1177,7 +1186,19 @@ class VigiaDemora:
         if self._tarefa is not None and not self._tarefa.done() and self._tarefa_loop is loop:
             return
         self._tarefa_loop = loop
-        self._tarefa = loop.create_task(self._vigiar_loop())
+        tarefa = loop.create_task(self._vigiar_loop())
+        self._tarefa = tarefa
+
+        def _ao_encerrar(encerrada: asyncio.Task[None]) -> None:
+            # Cancelada antes do primeiro passo, o corpo nem roda:
+            # sem isto a viva ficava congelada/marcada p/ sempre.
+            if self._tarefa is encerrada:
+                self._tarefa = None
+            if encerrada.cancelled():
+                with contextlib.suppress(Exception):
+                    self._limpar_viva()
+
+        tarefa.add_done_callback(_ao_encerrar)
 
     async def _vigiar_loop(self) -> None:
         try:
@@ -1186,9 +1207,16 @@ class VigiaDemora:
                     tem = bool(self._ativos)
                 if not tem and time.monotonic() >= self._armado_ate:
                     return
-                self.tick()
+                # Tick falhou: a vigia sobrevive, display não congela.
+                with contextlib.suppress(Exception):
+                    self.tick()
                 await asyncio.sleep(min(1.0, max(0.05, self.config.limiar_viva)))
         except asyncio.CancelledError:
+            # Timeout/cancelamento da vigia não deixa linha viva
+            # congelada na tela nem slot preso: limpa a própria e
+            # a próxima espera recria a tarefa (_garantir_tarefa).
+            with contextlib.suppress(Exception):
+                self._limpar_viva()
             return
         finally:
             if self._tarefa is asyncio.current_task():
@@ -1438,6 +1466,11 @@ def limpar_slot_vivo() -> str:
 def estado_linha_viva() -> str:
     """Estado da tela do vigia padrão (respiro da linha viva)."""
     return vigia_padrao().estado_linha_viva()
+
+
+def dono_linha_viva() -> str:
+    """Dono do slot vivo do vigia padrão (``demora``/``etapa``/``""``)."""
+    return vigia_padrao().dono_linha_viva()
 
 
 def registrar_saida_permanente(*, ultima_vazia: bool, parcial: bool = False, em_bloco: bool = False) -> None:

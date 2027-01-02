@@ -2,6 +2,48 @@
 
 ## Em desenvolvimento
 
+- **Pasta padrão formato+qualidade centralizada (sem publicar):**
+  pastas igual ao qobuz (`[FLAC 24/48]`) nos três, cálculo só no
+  núcleo -- `qualidade_de_registro`/`taxa_para_hz` (taxa kHz ou Hz,
+  perda sem bits, `UNKNOWN` sem inventar, EAC3 sem deduzir Atmos),
+  `valores_template_faixa`/`valores_template_agregado` (misto sem
+  prometer teto: tag lista distintas/`FLAC misto`, números
+  uniformes vazios, formato comum), `AgregadoQualidade.formato_comum`
+  e `linhas_arvore()` (resumo misto indentado com contagem).
+  `nome_pasta_album` deriva `[FLAC 24/48]`/`[AAC 320]` do registro
+  (antes saía `[FLAC 24]`/`[AAC]`) e, com `qualidades`/
+  `agregado_qualidade` reais por faixa, o agregado vence
+  `quality_tag` velho/teto configurado. Organize/retroativo:
+  `agregar_qualidades_de_arquivos`/`nome_pasta_album_de_arquivos`
+  sondam os arquivos da pasta e nomeiam pelo disco, sem dividir o
+  álbum misto. Irmãos consomem o contrato; clone antigo sem as
+  chaves novas continua igual. Sem tag/release/PyPI/wiki.
+- **Renderer: respiro do Booklet, coerência da faixa e viva de
+  espera (sem publicar):** fotos do qobuz -- faltava branco entre
+  `Concluído: Digital Booklet` e o primeiro `Baixando`, o paralelo
+  saía com `Baixando` depois do `Concluído` da mesma faixa e, se
+  travasse, o terminal parecia travado. Regra do Eduardo: download
+  paralelo aparece à medida que acontece, nada segurando/ordenando
+  entre faixas (nenhum gate de ordenação de download no núcleo; o
+  `EmissorOrdenado` continua só do `tags`, ordem por álbum). O
+  núcleo agora garante: seção -> primeiro `Baixando` exatamente um
+  branco (entre blocos de faixa nenhum, painel um antes/depois, em
+  chamadas separadas e nas portas antigas), coerência da mesma
+  faixa (fechamento antes da largada sintetiza o `Baixando`,
+  `Baixando`/ramo tardio após o `Concluído` suprimido, segundo
+  fechamento não sai), flush imediato da saída padrão e linha viva
+  única após 5 s sem permanente com faixa aberta nomeando
+  espera/motivo (`Aguardando: [01/15] Título · sem atualização há
+  7s`, paralelo agregado, cedendo o slot à demora via novo
+  `demora.dono_linha_viva()`; `bloco_faixa(titulo=)`/
+  `begin_track_view(titulo=)` opcionais nomeiam antes da largada,
+  clone desencontrado compatível). Vigias (faixa, emissor do
+  `tags`, demora) sobrevivem a exceção e timeout/cancelamento
+  limpa a viva e religa, sem congelar o display; sem thread nova
+  (tarefa no laço principal, a-Shell), quiet/Atalho/sem TTY sem
+  transitória. Sem tag/release/PyPI/wiki; validação no aparelho
+  pendente.
+
 - **Renderer único no núcleo (sem publicar):** espaçamentos
   iguais/corretos direto no ultra-core, p/ qobuz/tidal/deezer
   consumirem a mesma API -- `ultra_core.ui.Renderer` (+ `Bloco`/

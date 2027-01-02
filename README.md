@@ -143,8 +143,11 @@ from ultra_core.ui import Renderer, escolher_accent
 valores = ler_valores(ler_config("config.ini"), "meuservico")
 # Renderer é a API única dos três programas: blocos/painel/faixa/linha
 # viva com o espaçamento do núcleo (painel um branco antes/depois,
-# bloco de faixa sem branco interno/entre blocos, seção um respiro,
-# linha viva num slot só). Programa não emite branco/separator próprio.
+# bloco de faixa sem branco interno/entre blocos, seção um respiro
+# inclusive antes do primeiro Baixando, linha viva num slot só).
+# Download paralelo sai à medida que acontece, sem ordenar entre
+# faixas; só a mesma faixa é coerente (Baixando antes do Concluído).
+# Programa não emite branco/separator próprio.
 tela = Renderer(accent=valores["accent_color"], estilo_caixa="round")
 tela.cabecalho("ÁLBUM", [("Título", titulo), ("Qualidade", qualidade)])
 with tela.bloco_faixa("01/15", paralelo=True) as faixa:
@@ -156,7 +159,7 @@ accent_color = escolher_accent()  # presets + RGB/nome de cor, preview escuro/cl
 ```
 
 A **apresentação unificada** (`ultra_core.ui.apresentacao`, desde a 0.6.0): o desenho único de todos os modos dos dois programas --
-painel com conteúdo (título na borda, corpo dentro, teto único de 72 colunas; sem corpo, sem caixa), pares `rótulo: valor` com o rótulo em `accent_color` e valor/explicação na cor padrão, legenda de cores, bloco por item com status (`[+]`/`[-]`/`[!]`) e diff por campo, resumo explicado com conclusão e comando sugerido em accent, e respiros padronizados pelo renderer (`ultra_core.ui.renderer`: `Bloco`/`TipoBloco`/`juntar_blocos`/`Renderer.emitir` -- uma linha em branco entre seções/painéis mesmo em chamadas separadas, nenhuma entre blocos de faixa nem dentro deles; painel/caixa e resumo com exatamente uma antes e uma depois, sem duplicar branco já impresso -- a linha da capa após o painel não sai agarrada na borda).  
+painel com conteúdo (título na borda, corpo dentro, teto único de 72 colunas; sem corpo, sem caixa), pares `rótulo: valor` com o rótulo em `accent_color` e valor/explicação na cor padrão, legenda de cores, bloco por item com status (`[+]`/`[-]`/`[!]`) e diff por campo, resumo explicado com conclusão e comando sugerido em accent, e respiros padronizados pelo renderer (`ultra_core.ui.renderer`: `Bloco`/`TipoBloco`/`juntar_blocos`/`Renderer.emitir` -- uma linha em branco entre seções/painéis e entre seção (ex.: conclusão do Digital Booklet) e o primeiro `Baixando` mesmo em chamadas separadas, nenhuma entre blocos de faixa nem dentro deles; download paralelo sem segurar/ordenar entre faixas, com flush imediato e coerência só da mesma faixa (`Baixando` sempre antes do `Concluído`, largada sintetizada se o fechamento chegar antes e `Baixando` tardio suprimido; ordenação por álbum é só do `tags`, via `Renderer.emissor_ordenado`); painel/caixa e resumo com exatamente uma antes e uma depois, sem duplicar branco já impresso -- a linha da capa após o painel não sai agarrada na borda).  
 A heurística do `:` é única e não colore fragmento de explicação (`a 4; padrão:`, `socks5 exige:`).  
 Desde a 0.7.0 o **resumo final de download** também é esse desenho (`Apresentacao.resumo_download`, que `ui.summary_downloads` desenha): painel de até 72 colunas com pares `rótulo: valor`, itens resumidos (primeiros 5 + `… e mais N faixas`; falhas/puladas sempre todas), qualidade/diagnóstico em frase única e decimais com vírgula -- nada de caixa de 48 com notas em texto livre cinza.
 O **painel LINKS** (`Apresentacao.painel_links` + `LinkPainel`) mostra o rótulo legível em `accent_color` e, abaixo dele, cada URL dentro do retângulo, na largura única do painel (nunca alargado para caber): com clique (cor/TTY), a URL quebra só visualmente em segmentos que cabem na largura interna e cada segmento fecha/reabre o OSC 8 (terminador ST) com a URI inteira e o mesmo `id` derivado da URL -- um link só, sem vazar da borda; tocar qualquer trecho, inclusive a continuação no iPhone estreito, abre o endereço completo, e concatenar os trechos devolve a URL exata; com `NO_COLOR`/sem TTY/espelho do Atalho não há retângulo nem ANSI nenhum e a URL vai pura e íntegra numa linha só, fora da caixa, pronta para copiar. Esquema não-web nunca vira clique. O **COMMENT destrinchado e agrupado** (`partes_comentario` + `Apresentacao.linhas_comentario`) mostra o COMMENT técnico com cada parte na própria linha, agrupada pela categoria do registro único (`01 ORIGEM` ... `08 NOTAS`, cabeçalho só no painel), na ordem dos endereços fixos, rótulo em `accent_color` e coluna de valores fixa no maior rótulo canônico (sem `Máx.`, a coluna não anda) -- no painel de pares, no `Painel.kv` do inspect (OUTRAS TAGS) e no diff de tags, nunca como uma massa só; link do COMMENT segue a mesma regra de segmentos do painel LINKS, dentro do retângulo. O **painel OPÇÃO ALTERADA** (`Apresentacao.painel_opcao_alterada`) é o recibo do `config set`: pares `Opção`/`Antes`/`Agora` no mesmo desenho (valor vazio sai como `(vazio)`).
@@ -214,6 +217,19 @@ pasta = f"{album} {agregado.tag_pasta}"  # "Álbum [FLAC 24/96 · 16/44.1]"
 resumo = agregado.texto_resumo()  # "FLAC 24bit/96kHz · 10 faixas · ..."
 qualidade = QualidadeReal(formato="FLAC", bits=24, taxa_hz=96000)
 qualidade.rotulo_curto, qualidade.rotulo_longo  # "24bit/96kHz", "FLAC 24-bit / 96 kHz"
+```
+
+A **pasta padrão** (template do qobuz, igual nos três) sai do cálculo
+central do núcleo: `nome_pasta_album` deriva `[FLAC 24/48]`/`[AAC 320]`
+do registro (taxa em kHz ou Hz) e, recebendo `qualidades`/
+`agregado_qualidade` reais por faixa, o agregado vence qualquer
+`quality_tag` velho/teto -- misto lista as distintas sem prometer a
+maior. No organize/retroativo, `nome_pasta_album_de_arquivos` (e
+`agregar_qualidades_de_arquivos`) sonda os arquivos da pasta e nomeia
+pelo que está no disco, sem dividir o álbum. Conversões únicas p/ os
+irmãos consumirem: `qualidade_de_registro`, `taxa_para_hz`,
+`valores_template_faixa`/`valores_template_agregado`; resumo misto em
+árvore indentada via `agregado.linhas_arvore()`.
 ```
 
 A **análise local de ReplayGain** (`ultra_core.replaygain`, desde a
@@ -813,7 +829,13 @@ publicada já inclui estas linhas curtas no PyPI:
   do bloco da faixa (`Baixando: nome` ... `Concluído: nome`) não
   há branco interno: a viva nasce colada, vira a permanente
   (`Capa salva`) na mesma linha e o respiro só volta entre
-  blocos/painel.
+  blocos/painel. Faixa aberta há 5 s sem nenhuma saída
+  permanente ganha a mesma linha viva nomeando a espera
+  (`Aguardando: [01/15] Título · sem atualização há 7s`), mesmo
+  numa espera que nenhum instrumento registrou -- o terminal
+  nunca parece travado; se a demora já ocupa o slot nomeando o
+  motivo, a vigia da faixa cede. Timeout/cancelamento de vigia
+  limpa a viva e pode religar, sem congelar o display.
 - Espera conhecida >= 4 s (Retry-After/cooldown/pausa): aviso
   imediato com regressiva curta (`tenta em 20s`), sem somar o
   decorrido na mesma linha.

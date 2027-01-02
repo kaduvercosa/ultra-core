@@ -8,16 +8,22 @@ sem ffmpeg e sem rede.
 """
 
 import struct
+from typing import ClassVar
 
 import mutagen.id3 as id3
 import pytest
 
-from ultra_core.biblioteca.nomes import sufixo_qualidade
+from ultra_core.biblioteca.nomes import nome_pasta_album, nome_pasta_album_de_arquivos, sufixo_qualidade
 from ultra_core.qualidade import (
     AgregadoQualidade,
     QualidadeReal,
     agregar_qualidades,
+    agregar_qualidades_de_arquivos,
+    qualidade_de_registro,
     sondar_qualidade,
+    taxa_para_hz,
+    valores_template_agregado,
+    valores_template_faixa,
 )
 
 pytestmark = pytest.mark.unit
@@ -428,3 +434,78 @@ class TestProbe:
     def test_extensao_desconhecida_detecta_pelo_cabecalho(self, tmp_path):
         arquivo = flac_minimo(tmp_path / "baixando.tmp", taxa_hz=96000, bits=24)
         assert sondar_qualidade(arquivo) == FLAC_24_96
+
+
+class TestPastaPadraoCentralizada:
+    """Pasta padrão igual qobuz [FLAC 24/48], cálculo só no núcleo."""
+
+    BASE: ClassVar[dict] = {
+        "release_type": "Album",
+        "album_artist": "Artista",
+        "album_title": "Disco",
+        "year": 2024,
+    }
+
+    def test_registro_taxa_khz_ou_hz_e_perda_sem_bits(self):
+        assert taxa_para_hz(48) == taxa_para_hz(48000)
+        assert taxa_para_hz(48) == 48000 and taxa_para_hz("44,1") == 44100
+        assert taxa_para_hz(0) is None and taxa_para_hz("lixo") is None
+        assert qualidade_de_registro("FLAC", 24, 48).rotulo_pasta == "FLAC 24/48"
+        assert qualidade_de_registro("FLAC", 24, 48000).rotulo_pasta == "FLAC 24/48"
+        assert qualidade_de_registro("AAC", 16, 44.1, 320).rotulo_pasta == "AAC 320"
+        assert qualidade_de_registro("UNKNOWN", 24, 192) == QualidadeReal()
+        assert qualidade_de_registro("EAC3", bitrate_kbps=768).atmos is False
+        assert qualidade_de_registro(atmos=True).rotulo_pasta == "ATMOS"
+
+    def test_nome_pasta_uniforme_misto_e_sem_promessa(self):
+        pasta = nome_pasta_album({**self.BASE, "format": "FLAC", "bit_depth": 24, "sampling_rate": 48})
+        assert pasta.replace("／", "/") == "Album/Artista - Disco (2024) [FLAC 24/48]"
+        pasta = nome_pasta_album({**self.BASE, "format": "AAC", "bitrate_kbps": 320})
+        assert pasta.endswith("[AAC 320]")
+        # Qualidades reais vencem quality_tag velho/teto configurado.
+        pasta = nome_pasta_album(
+            {
+                **self.BASE,
+                "quality_tag": "FLAC 24/192",
+                "qualidades": [QualidadeReal("FLAC", 24, 48000)] * 3,
+            }
+        )
+        assert "[FLAC 24／48]" in pasta and "192" not in pasta
+        # Misto honesto: lista distintas, não promete a maior.
+        pasta = nome_pasta_album({**self.BASE, "qualidades": [FLAC_24_96, FLAC_24_96, FLAC_16_441]})
+        assert pasta.replace("／", "/").endswith("[FLAC 24/96 · 16/44.1]")
+        # Sem conhecida: [] órfão some, nada inventado.
+        assert nome_pasta_album({**self.BASE, "format": "UNKNOWN"}).endswith("(2024)")
+
+    def test_valores_template_misto_sem_teto_e_arvore_resumo(self):
+        agregado = agregar_qualidades([FLAC_24_96, FLAC_24_96, FLAC_16_441, None])
+        valores = valores_template_agregado(agregado)
+        assert valores["quality_tag"] == "FLAC 24/96 · 16/44.1"
+        assert valores["format"] == "FLAC"  # formato comum do misto
+        assert valores["bit_depth"] == "" and valores["sampling_rate"] == ""
+        assert agregado.linhas_arvore() == (
+            "    ├─ FLAC 24bit/96kHz · 2 faixas",
+            "    ├─ FLAC 16bit/44,1kHz · 1 faixa",
+            "    └─ qualidade desconhecida · 1 faixa",
+        )
+        uniforme = valores_template_agregado(agregar_qualidades([QualidadeReal("FLAC", 24, 48000)]))
+        assert uniforme == {
+            "quality_tag": "FLAC 24/48",
+            "format": "FLAC",
+            "bit_depth": 24,
+            "sampling_rate": "48",
+            "bitrate_kbps": "",
+        }
+        assert valores_template_faixa(None)["quality_tag"] == ""
+        assert valores_template_faixa(AAC_320)["quality_tag"] == "AAC 320"
+
+    def test_organize_sonda_arquivos_da_pasta(self, tmp_path):
+        a = flac_minimo(tmp_path / "01.flac", taxa_hz=48000, bits=24)
+        b = flac_minimo(tmp_path / "02.flac", taxa_hz=48000, bits=24)
+        agregado = agregar_qualidades_de_arquivos([a, b, tmp_path / "sumiu.flac"])
+        assert agregado.quality_tag == "FLAC 24/48" and agregado.desconhecidas == 1
+        pasta = nome_pasta_album_de_arquivos(self.BASE, [a, b])
+        assert pasta.replace("／", "/").endswith("[FLAC 24/48]")
+        c = flac_minimo(tmp_path / "03.flac", taxa_hz=44100, bits=16)
+        pasta = nome_pasta_album_de_arquivos(self.BASE, [a, c])
+        assert pasta.replace("／", "/").endswith("[FLAC 24/48 · 16/44.1]")

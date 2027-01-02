@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+
 from ultra_core.ui.emissor import EmissorOrdenado
 
 
@@ -103,3 +105,48 @@ def test_item_repetido_entre_grupos_e_no_grupo_nao_trava_ordem():
     emissor.concluir(1, "um-bis")
     assert saida == ["um", "um-bis", "dois"]
     assert emissor.concluido
+
+
+def test_vigia_timeout_e_excecao_nao_travam_display_nem_ordem():
+    import asyncio
+
+    saida: list[str] = []
+    vivas: list[str] = []
+    relogio = [0.0]
+    emissor = _emissor(
+        saida,
+        linha_viva=vivas.append,
+        limpar_viva=lambda: vivas.append("<limpa>"),
+        texto_viva=lambda: "processando…",
+        relogio=lambda: relogio[0],
+    )
+    relogio[0] = 6.0
+    assert emissor.verificar_linha_viva() is True
+
+    async def cenario():
+        emissor.iniciar_vigia()
+        vigia = emissor._vigia
+        assert vigia is not None
+        vigia.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await vigia
+        await asyncio.sleep(0)
+        assert emissor._viva_ativa is False  # nada congelado/marcado
+        emissor.iniciar_vigia()  # religável após timeout
+        assert emissor._vigia is not None and emissor._vigia is not vigia
+        emissor.finalizar()
+        await asyncio.sleep(0)
+
+    asyncio.run(cenario())
+    # Ordem do tags intacta e flush imediato do que destravou.
+    emissor.concluir("a1", "a1")
+    assert saida == ["PAINEL A", "a1"]
+    # Escrita da viva falhando não marca nem propaga.
+
+    def explode(_texto):
+        raise OSError("terminal fechado")
+
+    emissor2 = _emissor([], linha_viva=explode, relogio=lambda: relogio[0])
+    relogio[0] = 99.0
+    assert emissor2.verificar_linha_viva() is False
+    assert emissor2._viva_ativa is False

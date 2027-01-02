@@ -18,7 +18,15 @@ para terminal, tags/COMMENT, resumo e nome de pasta:
   ``linhas_resumo``/``texto_resumo``, bits/taxa só quando uniforme);
 - :func:`sondar_qualidade`: probe do arquivo real com mutagen (sem
   ffprobe; funciona no iPhone/a-Shell), devolvendo ``None`` -- sem
-  exceção vazando -- quando o arquivo é ilegível/ausente.
+  exceção vazando -- quando o arquivo é ilegível/ausente;
+- cálculo/nome de pasta padrão (igual ao qobuz, p/ os três
+  consumirem): :func:`qualidade_de_registro` (registro/API ->
+  qualidade real, taxa em kHz ou Hz), :func:`valores_template_faixa`/
+  :func:`valores_template_agregado` (placeholders ``{quality_tag}``
+  etc. sem prometer teto no misto) e
+  :func:`agregar_qualidades_de_arquivos` (organize/retroativo:
+  sonda cada arquivo da pasta e agrega -- álbum misto não se divide
+  nem promete a maior faixa).
 
 Convenções de formatação:
 
@@ -55,8 +63,13 @@ __all__ = [
     "AgregadoQualidade",
     "QualidadeReal",
     "agregar_qualidades",
+    "agregar_qualidades_de_arquivos",
     "qualidade_de_objeto",
+    "qualidade_de_registro",
     "sondar_qualidade",
+    "taxa_para_hz",
+    "valores_template_agregado",
+    "valores_template_faixa",
 ]
 
 # Formatos com perda: bits/taxa do PCM de origem não são qualidade do
@@ -382,6 +395,19 @@ class AgregadoQualidade:
         return unica.formato if unica else None
 
     @property
+    def formato_comum(self) -> str | None:
+        """Formato de TODAS as conhecidas, mesmo misto (``FLAC`` misto).
+
+        ``None`` quando há troca de formato, Atmos no meio ou nenhuma
+        conhecida -- é o ``{format}`` honesto da pasta mista.
+        """
+        distintas = self.distintas
+        if not distintas or any(q.formato is None for q in distintas):
+            return None
+        formatos = {q.formato for q in distintas}
+        return distintas[0].formato if len(formatos) == 1 else None
+
+    @property
     def bits(self) -> int | None:
         """Bits uniformes; misto/desconhecida -> ``None``."""
         unica = self._unica
@@ -489,6 +515,21 @@ class AgregadoQualidade:
         """
         return " · ".join(self.linhas_resumo())
 
+    def linhas_arvore(self, recuo: str = "    ") -> tuple[str, ...]:
+        """Árvore indentada do resumo misto, um ramo por qualidade.
+
+        ``├─ FLAC 24bit/96kHz · 10 faixas`` ... ``└─ AAC 320 kbps ·
+        2 faixas`` -- a forma do resumo/terminal quando há mais de
+        um grupo (uniforme devolve a linha única, sem ramo). Quem
+        desenha escolhe o ``recuo`` p/ a largura da tela.
+        """
+        linhas = self.linhas_resumo()
+        if len(linhas) <= 1:
+            return linhas
+        return tuple(
+            f"{recuo}{'└─' if i == len(linhas) - 1 else '├─'} {linha}" for i, linha in enumerate(linhas)
+        )
+
 
 def agregar_qualidades(
     qualidades: Iterable[QualidadeReal | None],
@@ -507,6 +548,129 @@ def agregar_qualidades(
         contagens[qualidade] = contagens.get(qualidade, 0) + 1
     grupos = tuple(sorted(contagens.items(), key=lambda item: item[0], reverse=True))
     return AgregadoQualidade(grupos=grupos)
+
+
+# ---------------------------------------------------------------------------
+# Registro/template: o cálculo da pasta padrão, igual nos três programas
+# ---------------------------------------------------------------------------
+
+
+def _numero_positivo(valor: Any) -> float | None:
+    """Número positivo de verdade (``"44,1"`` inclusive), ou ``None``."""
+    if isinstance(valor, bool):
+        return None
+    try:
+        numero = float(str(valor).replace(",", "."))
+    except (TypeError, ValueError):
+        return None
+    return numero if numero > 0 else None
+
+
+def taxa_para_hz(valor: Any) -> int | None:
+    """Taxa em kHz (``48``, ``44.1``, ``"44,1"``) ou Hz (``48000``) -> Hz.
+
+    APIs/registros dos três programas misturam as duas unidades;
+    acima de 1000 só pode ser Hz. Lixo/zero/negativo -> ``None``
+    (não inventa taxa).
+    """
+    numero = _numero_positivo(valor)
+    if numero is None:
+        return None
+    if numero > 1000:
+        return round(numero)
+    return round(numero * 1000)
+
+
+def qualidade_de_registro(
+    formato: Any = None,
+    bit_depth: Any = None,
+    sampling_rate: Any = None,
+    bitrate_kbps: Any = None,
+    *,
+    atmos: bool = False,
+) -> QualidadeReal:
+    """Registro/API/tags -> :class:`QualidadeReal` (pasta ``[FLAC 24/48]``).
+
+    ``sampling_rate`` aceita kHz ou Hz (:func:`taxa_para_hz`).
+    Formato com perda não ganha bits/taxa do PCM de origem; formato
+    vazio/``UNKNOWN`` é desconhecida (não inventa qualidade nem
+    promete teto); codec de contêiner (``EAC3``) não vira Atmos sem
+    a fonte afirmar (``atmos=True`` explícito). É a conversão única
+    que qobuz/tidal/deezer consomem -- antes cada um tinha a sua.
+    """
+    if atmos:
+        return QualidadeReal(atmos=True)
+    fmt = str(formato or "").strip().upper() or None
+    if fmt in (None, "UNKNOWN"):
+        return QualidadeReal()
+    bits = _numero_positivo(bit_depth)
+    bitrate = _numero_positivo(bitrate_kbps)
+    return QualidadeReal(
+        formato=fmt,
+        bits=int(bits) if bits else None,
+        taxa_hz=taxa_para_hz(sampling_rate),
+        bitrate_kbps=int(bitrate) if bitrate else None,
+    )
+
+
+def _khz_texto(taxa_hz: int | None) -> str:
+    """``48000`` -> ``"48"``; ``44100`` -> ``"44.1"`` (``{sampling_rate}``)."""
+    if not taxa_hz:
+        return ""
+    return f"{taxa_hz / 1000:g}"
+
+
+def valores_template_faixa(qualidade: QualidadeReal | None) -> dict[str, Any]:
+    """Placeholders de qualidade de UMA faixa, pela real dela.
+
+    ``quality_tag`` é o sufixo da pasta sem colchetes (``FLAC
+    24/48``, ``AAC 320``); desconhecida sai tudo vazio -- a limpeza
+    do template tira o ``[]`` órfão em vez de prometer o teto.
+    """
+    if qualidade is None or not qualidade.conhecida:
+        return {
+            "quality_tag": "",
+            "format": "",
+            "bit_depth": "",
+            "sampling_rate": "",
+            "bitrate_kbps": "",
+        }
+    return {
+        "quality_tag": qualidade.rotulo_pasta,
+        "format": qualidade.formato or "",
+        "bit_depth": qualidade.bits if qualidade.bits is not None else "",
+        "sampling_rate": _khz_texto(qualidade.taxa_hz),
+        "bitrate_kbps": qualidade.bitrate_kbps if qualidade.bitrate_kbps is not None else "",
+    }
+
+
+def valores_template_agregado(agregado: AgregadoQualidade) -> dict[str, Any]:
+    """Placeholders da pasta do álbum/playlist, pelo agregado real.
+
+    Uniforme: ``[FLAC 24/48]``. Misto: a tag lista as distintas
+    (``FLAC 24/96 · 16/44.1``, ``FLAC misto`` acima de 3) e
+    ``bit_depth``/``sampling_rate``/``bitrate_kbps`` saem vazios --
+    nunca a maior faixa prometida pelas outras. ``format`` é o
+    formato comum a todas as conhecidas (misto FLAC continua
+    ``FLAC``). Com desconhecida ao lado, a tag descreve as
+    conhecidas e os números uniformes somem (o resumo/árvore mostra
+    a desconhecida). Sem nenhuma conhecida: tudo vazio.
+    """
+    if not agregado.distintas:
+        return {
+            "quality_tag": "",
+            "format": "",
+            "bit_depth": "",
+            "sampling_rate": "",
+            "bitrate_kbps": "",
+        }
+    return {
+        "quality_tag": agregado.quality_tag,
+        "format": agregado.formato_comum or "",
+        "bit_depth": agregado.bit_depth if agregado.bit_depth is not None else "",
+        "sampling_rate": _khz_texto(agregado.taxa_hz),
+        "bitrate_kbps": agregado.bitrate_kbps if agregado.bitrate_kbps is not None else "",
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -648,3 +812,21 @@ def qualidade_de_objeto(audio: Any) -> QualidadeReal | None:
     except Exception:
         return None
     return None
+
+
+def agregar_qualidades_de_arquivos(
+    caminhos: Iterable[str | os.PathLike[str]],
+    *,
+    sondar: Any = None,
+) -> AgregadoQualidade:
+    """Agregado sondando cada arquivo (organize/retroativo).
+
+    É o cálculo da pasta no ``organize``: a qualidade sai dos
+    arquivos que estão no disco, faixa a faixa -- uniforme vira
+    ``[FLAC 24/48]``, misto lista as distintas sem prometer a
+    maior, ilegível conta como desconhecida (não some nem inventa).
+    ``sondar`` injetável p/ quem já tem probe cacheado por arquivo
+    (um parse por faixa); o padrão é :func:`sondar_qualidade`.
+    """
+    probe = sondar if sondar is not None else sondar_qualidade
+    return agregar_qualidades(probe(caminho) for caminho in caminhos)

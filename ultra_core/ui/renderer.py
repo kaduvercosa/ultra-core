@@ -16,14 +16,28 @@ sequencial ou paralelo):
   seguinte não soma o segundo.
 - **Bloco de faixa** (``Baixando`` ... ``Concluído``): nenhum branco
   interno nem entre blocos de faixa, mesmo no paralelo com outra
-  faixa concluindo no meio.
-- **Seção** (bloco de apresentação: pares, legenda, conclusão, item
-  de ``tags``): um branco entre seções e entre seção e painel, mesmo
-  quando cada seção sai numa chamada separada.
+  faixa concluindo no meio. Download paralelo NÃO é ordenado nem
+  segurado: Baixando/Concluído de cada faixa saem com flush à
+  medida que acontecem, na ordem em que acontecerem entre faixas.
+  Só a coerência da MESMA faixa é garantida: Baixando sempre antes
+  do Concluído (largada sintetizada se o fechamento chegar antes;
+  Baixando tardio após o Concluído é suprimido).
+- **Seção** (bloco de apresentação: pares, legenda, conclusão do
+  Digital Booklet, item de ``tags``): exatamente um branco entre
+  seções, entre seção e painel e entre seção e o primeiro
+  ``Baixando`` seguinte, mesmo quando cada seção sai numa chamada
+  separada.
 - **Linha comum**: colada na anterior (é continuação, não seção).
-- **Linha viva**: um slot só (etapa e demora dividem a mesma linha
-  física); a permanente que a substitui ocupa o mesmo lugar, sem
-  branco nem salto.
+- **Linha viva**: um slot só (etapa, demora e vigia de faixa aberta
+  dividem a mesma linha física); após 5 s sem saída permanente com
+  faixa aberta, ela nomeia a espera/motivo (``Aguardando: [01/15]
+  Título · sem atualização há 7s``), cedendo o slot à demora quando
+  ela já nomeia o motivo; a permanente que a substitui ocupa o
+  mesmo lugar, sem branco nem salto. Timeout/cancelamento de vigia
+  limpa a viva e não congela o display.
+- **``tags``**: continua ordenado por álbum/faixa via
+  :meth:`Renderer.emissor_ordenado` -- ordenação é só dele, nunca
+  do download.
 
 Uso::
 
@@ -299,15 +313,22 @@ class Renderer:
 
     # -- faixa e linha viva ------------------------------------------------------
     @contextlib.contextmanager
-    def bloco_faixa(self, indice: str | None = None, *, paralelo: bool = False) -> Iterator[FaixaRenderer]:
+    def bloco_faixa(
+        self, indice: str | None = None, *, paralelo: bool = False, titulo: Any = None
+    ) -> Iterator[FaixaRenderer]:
         """Abre a vista da faixa (índice + árvore) e fecha ao sair.
 
         Quem chama só entrega conteúdo via :class:`FaixaRenderer`;
         índice, vista e respiro são do renderer, iguais nos três
-        programas e nas duas rotas (direta e delegada).
+        programas e nas duas rotas (direta e delegada). ``titulo``
+        opcional nomeia a faixa na linha viva de espera antes mesmo
+        do ``Baixando``; programa antigo sem ele continua igual
+        (clone desencontrado: quem chama com ``titulo=`` num núcleo
+        anterior detecta o recurso antes, como nos outros contratos).
+        Nada aqui segura nem ordena o paralelo.
         """
         token_indice = self.terminal.set_track_index(indice)
-        token_vista = self.terminal.begin_track_view(parallel=paralelo)
+        token_vista = self.terminal.begin_track_view(parallel=paralelo, titulo=titulo)
         try:
             yield FaixaRenderer(self)
         finally:

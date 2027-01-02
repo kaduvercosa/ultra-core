@@ -30,10 +30,17 @@ está na skill de cada programa.
 - Numeração igual: `[01/03]` num disco, `[01.01]` em vários CDs, playlist
   `[01/20]`, faixa avulsa `[03/12]`; progresso, resumo, nome de arquivo e
   metadado concordam em número, total e preenchimento.
-- Pasta só com o artista principal (tags e créditos completos), com bits
-  e taxa reais (`[FLAC 24/96]`, misto `[FLAC 24/96 · 16/44.1]`; playlist
-  sem qualidade na pasta). Nome escolhido antes de saber o valor real é
-  corrigido depois da sondagem, sem sobrescrever destino existente.
+- Pasta só com o artista principal (tags e créditos completos), com
+  formato+qualidade reais no padrão do qobuz (`[FLAC 24/48]` uniforme,
+  misto `[FLAC 24/96 · 16/44.1]` sem prometer a maior/teto; playlist
+  sem qualidade na pasta). Cálculo/nome centralizados no núcleo
+  (`qualidade_de_registro`/`valores_template_*`/`nome_pasta_album` com
+  `qualidades` reais vencendo tag velha; organize/retroativo sonda os
+  arquivos via `nome_pasta_album_de_arquivos`, sem dividir o álbum);
+  irmãos consomem, não recalculam. Resumo misto em árvore indentada
+  por qualidade com contagem. Nome escolhido antes de saber o valor
+  real é corrigido depois da sondagem, sem sobrescrever destino
+  existente.
 
 ## Atalho do iOS (superfície de primeira classe)
 
@@ -270,6 +277,19 @@ está na skill de cada programa.
   `COLUMNS`/largura do boot maiores que a janela atual (Split
   View/rotação no iPad): linha que quebra fisicamente duplica a
   cada redesenho no a-Shell.
+- Download paralelo NÃO é ordenado nem segurado: `Baixando`/
+  `Concluído` de cada faixa saem com flush à medida que acontecem,
+  na ordem em que acontecerem entre faixas. Só a coerência da
+  mesma faixa é garantida pelo núcleo (Baixando sempre antes do
+  Concluído: fechamento antes da largada sintetiza o Baixando,
+  Baixando tardio após o Concluído é suprimido). Ordenação por
+  álbum/faixa é só do `tags` (`EmissorOrdenado`). Respiro: seção
+  (ex.: conclusão do Digital Booklet) -> primeiro Baixando =
+  exatamente um branco; entre blocos de faixa, nenhum; painel um
+  antes/depois. Faixa aberta há 5 s sem permanente ganha linha
+  viva única nomeando espera/motivo (`Aguardando: [01/15] Título ·
+  sem atualização há 7s`), cedendo o slot à demora; timeout de
+  vigia limpa a viva e religa, nunca congela o display.
 
 ## a-Shell e plataformas
 

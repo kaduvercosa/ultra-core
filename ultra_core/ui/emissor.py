@@ -6,16 +6,22 @@ agrupado por álbum: álbuns na ordem da varredura/organização e
 faixas na ordem certa dentro do álbum. Quem conclui fora de ordem
 fica bufferizado até o álbum/faixa anterior sair; o painel do álbum
 sai uma vez, no início do grupo, junto da primeira faixa emitida.
+Esta ordenação é SÓ do ``tags``: download paralelo não usa este
+emissor -- Baixando/Concluído saem à medida que acontecem, sem
+segurar nem ordenar entre faixas (renderer/terminal).
 
 Linha viva só após 5 s sem nenhum bloco emitido, sem quebrar a
 ordem (ela é apagada antes do próximo bloco). Ctrl+C/cancelamento
 não deixa fantasma: o buffer não emitido é descartado e a linha
-viva é limpa; o que já saiu, saiu.
+viva é limpa; o que já saiu, saiu. Timeout/exceção da vigia não
+trava o display: ela sobrevive a erro de escrita, limpa a viva ao
+ser cancelada e pode ser religada.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 from collections import deque
 from collections.abc import Callable, Hashable, Sequence
@@ -105,7 +111,9 @@ class EmissorOrdenado:
 
     def _apagar_viva(self) -> None:
         if self._viva_ativa and self._limpar_viva is not None:
-            self._limpar_viva()
+            # Limpar nunca segura o bloco/flush seguinte.
+            with contextlib.suppress(Exception):
+                self._limpar_viva()
         self._viva_ativa = False
 
     def verificar_linha_viva(self) -> bool:
@@ -118,7 +126,10 @@ class EmissorOrdenado:
             or self._relogio() - self._ultimo_bloco < self._espera_viva_s
         ):
             return False
-        self._linha_viva(self._texto_viva())
+        try:
+            self._linha_viva(self._texto_viva())
+        except Exception:
+            return False  # escrita falhou: não marca, tenta de novo
         self._viva_ativa = True
         return True
 
@@ -126,15 +137,37 @@ class EmissorOrdenado:
         try:
             while not self.concluido and not self._cancelado:
                 await asyncio.sleep(0.25)
-                self.verificar_linha_viva()
+                # A vigia sobrevive; display não congela.
+                with contextlib.suppress(Exception):
+                    self.verificar_linha_viva()
         except asyncio.CancelledError:
             self._apagar_viva()
             raise
+        finally:
+            if self._vigia is asyncio.current_task():
+                self._vigia = None
 
     def iniciar_vigia(self) -> None:
-        """Liga a vigia assíncrona da linha viva (5 s sem bloco)."""
-        if self._vigia is None and self._linha_viva is not None:
-            self._vigia = asyncio.get_running_loop().create_task(self._vigiar())
+        """Liga a vigia assíncrona da linha viva (5 s sem bloco).
+
+        Vigia encerrada por timeout/cancelamento é religável: a
+        referência morta não bloqueia a próxima.
+        """
+        if self._linha_viva is None:
+            return
+        if self._vigia is None or self._vigia.done():
+            tarefa = asyncio.get_running_loop().create_task(self._vigiar())
+            self._vigia = tarefa
+
+            def _ao_encerrar(encerrada: asyncio.Task[None]) -> None:
+                # Cancelada antes do primeiro passo, o corpo nem
+                # roda: sem isto a viva ficava marcada p/ sempre.
+                if self._vigia is encerrada:
+                    self._vigia = None
+                if encerrada.cancelled():
+                    self._apagar_viva()
+
+            tarefa.add_done_callback(_ao_encerrar)
 
     def cancelar(self) -> None:
         """Ctrl+C: descarta o buffer, limpa a viva, nada de fantasma."""
