@@ -29,7 +29,15 @@ from ultra_core.explicito import (
     titulo_sem_marcador_explicito,
 )
 from ultra_core.plataforma import ajustar_caminho_total, truncar_componente_bytes
-from ultra_core.qualidade import QualidadeReal
+from ultra_core.qualidade import (
+    AgregadoQualidade,
+    QualidadeReal,
+    agregar_qualidades,
+    agregar_qualidades_de_arquivos,
+    qualidade_de_registro,
+    valores_template_agregado,
+    valores_template_faixa,
+)
 
 # ---------------------------------------------------------------------------
 # Templates padrão (referência: qobuz-dl-ultra)
@@ -929,6 +937,61 @@ def _campos_template(template: str | None) -> set[str]:
     return set(_ordem_campos_template(template))
 
 
+def _aplicar_qualidade_pasta(preparados: dict) -> None:
+    """``{quality_tag}`` da pasta padrão, calculado no núcleo.
+
+    Ordem de verdade (igual nos três programas):
+
+    1. agregado/qualidades reais entregues (``agregado_qualidade``,
+       ``qualidades`` com :class:`QualidadeReal` por faixa ou
+       ``qualidade_real`` de uma faixa): o cálculo do núcleo vence
+       qualquer ``quality_tag``/número velho ou teto configurado --
+       uniforme ``FLAC 24/48``, misto lista as distintas sem
+       prometer a maior;
+    2. registro com formato/bits/taxa/bitrate (``format``,
+       ``bit_depth``, ``sampling_rate`` em kHz ou Hz/``taxa_hz``,
+       ``bitrate_kbps``, ``atmos``): deriva ``FLAC 24/48``/``AAC
+       320`` via :func:`qualidade_de_registro` (codec Atmos legado
+       continua ``ATMOS``, como os programas já gravavam);
+    3. ``quality_tag`` entregue sem fonte melhor: fica como está
+       (compatibilidade de clone antigo).
+    """
+    agregado = preparados.get("agregado_qualidade") or preparados.get("qualidade_agregada")
+    if not isinstance(agregado, AgregadoQualidade):
+        agregado = None
+    if (
+        agregado is None
+        and isinstance(preparados.get("qualidades"), Iterable)
+        and not isinstance(preparados.get("qualidades"), (str, bytes, dict))
+    ):
+        agregado = agregar_qualidades(
+            q if isinstance(q, QualidadeReal) or q is None else QualidadeReal()
+            for q in preparados["qualidades"]
+        )
+    if agregado is not None:
+        preparados.update(valores_template_agregado(agregado))
+        return
+    qualidade_real = preparados.get("qualidade_real")
+    if isinstance(qualidade_real, QualidadeReal):
+        preparados.update(valores_template_faixa(qualidade_real))
+        return
+    if preparados.get("quality_tag"):
+        return
+    fmt = str(preparados.get("format") or "").strip().upper()
+    if preparados.get("atmos") or fmt in _CODECS_ATMOS:
+        preparados["quality_tag"] = "ATMOS"
+        return
+    taxa = preparados.get("sampling_rate")
+    if taxa is None:
+        taxa = preparados.get("taxa_hz")
+    preparados["quality_tag"] = qualidade_de_registro(
+        preparados.get("format"),
+        preparados.get("bit_depth"),
+        taxa,
+        preparados.get("bitrate_kbps"),
+    ).rotulo_pasta
+
+
 def _preparar_valores(
     valores: dict,
     template: str | None = None,
@@ -987,12 +1050,7 @@ def _preparar_valores(
         valor = preparados.get(chave)
         if isinstance(valor, int):
             preparados[chave] = f"{valor:02d}"
-    if not preparados.get("quality_tag"):
-        preparados["quality_tag"] = sufixo_qualidade(
-            preparados.get("format"),
-            preparados.get("bit_depth"),
-            atmos=bool(preparados.get("atmos")),
-        )
+    _aplicar_qualidade_pasta(preparados)
     tipo = preparados.get("release_type")
     if isinstance(tipo, str) and tipo and tipo == tipo.lower():
         preparados["release_type"] = "EP" if tipo == "ep" else tipo.title()
@@ -1071,9 +1129,13 @@ def nome_pasta_album(
     *,
     legacy_charmap: bool = False,
 ) -> str:
-    """Caminho relativo da pasta do álbum.
+    """Caminho relativo da pasta do álbum (padrão igual ao qobuz).
 
-    Ex.: ``Album/Artista - Álbum (1979) [FLAC 24]``.
+    Ex.: ``Album/Artista - Álbum (1979) [FLAC 24/48]`` uniforme;
+    misto ``[FLAC 24/96 · 16/44.1]`` quando ``valores`` traz
+    ``qualidades``/``agregado_qualidade`` reais por faixa (o cálculo
+    é do núcleo e vence ``quality_tag`` velho/teto). Sem qualidade
+    conhecida, o ``[]`` órfão some na limpeza do template.
     """
     preparados, estado = _preparar_valores(valores, template)
     fallback = "{album_artist} - {album_title}"
@@ -1097,6 +1159,30 @@ def nome_pasta_album(
         partes[-1] = truncar_componente_pasta(f"{partes[-1]} {MARCADOR_EXPLICITO}")
         caminho = os.sep.join(partes)
     return caminho
+
+
+def nome_pasta_album_de_arquivos(
+    valores: dict,
+    arquivos: Iterable[Any],
+    template: str = TEMPLATE_PASTA_ALBUM,
+    *,
+    legacy_charmap: bool = False,
+    sondar: Any = None,
+) -> str:
+    """Pasta do álbum no organize/retroativo, sondando os arquivos.
+
+    A qualidade sai do que está no disco, faixa a faixa
+    (:func:`agregar_qualidades_de_arquivos`): uniforme
+    ``[FLAC 24/48]``, misto honesto sem prometer a maior e sem
+    dividir o álbum por qualidade, ilegível como desconhecida.
+    ``sondar`` injetável p/ probe cacheado do programa.
+    """
+    agregado = agregar_qualidades_de_arquivos(arquivos, sondar=sondar)
+    return nome_pasta_album(
+        {**valores, "agregado_qualidade": agregado},
+        template,
+        legacy_charmap=legacy_charmap,
+    )
 
 
 def _renderizar_faixa(valores: dict, template: str, fallback: str, *, playlist: bool = False) -> str:
