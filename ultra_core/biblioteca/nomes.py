@@ -66,6 +66,16 @@ MARK_INCOMPLETE = "[INCOMPLETE] "
 
 _MARCADOR_ESTADO_RE = re.compile(r"^\s*\[(IN PROGRESS|INCOMPLETE)\]\s*", re.IGNORECASE)
 
+# "CD 01", "CD-01", "Disc 2", "Disco 3", "Disk 1", "DVD 1": regra
+# única de subpasta de disco (scan da biblioteca e renomeio seguro
+# reconhecem o mesmo conjunto; divergir recusava álbum válido).
+_PASTA_DISCO_RE = re.compile(r"^(?:cd|dis[ck]o?|dvd)[\s._-]*\d+\b", re.IGNORECASE)
+
+
+def eh_pasta_disco(nome: str) -> bool:
+    """Subpasta de multi-disco pelo nome (``CD 01``, ``DVD 1``...)."""
+    return bool(_PASTA_DISCO_RE.match(str(nome or "")))
+
 
 def estado_marcador_pasta(nome: str) -> str:
     """``"in_progress"`` | ``"incomplete"`` | ``"ok"`` pelo nome da pasta.
@@ -221,7 +231,7 @@ def _renomear_pasta_aninhada(
                 for nome in os.listdir(_origem_abs)
                 if os.path.isdir(os.path.join(_origem_abs, nome))
                 and nome != _rel_destino[0]
-                and not re.fullmatch(r"(?i)(cd|disc|disco|disk)\s*\d+", nome)
+                and not eh_pasta_disco(nome)
             ]
         except OSError:
             return origem

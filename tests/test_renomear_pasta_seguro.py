@@ -149,10 +149,12 @@ def test_descendente_com_subpasta_alheia_recusa(tmp_path):
 
 
 def test_descendente_com_subpasta_de_disco_renomeia(tmp_path):
-    origem = _pasta(tmp_path, "Disco", "CD 01")
-    destino = tmp_path / "Disco" / "24"
-    assert renomear_pasta_seguro(str(origem.parent), str(destino)) == str(destino)
-    assert (destino / "CD 01" / "01.flac").is_file()
+    # Mesmo conjunto do scan da biblioteca: CD 01, CD-02 e DVD 01.
+    for nome in ("CD 01", "CD-02", "DVD 01"):
+        origem = _pasta(tmp_path, nome.replace(" ", "_"), "Disco", nome)
+        destino = origem.parent / "24"
+        assert renomear_pasta_seguro(str(origem.parent), str(destino)) == str(destino)
+        assert (destino / nome / "01.flac").is_file()
 
 
 def test_descendente_makedirs_falho_restaura_origem(tmp_path, monkeypatch):
