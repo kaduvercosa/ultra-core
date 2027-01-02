@@ -882,10 +882,12 @@ def ajustar_caminho_total(
 
 def _habilitar_vt_windows() -> bool:
     """Liga ``ENABLE_VIRTUAL_TERMINAL_PROCESSING`` no console (best-effort)."""
+    if sys.platform != "win32":
+        return False
     try:
         import ctypes
 
-        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        kernel32 = ctypes.windll.kernel32
         for handle_id in (-11, -12):  # STD_OUTPUT_HANDLE, STD_ERROR_HANDLE
             handle = kernel32.GetStdHandle(handle_id)
             modo = ctypes.c_ulong()

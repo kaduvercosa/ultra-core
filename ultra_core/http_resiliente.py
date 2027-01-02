@@ -274,7 +274,9 @@ def _exigir_prazo_requisicao(host: str) -> None:
         raise HttpBudgetExceeded(host, 0.0, "tempo")
 
 
-def _ler_stream_sync(client, method, url, host, kwargs_limitado, resposta_ref):
+def _ler_stream_sync(
+    client: Any, method: str, url: str, host: str, kwargs_limitado: dict[str, Any], resposta_ref: list[Any]
+) -> Any:
     """Lê o corpo em streaming conferindo o prazo a cada pedaço.
 
     Os pedaços são os bytes brutos (``iter_raw``): a resposta
@@ -300,7 +302,7 @@ def _ler_stream_sync(client, method, url, host, kwargs_limitado, resposta_ref):
         return response
 
 
-def _executar_sync(client, method, url, host, kwargs):
+def _executar_sync(client: Any, method: str, url: str, host: str, kwargs: dict[str, Any]) -> Any:
     """Uma tentativa síncrona; com prazo total, prazo de parede absoluto.
 
     O timeout do httpx limita cada espera por dados, não a duração da
@@ -348,7 +350,9 @@ def _executar_sync(client, method, url, host, kwargs):
     return caixa["resposta"]
 
 
-async def _ler_stream_async(client, method, url, host, kwargs_limitado):
+async def _ler_stream_async(
+    client: Any, method: str, url: str, host: str, kwargs_limitado: dict[str, Any]
+) -> Any:
     """``_ler_stream_sync`` assíncrono, com a mesma leitura em streaming."""
     async with client.stream(method, url, **kwargs_limitado) as response:
         pedacos = []
@@ -367,7 +371,7 @@ async def _ler_stream_async(client, method, url, host, kwargs_limitado):
         return response
 
 
-async def _executar_async(client, method, url, host, kwargs):
+async def _executar_async(client: Any, method: str, url: str, host: str, kwargs: dict[str, Any]) -> Any:
     """``_executar_sync`` assíncrono, com cancelamento no vencimento.
 
     Diferente do síncrono, aqui o prazo cancela a operação em
@@ -425,7 +429,9 @@ def request_sync(
         espera.concluir()
 
 
-def _request_sync_vigiado(client, method, url, host, attempts, espera, kwargs):
+def _request_sync_vigiado(
+    client: Any, method: str, url: str, host: str, attempts: int, espera: Any, kwargs: dict[str, Any]
+) -> Any:
     for attempt in range(1, attempts + 1):
         espera.atualizar(tentativa=attempt, motivo="rede")
         _wait_host(host, espera)
@@ -510,7 +516,9 @@ async def request_async(
         espera.concluir()
 
 
-async def _request_async_vigiado(client, method, url, host, attempts, espera, kwargs):
+async def _request_async_vigiado(
+    client: Any, method: str, url: str, host: str, attempts: int, espera: Any, kwargs: dict[str, Any]
+) -> Any:
     for attempt in range(1, attempts + 1):
         espera.atualizar(tentativa=attempt, motivo="rede")
         await _await_host(host, espera)

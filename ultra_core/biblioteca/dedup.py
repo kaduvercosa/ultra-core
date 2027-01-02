@@ -497,16 +497,18 @@ def mark_downloaded_lote(
             # PK repetida no lote com campos diferentes tem de
             # terminar com os últimos valores fornecidos, como no
             # um-a-um (agrupar o lote inteiro invertia atualizações).
-            grupo_sql: str | None = None
+            # grupo_sql começa vazio e só é executado com grupo
+            # não-vazio, quando já é o SQL do grupo (str de verdade).
+            grupo_sql = ""
             grupo: list[list[Any]] = []
             for sql, parametros in comandos:
                 if sql != grupo_sql and grupo:
-                    conn.executemany(grupo_sql, grupo)  # type: ignore[arg-type]
+                    conn.executemany(grupo_sql, grupo)
                     grupo = []
                 grupo_sql = sql
                 grupo.append(parametros)
             if grupo:
-                conn.executemany(grupo_sql, grupo)  # type: ignore[arg-type]
+                conn.executemany(grupo_sql, grupo)
 
     try:
         _executar()

@@ -101,6 +101,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import sys
 from collections import deque
 from collections.abc import Awaitable, Callable, Iterable, Sized
 from typing import Any, TypeVar, cast
@@ -119,9 +120,9 @@ _PARAR = object()
 # forçam o fallback trocando este nome por None.
 _TaskGroup: Any = getattr(asyncio, "TaskGroup", None)
 
-# Task.cancelling/uncancel existem do Python 3.11 em diante; resolver
-# uma vez na importação evita getattr por item no caminho quente.
-_TEM_CANCELLING = hasattr(asyncio.Task, "cancelling")
+# Task.cancelling/uncancel existem do Python 3.11 em diante; a
+# checagem por versão (e não hasattr) deixa o mypy, com
+# python_version=3.10, conhecer o atributo no ramo 3.11+.
 
 
 def _desfazer_cancelamento(tarefa: asyncio.Task | None) -> None:
@@ -154,8 +155,8 @@ def _autocancelamento_pendente(tarefa: asyncio.Task | None = None) -> bool:
         tarefa = asyncio.current_task()
         if tarefa is None:
             return False
-    if _TEM_CANCELLING:
-        return bool(tarefa.cancelling())  # type: ignore[attr-defined]
+    if sys.version_info >= (3, 11):
+        return bool(tarefa.cancelling())
     return bool(getattr(tarefa, "_must_cancel", False))
 
 

@@ -2,6 +2,21 @@
 
 ## Em desenvolvimento
 
+- **mypy completo, sem baseline e sem `type: ignore` (sem
+  publicar):** `letras.engine`, `letras.provedores_extra` e
+  `http_resiliente` saíram do `ignore_errors` que os mantinha fora
+  desde 2026-12-13 e o mypy passou a conferir também corpo de
+  função sem anotação (`check_untyped_defs`). Os 27 `type: ignore`
+  de `ultra_core/` foram corrigidos na causa -- assinatura explícita
+  (`tela_etapa`, `duracao`, comentário dos links), estreitamento por
+  plataforma/versão (Windows, `Task.cancelling` 3.11+), gancho
+  legado com nome por variante, tempos/offset estreitados, tags do
+  mutagen ligadas como dinâmicas relidas a cada uso e stubs do tqdm
+  (`types-tqdm` no extra `dev` e no `qualidade.yml`) -- sem ignore
+  novo, sem baseline e sem enfraquecer a configuração; teste-guarda
+  cobra o contrato. Sem mudança de comportamento, sem
+  tag/release/PyPI/wiki.
+
 - **Contrato de letras com clone antigo + respiro do painel (sem
   publicar):** erro real do Eduardo no qobuz -- o núcleo chamava
   `_provedor_pode_melhorar(provider, teto, tipo, forcar, classe)`

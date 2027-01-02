@@ -91,7 +91,9 @@ all = [
 # Piso do Ruff = rev do .pre-commit-config.yaml (v0.17.8): subir os
 # dois juntos, o teste de contrato cobra a sincronia. pre-commit no
 # extra para o hook local funcionar com o mesmo `pip install -e ".[dev]"`.
-dev = ["pytest>=9,<10", "pytest-cov", "ruff>=0.17.8", "pre-commit", "mypy", "vulture>=2.11,<3"]
+# types-tqdm: stubs do tqdm (dependência de runtime sem py.typed);
+# sem eles o mypy acusava import-untyped no engine/terminal.
+dev = ["pytest>=9,<10", "pytest-cov", "ruff>=0.17.8", "pre-commit", "mypy", "types-tqdm", "vulture>=2.11,<3"]
 
 # Entry point OPCIONAL do orquestrador: a biblioteca continua
 # biblioteca (import ultra_core não carrega a CLI); o comando único
@@ -178,16 +180,11 @@ ignore = [
 [tool.mypy]
 python_version = "3.10"
 warn_unused_ignores = true
-
-# Baseline (2026-12-13): o engine veio do qobuz-dl-ultra sem tipagem
-# estrita; corrigir aos poucos e tirar da lista.
-[[tool.mypy.overrides]]
-module = [
-    "ultra_core.letras.engine",
-    "ultra_core.letras.provedores_extra",
-    "ultra_core.http_resiliente",
-]
-ignore_errors = true
+# Sem baseline: todos os módulos entram, inclusive o corpo de função
+# sem anotação (check_untyped_defs) -- engine/provedores_extra/
+# http_resiliente saíram do ignore_errors em 2027-01-01 e nenhum
+# type: ignore resta em ultra_core/.
+check_untyped_defs = true
 
 # Extras opcionais compilados (covers/speed/security): podem não estar
 # instalados onde o mypy roda (CI de qualidade não instala

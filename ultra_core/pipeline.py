@@ -387,24 +387,23 @@ async def executar_pipeline(
             raise asyncio.CancelledError
 
     async def pos_processar(item: ItemPlano, resultado: ResultadoPipeline, capa: Any, letra: Any) -> None:
+        # Ligar em locais: o lambda captura o gancho já estreitado
+        # (atributo opcional relido dentro do lambda não estreita).
+        entregar_capa = ganchos.entregar_capa
+        entregar_letra = ganchos.entregar_letra
+        gravar_tags = ganchos.tags
+        organizar = ganchos.organizar
         passos: list[tuple[str, Callable[[], Awaitable[Any]] | None]] = [
             (
                 "entrega_capa",
-                None
-                if ganchos.entregar_capa is None or capa is None
-                else lambda: ganchos.entregar_capa(item, capa),  # type: ignore[misc]
+                None if entregar_capa is None or capa is None else lambda: entregar_capa(item, capa),
             ),
             (
                 "entrega_letra",
-                None
-                if ganchos.entregar_letra is None or letra is None
-                else lambda: ganchos.entregar_letra(item, letra),  # type: ignore[misc]
+                None if entregar_letra is None or letra is None else lambda: entregar_letra(item, letra),
             ),
-            ("tags", None if ganchos.tags is None else lambda: ganchos.tags(item)),  # type: ignore[misc]
-            (
-                "organizar",
-                None if ganchos.organizar is None else lambda: ganchos.organizar(item),  # type: ignore[misc]
-            ),
+            ("tags", None if gravar_tags is None else lambda: gravar_tags(item)),
+            ("organizar", None if organizar is None else lambda: organizar(item)),
         ]
         for etapa, passo in passos:
             if passo is None:

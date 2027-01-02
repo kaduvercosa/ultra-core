@@ -19,6 +19,7 @@
 import contextlib
 import copy
 import functools
+import importlib
 import inspect
 import logging
 import os
@@ -709,8 +710,12 @@ def pendencia_traducao_letra(
     }
 
 
+# lyricsgenius é opcional e não é dependência do núcleo (quem tem
+# token instala à parte); import dinâmico porque não há tipos nem
+# garantia de presença -- ausente, a fonte Genius simplesmente não
+# entra, como sempre.
 try:
-    import lyricsgenius
+    lyricsgenius: Any = importlib.import_module("lyricsgenius")
 except ImportError:
     lyricsgenius = None
 
@@ -849,19 +854,19 @@ class _DestinosExatos(DestinosLetra):
     _ttml_arquivo: bool = False
 
     @property
-    def lrc_embutida(self) -> bool:  # type: ignore[override]
+    def lrc_embutida(self) -> bool:
         return self._lrc_embutida
 
     @property
-    def lrc_arquivo(self) -> bool:  # type: ignore[override]
+    def lrc_arquivo(self) -> bool:
         return self._lrc_arquivo
 
     @property
-    def ttml_embutida(self) -> bool:  # type: ignore[override]
+    def ttml_embutida(self) -> bool:
         return self._ttml_embutida
 
     @property
-    def ttml_arquivo(self) -> bool:  # type: ignore[override]
+    def ttml_arquivo(self) -> bool:
         return self._ttml_arquivo
 
 
@@ -1050,9 +1055,12 @@ class LyricsEngine:
                 return None
             return True
 
+        # Cada variante tem assinatura própria (a do contrato do
+        # hook); nome próprio por variante e `adaptado` dinâmico no
+        # fim, sem redefinição condicional de assinaturas distintas.
         if nome == "_provedor_pode_melhorar":
 
-            def adaptado(
+            def adaptado_provedor(
                 self: Any,
                 provider_name: str,
                 better_than: Any,
@@ -1079,9 +1087,10 @@ class LyricsEngine:
                     valores["classe_atual"] = classe_atual
                 return bool(chamar(original, parametros, self, valores))
 
+            adaptado: Any = adaptado_provedor
         elif nome == "_candidata_melhor":
 
-            def adaptado(  # type: ignore[no-redef]
+            def adaptado_candidata(
                 self: Any,
                 candidate: Any,
                 provider_name: str,
@@ -1104,9 +1113,10 @@ class LyricsEngine:
                     valores["classe_atual"] = classe_atual
                 return bool(chamar(original, parametros, self, valores))
 
+            adaptado = adaptado_candidata
         elif nome == "_candidata_final_melhor":
 
-            def adaptado(  # type: ignore[no-redef]
+            def adaptado_final(
                 self: Any,
                 candidate: Any,
                 better_than: Any,
@@ -1127,9 +1137,10 @@ class LyricsEngine:
                     valores["classe_atual"] = classe_atual
                 return bool(chamar(original, parametros, self, valores))
 
+            adaptado = adaptado_final
         else:  # _deliver
 
-            def adaptado(  # type: ignore[no-redef]
+            def adaptado_entrega(
                 self: Any,
                 file_path: Any,
                 candidate: Any,
@@ -1160,12 +1171,13 @@ class LyricsEngine:
                     },
                 )
 
+            adaptado = adaptado_entrega
         functools.wraps(original)(adaptado)
         # A assinatura exposta é a nova (a do contrato), não a legada
         # que o wraps herdaria via __wrapped__.
-        adaptado.__signature__ = inspect.signature(getattr(LyricsEngine, nome))  # type: ignore[attr-defined]
-        adaptado._ultra_hook_legado = True  # type: ignore[attr-defined]
-        adaptado._ultra_hook_original = original  # type: ignore[attr-defined]
+        adaptado.__signature__ = inspect.signature(getattr(LyricsEngine, nome))
+        adaptado._ultra_hook_legado = True
+        adaptado._ultra_hook_original = original
         return adaptado
 
     def _word_sync_ligado(self) -> bool:
@@ -1216,7 +1228,7 @@ class LyricsEngine:
         language = str(getattr(candidate, "language", "") or "")
         estruturada = getattr(candidate, "estruturada", None)
         bilingue_estruturada = bool(estruturada is not None and getattr(estruturada, "bilingue", False))
-        if bilingue_estruturada:
+        if bilingue_estruturada and estruturada is not None:
             original, traducao = _partes_idioma(language)
             language = (
                 f"{original or estruturada.idioma_original or 'unknown'}"
@@ -4029,7 +4041,7 @@ class LyricsEngine:
                 "saved_external",
                 "saved_ttml",
             ):
-                result[chave] = bool(antes.get(chave) or result.get(chave))  # type: ignore[literal-required]
+                result[chave] = bool(antes.get(chave) or result.get(chave))
             if antes.get("translation_field") and not result.get("translation_field"):
                 result["translation_field"] = antes["translation_field"]
 
@@ -4235,8 +4247,11 @@ class LyricsEngine:
                 # (senão o paralelo inflaria `vezes` e pularia cedo).
                 if getattr(erro, "_ultra_diario_registrado", False):
                     return
+                # Marca dinâmica na exceção compartilhada (o tipo
+                # dela é de quem levantou, sem o atributo declarado).
+                erro_marcado: Any = erro
                 with contextlib.suppress(Exception):
-                    erro._ultra_diario_registrado = True  # type: ignore[attr-defined]
+                    erro_marcado._ultra_diario_registrado = True
                 for operacao_diario, chave_op, _limiar in chaves_diario:
                     diario.registrar_falha(
                         operacao_diario,
@@ -4661,7 +4676,7 @@ class LyricsEngine:
                     }
             elif ext in (".m4a", ".mp4") and os.path.isfile(file_path):
                 audio_mp4 = MP4(file_path)
-                tags = audio_mp4.tags or {}
+                tags: Any = audio_mp4.tags or {}
                 texto = str((tags.get("\xa9lyr") or [""])[0] or "")
 
                 def _livre(chave: str) -> str:
@@ -4836,13 +4851,13 @@ class LyricsEngine:
             linhas = []
             for linha in estruturada.linhas:
                 inicio = linha.inicio_ms
-                marca = (
+                marca_tempo = (
                     f"[{inicio // 60000:02d}:{(inicio % 60000) / 1000:06.3f}]" if inicio is not None else ""
                 )
                 if linha.texto.strip():
-                    linhas.append(marca + linha.texto.strip())
+                    linhas.append(marca_tempo + linha.texto.strip())
                 if linha.traducao and linha.traducao.strip():
-                    linhas.append(marca + linha.traducao.strip())
+                    linhas.append(marca_tempo + linha.traducao.strip())
             if not linhas:
                 return None
             idioma_ttml = str(estruturada.idioma_original or "").strip().lower()
@@ -5447,25 +5462,31 @@ class LyricsEngine:
                 if audio_mp4.tags is None:
                     audio_mp4.add_tags()
 
+                def _tags_mp4() -> Any:
+                    # Relido a cada uso: gravar/apagar átomo muda o
+                    # dict de tags, e o fallback {} de tags vazio não
+                    # pode virar fotografia desconectada do arquivo.
+                    return audio_mp4.tags or {}
+
                 def _freeform(chave: str, valor: Any) -> None:
                     audio_mp4[f"----:com.apple.iTunes:{chave}"] = [MP4FreeForm(str(valor).encode("utf-8"))]
 
                 def _ler_freeform_valores(chave: str) -> list[str]:
                     from ultra_core.tags.escrita import _texto_freeform_m4a
 
-                    valores = (audio_mp4.tags or {}).get(f"----:com.apple.iTunes:{chave}") or []
+                    valores = _tags_mp4().get(f"----:com.apple.iTunes:{chave}") or []
                     return [_texto_freeform_m4a(valor) for valor in valores]
 
                 def _ler_freeform(chave: str) -> str:
                     valores = _ler_freeform_valores(chave)
                     return valores[0] if valores else ""
 
-                ttml_objetos_mp4 = list((audio_mp4.tags or {}).get("----:com.apple.iTunes:LYRICS_TTML") or [])
+                ttml_objetos_mp4 = list(_tags_mp4().get("----:com.apple.iTunes:LYRICS_TTML") or [])
                 fonte_antiga_mp4 = _ler_freeform("LYRICS_SOURCE") or (
                     lyrics_comment.source_from_comment(audio_mp4.get("\xa9cmt")) or ""
                 )
                 campos_mp4: dict[str, list[str]] = {}
-                for atomo, bruto in list((audio_mp4.tags or {}).items()):
+                for atomo, bruto in list(_tags_mp4().items()):
                     if atomo.startswith("----:"):
                         chave_atomo = atomo.rsplit(":", 1)[-1].upper()
                         if eh_campo_traducao(chave_atomo):
@@ -5480,7 +5501,7 @@ class LyricsEngine:
                 )
                 if tem_lrc:
                     audio_mp4["\xa9lyr"] = [lyrics]
-                    for atomo in list((audio_mp4.tags or {}).keys()):
+                    for atomo in list(_tags_mp4().keys()):
                         if atomo.startswith("----:") and atomo.rsplit(":", 1)[-1].upper() == "UNSYNCEDLYRICS":
                             del audio_mp4[atomo]
                     restantes_mp4: dict[str, list[str]] = {}

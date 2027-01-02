@@ -125,7 +125,7 @@ Saida = Callable[[str, str], None]
 def _saida_padrao(texto: str, fim: str) -> None:
     """Escrita real: ``tqdm.write`` se houver, senão ``print`` com fallback."""
     try:
-        from tqdm import tqdm  # type: ignore[import-untyped]
+        from tqdm import tqdm
 
         tqdm.write(str(texto), end=fim)
     except Exception:
